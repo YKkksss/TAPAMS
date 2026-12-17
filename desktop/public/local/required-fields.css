@@ -1,0 +1,11 @@
+/* 星号紧跟字段标题，必填状态由控件或整组选项的业务规则决定。 */
+label:has(:is(input, select, textarea)[required]:not(:disabled), [aria-required="true"]:not(:disabled)) .required-label-text::after,
+[data-required-label="true"]::after {
+  content: "*" / "";
+  margin-inline-start: .22em;
+  color: var(--ui-danger, #b64540);
+  font-size: .82em;
+  font-weight: 700;
+  line-height: 0;
+  vertical-align: super;
+}

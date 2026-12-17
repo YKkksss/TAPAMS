@@ -1,0 +1,53 @@
+/* 复用页面原有的提示节点，并浮在视口上方，避免遮挡后仍留在布局中。 */
+[data-workspace-notice] { --notice-accent: var(--cockpit-accent, #077a82); }
+[data-workspace-notice="error"] { --notice-accent: var(--cockpit-danger, #a63632); }
+:root body :is(#notice, #listingNotice, #workflowNotice, #workspaceNotice, #msNotice, #workspaceToast)[data-workspace-notice][popover] {
+  position: fixed;
+  inset: max(16px, env(safe-area-inset-top)) 0 auto;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: min(240px, calc(100vw - 32px));
+  max-width: min(580px, calc(100vw - 32px));
+  max-height: min(40dvh, 320px);
+  margin: 0 auto;
+  padding: 14px 52px 14px 18px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border: 1px solid var(--cockpit-muted, #667580);
+  border-inline-start: 4px solid var(--notice-accent);
+  border-radius: 12px;
+  background: var(--cockpit-panel, #fff);
+  color: var(--cockpit-text, #172a34);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 25%);
+  font: 500 14px/1.6 var(--cockpit-font, system-ui, sans-serif);
+  text-align: start;
+}
+[data-workspace-notice][popover]::backdrop { background: transparent; pointer-events: none; }
+:root body [data-workspace-notice][popover] > button.workspace-notice-close {
+  position: absolute;
+  inset: 7px 7px auto auto;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: 22px/1 system-ui, sans-serif;
+}
+.workspace-notice-close::before { content: '×'; }
+:root body [data-workspace-notice][popover] > .workspace-notice-close:hover { background: var(--cockpit-soft, #e3edef); }
+.workspace-notice-close:focus-visible { outline: 2px solid var(--notice-accent); outline-offset: -2px; }
+@keyframes workspace-notice-enter {
+  from { transform: translateY(-8px); }
+  to { transform: translateY(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-motion="off"]) [data-workspace-notice]:popover-open { animation: workspace-notice-enter 160ms ease-out; }
+}

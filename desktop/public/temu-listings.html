@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN" class="workspace-shell-enabled">
+<head><script src="/local/workspace-appearance.js"></script><script src="/local/workspace-notice.js"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="/local/temu-draft-selection.js" defer></script>
+<title>店铺上架 · Temu 工作台</title><link rel="stylesheet" href="/local/temu.css"><link rel="stylesheet" href="/local/temu-listings.css"><link rel="stylesheet" href="/local/store-listing.css"><script src="/local/product-workflow.js" defer></script><script src="/local/temu-listings.js" defer></script><link rel="stylesheet" href="/local/navigation.css"><link rel="stylesheet" href="/local/workspace-shell.css"><link rel="stylesheet" href="/local/workspace-glass-business.css" data-glass-business><link rel="stylesheet" href="/local/workspace-notice.css"></head>
+<body class="has-workbench-header">
+<header class="workbench-header workspace-shell" data-workspace-shell="glass" aria-label="跨境电商工作台导航">
+  <a class="workbench-brand" href="/cockpit.html" aria-label="跨境工作台，前往总览"><span class="workbench-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></span><span class="ws-shell-brand-copy"><span>跨境工作台</span><span class="ws-shell-brand-subtitle">Commerce workspace</span></span></a>
+  <button id="workspaceMenuToggle" class="ws-shell-menu-toggle" type="button" aria-label="展开工作台导航" aria-expanded="false" aria-controls="workspaceShellMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  <div id="workspaceShellMenu" class="ws-shell-menu">
+    <div class="ws-shell-nav-caption">工作空间</div>
+    <nav class="workbench-nav" aria-label="工作台导航">
+      <a href="/cockpit.html" data-workspace-entry="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M14 17.5h7m-3.5-3.5v7"/></svg><span>工作台总览</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
+      <a href="/products" data-workspace-entry="products"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5Zm-9 5v9l9 5 9-5V8M12 13v9M7.5 5.5l9 5"/></svg><span>商品库</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
+      <a href="/sourcing" data-workspace-entry="sourcing"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5m-13-10h5m-2.5-2.5v5"/></svg><span>选品与采集</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
+      <a href="/content" data-workspace-entry="content"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 3 1.8 5.2L20 10l-5.2 1.8L13 17l-1.8-5.2L6 10l5.2-1.8ZM5 15l1 3 3 1-3 1-1 3-1-3-3-1 3-1ZM20 2v4m-2-2h4"/></svg><span>内容制作</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
+      <a href="/listings?mode=images" data-workspace-entry="listings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11v9h14v-9M3 7l2-4h14l2 4v4a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0ZM9 20v-6h6v6"/></svg><span>上架中心</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
+      <a href="/tasks" data-workspace-entry="tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h12M8 12h12M8 19h12m-17-14 1 1 2-3m-3 9 1 1 2-3m-3 9 1 1 2-3"/></svg><span>任务记录</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
+      <a href="/settings" data-workspace-entry="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l.7 2.4 2.2 1.3 2.4-.6 3 5-1.8 1.8v2.4l1.8 1.8-3 5-2.4-.6-2.2 1.3L15 25H9l-.7-2.4-2.2-1.3-2.4.6-3-5 1.8-1.8v-2.4L.7 10.9l3-5 2.4.6 2.2-1.3Z" transform="translate(1.7 0) scale(.78)"/><circle cx="11" cy="11" r="3"/></svg><span>设置</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
+    </nav>
+    <div class="ws-shell-bottom">
+      <div class="ws-shell-platforms"><span class="ws-shell-platform amazon">a</span><span class="ws-shell-platform temu">T</span><span>多平台协作</span></div>
+      <button id="workspaceShellAppearance" class="ws-shell-appearance" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg><span>外观与动效</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      <div class="ws-shell-local"><span class="ws-shell-local-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></span><div><strong>本机工作区</strong><span id="workspaceShellContext" class="ws-shell-context">读取共享资料…</span></div></div>
+      <button id="workspaceShellSync" class="ws-shell-sync" type="button" data-state="loading" title="刷新商品、当前选择与连接状态"><span class="ws-shell-sync-dot" aria-hidden="true"></span><span>同步中</span></button>
+    </div>
+  </div>
+</header>
+<main class="listing-workspace">
+<aside class="listing-settings"><p><a href="/sourcing/listing">采集商品：固定模板批量上架 →</a></p>
+  <h1>店铺与母稿</h1><p class="muted">一批素材对应一家店铺。</p>
+  <label for="platform">平台</label><select id="platform" disabled><option>Temu 半托管</option></select>
+  <label for="erp">上架渠道</label><select id="erp" disabled><option>店小秘</option></select>
+  <label for="erpConnection" data-required-label="true">ERP 连接</label><select id="erpConnection" aria-required="true" aria-describedby="erpBinding"><option value="">读取配置中…</option></select>
+  <button id="checkConnection" type="button" class="full-width">检查 ERP 环境</button><p id="connectionState" role="status" class="hint">选择已保存的 ERP 连接，再检查登录状态。</p><p id="erpBinding" class="hint"></p>
+  <label for="targetStore" data-required-label="true">目标店铺</label><select id="targetStore" aria-required="true"><option value="">请选择店铺</option></select>
+  <p id="storeSyncStatus" class="hint" role="status" hidden></p>
+  <a id="addStoreLink" class="settings-link" href="/settings?newStore=1#storeSettings">＋ 新增店铺</a>
+  <label for="batchMother" data-required-label="true">本批使用母稿</label><select id="batchMother" aria-required="true" aria-describedby="batchMotherHint" disabled><option value="">请先选择店铺</option></select>
+  <p id="batchMotherHint" class="hint">选择后应用于本批全部商品，也可在商品内单独调整。</p>
+  <div id="motherInfo" class="mother-info"><p class="muted">选择店铺后，使用对应的母稿。</p></div>
+  <label for="executionMode">执行方式</label><select id="executionMode"><option value="draft">仅保存草稿</option><option value="publish">保存并发布</option></select><p id="modeHint" class="hint">保存到店小秘待发布。</p>
+  <div class="image-rules"><strong>图片填写规则</strong><p>主图与详情图使用相同图片和顺序；新生成图片为 1:1，单张不超过 2 MB。</p><p>SKU 预览图保留所选店铺母稿原图。</p></div>
+  <div class="task-history"><label for="taskHistory">历史任务</label><select id="taskHistory"><option value="">新建批次</option></select><p class="hint">裂变、素材核对和保存进度都在这里继续。</p></div><a class="settings-link" href="/settings">管理店铺与模型</a>
+</aside>
+<section class="listing-main">
+  <div class="work-heading"><div><h2>店铺上架</h2><p class="muted">选择店铺，导入商品素材，完成裂变与核对后保存到待发布。</p></div><div class="work-heading-actions"><span class="destination-label">保存到待发布</span><button id="newBatch" type="button">新建批次</button></div></div>
+  <section id="sourcePanel" class="source-panel" aria-labelledby="sourceHeading"><h2 id="sourceHeading">本批素材</h2>
+    <div class="source-tabs" role="group" aria-label="素材来源"><button id="rawTab" type="button" aria-pressed="true">原图裂变并上架</button><button id="folderTab" type="button" aria-pressed="false">成品图片直接上架</button><button id="generatedTab" type="button" aria-pressed="false">工作台已有图片</button></div>
+    <div id="folderSource"><label for="folderPath" data-required-label="true">素材文件夹路径</label><div class="input-action"><input id="folderPath" aria-required="true" placeholder="选择单个产品的图片文件夹，或多个产品的上一级目录"><button id="browseFolder" type="button">浏览</button><button id="importFolder" class="primary" type="button">读取素材</button></div>
+      <p id="folderHint" class="hint">单个产品可直接选择图片文件夹；多个产品选择上一级目录。每个产品 1—8 张原图，生成结果目录自动跳过。</p>
+      <div id="outputOptions"><label for="outputParent">生成结果保存位置</label><div class="input-action"><input id="outputParent" placeholder="默认保存在素材目录的 _工作台生成结果 文件夹"><button id="browseOutput" type="button">浏览</button></div><p class="hint">生成后自动创建本批结果文件夹、商品.xlsx 和各货号图片子文件夹，再供程序读取。</p></div>
+      <details id="workbookOptions" hidden><summary>指定 Excel 路径（文件夹中有多份表格时）</summary><input id="workbookPath" aria-label="Excel 完整路径" placeholder="填写该文件夹中的 Excel 完整路径"></details>
+    </div>
+    <div id="generatedSource" hidden><label for="generatedChoice" data-required-label="true">已完成的裂变批次或已保存的图片草稿</label><div class="input-action"><select id="generatedChoice" aria-required="true"><option value="">读取中…</option></select><button id="refreshSources" type="button">刷新</button><button id="importGenerated" class="primary" type="button">载入图片</button></div><p class="hint">图片直接进入下方核对区。补全货号、中英文标题后即可创建商品草稿。</p></div>
+  </section>
+  <section id="pathSummary" class="source-panel" hidden><h2>本批文件位置</h2><p>原始素材：<span id="sourceLocation"></span></p><p>生成结果：<span id="resultLocation"></span></p><p>商品表格：<span id="workbookLocation"></span></p><p class="hint">每行货号对应同名图片子文件夹；程序从结果文件包读取标题与图片。</p>
+    <details id="savedOutputEditor" hidden><summary>修改本批结果保存位置</summary><label for="savedOutputParent" data-required-label="true">生成结果保存位置</label><div class="input-action"><input id="savedOutputParent" aria-required="true" placeholder="选择本机保存结果的文件夹"><button id="browseSavedOutput" type="button">浏览</button><button id="saveOutputParent" type="button">保存位置并同步已有结果</button></div><p class="hint">已生成的图片和 Excel 会复制到所选位置；不会重新生图。原文件和执行记录保留。</p></details>
+  </section>
+  <div id="listingNotice" class="notice" role="status" aria-live="polite" hidden></div>
+
+  <div id="generationWorkspace" class="generation-workspace">
+    <section id="intake" class="source-panel generation-intake" aria-labelledby="intakeHeading">
+      <h2 id="intakeHeading">商品资料与裂变设置</h2>
+      <div class="fields"><label>批次名称<input id="batchName" value="商品裂变批次" maxlength="150"></label><label><span class="required-label-text">每套主图</span><select id="imageCount" aria-required="true"></select></label><label>图片比例<select id="ratio" disabled><option value="1:1">1:1 · 方图</option></select></label><label><span class="required-label-text">设计方式</span><select id="mode" aria-required="true"><option value="master">大师设计</option><option value="fast">快速设计</option></select></label><label>图片模型<select id="imageModel"><option value="gpt-image-2">GPT Image 2</option><option value="gpt-image-2.5-sunburst">GPT Image 2.5 Sunburst</option></select></label></div>
+      <p class="hint">每套采用完整单品设计：结合商品用途安排人物情境、细节特写、多场景图文与选购信息；裂变改变视觉风格，首图突出完整商品。</p>
+      <div id="productInputs"></div><div class="toolbar"><span id="estimate"></span><button id="createBatch" class="primary" type="button" disabled>保存本批商品</button></div>
+    </section>
+    <section id="generationPanel" class="source-panel" hidden><div class="section-heading"><div><h2 id="batchTitle"></h2><p id="batchSummary" class="muted"></p></div><span id="generationState" class="state-badge"></span></div>
+      <div class="toolbar"><button id="planBatch" class="primary">构思图片并生成标题</button><button id="generateBatch" class="primary">生成本批图片</button><button id="retryBatch">重试失败图片</button><button id="pauseGeneration">完成当前产品后暂停</button><button id="reviewGenerated">读取结果并核对</button><button id="materializeBatch">重新整理结果文件夹</button><button id="exportBatch">另存 Excel 和图片文件夹</button></div><p id="batchError" class="error"></p><div id="batchProducts"></div>
+    </section>
+  </div>
+  <section id="reviewPanel" hidden class="review-panel" aria-labelledby="reviewHeading"><div class="section-heading"><div><h2 id="reviewHeading">核对商品与图片</h2><button id="backToGeneration" class="text-button" hidden>返回本批裂变方案</button></div><span id="reviewSummary" class="muted">尚未导入素材</span></div>
+    <div id="reviewEmpty" class="listing-empty"><p>每一行是一条新商品。</p><p>货号与文件夹名一致时自动对应；不一致时可在这里选择。</p></div>
+    <div id="productRows"></div>
+    <div class="prepare-bar"><p id="prepareHint" class="hint">先选择目标店铺，再核对素材。</p><button id="prepareBatch" class="primary" type="button" disabled>生成执行清单</button></div>
+  </section>
+  <section id="executionPanel" class="execution-panel" hidden aria-labelledby="executionHeading"><div class="section-heading"><div><h2 id="executionHeading">执行清单</h2><p id="executionSummary" class="muted"></p></div><span id="batchState" class="state-badge"></span></div>
+    <div id="executionRows"></div><div class="execution-actions"><p id="executionHint" class="hint"></p><button id="stopBatch" type="button" hidden>完成当前条后暂停</button><button id="startBatch" class="primary" type="button">开始保存到待发布</button></div>
+    <details><summary>查看执行进度</summary><ol id="eventLog"></ol></details>
+  </section>
+</section></main>
+</body></html>

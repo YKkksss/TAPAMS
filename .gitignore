@@ -1,0 +1,33 @@
+# 本机配置与密钥
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+.envrc
+*.local
+
+# 运行数据和数据库备份
+/data/
+/backups/
+*.dump
+*.log
+*.sqlite
+*.sqlite3
+/docker/data/
+/docker/backups/
+/docker/secrets/
+
+# 盖章原件和临时文档
+*已盖章*
+/docs/assets/印花编码表-甲方截图.png
+/docs/private/
+/docs/output/
+~$*
+
+# 旧工作台的店铺记录、业务样图与原始归档说明仅留本地
+/desktop/docs/
+/desktop/public/partner-media/
+/desktop/workspace-support/auto-listing/README.md

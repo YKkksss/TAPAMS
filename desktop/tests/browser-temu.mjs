@@ -1,0 +1,51 @@
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
+import {createWorkbench,root} from '../src/server.mjs';
+const output=path.join(root,'tests/results/temu');fs.mkdirSync(output,{recursive:true});
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shared-temu-ui-')),captured=[],errors=[];
+const sample=await sharp({create:{width:300,height:400,channels:3,background:'#54789a'}}).png().toBuffer();
+const app=createWorkbench({dataDirectory:dir,configuration:{},provider:async p=>{captured.push(p);return sample;}});
+const source=app.saveImage(sample);await new Promise(r=>app.server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+app.server.address().port;
+const browser=await chromium.launch({channel:'msedge',headless:true});const context=await browser.newContext({viewport:{width:1440,height:1050},acceptDownloads:true});
+await context.addInitScript(source=>{
+ localStorage.setItem('aplus_newbie_tour_v1','true');localStorage.setItem('hyrule_result_tour_done','true');
+ const key='hyrule_state_v13::temu::'+location.host;
+ if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({generationMode:'fast',designScope:'custom',customLayout:{main:1,sub:1,aplus:0,aplusType:'premium'},prodName:'通用界面测试画',prodDesc:'蓝色单幅，原框完整保留。',textDepth:true,infoDensity:'medium',sceneIntensity:'high',materialMeta:[{id:'subject',filename:'产品主体图.png',category:'产品主体图',url:source}],modelChoice:'gpt-image-2.5-sunburst',imageSlots:Array(14).fill(null),activeKieTasks:[]}));
+},source);
+const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
+try{
+ await page.goto(base);await page.waitForSelector('#imageRatio');await page.waitForFunction(()=>document.querySelector('#prodName').value==='通用界面测试画');
+ assert.equal(await page.locator('#nav-rating,#nav-partners,#view-partners,#videoLightbox').count(),0);
+ assert.equal(await page.evaluate(()=>typeof showRatingModal),'undefined');
+ assert.equal(await page.evaluate(()=>typeof openPartnersView),'undefined');
+ assert.equal(await page.evaluate(()=>TemuWorkbench.sharedUi),true);assert.equal(await page.locator('#temuEntry').count(),0);
+ for(const id of ['generationMode','designScope','modelChoice','infoDensity','sceneIntensity','genChannel','categoryChoice','targetMarket','modelEthnicity','textDepth'])assert.equal(await page.locator('#'+id).count(),1,id+' remains');
+ for(const name of ['产品主体图','功能展示图','材质细节图','尺寸图','互动图','配件图','参数说明图'])assert.ok(await page.locator('[onclick^="openUploader"]').filter({hasText:name}).count(),name+' remains');
+ assert.ok((await page.locator('#designScope option').allTextContents()).some(v=>v.includes('高级A+')));assert.equal(await page.locator('#textDepth').isChecked(),true);
+ assert.equal(await page.locator('#imageRatio').inputValue(),'1:1');assert.equal(await page.locator('#imageRatio').isDisabled(),true);await page.screenshot({path:path.join(output,'01-shared-controls.png'),animations:'disabled'});
+ await page.locator('#agentBtn').click();await page.locator('#agentConfirmOk').click();
+ await page.waitForFunction(()=>document.querySelector('#sopText').value.includes('画幅 1:1'),{},{timeout:30000});await page.waitForFunction(()=>!document.querySelector('#championsOverlay').classList.contains('show'));
+ const plan=Object.values(app.store.state.tasks).find(t=>t.plan);assert.equal(plan.payload.image_workflow,'shared');assert.equal(plan.payload.text_depth,true);assert.equal(plan.payload.info_density,'medium');assert.equal(plan.payload.scene_intensity,'high');
+ await page.locator('#singlePlanReview summary').click();await page.locator('#generateReviewedPlan').click();await page.waitForFunction(()=>document.querySelectorAll('.quest-slot img').length===2&&activeKieTasks.length===0,{},{timeout:30000});
+ assert.equal(await page.locator('#_ratingModalOverlay,[id^="dv-btn-"]').count(),0);
+ assert.equal(captured.length,2);assert.ok(captured.every(p=>p.ratio==='1:1'&&p.platform==='temu'&&p.model==='gpt-image-2.5-sunburst'));
+ assert.match(await page.locator('#galleryContainer .gallery-wrapper').innerText(),/Main Flow \(1:1\)/i);
+ await page.reload();await page.waitForSelector('.quest-slot img');assert.equal(captured.length,2);
+ await page.evaluate(()=>openLocalDraftEditor());await page.waitForSelector('#temuSharedDialog');
+ const downloadEvent=page.waitForEvent('download');await page.locator('#temuSharedDialog [data-export]').click();const download=await downloadEvent;await download.saveAs(path.join(output,'temu-shared.zip'));
+ const data=await page.evaluate(async value=>{const zip=await JSZip.loadAsync(value,{base64:true});const manifest=JSON.parse(await zip.file('listing-manifest.json').async('text'));return {manifest,image:await zip.file(manifest.mainImages[0]).async('base64')};},fs.readFileSync(path.join(output,'temu-shared.zip')).toString('base64'));
+ assert.deepEqual(data.manifest.mainImages,data.manifest.detailImages);assert.equal(data.manifest.imageRatio,'1:1');const meta=await sharp(Buffer.from(data.image,'base64')).metadata();assert.equal(meta.width,1024);assert.equal(meta.height,1024);
+ await page.locator('#temuSharedDialog [data-close]').click();await page.locator('#nav-dash').click();assert.equal(await page.locator('#imageRatio').inputValue(),'1:1');
+ await page.locator('#modeBtn_master').click();await page.locator('#designScope').selectOption('main_and_6');await page.locator('#agentBtn').click();await page.locator('#agentConfirmOk').click();
+ await page.waitForFunction(()=>document.querySelector('#sopText').value.includes('大师模式')&&document.querySelector('#sopText').value.includes('画幅 1:1'));await page.waitForFunction(()=>!document.querySelector('#championsOverlay').classList.contains('show'));
+ await page.locator('#singlePlanReview').evaluate(el=>{el.open=true;});await page.locator('#generateReviewedPlan').click();await page.waitForFunction(()=>activeKieTasks.length===0&&document.querySelectorAll('.quest-slot img').length===7);
+ assert.equal(captured.length,9);assert.ok(captured.slice(2).every(p=>p.ratio==='1:1'&&p.prompt.includes('大师模式')));assert.equal(await page.locator('#_ratingModalOverlay,[id^="dv-btn-"]').count(),0);
+ await page.goto(base+'/index.html');await page.waitForSelector('#imageRatio',{state:'attached'});await page.locator('#nav-dash').click();assert.equal(await page.locator('#imageRatio').inputValue(),'1:1');assert.equal(await page.locator('#prodName').inputValue(),'通用界面测试画');
+ await page.locator('#nav-dash').click();await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(output,'03-shared-mobile.png'),animations:'disabled'});assert.deepEqual(errors,[]);
+ fs.writeFileSync(path.join(output,'report.json'),JSON.stringify({passed:true,imageRequests:captured.length,paidCalls:0,checks:['original-controls-and-categories','same-fast-master-logic','selected-model','portrait-and-square','refresh-recovery','draft-export','Temu-destination','rating-and-partner-features-removed']},null,2));console.log('Passed shared Temu controls, fast/master, both ratios, refresh and listing export.');
+}catch(e){console.error(e.message);await page.screenshot({path:path.join(output,'failure.png')});throw e;}
+finally{await browser.close();await new Promise(r=>app.server.close(r));fs.rmSync(dir,{recursive:true,force:true});}

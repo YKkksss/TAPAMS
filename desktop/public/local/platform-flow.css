@@ -1,0 +1,21 @@
+.platform-flow-bar{display:flex;gap:18px;align-items:center;justify-content:space-between;margin-bottom:24px;padding:16px 20px;background:#fff;border:1px solid #d9e1ed;border-radius:12px;color:#25364e}
+.platform-mode-links{display:flex;gap:8px;flex-wrap:wrap}.platform-mode-links a{padding:10px 16px;border-radius:8px;border:1px solid #d6deea;color:#475b77;text-decoration:none}.platform-mode-links a[aria-current=page]{background:#fff5ee;color:#c64c0a;border-color:#ed9b6e;font-weight:700}
+.platform-selection {
+  display:grid;
+  grid-template-columns:max-content minmax(0,2fr) max-content minmax(0,3fr);
+  align-items:center;
+  gap:10px;
+  width:min(100%,34rem);
+  min-width:0;
+}
+.platform-selection label {margin:0;white-space:nowrap}
+.platform-selection select {width:100%;min-width:0;padding:10px;border:1px solid #ccd6e5;border-radius:8px;background:#fff;color:#25364e}
+.platform-capability-note{padding:18px 22px;margin:0 0 24px;border:1px solid #d8e0ed;border-left:4px solid #dd5208;background:#fffaf6;border-radius:10px;color:#435875;line-height:1.7}.platform-capability-note a{color:#bd4306}.platform-capability-note p{margin:4px 0}
+.platform-result-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px;margin:22px 0}.platform-result-grid figure{margin:0;border:1px solid #dce3ee;border-radius:10px;overflow:hidden;background:#fff}.platform-result-grid img{width:100%;height:155px;object-fit:contain;background:#f6f8fb}.platform-result-grid figcaption{padding:8px 12px;font-size:13px;color:#687b96}
+.platform-result-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.platform-result-actions button{padding:12px 20px}.platform-flow-status{color:#64748b;font-size:14px;line-height:1.7;margin:8px 0}.workspace-sync-notice{grid-column:1/-1;margin:12px;padding:12px;background:#fff4e8;color:#9a400b}
+.listing-settings select#platform{background:#fff;color:#25364e}
+@media(max-width:900px){.platform-flow-bar{align-items:flex-start;flex-direction:column}.platform-selection{width:100%}}
+@media(max-width:480px){
+  .platform-selection {gap:4px;font-size:12px}
+  .platform-selection select {padding-inline:4px}
+}

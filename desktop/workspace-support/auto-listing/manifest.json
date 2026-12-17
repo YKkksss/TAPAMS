@@ -1,0 +1,132 @@
+[
+  {
+    "path": ".gitignore",
+    "sha256": "F1C974C497D59E3E668F78D4265A30576D1E35031CCD85CA244B4FDA61226D70",
+    "bytes": 34
+  },
+  {
+    "path": "README.md",
+    "sha256": "C9971614B53D8CFCE6152F592793E908F74424EC17B9CDA0EB1FAEC940AFC117",
+    "bytes": 9765
+  },
+  {
+    "path": "scripts/inspect-draft.mjs",
+    "sha256": "6F5DAF0C3372811C92EA0E44F3CC04634AD193F0301444B5C0F8CC524A8FC60B",
+    "bytes": 16958
+  },
+  {
+    "path": "scripts/lib/bit-cdp.mjs",
+    "sha256": "01EEAF4B87FE8C6A89F18F718CED42154E31D9593481C44255DB799805FB6A6B",
+    "bytes": 7704
+  },
+  {
+    "path": "scripts/lib/chrome-cdp.mjs",
+    "sha256": "0A03C07B72BEF361C3E4F68603C6F5D9E7F51619BA2AFC97503922A943733E50",
+    "bytes": 2458
+  },
+  {
+    "path": "scripts/lib/chrome-existing.mjs",
+    "sha256": "72D37E88F8F56F185FD5E23F2717B2D689328B70984271E19AD33AD8EE65A0D9",
+    "bytes": 25259
+  },
+  {
+    "path": "scripts/lib/chrome-owner.mjs",
+    "sha256": "7D58BAC4E5B3D7F6B9A3C31BB84CB6728D55214BDB7A96193ECFA3EF0FD8C96A",
+    "bytes": 4598
+  },
+  {
+    "path": "scripts/lib/draft-session.mjs",
+    "sha256": "021AB955C8F6FA9971943AE1EF0AF1799C75E956406DE299104F379915765BEA",
+    "bytes": 3374
+  },
+  {
+    "path": "scripts/lib/draft-ui.mjs",
+    "sha256": "5968EDD0001671D55A5FE01C084AD6CBAE42AD35A35C9C9A641E7CA92A1DA478",
+    "bytes": 25687
+  },
+  {
+    "path": "scripts/lib/erp-image-rules.mjs",
+    "sha256": "A189ABADC1B921771B499C0324116C3A6F75FCD375081BDC47BF951CF7B80CC7",
+    "bytes": 4025
+  },
+  {
+    "path": "scripts/lib/erp-page-state.mjs",
+    "sha256": "FA558A4B284A5ECC43B8DBAF7872BE7FC6974E930A50F8D91DFA84DCB56B0036",
+    "bytes": 3133
+  },
+  {
+    "path": "scripts/lib/miaoshou-connection.mjs",
+    "sha256": "AE1ED3273C8AA610B8D050A8C648F0727DDC0C3BAB0391298713D53B9E909CD5",
+    "bytes": 1419
+  },
+  {
+    "path": "scripts/lib/temu-mothers.mjs",
+    "sha256": "CD4F6712F826957F9DE68C65D7666A1A213BCC9EC182E2D3B9A9E0168C02424B",
+    "bytes": 15741
+  },
+  {
+    "path": "scripts/lib/temu-publish.mjs",
+    "sha256": "566DC34085CFA6E52080CF822F4E18CB1F50293445FDFF3AE72BF9C79289C168",
+    "bytes": 14534
+  },
+  {
+    "path": "scripts/lib/temu-runner.mjs",
+    "sha256": "B3DED60F5F1994A576868D7269D1758313C00DB6C49F06143D71B1B695008FAD",
+    "bytes": 22715
+  },
+  {
+    "path": "scripts/lib/temu-templates.mjs",
+    "sha256": "BF4FD719C3F5AFDBC5FECD95791E366615FFAB37508B822D33252312F447DB00",
+    "bytes": 4512
+  },
+  {
+    "path": "scripts/prepare-listing-images.py",
+    "sha256": "8C976D66F9625E04CC42FA32D5EFB627DC0306FF875AECE1327045CCBF9EC8CD",
+    "bytes": 1914
+  },
+  {
+    "path": "scripts/read-listing-workbook.py",
+    "sha256": "17FA4E6064DF0FDA231F145F40F08FEBA9810434530C8859B6D3F20AF399EAEE",
+    "bytes": 2692
+  },
+  {
+    "path": "scripts/update-test-draft.mjs",
+    "sha256": "DB262936D8C363412D3FE9B5D63C290251BF6BBD1F00F403654CC068FC5387D5",
+    "bytes": 5175
+  },
+  {
+    "path": "scripts/verify-connections-20261106.mjs",
+    "sha256": "3A98DEA9A4F77965402CCD324FCBA95149654D95CF1874269E1F12AA246A0DB5",
+    "bytes": 1460
+  },
+  {
+    "path": "scripts/verify-new-image-draft.mjs",
+    "sha256": "1EA783690CF724D6D38857E709C159FD1202E801C7949C68ADD1E63E1DF746B3",
+    "bytes": 8645
+  },
+  {
+    "path": "scripts/verify-test-draft.mjs",
+    "sha256": "03423EEF5ABE45A1359EC1A900AAE2857DE6BAF33FBD3148DBADADFACBA25AA0",
+    "bytes": 7215
+  },
+  {
+    "path": "scripts/verify-two-store-test.mjs",
+    "sha256": "48D12F33CF97C3D28D6D8438BBCC4E0FAF87AA189592A4B1E214DAE3FC786DF0",
+    "bytes": 6081
+  },
+  {
+    "path": "start-listing-workbench.ps1",
+    "sha256": "21210C8990FC0A57521C4C9EE561CF833FCE3DBB779E70314E0147E37C1930CF",
+    "bytes": 3293
+  },
+  {
+    "path": "启动上架工作台.cmd",
+    "sha256": "66938C2CC881C4BD1B01BE2C651CC8DD584FD2BABA7BA2B02F5C3B1F0A3AC533",
+    "bytes": 137
+  },
+  {
+    "path": "启动本地工作台.cmd",
+    "sha256": "5A217612E007FA6C74AC98BEF773B8ADB275BCF0C5D8BB846C496FEA834FB9CD",
+    "bytes": 101
+  }
+]

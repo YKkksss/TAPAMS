@@ -1,0 +1,727 @@
+# 泰国服装 POD 系统：接口设计文档
+
+**版本：1.0.0-design.1 · 一期设计稿。** 本文说明 Electron 桌面端、本地执行器与 Go 服务端如何协作。配套 [OpenAPI 3.0.3 契约](./tapams.openapi.json) 收录 13 个模块、71 个路径、88 个 HTTP 操作。示例使用虚拟 ID 与保留域名，不代表服务器已经部署或妙手账号已经联调。
+
+**设计依据：** [项目需求与补充 S01～S05](./泰国服装POD自动化商品生产与多店铺上架系统-项目需求文档.md) · [技术栈与架构设计](./泰国服装POD系统-技术栈与架构设计.md) · [数据库设计](./泰国服装POD系统-数据库设计文档.md) · [一期开发评估](./泰国服装POD系统-一期详细需求拆解与开发评估.md)。
+
+| 谁在用 | 推荐阅读 |
+| --- | --- |
+| 产品、运营与测试 | 第 1 节业务路径、第 4 节完整示例、第 8 节验收场景 |
+| 桌面端、Go 与联调人员 | 第 2 节接口规范、第 3 节逐项接口、第 5～7 节跨端约束 |
+| 生成客户端、建立模拟服务 | 导入同目录的 `tapams.openapi.json`；路径拼接一次 `/api/v1`，在测试环境替换占位域名 |
+
+## 1. 主流程与边界
+
+**一期目标是从选品一直追溯到每家店的发布结果。** 原始来源、印花版本、生产 SKU、展示商品版本、店铺发布记录和执行尝试是不同对象，不能共用一个“商品 ID”。
+
+```mermaid
+sequenceDiagram
+    participant UI as 桌面工作台
+    participant GO as Go 服务端
+    participant PC as 本地执行器
+    participant ERP as 妙手 API
+    UI->>GO: 上传后登记印花，选择直通或裂变
+    GO-->>UI: 返回批次，后台处理并通知
+    UI->>GO: 审核具体版本
+    GO-->>UI: 印花编码、预留格位
+    UI->>GO: 预检组合并提交目标店铺
+    GO-->>UI: 202 和 batch_id
+    PC->>GO: 领取合图步骤并续约
+    PC->>GO: 上传成图，回传文件标识
+    GO->>ERP: 按店提交已核验的商品
+    ERP-->>GO: 受理回执或可查证的结果
+    GO-->>UI: SSE 通知状态变化
+    UI->>GO: 查询批次、逐店结果和失败详情
+```
+
+| 链路 | 做什么 | 禁止混淆的边界 |
+| --- | --- | --- |
+| Vue → Electron 主进程 | 通过具名 IPC 选择文件、发起业务操作、展示结果 | 渲染进程不能直接操作 Node、读访问令牌、传入任意脚本 |
+| 桌面主进程 → Go | HTTPS 提交业务请求、领取任务、读取 SSE | 组织由服务端身份决定，桌面端不连接 PostgreSQL 或 Redis |
+| 本地执行器 → 用户授权浏览器 | Playwright、CDP 在本机读取支持的页面，必要时执行被授权的页面动作 | Go 不启动或远程调试浏览器；不上传 Cookie、调试地址、浏览器配置文件 |
+| Go → 外部服务 | 选品数据接口、印花二创、妙手店铺与上架、经授权的专业检测 | 外部 AI 生图只进入印花二创；泰语标题使用词库和模板。第三方接口不是桌面端直调接口 |
+| 桌面端 → 对象存储 | 依服务端签发的短期授权上传、下载指定文件 | 不公开整个文件桶。依赖本机的步骤在关机后等待，已上传资料的云端步骤可继续 |
+
+### 1.1 研发先打通的路径
+
+1. 预配置业务身份、妙手连接与归档模板。登录后从 `GET /me` 获得组织、成员、设备和权限；店铺库从授权候选中增加目标店。
+2. 先接自有印花直通。上传、核验、入池、检查和终审后，确认编号与归档位置可查。再接趋势采集、链接采集及二创分支。
+3. 选中已通过印花、款式版本、模板版本、有效规格与目标店铺，预检数量后创建批次。本地完成图像合成，Go 生成泰语标题和生产 SKU、校验图片并创建逐店记录。
+4. 服务端通过妙手提交并查询；若某项操作必须由浏览器执行，先经过设备授权、领取和提交许可。两条通道不能对同一笔未决发布并行提交。
+
+## 2. 通用协议
+
+### 2.1 请求与响应
+
+基础地址 `https://api.example.invalid/api/v1`。下文除完整 HTTP 示例外省略版本前缀。JSON 使用 UTF-8 和 `snake_case`，成功直接返回指定对象，不再嵌套另一个 `data`。除非契约明确允许扩展字段，未知字段拒绝写入。可选字段没有值时省略，不传 `null`。
+
+| 请求头 | 使用规则 |
+| --- | --- |
+| `Authorization: Bearer <access_token>` | 除登录及刷新外均需要，包括 SSE。令牌只用于本系统，不能发给签名 URL 或妙手 |
+| `Content-Type: application/json` | 有 JSON 请求体时使用；对象存储直传按签发的请求头上传原始字节 |
+| `Idempotency-Key: <UUID>` | 第 3 节标记 K 的操作必传。首次操作生成，网络重试沿用，用户发起新业务动作才更换 |
+| `If-Match: "3"` | 标记 V 的操作必传。使用目标记录 `row_version` 的带双引号十进制值。印花终审用印花版本行，单店重试用逐店记录行，不使用批次版本 |
+| `Last-Event-ID` | SSE 重连可选。事件丢失或不能重放时重新查询快照 |
+| `X-Request-ID` | 服务端每次响应返回的追踪标识，包括 204 和错误；它不是防重键 |
+
+| 数据 | 约定 |
+| --- | --- |
+| ID、编码 | 内部 ID 是 UUID；外部平台 ID、印花编码、生产 SKU 一律为文本。`{id}` 指路径所属资源，不能替换为外部 ID |
+| 时间、金额、重量 | UTC 时间串如 `2026-12-17T08:00:00Z`；定时规则独立保存业务时区。金额用十进制字符串，如 `"199.00"`，同时传 `"THB"`；重量克，印刷宽度毫米，文件大小字节 |
+| 分页 | `limit` 默认 20，范围 1～100；首次不带 `cursor`。返回 `items` 与可选 `next_cursor`。末页省略游标。按稳定排序字段和 ID 翻页，游标绑定组织与筛选条件，不接受跨筛选复用 |
+| 修改 | PUT 提交完整新状态。款式、词库、模板、检查策略的版本是业务历史；`row_version` 是并发控制值，两者不同。DELETE 店铺只移出店铺库 |
+| 成功状态 | `200` 同步成功；`201` 创建成功；`202` 已受理异步任务；`204` 成功无正文或本次未领到工作。202 不等于已经完成或发布成功 |
+
+### 2.2 身份、授权与防重
+
+**登录假设：** 一期按预配置成员及一次性登录凭据设计，不开放公众注册。`organization_code` 是登录时选择的组织，不是已获得的权限；只有身份服务校验通过后才能签发会话。具体身份提供方不属于本契约。刷新令牌由系统安全存储保管，刷新成功后轮换，注销后撤销。
+
+| 身份标记 | 允许范围 |
+| --- | --- |
+| 登录成员 | 组织内有权读取的资源。只读账号无权通过下载入口绕过文件权限 |
+| 运营 | 提交选品、生成、组品及已授权店铺的发布操作，不能任意改密钥或越权绑定设备 |
+| 审核人员 | 具有印花审核权限的成员，并非额外数据库角色。仅服务端检查权限后可通过或驳回 |
+| 管理员 | 管理店铺、策略、词库、设备权限、审计等；仍受组织边界约束 |
+| 执行器 | 当前会话绑定的已注册设备，必须同时具有能力、绑定和任务执行权，不是任意后台客户端 |
+
+**请求防重：** 服务端按组织、调用者、操作、资源与请求键识别一次意图，对规范化载荷和原始版本做摘要。权限通过后先核对重放，再判断新请求的当前版本；同键同内容返回原业务结果，不能因前一次操作已改变版本而重复执行。相同键换内容返回 `409 IDEMPOTENCY_CONFLICT`。防重信息与业务记录同事务写入，不能只存在 Redis。设备领取重放只可能恢复同一有效尝试，过期返回 410；不持久化原始租约秘密。
+
+数据库设计中的批次、审核、外部调用可使用各自请求键。**实现补充建议：** 对没有独立请求键的写操作，迁移实现时增加持久化请求登记或等价唯一约束，保存业务键、摘要、状态、资源引用和时间，不保存令牌、临时链接或完整敏感响应。该建议不是已有数据库表。
+
+### 2.3 失败与恢复
+
+```json
+{
+  "request_id": "req-example-01",
+  "code": "PUBLICATION_UNCERTAIN",
+  "message": "尚无法确认乙店是否已接收商品，请先核对原提交。",
+  "action": "reconcile",
+  "resource_id": "10000000-0000-4000-8000-000000000017"
+}
+```
+
+| HTTP | 示例业务码 | 客户端处理 |
+| --- | --- | --- |
+| 400 | `INVALID_ARGUMENT`、`INVALID_CURSOR` | 修正字段或从第一页重新查询；`fields` 列出错误字段路径 |
+| 401 / 403 | `SESSION_EXPIRED`、`SHOP_FORBIDDEN` | 仅对会话过期刷新一次；无权限不自动重试 |
+| 404 | `NOT_FOUND` | 不存在或组织范围外，不泄露其他客户的数据 |
+| 409 | `IDEMPOTENCY_CONFLICT`、`ALREADY_REVIEWED`、`PUBLICATION_UNCERTAIN` | 刷新业务状态；外部结果未知时先核实，不重新上架 |
+| 410 | `LEASE_EXPIRED`、`UPLOAD_EXPIRED` | 停止过期尝试，按服务端状态恢复或重新申请短期授权 |
+| 412 / 428 | `STALE_VERSION`、`VERSION_REQUIRED` | 重新读取并展示冲突，不能强行覆盖他人修改 |
+| 422 | `FACE_SET_INCOMPLETE`、`IMAGE_SPEC_INVALID`、`TEMPLATE_MISMATCH`、`FIELD_REQUIRED` | 根据字段定位修正；不能用重新发送代替修正 |
+| 429 / 503 | `RATE_LIMITED`、`UPSTREAM_UNAVAILABLE` | 遵守 `Retry-After`。有外部影响的动作先查询记录，禁止盲目更换请求键 |
+
+错误体统一为 `ApiError`。`action` 可取 `correct / refresh / wait / reconcile / reauthenticate / contact_admin / none`；客户端依据机器码决定是否允许操作，不能用中文报错文案猜测是否已提交。
+
+## 3. 接口目录
+
+以下路径均相对于 `/api/v1`。**K** 表示必须提供防重键，**V** 表示必须提供版本头，**分页** 表示支持 `cursor` 与 `limit`。请求列中的 `?` 表示可选查询参数，其余为必填；`Body` 后为 JSON 模型名。其余字段类型、范围、必填和返回结构见 [OpenAPI 文件](./tapams.openapi.json) 对应 `operationId` 和 `components.schemas`。
+
+### 3.1 身份与设备
+
+一期使用预配置组织身份，组织归属和设备由会话解析。
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 登录并登记设备<br>`login` | `POST /sessions` | 凭证交换 | Body `Login` | 201 `Session` | 授权码校验后解析组织成员，登记或复用本机安装标识；不开放自助注册。 |
+| 轮换登录令牌<br>`refreshSession` | `POST /sessions/refresh` | 凭证交换 | Body `Refresh` | 200 `Session` | 核对设备、成员与撤销状态。刷新凭据轮换；失效后重新登录。 |
+| 读取当前身份和能力<br>`getMe` | `GET /me` | 登录成员 | 无 | 200 `Account` | 供客户端决定显示哪些操作，服务端仍逐次鉴权。 |
+| 退出当前会话<br>`logout` | `DELETE /sessions/current` | 登录成员 | 无 | 204 | 撤销当前会话，不删除设备或外部平台授权。 |
+| 列出已登记设备<br>`listDevices` | `GET /devices` | 管理员 · 分页 | 无 | 200 `DevicePage` | 按组织筛选设备，不返回本机路径和调试地址。 |
+| 报告设备在线状态<br>`devicePresence` | `POST /devices/current/heartbeat` | 执行器 | Body `Presence` | 200 `Device` | 更新本机能力和在线时间；不能替代任务租约续约。 |
+| 读取设备允许操作的店铺<br>`listBindings` | `GET /devices/{id}/shop-bindings` | 管理员 | 无 | 200 `DeviceBindings` | 只返回脱敏绑定，版本用于整体替换。 |
+| 更新设备与店铺绑定<br>`saveBindings` | `PUT /devices/{id}/shop-bindings` | 管理员 · K · V | Body `BindingsWrite` | 200 `DeviceBindings` | 全量替换，不允许同一店铺出现两次；设备离线不解除绑定。 |
+
+### 3.2 妙手与店铺库
+
+仅管理系统内可选店铺，第三方凭据由服务端独立配置。
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 查询连接状态<br>`listIntegrations` | `GET /integrations` | 管理员 · 分页 | `provider?` | 200 `IntegrationPage` | 查询已配置的服务与授权状态；不能读取账号密钥。 |
+| 查询妙手授权候选店铺<br>`listShopOptions` | `GET /shop-options` | 管理员 · 分页 | `integration_id`、`platform`、`site` | 200 `ShopOptionPage` | 从已验证的授权范围读取，候选不等于已加入本系统。 |
+| 同步店铺授权与名称<br>`syncShops` | `POST /shops/sync` | 管理员 · K | Body `ShopSource` | 202 `Queued` | 只刷新授权资料，不恢复已移除店铺，也不自动把候选加入店铺库。 |
+| 查询店铺库<br>`listShops` | `GET /shops` | 登录成员 · 分页 | `integration_id?`、`platform?`、`site?`、`include_removed?` | 200 `ShopPage` | 默认只列可见且未移除的店铺。 |
+| 加入或恢复店铺<br>`addShop` | `POST /shops` | 管理员 · K | Body `AddShop` | 200 `Shop` | 核对妙手候选；同一组织下相同连接、平台、站点与外部店铺 ID 复用原记录。 |
+| 获取单店详情<br>`getShop` | `GET /shops/{id}` | 登录成员 | 无 | 200 `Shop` | 返回当前授权状态及移除时间，不承诺远端商品管理权限。 |
+| 从店铺库移除<br>`removeShop` | `DELETE /shops/{id}` | 管理员 · K · V | 无 | 204 | 只影响系统内选择；不在妙手删除店铺或撤销授权，历史回执保留。 |
+
+### 3.3 素材与文件
+
+服务端授权、对象存储直传、服务端核验，所有后续操作传资产 UUID。
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 申请单文件上传<br>`startUpload` | `POST /assets/uploads` | 运营 · K | Body `FileMeta` | 201 `UploadTicket` | 只签发一个限定对象与方法的短期地址。原始字节直接 PUT 到该地址，不附加系统令牌。 |
+| 确认上传并核验<br>`completeUpload` | `POST /assets/{id}/complete` | 运营 · K | 无 | 200 `Asset` | 服务器核验内容、摘要、权限和图片规格，返回实际元数据；不符合规范返回 422。 |
+| 查询资产状态和规格<br>`getAsset` | `GET /assets/{id}` | 登录成员 | 无 | 200 `Asset` | 不返回内部对象键。 |
+| 申请临时下载<br>`requestDownload` | `POST /assets/{id}/download` | 登录成员 | 无 | 200 `DownloadTicket` | 按广告图、生产印花或归档文件分别授权；仅允许 ready 文件。 |
+
+### 3.4 选品与来源
+
+趋势接口定时采集、同行链接、厂家或自有印花直传，统一形成可追溯的来源记录。
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 查看趋势采集规则<br>`listCollectionRules` | `GET /collection-rules` | 登录成员 · 分页 | 无 | 200 `CollectionRulePage` | 按组织列出规则及下次运行时间。 |
+| 新增采集计划<br>`createCollectionRule` | `POST /collection-rules` | 管理员 · K | Body `RuleWrite` | 201 `CollectionRule` | 校验连接、市场及计划表达式；按业务时区计算下次触发时间。 |
+| 修改或停用采集计划<br>`replaceCollectionRule` | `PUT /collection-rules/{id}` | 管理员 · K · V | Body `RuleWrite` | 200 `CollectionRule` | 停用用 enabled=false。历史批次不变。 |
+| 立即运行趋势采集<br>`runCollection` | `POST /collection-rules/{id}/runs` | 运营 · K | 无 | 202 `Queued` | 按当前规则快照采集，不以单链接采集替代趋势接口。 |
+| 按同行商品链接取图<br>`collectLink` | `POST /sources/link` | 运营 · K | Body `LinkIn` | 202 `Queued` | 限定支持的 HTTPS 商品来源；先走可用官方接口。需要本地浏览器时只下发已授权站点任务。 |
+| 现成印花直通或裂变<br>`createSource` | `POST /sources/upload` | 运营 · K | Body `UploadSource` | 202 `Queued` | 只接受已完成上传的印花。direct 不生图；generate 必须有 count 且不得再次对同一请求发起二创。 |
+| 查询选品池<br>`listSources` | `GET /sources` | 登录成员 · 分页 | `batch_id?`、`channel?`、`platform?` | 200 `SourceItemPage` | 按来源批次和渠道筛选。 |
+| 查来源图和关联印花<br>`getSource` | `GET /sources/{id}` | 登录成员 | 无 | 200 `SourceItem` | 原图通过资产 ID 访问。 |
+| 创建单面或双面提取任务<br>`extractDesign` | `POST /sources/{id}/extract` | 运营 · K | Body `Extraction` | 202 `Queued` | 仅对当前来源图提取，不跨商品配对。由本地执行器完成透明图及位置比例记录。 |
+
+### 3.5 印花与二创
+
+按印花版本审核和归档。接口中的 design_version_id 与逻辑图案 design_id 不同。
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 查印花与审核队列<br>`listDesigns` | `GET /design-versions` | 登录成员 · 分页 | `state?`、`source_id?`、`face_mode?`、`print_code?` | 200 `DesignVersionPage` | 按版本状态、来源、印面及编码筛选。 |
+| 查印花版本及正反面<br>`getDesign` | `GET /design-versions/{id}` | 登录成员 | 无 | 200 `DesignVersion` | 已冻结版本不随新编辑变化。 |
+| 从旧版本创建修订<br>`reviseDesign` | `POST /design-versions/{id}/revisions` | 运营 · K | Body `Revision` | 201 `DesignVersion` | 替换素材需新版本重新检查、审核，不把已有编号指向新文件。 |
+| 提交 AI 二次创作<br>`createGeneration` | `POST /design-versions/{id}/generations` | 运营 · K | Body `GenerationIn` | 202 `Queued` | 唯一外部生图入口（直传生成也进入此流程）。张数或套数按输入印面确定，resource_id 是生成任务 ID。 |
+| 查看裂变结果和候选配对<br>`getGeneration` | `GET /generations/{id}` | 登录成员 | 无 | 200 `GenerationJob` | 只计完整候选，不把人工采纳量作为生成总数。 |
+
+### 3.6 合规与终审
+
+检查选择、第三方能力与人工决定分开记录。
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 查看检查策略<br>`getPolicy` | `GET /inspection-policy` | 登录成员 | 无 | 200 `Policy` | 显示当前开关与专业检测配置，不返回服务密钥。 |
+| 保存新检查策略版本<br>`savePolicy` | `PUT /inspection-policy` | 管理员 · K · V | Body `PolicyIn` | 200 `Policy` | check_enabled 与 ip_enabled 独立。开启专业检测时校验授权。历史任务保留策略快照。 |
+| 查当前敏感词版本<br>`getRiskTerms` | `GET /risk-terms` | 管理员 | `version_no?` | 200 `Terms` | 按指定版本读取，未指定则取最新。 |
+| 发布新词库版本<br>`saveRiskTerms` | `PUT /risk-terms` | 管理员 · K · V | Body `TermsIn` | 200 `Terms` | 全量新建词库版本；由检查策略选用，不改历史记录。 |
+| 执行或重新检查印花<br>`runInspection` | `POST /design-versions/{id}/inspections` | 运营 · K | Body `CheckIn` | 202 `Queued` | 后端按授权策略决定可执行的检查；已完成的付费检查不得因页面刷新再次调用。 |
+| 读取各印面检查证据<br>`listInspections` | `GET /design-versions/{id}/inspections` | 登录成员 · 分页 | 无 | 200 `InspectionPage` | 未检测、无风险命中和人工通过是不同状态。 |
+| 终审与发号<br>`reviewDesign` | `POST /design-versions/{id}/reviews` | 审核人员 · K · V | Body `ReviewIn` | 201 `Decision` | 同版只能有一个最终决定。通过时同事务发号、预留格位；驳回不发号。reserved 不是 Excel 已写完。 |
+| 查询人工结论<br>`getReview` | `GET /design-versions/{id}/review` | 登录成员 | 无 | 200 `Review` | 没有最终决定时返回 404，最新归档进度查条目。 |
+
+### 3.7 编码与归档
+
+工作簿、预留格位、导出版本与生产追溯。
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 登记工作簿和格位布局<br>`createBook` | `POST /archive-books` | 管理员 · K | Body `BookIn` | 201 `Book` | 有序槽位来自已配置的模板，禁止重叠；使用后不可原位改变布局。 |
+| 列出归档工作簿<br>`listBooks` | `GET /archive-books` | 登录成员 · 分页 | 无 | 200 `BookPage` | published_revision=0 表示尚无可下载版本。 |
+| 按工作簿查归档位置<br>`listEntries` | `GET /archive-books/{id}/entries` | 登录成员 · 分页 | `print_code?`、`state?` | 200 `EntryPage` | 按位置顺序分页。 |
+| 读取单条归档状态<br>`getEntry` | `GET /archive-entries/{id}` | 登录成员 | 无 | 200 `Entry` | 不将写表失败解释为审核失败。 |
+| 触发归档导出或失败补写<br>`exportBook` | `POST /archive-books/{id}/exports` | 运营 · K | 无 | 202 `Queued` | 正常流程自动触发，此入口补写或重导。沿用原编号与位置；resource_id 是导出版本 ID。 |
+| 查询导出历史<br>`listExports` | `GET /archive-books/{id}/exports` | 登录成员 · 分页 | 无 | 200 `ExportPage` | 仅 ready 版本可以申请下载。 |
+| 查询导出进度和文件<br>`getExport` | `GET /archive-exports/{id}` | 登录成员 | 无 | 200 `Export` | 取得 asset_id 后申请短期下载。 |
+
+### 3.8 商品库与视觉模板
+
+固定资料、颜色尺码、模板及泰语标题规则使用不可变版本。
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 获取妙手上架字段规范<br>`getFields` | `GET /catalog/fields` | 登录成员 | `shop_id`、`category_id` | 200 `FieldSpec` | 结合可访问店铺与服装类目，返回规范化必填、选项、单位及条件。 |
+| 列出可选款式<br>`listStyles` | `GET /styles` | 登录成员 · 分页 | `keyword?`、`include_archived?` | 200 `StylePage` | 默认不含归档款式。 |
+| 新增商品库款式<br>`createStyle` | `POST /styles` | 运营 · K | Body `StyleWrite` | 201 `Style` | 保存首个资料版本，校验编码和有效规格对。 |
+| 查款式和有效规格<br>`getStyle` | `GET /styles/{id}` | 登录成员 | `style_version_id?` | 200 `Style` | 默认当前资料；指定版本时返回该版快照。 |
+| 修订款式与规格<br>`updateStyle` | `PUT /styles/{id}` | 运营 · K · V | Body `StyleWrite` | 200 `Style` | 全量新版本，不改已投产款号。移除的规格只停用，不丢历史。 |
+| 归档款式<br>`archiveStyle` | `DELETE /styles/{id}` | 运营 · K · V | 无 | 204 | 停用新选择，不改已发布商品和工厂编码。 |
+| 查款式所属模板套系<br>`listTemplates` | `GET /styles/{id}/templates` | 登录成员 · 分页 | 无 | 200 `TemplatePage` | 列出当前可用版本，区分主图、颜色 SKU 图和详情图。 |
+| 新增模板套系<br>`createTemplate` | `POST /styles/{id}/templates` | 运营 · K | Body `TemplateWrite` | 201 `Template` | 按正背面和颜色声明区域，slot_key 在本版内唯一。 |
+| 查模板版本<br>`getTemplate` | `GET /templates/{id}` | 登录成员 | `template_version_id?` | 200 `Template` | 路径为套系 ID，历史记录通过 template_version_id 查看。 |
+| 修订模板<br>`saveTemplate` | `PUT /templates/{id}` | 运营 · K · V | Body `TemplateWrite` | 200 `Template` | 全量提交；创建新模板版本，不覆盖既有套图。 |
+| 归档模板<br>`archiveTemplate` | `DELETE /templates/{id}` | 运营 · K · V | 无 | 204 | 不影响历史成图及发布记录。 |
+| 读取泰语标题规则<br>`listTitleRules` | `GET /title-rules` | 登录成员 · 分页 | 无 | 200 `TitleRulePage` | 选择固定规则版本，不调用外部 AI。 |
+| 发布泰语词库与模板版本<br>`saveTitleRule` | `POST /title-rules` | 管理员 · K | Body `TitleRuleIn` | 201 `TitleRule` | 同名规则新增版本，保留已生成商品标题。 |
+
+### 3.9 组合与商品生产
+
+逐项列出印花、款式、模板和目标店，不展开未选择的组合。
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 预检组合与数量<br>`previewBatch` | `POST /batches/preview` | 运营 | Body `BatchInput` | 200 `Preview` | 只读计算，不发号、不生成、无费用。检验已批准版本、同款模板、规格及店铺权限。 |
+| 创建组合生产批次<br>`createBatch` | `POST /batches` | 运营 · K | Body `BatchInput` | 202 `Queued` | 冻结选择，按业务键去重；compose_only 不产生外部发布动作；另一个模式在前置完成后逐店提交。 |
+| 查询本系统生成商品<br>`listProducts` | `GET /products` | 登录成员 · 分页 | `batch_id?`、`state?`、`sku?` | 200 `ProductPage` | 不是第三方全店在线商品。 |
+| 读取商品版本<br>`getProduct` | `GET /products/{id}` | 登录成员 | 无 | 200 `Product` | id 是不可变商品版本主键，而非平台商品 ID。 |
+| 微调并重新合成<br>`adjustProduct` | `POST /products/{id}/adjustments` | 运营 · K · V | Body `AdjustIn` | 202 `Queued` | 只在尚未提交时操作。生成新商品版本，保留原图，resource_id 为新版本。不能把已发布商品自动替换重发。 |
+| 将完成的套图发往指定店铺<br>`publishProduct` | `POST /products/{id}/publish` | 运营 · K · V | Body `ShopTargets` | 202 `Queued` | 面向先合成后发布流程。仅接受 ready 或已冻结的完整版本，重新验证店铺及历史发布冲突。 |
+| 按完整 SKU 追溯印花<br>`lookupSku` | `GET /production-skus/lookup` | 登录成员 | `sku` | 200 `SkuTrace` | 精确匹配。URL 查询参数中的加号必须编码为 %2B；按冻结版本找回印花。 |
+
+### 3.10 任务与进度
+
+云端、本地与人工步骤共用任务批次；SSE 只提示变化。
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 查询任务中心<br>`listBatches` | `GET /batches` | 登录成员 · 分页 | `kind?`、`state?` | 200 `BatchPage` | 默认创建时间倒序。 |
+| 读取批次快照<br>`getBatch` | `GET /batches/{id}` | 登录成员 | 无 | 200 `Batch` | 返回步骤和逐店分组计数，明细见子资源和 publications?batch_id。 |
+| 查阶段、进度与异常<br>`listSteps` | `GET /batches/{id}/steps` | 登录成员 · 分页 | `state?`、`executor?` | 200 `StepPage` | 一个业务步骤多次尝试仍计一条。 |
+| 取消尚未执行的工作<br>`cancelBatch` | `POST /batches/{id}/cancel` | 运营 · K · V | Body `Reason` | 202 `Queued` | 只停止未提交步骤；在途结果继续核对，不撤销外部操作。 |
+| 恢复已解除阻塞的步骤<br>`resumeStep` | `POST /steps/{id}/resume` | 运营 · K · V | 无 | 202 `Queued` | 仅在允许动作包含 resume 时使用。不可借此越过人工终审、重复提交或重试发布。 |
+| 重试可安全重放的非发布步骤<br>`retryStep` | `POST /steps/{id}/retry` | 运营 · K · V | Body `Reason` | 202 `Queued` | 只接受允许重试的失败步骤；有未决付费或提交动作先核对。 |
+| 订阅任务事件<br>`subscribeEvents` | `GET /events` | 登录成员 | 无 | 200 SSE | 按会话权限推送资源变更及待领取通知。支持 Last-Event-ID，断流后仍要查快照。 |
+
+### 3.11 本地执行器
+
+通过已认证设备主动拉取，浏览器、图片与识别能力在本机内置。服务端不执行浏览器操作。
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 领取一个本地步骤<br>`claimTask` | `POST /device-tasks/claim` | 执行器 · K | Body `Claim` | 200 `Assignment` 或 204 | 原子核对授权与能力；无可领取任务返回 204。重试相同领取请求不得领取第二条。 |
+| 续约及进度回报<br>`renewTask` | `POST /device-tasks/{id}/heartbeat` | 执行器 | Body `Heartbeat` | 200 `LeaseRenewal` | 路径为 step_id，服务端核对设备、代次和租约；过期后停止发起外部动作。 |
+| 登记浏览器提交意图<br>`authorizeSubmission` | `POST /device-tasks/{id}/submission-permit` | 执行器 · K | Body `PermitIn` | 201 `Permit` | 只适用于 browser_submit，在点击前取得在线许可。许可只对应一次提交意图，重放许可响应不允许再次点击。 |
+| 回传本地执行结果<br>`returnTask` | `POST /device-tasks/{id}/result` | 执行器 | Body `WorkResult` | 200 `Step` | 同次同摘要返回原结果；旧代次不得覆盖新状态。提交结果未知转对账，不签发第二次发布许可。 |
+
+### 3.12 逐店发布
+
+业务记录与尝试分开，一次调用的受理状态与实际可售状态分开。
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 查逐店发布记录<br>`listPublications` | `GET /publications` | 登录成员 · 分页 | `batch_id?`、`shop_id?`、`product_id?`、`state?` | 200 `PublicationPage` | 按商品版本和店铺查业务结果，不联结重试次数计数。 |
+| 取逐店发布详情<br>`getPublication` | `GET /publications/{id}` | 登录成员 | 无 | 200 `Publication` | 只返回已经取得证据的最新阶段。 |
+| 查提交历史<br>`listPublicationAttempts` | `GET /publications/{id}/attempts` | 登录成员 · 分页 | 无 | 200 `PublishAttemptPage` | 每条记录对应一次真实发布意图，查询回执不新增提交。 |
+| 查具体尝试的回执<br>`listReceipts` | `GET /publication-attempts/{id}/receipts` | 登录成员 · 分页 | 无 | 200 `ReceiptPage` | 按观测时间返回，脱敏敏感信息。 |
+| 重新核实状态<br>`reconcilePublication` | `POST /publications/{id}/reconcile` | 运营 · K · V | 无 | 202 `Queued` | 只查原请求及外部商品记录，不执行发布。 |
+| 修正单店字段后重试<br>`retryPublication` | `POST /publications/{id}/retry` | 运营 · K · V | Body `RetryIn` | 202 `Queued` | 仅明确失败且允许 retry 时，新建提交尝试。不得替换店铺、印花或冻结版本。 |
+| 登记人工兜底的证明<br>`manualEvidence` | `POST /publications/{id}/manual-evidence` | 管理员 · K · V | Body `EvidenceIn` | 202 `Queued` | 只登记证据并发起核对，不替用户再次上架，不直接标记成功。 |
+
+### 3.13 审计与用量
+
+面向管理员的只读排障和调用统计，不是二期计费接口。
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 查脱敏审计事件<br>`listAudit` | `GET /audit-events` | 管理员 · 分页 | `entity_id?`、`request_id?`、`from?`、`to?` | 200 `AuditEventPage` | 拒绝跨组织查询，不返回原始请求、Cookie 或密钥。 |
+| 查第三方实际用量<br>`listUsage` | `GET /usage-events` | 管理员 · 分页 | `metric?`、`from?`、`to?` | 200 `UsagePage` | 费用未知时省略金额与币种，不把未知处理成免费。 |
+
+## 4. 完整联调示例：一件服装发往两家店
+
+以下示例共享一套虚拟标识。每次新的写入使用独立防重键。商品库中已有儿童短袖 `DS01`，可选颜色 `black`、尺码 `100`，两家测试店铺已授权并已添加。示例只展示消息内容，不调用第三方服务。
+
+### 4.1 上传一张厂家透明印花
+
+`POST /assets/uploads` 请求：
+
+```json
+{
+  "kind": "print_art",
+  "mime_type": "image/png",
+  "size_bytes": 891024,
+  "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}
+```
+
+服务端返回 `201 UploadTicket`：
+
+```json
+{
+  "asset_id": "10000000-0000-4000-8000-000000000001",
+  "method": "PUT",
+  "upload_url": "https://files.example.invalid/put/art-1",
+  "headers": {
+    "Content-Type": "image/png"
+  },
+  "expires_at": "2026-12-17T08:05:00Z"
+}
+```
+
+桌面端向 `upload_url` 按指定请求头上传原始字节，再对 `POST /assets/{id}/complete` 发起无正文请求。核验结果必须为 `ready`。摘要、真实 MIME、文件大小和组织必须一致；仅上架主图及 SKU 图额外校验 S03。后续引用 `asset_id`，不是临时地址或用户本机路径。
+
+`POST /sources/upload` 选择现成图直通：
+
+```json
+{
+  "route": "direct",
+  "face_mode": "front",
+  "faces": [
+    {
+      "side": "front",
+      "asset_id": "10000000-0000-4000-8000-000000000001"
+    }
+  ]
+}
+```
+
+```json
+{
+  "batch_id": "10000000-0000-4000-8000-000000000002",
+  "state": "created",
+  "resource_id": "10000000-0000-4000-8000-000000000003"
+}
+```
+
+直通跳过二创。另一分支传 `route: "generate"` 和 `count: 5` 等目标数量，不再对该请求额外提交二创。通过来源详情或 `GET /sources?batch_id=…` 取得印花版本。`pair` 模式要求同一款正背面各一，缺面不能作为完整候选；单面允许只有背印。
+
+### 4.2 检查、人工终审和 Excel
+
+读取当前检查策略及该版本的实际检查记录。检查、付费服务、人工决定独立记录，终审按工作台实际权限操作。假设印花版本当前 `row_version=3`：
+
+```http
+POST /api/v1/design-versions/10000000-0000-4000-8000-000000000004/reviews HTTP/1.1
+Host: api.example.invalid
+Authorization: Bearer <access_token>
+Content-Type: application/json
+Idempotency-Key: 30000000-0000-4000-8000-000000000001
+If-Match: "3"
+
+{
+  "decision": "approve",
+  "book_id": "10000000-0000-4000-8000-000000000005"
+}
+```
+
+`201` 响应：
+
+```json
+{
+  "id": "10000000-0000-4000-8000-000000000006",
+  "design_version_id": "10000000-0000-4000-8000-000000000004",
+  "decision": "approve",
+  "print_code": "12588",
+  "archive_entry_id": "10000000-0000-4000-8000-000000000007",
+  "archive_state": "reserved"
+}
+```
+
+- **通过：** 审核、专属纯数字印花发号、模板格位预留及归档任务登记在同一个数据库事务完成。`reserved` 说明已预留，实际写表状态从 `GET /archive-entries/{id}` 读取。
+- **驳回：** 请求只提交 `decision: "reject"` 和 `reason`，不返回印花编号或档案位置。人工驳回后的修订使用新版本，旧决定不覆盖。
+- **失败补写：** 调用工作簿导出接口，复用编号和位置；文件版本处于 `ready` 时才能通过资产下载接口取回。Excel 的 C 列全球商品 ID、D 列纯数字印花编码不能互换。顺时针布局来自工作簿模板。
+
+### 4.3 预检与实际提交
+
+先调用 `POST /batches/preview`。请求与实际提交一致，但首次不带 `preview_hash`。这一行表示一款衣服、一套模板、一个生产规格、两家店。每增加一组印花与模板搭配，显式增加一条 `items`，避免按隐含规则把所有选项交叉相乘。
+
+```json
+{
+  "preview_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "product_count": 1,
+  "publication_count": 2,
+  "unique_sku_count": 1,
+  "shop_variant_count": 2,
+  "issues": []
+}
+```
+
+预检通过后，`POST /batches` 提交冻结的选择和预检摘要：
+
+```json
+{
+  "mode": "compose_and_publish",
+  "items": [
+    {
+      "design_version_id": "10000000-0000-4000-8000-000000000004",
+      "style_version_id": "10000000-0000-4000-8000-000000000008",
+      "template_version_id": "10000000-0000-4000-8000-000000000009",
+      "title_rule_id": "10000000-0000-4000-8000-000000000010",
+      "variant_ids": [
+        "10000000-0000-4000-8000-000000000011"
+      ],
+      "shop_ids": [
+        "10000000-0000-4000-8000-000000000012",
+        "10000000-0000-4000-8000-000000000013"
+      ]
+    }
+  ],
+  "preview_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
+```
+
+`202` 响应：
+
+```json
+{
+  "batch_id": "10000000-0000-4000-8000-000000000014",
+  "state": "created"
+}
+```
+
+预检出现 `issues` 时按 `item_index`（从 0 起）和可选 `shop_id` 定位问题。正式提交重新验证权限、版本和文件，不能直接信任客户端计数。摘要过期或存在不兼容变更返回 409，重新预检。`compose_only` 可在本地成图后微调，再选择商品版本发到指定店铺；`compose_and_publish` 走一次勾选的正常路径，不再人工重复点发布。
+
+生成服装编码 `DS01+black+100`，与纯数字印花编码 `12588` 组合得到 `DS01+black+100+@12588`。SKU 由 Go 按规范生成，不由客户端手拼提交。查询字符串中的 `+` 应编码为 `%2B`：
+
+```http
+GET /api/v1/production-skus/lookup?sku=DS01%2Bblack%2B100%2B%4012588 HTTP/1.1
+Host: api.example.invalid
+Authorization: Bearer <access_token>
+```
+
+```json
+{
+  "sku": "DS01+black+100+@12588",
+  "garment_code": "DS01+black+100",
+  "print_code": "12588",
+  "design_version_id": "10000000-0000-4000-8000-000000000004",
+  "faces": [
+    {
+      "side": "front",
+      "asset_id": "10000000-0000-4000-8000-000000000001"
+    }
+  ],
+  "product_ids": [
+    "10000000-0000-4000-8000-000000000015"
+  ],
+  "source_id": "10000000-0000-4000-8000-000000000003"
+}
+```
+
+### 4.4 本地合成及进度
+
+本地执行器调用 `POST /device-tasks/claim`，本次仅声明可执行合成：
+
+```json
+{
+  "available_capabilities": [
+    "compose"
+  ]
+}
+```
+
+领取成功示例（只展示一个主图区域的最小任务）：
+
+```json
+{
+  "step_id": "10000000-0000-4000-8000-000000000019",
+  "batch_id": "10000000-0000-4000-8000-000000000014",
+  "attempt_id": "10000000-0000-4000-8000-000000000020",
+  "generation": 1,
+  "lease_token": "EXAMPLE_LEASE_NOT_A_REAL_SECRET",
+  "lease_until": "2026-12-17T08:01:30Z",
+  "capability": "compose",
+  "input": {
+    "product_id": "10000000-0000-4000-8000-000000000015",
+    "asset_ids": [
+      "10000000-0000-4000-8000-000000000001",
+      "10000000-0000-4000-8000-000000000021"
+    ],
+    "template_version_id": "10000000-0000-4000-8000-000000000009",
+    "render_slots": [
+      {
+        "slot_key": "main-1",
+        "kind": "main",
+        "base_asset_id": "10000000-0000-4000-8000-000000000021",
+        "regions": [
+          {
+            "side": "front",
+            "placement": {
+              "x": 0.2,
+              "y": 0.1,
+              "width": 0.5,
+              "height": 0.5,
+              "rotation_deg": 0
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+路径 `/device-tasks/{id}` 中的 `id` 始终使用 `step_id`，不是 `attempt_id`。执行期间向 `POST /device-tasks/{id}/heartbeat` 续约：
+
+```json
+{
+  "attempt_id": "10000000-0000-4000-8000-000000000020",
+  "generation": 1,
+  "lease_token": "EXAMPLE_LEASE_NOT_A_REAL_SECRET",
+  "progress": 50
+}
+```
+
+使用原始模板文件合成，按 `/assets/uploads` 和 `/assets/{id}/complete` 上传核验。最后向 `POST /device-tasks/{id}/result` 回报：
+
+```json
+{
+  "attempt_id": "10000000-0000-4000-8000-000000000020",
+  "generation": 1,
+  "lease_token": "EXAMPLE_LEASE_NOT_A_REAL_SECRET",
+  "outcome": "succeeded",
+  "output_assets": [
+    {
+      "asset_id": "10000000-0000-4000-8000-000000000022",
+      "output_key": "main-1"
+    }
+  ]
+}
+```
+
+实际商品可包含多张主图、各色 SKU 图及详情图。每个输出按任务分配的 `output_key` 回报；位置调整应用于模板可印区域，预览与最终合成使用同一组比例。未取得全部必需成图时，服务端不得进入正式发布。
+
+### 4.5 逐店状态、核实及修正
+
+`GET /publications?batch_id=10000000-0000-4000-8000-000000000014` 返回：
+
+```json
+{
+  "items": [
+    {
+      "id": "10000000-0000-4000-8000-000000000016",
+      "batch_id": "10000000-0000-4000-8000-000000000014",
+      "product_id": "10000000-0000-4000-8000-000000000015",
+      "shop_id": "10000000-0000-4000-8000-000000000012",
+      "step_id": "10000000-0000-4000-8000-000000000023",
+      "state": "published",
+      "attempt_count": 1,
+      "platform_item_id": "TH-EXAMPLE-001",
+      "allowed_actions": [],
+      "row_version": 5
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000017",
+      "batch_id": "10000000-0000-4000-8000-000000000014",
+      "product_id": "10000000-0000-4000-8000-000000000015",
+      "shop_id": "10000000-0000-4000-8000-000000000013",
+      "step_id": "10000000-0000-4000-8000-000000000024",
+      "state": "uncertain",
+      "attempt_count": 1,
+      "allowed_actions": [
+        "reconcile"
+      ],
+      "row_version": 4
+    }
+  ]
+}
+```
+
+甲店 `published`；乙店 `uncertain`。只能调用乙店记录的 `POST /publications/{id}/reconcile`，原样保留甲店成功记录。若查询结果为已受理，继续跟踪原任务；若明确失败、`allowed_actions` 包含 `retry`，读取最新版本再调用 `POST /publications/{id}/retry`：
+
+```json
+{
+  "reason": "纠正店铺侧类目",
+  "corrections": {
+    "category_id": "TH-EXAMPLE-002"
+  }
+}
+```
+
+新尝试沿用乙店原发布 ID，使用新防重键和乙店最新版本。此时仍是 2 条发布记录，提交尝试可达 3 次。若需换款、换图或修改生产 SKU，先创建新商品版本，不允许通过单店重试篡改冻结资料。
+
+## 5. 业务规则和状态迁移
+
+### 5.1 可观察的状态
+
+| 对象 | 正常路径或完整枚举 | 异常处理 |
+| --- | --- | --- |
+| 素材 | `pending → ready` | `rejected` 不能投入生产，`retired` 不再用于新业务 |
+| 印花版本 | `draft → ready → in_review → approved` | `rejected` 后修订，`retired` 保留历史。审核仅决定当前版本 |
+| 生成任务 | `queued → running → completed` | `partial / failed / uncertain / cancelled`。以成套数量判断，另外返回 `approved_count` |
+| 检查 | `pending / running / skipped / clear / flagged / error` | 跳过、未命中、命中风险和执行失败不能合并成布尔值 |
+| 归档条目与文件 | 条目 `reserved / written / failed`；文件 `building / ready / failed` | 归档失败保留编号与预留格位，原可下载版本不变 |
+| 展示商品 | `draft → rendering → ready → frozen` | `retired` 不再用于新发布，原版本仍可追溯 |
+| 批次 | `created → running → succeeded` | `partial_failed / failed / cancelled`。存在未决步骤时不能当成整批成功 |
+| 任务步骤 | `blocked → queued → running → succeeded` | `waiting_device / waiting_human / waiting_external / uncertain / failed / cancelled` |
+| 发布及尝试 | `queued → submitting → accepted → reviewing → published` | `failed / uncertain / cancelled`。外部可直接返回最终状态，不伪造中间事件 |
+
+`Counts` 中 `total = succeeded + failed + pending + uncertain + cancelled`。`pending` 包括等待设备、人工、外部结果、执行中及平台审核中的记录。步骤数、发布记录数和提交次数分别统计；当前角色和状态共同决定 `allowed_actions`，服务端在执行前再次验证。
+
+### 5.2 一期补充规则
+
+| 补充 | 契约处理 |
+| --- | --- |
+| S01 店铺库 | `shop-options` 是妙手候选，`shops` 是系统内已选店铺。跨平台和站点按真实授权区分，店名不是键。移除后普通同步不自动恢复，显式重加复用身份。历史记录保留 |
+| S02 检查 | `check_enabled` 是印花检查选择，`ip_enabled` 是第三方配置。两字段分开，返回真实检查结果；开关默认值、具体豁免范围不在契约里擅自推定。关闭检查不自动生成通过记录 |
+| S03 上架图 | 主图及 SKU 图必须 1000 × 1000 像素，双轴 72～150 DPI（含端点），单张严格小于 2M。实际字节阈值取 `max_image_bytes`，等于上限不通过。详情图和生产透明印花不套用此规则 |
+| S04 SKU | 每个图案对应专属数字文本，保留前导零。完整编码保留三个半角 `+`、一个 `@` 和颜色大小写，不加平台、店铺或模板后缀 |
+| S05 工作簿 | `ordered_slots` 按实际模板的配置次序写入。A、B 同为图片列，按格位区分，C 是外部 ID，D 是印花号，E 为位置宽度。截图不能推导格位顺序、固定长度或通用印刷尺寸 |
+
+## 6. 设备执行与 SSE
+
+### 6.1 本地执行协议
+
+| 能力 | 本地输入与回报 | 限制 |
+| --- | --- | --- |
+| `browser_read` | 已授权来源地址及任务标识；上传采集图并回报资产 ID | 只读受支持页面。登录失效、验证或权限不足时请求人工处理 |
+| `extract` | 来源文件及目标印面；回报透明图、side 和参考位置 | 不跨候选补齐缺面，文件核验后才可进入下一步 |
+| `recognize_text` | 印花、印面与策略；按面回传必要文字证据 | 服务端按策略匹配词库。未识别成功不能写成无风险 |
+| `compose` | 底图、模板、颜色、正背区域和变换；回传每个输出资产 | 客户端不上传本地路径，不采用压缩后的界面截图作为生产原图 |
+| `browser_submit` | 店铺绑定、已核实商品、指定业务表单值及载荷摘要 | 必须先在线取得本次许可。只允许本机内置流程；没有许可不得进行外部写操作 |
+
+**租约规则：**
+
+1. `POST /devices/current/heartbeat` 表示设备在线，不代表任务执行权。`claim` 原子选择一项已就绪任务，返回 204 时等待设备通知或退避后再拉取。
+2. 服务端核对设备、成员、组织、店铺、能力、任务代次和租约摘要。到期时间由服务器决定；建议在剩余有效期过半前续约，不把示例中的秒数当成固定服务保证。
+3. 会产生外部副作用的浏览器任务先调用 `submission-permit`，传入当前租约、`publication_id`、`shop_id` 和 `payload_hash`。服务端登记提交意图并返回 `call_id`；许可超时不点击。许可响应重放不等于授权再次点击。
+4. 断线或退出时，未产生外部影响的步骤可由服务端回收。已发生或可能发生提交的步骤先对账。人工登录后通过允许的恢复动作继续，不重新无条件发布。
+5. `result` 回报由服务端计算业务摘要。已接受的相同尝试和相同结果可返回原结果；冲突摘要报 409，过期新结果报 410。迟到证据单独核实，不能覆盖新代次。
+
+### 6.2 SSE 事件
+
+桌面主进程携带访问令牌建立 `GET /events`，请求 `Accept: text/event-stream`。事件流按组织、成员和设备授权过滤。示例：
+
+```text
+id: evt-15
+event: batch.changed
+data: {"batch_id":"10000000-0000-4000-8000-000000000014","row_version":5}
+
+```
+
+| 事件 | data 字段 | 收到后 |
+| --- | --- | --- |
+| `batch.changed` | `batch_id, row_version` | 取批次快照，必要时刷新步骤列表 |
+| `step.changed` | `batch_id, step_id, state, row_version` | 刷新对应步骤与可用操作 |
+| `device-task.available` | `capability` | 仅通知可领取，不包含租约或浏览器命令 |
+| `publication.changed` | `batch_id, publication_id, row_version` | 获取逐店详情与回执 |
+| `archive.ready` | `book_id, export_id, revision` | 刷新归档信息，需要时单独申请短期下载 |
+| `snapshot.required` | `reason` | 事件历史不足，重新读取当前查看的批次、店铺与设备任务 |
+
+按事件 ID 去重；同一资源只接纳更新的 `row_version`。断线重连时传最近处理的 `Last-Event-ID`，重新获取关注资源的快照，不从事件次数推算进度。SSE 失败不重做业务任务，允许低频查询降级。
+
+## 7. 内部边界与外部适配
+
+### 7.1 桌面 IPC 建议
+
+这部分是桌面内部调用，不作为额外 HTTP 路径暴露。主进程校验调用窗口和输入类型，Preload 只暴露具名能力。
+
+| 桥接操作示意 | 输入与返回 | 约束 |
+| --- | --- | --- |
+| `desktop.selectAssets` | 文件用途 → 本地临时句柄、预览标识 | 主进程保管真实磁盘路径，界面不具备任意读写能力 |
+| `desktop.importAssets` | 已选句柄 → 核验后的资产标识 | 主进程申请上传、执行器读文件，不向界面暴露密钥 |
+| `desktop.previewPlacement` | 模板槽、印面、比例与微调 → 预览结果 | 和正式合成使用同一套坐标定义 |
+| `desktop.openAuthorizedBrowser` | 本机已绑定的店铺标识 → 状态 | 仅打开授权会话，不能接受任意脚本、CDP 地址或可执行路径 |
+| `desktop.downloadArchive` | 文件版本 → 本地保存结果 | 使用系统保存对话框，临时地址不记录到日志 |
+| `desktop.onProgress` | 订阅授权任务 → 脱敏事件 | 主进程转发，页面销毁时解除订阅，不终止后台任务 |
+
+### 7.2 妙手、选品和二创适配器
+
+以下编号用于在此前核对的[妙手开放平台文档](https://s.apifox.cn/fd54e57e-9b98-4c34-bada-306221c39e68)中定位，不是本项目的路由。第三方密钥、签名、分页限制、状态映射及重试由 Go 适配器处理。按实际账号授权选择平台，不能把选品平台当成销售平台。
+
+| 自有业务入口 | 上游参考 | 数据边界 |
+| --- | --- | --- |
+| 授权候选与店铺同步 | 获取店铺数据列表 446814596 | 保留外部店铺 ID、平台、站点、授权状态；不推导远端店铺增删权限 |
+| 同行链接 | 采集、列表、详情 446814581～446814583 | 采集箱是输入渠道，不是线上店铺商品列表 |
+| 趋势采集 | 独立第三方趋势数据源 | 保留来源、规则、时间与原图。不能用普通链接取图冒充热门或新品发现 |
+| 上架图片空间 | URL 上传 519663381 | 仅签发对应上架成图的短期读取地址，不对外提供透明生产图 |
+| TikTok 创建、发布、记录 | 535697715、446814595、482189163 | 分别保留采集箱标识、逐店提交标识和实际回执 |
+| Shopee 创建、发布、记录 | 516157440、480434555、511672303 | 全球商品与站点发布结果区分保存，不由全球 ID 推断某店已可售 |
+| 印花二创与专业检查 | 以实际选择和授权的服务为准 | 生成、检查分别登记外部操作标识，付费超时先核对；专业服务未启用时不调用 |
+
+上游返回的字段没有明确对应时保留脱敏证据和待核实状态。不能把妙手受理标记为平台已上架。全店存量商品管理、独立改价改库存、订单履约、二期注册支付不在本期接口集合内。
+
+### 7.3 写入和数据归属
+
+| 操作 | 应在一次数据库事务中保证 | 事务外动作 |
+| --- | --- | --- |
+| 终审通过 | `reviews`、`print_codes`、`archive_entries`、后续步骤及 `outbox_events` | 写工作簿、上传、核验并发布新版本 |
+| 组合提交 | `batches`、请求摘要、选择快照与初始步骤 | 批量合成、存储文件、按业务键分片展开 |
+| 领取任务 | `steps` 代次、`step_attempts` 执行主体及租约 | 浏览器、图片处理、用户操作 |
+| 逐店提交 | `publications`、`publication_attempts`、`external_calls` 记录意图 | 在一个通道执行外部提交，随后追加 `publication_receipts` |
+| 结果回报 | 核验尝试、结束步骤、保存产物引用、登记下游事件 | Asynq 投递和 SSE 通知。通知丢失可从主库重建 |
+
+## 8. 联调与契约验收
+
+| 测试场景 | 应观察的结果 |
+| --- | --- |
+| 不同组织访问同一文件、印花或店铺标识 | 拒绝访问，不泄露目标组织及其文件链接 |
+| 同一写入键相同内容重发、相同键变更内容 | 前者复用原业务结果；后者 409。不会多发号、多生成或多发布 |
+| 双面只返回 4 对完整候选及 2 张孤立正面 | 只计 4 套，显示 partial；不跨款拼图，不把采纳数量当生成总数 |
+| 两名运营同时终审同一版、写表失败后补写 | 只有一次最终决定、一个编号和一个位置；导出失败不导致重新审批发号 |
+| 主图尺寸不符、DPI 上下边界、字节数等于限制 | 1000 × 1000 且 72 或 150 DPI 可接受；等于体积上限仍拒绝。生产图单独验证 |
+| 旧版资料并发更新 | 缺少 If-Match 为 428，旧版本为 412；已冻结商品仍可追溯 |
+| 按 SKU 反查、不同模板发往两店 | 编码完整保留，同一生产 SKU 可关联多条展示和发布记录 |
+| 本地失联、旧代次回传、SSE 断流 | 旧代次不能推进；重连补查。云端可独立处理已满足前置条件的步骤 |
+| 两店一成一败，或已提交但响应超时 | 只对明确失败店铺开放 retry，未知状态只做核实；不得自动切换通道重发 |
+| 店铺移除后重新同步、重加 | 普通同步不自动恢复，显式重加复用原标识，既有回执仍可查 |
+
+**交付和版本规则：** 配套 JSON 以 [OpenAPI 3.0.3](https://spec.openapis.org/oas/v3.0.3.html) 描述路径、参数、模型、响应和示例。导入时先使用模拟环境；不把真实生产凭据填入共享示例。破坏性变更需要新的主版本或兼容窗口，同步检查 TypeScript 客户端和 Go 请求校验。以上是建议验证用例，不代表已实施或联调，也不增列合同交付物。

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import {onMounted,onUnmounted,ref} from 'vue'
-import {Orbit, Inbox, Settings2, Menu, Monitor, LogOut, RefreshCw, Images} from '@lucide/vue'
+import {Orbit, Inbox, Settings2, Menu, Monitor, LogOut, RefreshCw, Images, PackageOpen} from '@lucide/vue'
 import SourcingPage from './SourcingPage.vue'
 import type {Profile, Batch, Appearance} from './model'
 import AccountPage from './AccountPage.vue'
 import InboxPage from './InboxPage.vue'
+import CatalogPage from './CatalogPage.vue'
 import SettingsPage from './SettingsPage.vue'
 import TransferBar from './TransferBar.vue'
 
@@ -27,7 +28,7 @@ let generation = 0
 
 function route() {
   open.value = false
-  page.value = location.hash === '#/settings' ? 'settings' : location.hash==='#/sources'?'sources':'inbox'
+  page.value = location.hash === '#/settings' ? 'settings' : location.hash==='#/sources'?'sources':location.hash==='#/catalog'?'catalog':'inbox'
   if (location.hash !== '#/' + page.value) location.replace('#/' + page.value)
 }
 function reconnect() {
@@ -137,6 +138,7 @@ onUnmounted(() => {
         <div class="ws-shell-nav-caption">工作空间</div>
         <nav class="workbench-nav" @click="open=false">
           <a href="#/sources" :aria-current="page==='sources'?'page':undefined"><Images/>选品中心<i v-if="page==='sources'" class="ws-shell-active-dot"/></a>
+          <a href="#/catalog" :aria-current="page==='catalog'?'page':undefined"><PackageOpen/>商品库<i v-if="page==='catalog'" class="ws-shell-active-dot"/></a>
           <a href="#/inbox" :aria-current="page==='inbox'?'page':undefined"><Inbox/>待办<i v-if="page==='inbox'" class="ws-shell-active-dot"/></a>
           <a href="#/settings" :aria-current="page==='settings'?'page':undefined"><Settings2/>设置<i v-if="page==='settings'" class="ws-shell-active-dot"/></a>
         </nav>
@@ -152,14 +154,15 @@ onUnmounted(() => {
     </header>
     <main class="content">
       <div class="heading">
-        <h1>{{page==='settings'?'设置':page==='sources'?'选品中心':'待办'}}</h1>
+        <h1>{{page==='settings'?'设置':page==='sources'?'选品中心':page==='catalog'?'商品库':'待办'}}</h1>
         <small aria-live="polite">{{busy?'同步中…':warning?'同步失败':synced+' 已同步'}}</small>
         <button class="tool" title="重新同步" aria-label="重新同步" :disabled="busy" @click="sync()"><RefreshCw/></button>
       </div>
       <p v-if="warning" role="alert">{{warning}}</p>
       <p v-if="station.saveFailed" role="alert">本机无法安全保存会话，关闭工作台后需重新登录。</p>
-      <TransferBar v-if="page!=='sources' && !warning" :profile="station"/>
+      <TransferBar v-if="page!=='sources' && page!=='catalog' && !warning" :profile="station"/>
       <SourcingPage v-if="page==='sources'" :profile="station"/>
+      <CatalogPage v-else-if="page==='catalog'" :profile="station"/>
       <SettingsPage v-else-if="page==='settings'" :profile="station" :look="appearance" @change="setLook"/>
       <InboxPage v-else :rows="batches" :busy="busy" :error="!!warning" :can-read="!!station && !warning"/>
     </main>

@@ -1,0 +1,487 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {readFile} from 'node:fs/promises'
+import {validateStyleBase, switchStyleContext} from '../../renderer/catalog/style.ts'
+import {resolveSelectedVariants} from '../../renderer/catalog/variants.ts'
+import {precheckFields} from '../../renderer/catalog/fields.ts'
+import {validateTemplateWrite} from '../../renderer/catalog/templates.ts'
+import {
+  captureTemplateEditBase,
+  decideTemplateEdit,
+  pickLatestTemplateVersion,
+} from '../../renderer/catalog/versions.ts'
+import {
+  CATALOG_STORAGE_KEY,
+  LOCAL_BASE_ASSETS,
+  LOCAL_FIELD_SPEC,
+  activeProductDraft,
+  activeTemplateDraft,
+  addTemplateSlot,
+  applyProductContext,
+  closeTemplateEditor,
+  createMemoryStorage,
+  draftFromProduct,
+  freezeTemplateVersion,
+  listTemplateSets,
+  loadCatalogState,
+  openTemplateEditor,
+  reloadTemplateDraft,
+  removeTemplateRegion,
+  resetProductDraft,
+  saveCatalogState,
+  saveProductDraft,
+  saveTemplateDraft,
+  selectCatalogKey,
+  selectCatalogTab,
+  validateProductDraft,
+  validateTemplateDraft,
+} from '../../renderer/catalog/page.ts'
+
+const rules = {
+  validateStyleBase,
+  switchStyleContext,
+  resolveSelectedVariants,
+  precheckFields,
+  validateTemplateWrite,
+  captureTemplateEditBase,
+  pickLatestTemplateVersion,
+  decideTemplateEdit,
+}
+
+function fillValidProduct(draft) {
+  draft.style_code = 'DS01'
+  draft.name = '儿童短袖'
+  draft.platform = 'miaoshou'
+  draft.site = 'TH'
+  draft.category_id = 'children-tshirt'
+  draft.schema_version = 'catalog-v1'
+  draft.price = '199.0000'
+  draft.currency = 'THB'
+  draft.weight_g = 180
+  draft.attributes = {
+    fabric: '纯棉',
+    season: 'summer',
+    care: ['wash', 'dry'],
+    organic: false,
+    gsm: '180.5',
+    pack_qty: 12,
+  }
+  draft.variants = [
+    {color_code: 'black', color_label: '黑色', size_code: '100', size_label: '100 码'},
+  ]
+}
+
+function deterministicOptions() {
+  let next = 0
+  return {
+    idGenerator: () => `local-test-${++next}`,
+    now: () => '2026-12-21T10:00:00.000Z',
+  }
+}
+
+function savedProductState() {
+  const storage = createMemoryStorage()
+  const {state} = loadCatalogState(storage)
+  fillValidProduct(activeProductDraft(state))
+  const result = saveProductDraft(state, rules, deterministicOptions())
+  assert.equal(result.ok, true, JSON.stringify(result))
+  return {storage, state, product: result.product}
+}
+
+test('AC01 空状态可进入商品库并新建商品，有效商品保存后显示服装编码并可重开', () => {
+  const storage = createMemoryStorage()
+  const {state, notice} = loadCatalogState(storage)
+  assert.equal(notice, '')
+  assert.deepEqual(state.products, [])
+  assert.equal(state.selected_key, 'new')
+  assert.equal(state.selected_tab, 'product')
+  assert.equal(activeProductDraft(state).variants.length, 1)
+  assert.equal(selectCatalogTab(state, 'template'), false, '未保存商品不应进入模板区')
+
+  const draft = activeProductDraft(state)
+  fillValidProduct(draft)
+  const saved = saveProductDraft(state, rules, deterministicOptions())
+  assert.equal(saved.ok, true, JSON.stringify(saved))
+  assert.equal(saved.product.style_code, 'DS01')
+  assert.equal(saved.product.variants.length, 1)
+  assert.equal(saved.product.variants[0].garment_code, 'DS01+black+100')
+  assert.equal(state.products.length, 1, '保存后商品列表可见')
+  assert.equal(state.selected_key, saved.product.id)
+  assert.equal(activeProductDraft(state).style_code, 'DS01', '保存后保留当前商品草稿')
+  assert.equal(draftFromProduct(saved.product).variants[0].size_code, '100')
+
+  assert.equal(saveCatalogState(storage, state), true)
+  const reopened = loadCatalogState(storage)
+  assert.equal(reopened.notice, '')
+  assert.equal(reopened.state.products.length, 1)
+  assert.equal(reopened.state.selected_key, saved.product.id)
+  assert.equal(activeProductDraft(reopened.state).variants[0].color_code, 'black')
+})
+
+test('AC02 有效非矩形组合保存准确，服装编码保留前导零和原始编码', () => {
+  const {state} = loadCatalogState(createMemoryStorage())
+  const draft = activeProductDraft(state)
+  fillValidProduct(draft)
+  draft.variants = [
+    {color_code: 'black', color_label: '黑色', size_code: '100', size_label: '100 码'},
+    {color_code: 'white', color_label: '白色', size_code: '010', size_label: '010 码'},
+  ]
+  const saved = saveProductDraft(state, rules, deterministicOptions())
+  assert.equal(saved.ok, true, JSON.stringify(saved))
+  assert.deepEqual(saved.product.variants.map(item => item.garment_code), [
+    'DS01+black+100',
+    'DS01+white+010',
+  ])
+  assert.equal(new Set(saved.product.variants.map(item => item.garment_code)).size, 2)
+})
+
+test('AC02 缺字段、非法编码、重复组合、同码异名和字段字典错误阻止保存并定位字段', () => {
+  const {state} = loadCatalogState(createMemoryStorage())
+  const draft = activeProductDraft(state)
+  fillValidProduct(draft)
+  Object.assign(draft, {
+    style_code: 'DS+01',
+    name: '',
+    platform: '',
+    site: '',
+    category_id: '',
+    schema_version: '',
+    price: '12.34567',
+    currency: 'thb',
+    weight_g: 0,
+    attributes: {fabric: '', season: 'bad'},
+  })
+  const baseFailure = saveProductDraft(state, rules, deterministicOptions())
+  assert.equal(baseFailure.ok, false)
+  const fields = new Set(baseFailure.errors.map(error => error.field))
+  for (const field of [
+    'style_code', 'name', 'platform', 'site', 'category_id', 'schema_version',
+    'price', 'currency', 'weight_g', 'fieldSpec.schema_version',
+  ]) {
+    assert.equal(fields.has(field), true, `缺少字段错误 ${field}`)
+  }
+  assert.equal(baseFailure.errors.every(error => /[\u4e00-\u9fff]/.test(error.message)), true)
+  assert.equal(state.products.length, 0)
+  assert.equal(draft.style_code, 'DS+01', '失败不改变草稿内容')
+
+  const attrState = loadCatalogState(createMemoryStorage()).state
+  const attrDraft = activeProductDraft(attrState)
+  fillValidProduct(attrDraft)
+  attrDraft.attributes = {fabric: '', season: 'bad'}
+  const attrFailure = saveProductDraft(attrState, rules, deterministicOptions())
+  assert.equal(attrFailure.ok, false)
+  const attrFields = new Set(attrFailure.errors.map(error => error.field))
+  assert.equal(attrFields.has('attributes.fabric'), true, '缺少字段字典必填属性错误')
+  assert.equal(attrFields.has('attributes.season'), true, '缺少字段字典选项错误')
+  assert.equal(attrState.products.length, 0)
+
+  const second = loadCatalogState(createMemoryStorage()).state
+  const badDraft = activeProductDraft(second)
+  fillValidProduct(badDraft)
+  badDraft.variants = [
+    {color_code: 'black', color_label: '黑色', size_code: '100', size_label: '100 码'},
+    {color_code: 'black', color_label: 'Black', size_code: '100', size_label: '100 码'},
+    {color_code: 'a+b', color_label: '', size_code: '@', size_label: ' '},
+  ]
+  const variantFailure = saveProductDraft(second, rules, deterministicOptions())
+  assert.equal(variantFailure.ok, false)
+  const variantFields = new Set(variantFailure.errors.map(error => error.field))
+  for (const field of [
+    'variants[1]',
+    'variants[1].color_label',
+    'variants[2].color_code',
+    'variants[2].color_label',
+    'variants[2].size_code',
+    'variants[2].size_label',
+  ]) {
+    assert.equal(variantFields.has(field), true, `缺少组合错误 ${field}`)
+  }
+  assert.equal(second.products.length, 0)
+  assert.equal(badDraft.variants[1].color_label, 'Black', '失败保留用户输入')
+})
+
+test('AC02 上下文切换调用款式规则清空旧属性，保留其它字段和组合', () => {
+  const {state} = loadCatalogState(createMemoryStorage())
+  const draft = activeProductDraft(state)
+  fillValidProduct(draft)
+  const oldName = draft.name
+  const oldVariants = JSON.parse(JSON.stringify(draft.variants))
+  const changed = applyProductContext(state, rules, 'new', {
+    platform: 'other',
+    category_id: 'other-category',
+  })
+  assert.ok(changed)
+  assert.equal(changed.platform, 'other')
+  assert.equal(changed.category_id, 'other-category')
+  assert.deepEqual(changed.attributes, {}, '上下文变化须清空旧属性')
+  assert.equal(changed.name, oldName)
+  assert.deepEqual(changed.variants, oldVariants)
+  changed.attributes = {fabric: '涤纶'}
+  applyProductContext(state, rules, 'new', {platform: 'other', site: 'TH', category_id: 'other-category', schema_version: 'catalog-v1'})
+  assert.deepEqual(changed.attributes, {fabric: '涤纶'}, '四项上下文不变时保留属性')
+  changed.schema_version = 'catalog-v2'
+  const conflict = validateProductDraft(changed, rules)
+  assert.equal(conflict.ok, false)
+  assert.equal(conflict.errors.some(error => error.field === 'fieldSpec.schema_version'), true)
+})
+
+test('AC03 新增模板套系：默认正背可印区经 templates 规则校验后保存 v1', () => {
+  const {state, product} = savedProductState()
+  assert.equal(selectCatalogTab(state, 'template'), true)
+  assert.equal(listTemplateSets(product, rules).length, 0)
+  const opened = openTemplateEditor(state, rules, product.id, null)
+  assert.equal(opened.ok, true, JSON.stringify(opened))
+  const draft = opened.draft
+  assert.equal(draft.is_new_set, true)
+  assert.equal(draft.set_key, 'set-1')
+  assert.equal(draft.slots.length, 1)
+  assert.equal(draft.slots[0].base_asset_id, LOCAL_BASE_ASSETS[0].id)
+  assert.deepEqual(draft.slots[0].regions.map(region => region.side), ['front', 'back'])
+  assert.equal(draft.required_sides.includes('front'), true)
+  assert.equal(draft.required_sides.includes('back'), true)
+
+  const validation = validateTemplateDraft(state, rules, product.id)
+  assert.equal(validation.ok, true, JSON.stringify(validation.errors))
+  assert.deepEqual(validation.coverage?.coveredSides, ['front', 'back'])
+  const saved = saveTemplateDraft(state, rules, deterministicOptions())
+  assert.equal(saved.ok, true, JSON.stringify(saved))
+  assert.equal(saved.action, 'created')
+  assert.equal(saved.template.version_no, 1)
+  assert.equal(saved.template.row_version, 1)
+  assert.equal(saved.template.set_key, 'set-1')
+  assert.equal(product.templates.length, 1)
+  assert.equal(product.frozen_templates[saved.template.template_version_id], false)
+  assert.equal(activeTemplateDraft(state)?.is_new_set, false)
+  assert.equal(activeTemplateDraft(state)?.base?.template_version_id, saved.template.template_version_id)
+  const sets = listTemplateSets(product, rules)
+  assert.equal(sets.length, 1)
+  assert.equal(sets[0].latest.version_no, 1)
+  assert.equal(sets[0].frozen, false)
+})
+
+test('AC03 槽位重复、底图缺失、可印区越界/缺面、SKU 缺色阻止模板保存', () => {
+  const {state, product} = savedProductState()
+  openTemplateEditor(state, rules, product.id, null)
+  saveTemplateDraft(state, rules, deterministicOptions())
+  assert.equal(product.templates.length, 1)
+
+  const openExisting = () => {
+    const result = openTemplateEditor(state, rules, product.id, 'set-1')
+    assert.equal(result.ok, true, JSON.stringify(result))
+    return result.draft
+  }
+  let draft = openExisting()
+  addTemplateSlot(draft)
+  draft.slots[1].slot_key = 'main'
+  draft.slots[1].color_code = 'black'
+  let validation = validateTemplateDraft(state, rules, product.id)
+  assert.equal(validation.ok, false)
+  assert.equal(validation.errors.some(error => error.code === 'DUPLICATE_SLOT_KEY' && error.field === 'slots[1].slot_key'), true)
+  const slotSnapshot = JSON.stringify(draft.slots)
+  let result = saveTemplateDraft(state, rules, deterministicOptions())
+  assert.equal(result.ok, false)
+  assert.equal(result.action, 'reject')
+  assert.equal(JSON.stringify(draft.slots), slotSnapshot, '保存失败不修改模板草稿')
+  assert.equal(product.templates.length, 1)
+
+  reloadTemplateDraft(state, rules, product.id)
+  draft = openExisting()
+  draft.slots[0].base_asset_id = '10000000-0000-4000-8000-000000000999'
+  validation = validateTemplateDraft(state, rules, product.id)
+  assert.equal(validation.ok, false)
+  assert.equal(validation.errors.some(error => error.code === 'UNKNOWN_BASE_ASSET' && error.field === 'slots[0].base_asset_id'), true)
+  assert.equal(saveTemplateDraft(state, rules, deterministicOptions()).ok, false)
+
+  reloadTemplateDraft(state, rules, product.id)
+  draft = openExisting()
+  draft.slots[0].regions[0].placement.x = 0.8
+  draft.slots[0].regions[0].placement.width = 0.6
+  validation = validateTemplateDraft(state, rules, product.id)
+  assert.equal(validation.ok, false)
+  assert.equal(validation.errors.some(error => error.field === 'slots[0].regions[0].placement'), true)
+  assert.equal(saveTemplateDraft(state, rules, deterministicOptions()).ok, false)
+
+  reloadTemplateDraft(state, rules, product.id)
+  draft = openExisting()
+  removeTemplateRegion(draft, 0, 1)
+  validation = validateTemplateDraft(state, rules, product.id)
+  assert.equal(validation.ok, false)
+  assert.equal(validation.errors.some(error => error.code === 'MISSING_REQUIRED_SIDE' && error.side === 'back'), true)
+  assert.equal(saveTemplateDraft(state, rules, deterministicOptions()).ok, false)
+
+  reloadTemplateDraft(state, rules, product.id)
+  draft = openExisting()
+  draft.slots[0].kind = 'sku'
+  delete draft.slots[0].color_code
+  validation = validateTemplateDraft(state, rules, product.id)
+  assert.equal(validation.ok, false)
+  assert.equal(validation.errors.some(error => error.code === 'MISSING_COLOR' && error.field === 'slots[0].color_code'), true)
+  assert.equal(saveTemplateDraft(state, rules, deterministicOptions()).ok, false)
+
+  closeTemplateEditor(state, true)
+  const secondNew = openTemplateEditor(state, rules, product.id, null)
+  assert.equal(secondNew.ok, true)
+  secondNew.draft.set_key = 'set-1'
+  validation = validateTemplateDraft(state, rules, product.id)
+  assert.equal(validation.ok, false)
+  assert.equal(validation.errors.some(error => error.code === 'DUPLICATE_SET_KEY' && error.field === 'set_key'), true)
+  assert.equal(saveTemplateDraft(state, rules, deterministicOptions()).ok, false)
+  assert.equal(product.templates.length, 1)
+})
+
+test('AC03 可编辑版本更新后冻结，冻结版本直接修改被阻止，另存新版本保留旧版本', () => {
+  const {state, product} = savedProductState()
+  openTemplateEditor(state, rules, product.id, null)
+  const created = saveTemplateDraft(state, rules, deterministicOptions())
+  assert.equal(created.ok, true)
+  const v1 = created.template
+
+  const edit = openTemplateEditor(state, rules, product.id, 'set-1')
+  assert.equal(edit.ok, true)
+  edit.draft.name = '主图模板更新'
+  const overwritten = saveTemplateDraft(state, rules, deterministicOptions())
+  assert.equal(overwritten.ok, true, JSON.stringify(overwritten))
+  assert.equal(overwritten.action, 'overwrite')
+  assert.equal(overwritten.template.version_no, 1)
+  assert.equal(overwritten.template.row_version, 2)
+  assert.equal(overwritten.template.name, '主图模板更新')
+  assert.equal(product.templates.length, 1)
+  assert.equal(v1.template_version_id, overwritten.template.template_version_id)
+
+  const frozen = listTemplateSets(product, rules)[0]
+  assert.equal(frozen.frozen, false)
+  const freezeResult = freezeTemplateVersion(state, rules, product.id, 'set-1', deterministicOptions())
+  assert.equal(freezeResult.ok, true)
+  assert.equal(product.frozen_templates[overwritten.template.template_version_id], true)
+  assert.equal(listTemplateSets(product, rules)[0].frozen, true)
+  const frozenSnapshot = JSON.stringify(product.templates.find(item => item.template_version_id === overwritten.template.template_version_id))
+
+  edit.draft.name = '冻结后修改'
+  const blocked = saveTemplateDraft(state, rules, deterministicOptions())
+  assert.equal(blocked.ok, false)
+  assert.equal(blocked.action, 'blocked_frozen')
+  assert.equal(blocked.errors.some(error => error.code === 'FROZEN_VERSION'), true)
+  assert.equal(product.templates.length, 1, '冻结版本直接保存不得覆盖或新增')
+  assert.equal(product.templates[0].name, '主图模板更新')
+  assert.equal(edit.draft.name, '冻结后修改', '失败不改变草稿')
+  assert.equal(JSON.stringify(product.templates.find(item => item.template_version_id === overwritten.template.template_version_id)), frozenSnapshot)
+
+  const savedNew = saveTemplateDraft(state, rules, {...deterministicOptions(), mode: 'save_as_new'})
+  assert.equal(savedNew.ok, true, JSON.stringify(savedNew))
+  assert.equal(savedNew.action, 'create_version')
+  assert.equal(savedNew.template.version_no, 2)
+  assert.equal(savedNew.template.row_version, 1)
+  assert.equal(savedNew.template.template_version_id !== overwritten.template.template_version_id, true)
+  assert.equal(product.templates.length, 2)
+  assert.equal(product.frozen_templates[savedNew.template.template_version_id], false)
+  const sets = listTemplateSets(product, rules)
+  assert.equal(sets.length, 1)
+  assert.equal(sets[0].latest.version_no, 2)
+  assert.equal(sets[0].frozen, false)
+  assert.deepEqual(sets[0].versions.map(item => item.version_no), [1, 2])
+  assert.equal(sets[0].versions[0].name, '主图模板更新')
+  assert.equal(JSON.stringify(product.templates.find(item => item.template_version_id === overwritten.template.template_version_id)), frozenSnapshot)
+})
+
+test('AC03 版本过期触发重新加载，不覆盖当前模板，重新加载后恢复基准', () => {
+  const {state, product} = savedProductState()
+  openTemplateEditor(state, rules, product.id, null)
+  const created = saveTemplateDraft(state, rules, deterministicOptions())
+  assert.equal(created.ok, true)
+  const edit = openTemplateEditor(state, rules, product.id, 'set-1')
+  assert.equal(edit.ok, true)
+  edit.draft.name = '基于旧版本的修改'
+
+  product.templates = product.templates.map(template =>
+    template.template_version_id === created.template.template_version_id
+      ? {...template, row_version: template.row_version + 1}
+      : template,
+  )
+  const stale = saveTemplateDraft(state, rules, deterministicOptions())
+  assert.equal(stale.ok, false)
+  assert.equal(stale.action, 'reload')
+  assert.equal(stale.errors.some(error => error.code === 'STALE_VERSION' && error.field === 'base.row_version'), true)
+  assert.equal(product.templates[0].name, '新模板 set-1', '过期冲突不得覆盖')
+  assert.equal(edit.draft.name, '基于旧版本的修改')
+
+  const reloaded = reloadTemplateDraft(state, rules, product.id)
+  assert.equal(reloaded.ok, true, JSON.stringify(reloaded))
+  assert.equal(reloaded.draft.name, '新模板 set-1')
+  assert.equal(reloaded.draft.base?.row_version, 2)
+  assert.equal(reloaded.draft.base?.template_version_id, created.template.template_version_id)
+})
+
+test('AC04 切换商品/区域保留未提交表单，刷新后恢复草稿与模板草稿，损坏数据清空并提示', () => {
+  const storage = createMemoryStorage()
+  const {state} = loadCatalogState(storage)
+  const saved = savedProductState()
+  const productState = saved.state
+  const productId = saved.product.id
+  const productDraft = activeProductDraft(productState)
+  productDraft.name = '已保存商品的未保存名称'
+  assert.equal(selectCatalogKey(productState, 'new'), true)
+  assert.equal(activeProductDraft(productState).name, '', '新草稿独立')
+  activeProductDraft(productState).style_code = 'UNSAVED'
+  assert.equal(selectCatalogKey(productState, productId), true)
+  assert.equal(activeProductDraft(productState).name, '已保存商品的未保存名称', '切回商品草稿不丢')
+  assert.equal(selectCatalogKey(productState, 'new'), true)
+  assert.equal(activeProductDraft(productState).style_code, 'UNSAVED', '新草稿切换后仍保留')
+  assert.equal(selectCatalogKey(productState, productId), true)
+
+  const editor = openTemplateEditor(productState, rules, productId, null)
+  assert.equal(editor.ok, true)
+  editor.draft.name = '未保存模板草稿'
+  assert.equal(selectCatalogTab(productState, 'product'), true)
+  assert.equal(selectCatalogTab(productState, 'template'), true)
+  assert.equal(activeTemplateDraft(productState)?.name, '未保存模板草稿', '切换区域不丢模板草稿')
+  assert.equal(selectCatalogKey(productState, 'new'), true)
+  assert.equal(selectCatalogKey(productState, productId), true)
+  assert.equal(activeTemplateDraft(productState)?.name, '未保存模板草稿', '切换商品后模板草稿仍可恢复')
+
+  assert.equal(saveCatalogState(storage, productState), true)
+  const restored = loadCatalogState(storage)
+  assert.equal(restored.notice, '')
+  assert.equal(restored.state.products.length, 1)
+  assert.equal(activeProductDraft(restored.state).name, '已保存商品的未保存名称')
+  assert.equal(activeTemplateDraft(restored.state)?.name, '未保存模板草稿')
+
+  const broken = createMemoryStorage({[CATALOG_STORAGE_KEY]: '{"schema":1,"products":['})
+  const recovered = loadCatalogState(broken)
+  assert.match(recovered.notice, /损坏/)
+  assert.equal(recovered.state.products.length, 0)
+  assert.equal(recovered.state.selected_key, 'new')
+  assert.equal(broken.getItem(CATALOG_STORAGE_KEY), null, '损坏数据必须清空')
+
+  const wrongShape = createMemoryStorage({[CATALOG_STORAGE_KEY]: JSON.stringify({schema: 1, products: [{bad: true}]})})
+  const recoveredShape = loadCatalogState(wrongShape)
+  assert.match(recoveredShape.notice, /损坏/)
+  assert.equal(recoveredShape.state.products.length, 0)
+  assert.equal(wrongShape.getItem(CATALOG_STORAGE_KEY), null)
+
+  resetProductDraft(productState)
+  assert.equal(activeProductDraft(productState).name, '儿童短袖')
+})
+
+test('AC01/AC04 页面接线与边界：App 导航、CatalogPage 复用规则且无真实服务调用', async () => {
+  const app = await readFile(new URL('../../renderer/App.vue', import.meta.url), 'utf8')
+  const pageVue = await readFile(new URL('../../renderer/CatalogPage.vue', import.meta.url), 'utf8')
+  const pageModule = await readFile(new URL('../../renderer/catalog/page.ts', import.meta.url), 'utf8')
+  assert.match(app, /href="#\/catalog"/)
+  assert.match(app, /商品库/)
+  assert.match(app, /import CatalogPage from '\.\/CatalogPage\.vue'/)
+  assert.match(app, /CatalogPage v-else-if="page==='catalog'"/)
+  for (const text of ['新建商品', '商品库', '模板与版本', '新增模板套系', '保存模板', '另存新版本', '冻结当前版本', '已冻结', '取消编辑', '类目属性']) {
+    assert.ok(pageVue.includes(text), `CatalogPage 缺少界面入口：${text}`)
+  }
+  for (const rule of ['validateStyleBase', 'switchStyleContext', 'resolveSelectedVariants', 'precheckFields', 'validateTemplateWrite', 'decideTemplateEdit']) {
+    assert.ok(pageVue.includes(rule), `CatalogPage 未接入规则：${rule}`)
+  }
+  for (const helper of ['loadCatalogState', 'saveCatalogState', 'saveProductDraft', 'saveTemplateDraft', 'freezeTemplateVersion']) {
+    assert.ok(pageVue.includes(helper), `CatalogPage 未调用页面逻辑：${helper}`)
+  }
+  assert.ok(pageVue.includes('window.localStorage'))
+  assert.doesNotMatch(pageVue, /window\.pod|fetch\(|XMLHttpRequest|axios|WebSocket/)
+  assert.doesNotMatch(pageModule, /window\.pod|fetch\(|XMLHttpRequest|axios|WebSocket|node:fs|process\.env/)
+  assert.equal(LOCAL_FIELD_SPEC.schema_version, 'catalog-v1')
+  assert.ok(LOCAL_BASE_ASSETS.every(asset => /^[0-9a-f-]{36}$/i.test(asset.id)))
+})

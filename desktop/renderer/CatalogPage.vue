@@ -1,0 +1,838 @@
+<script setup lang="ts">
+import {computed,onUnmounted,reactive,ref,watch} from 'vue'
+import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw} from '@lucide/vue'
+import type {Profile} from './model'
+import {validateStyleBase, switchStyleContext} from './catalog/style'
+import {garmentCodeFor, resolveSelectedVariants} from './catalog/variants'
+import {precheckFields} from './catalog/fields'
+import {validateTemplateWrite} from './catalog/templates'
+import {captureTemplateEditBase, decideTemplateEdit, pickLatestTemplateVersion} from './catalog/versions'
+import type {CatalogFieldError, CatalogRules, TemplateDraft} from './catalog/page'
+import {
+  LOCAL_BASE_ASSETS,
+  LOCAL_FIELD_SPEC,
+  activeProductDraft,
+  activeTemplateDraft,
+  addTemplateRegion,
+  addTemplateSlot,
+  addVariantRow,
+  applyProductContext,
+  closeTemplateEditor,
+  freezeTemplateVersion,
+  listTemplateSets,
+  loadCatalogState,
+  openTemplateEditor,
+  productValidationErrorsAt,
+  reloadTemplateDraft,
+  removeTemplateRegion,
+  removeTemplateSlot,
+  removeVariantRow,
+  resetProductDraft,
+  saveCatalogState,
+  saveProductDraft,
+  saveTemplateDraft,
+  selectCatalogKey,
+  selectCatalogTab,
+  selectedProduct,
+  startNewProduct,
+  validateProductDraft,
+} from './catalog/page'
+
+const props = defineProps<{profile: Profile}>()
+const previewSides: readonly ('front' | 'back')[] = ['front', 'back']
+const storage = window.localStorage
+const loaded = loadCatalogState(storage)
+const notice = ref(loaded.notice)
+const state = reactive(loaded.state)
+const rules: CatalogRules = {
+  validateStyleBase,
+  switchStyleContext,
+  resolveSelectedVariants,
+  precheckFields,
+  validateTemplateWrite,
+  captureTemplateEditBase,
+  pickLatestTemplateVersion,
+  decideTemplateEdit,
+}
+let disposed = false
+watch(state, () => {
+  if (disposed) return
+  if (!saveCatalogState(storage, state)) notice.value = '本地会话保存失败，刷新后可能丢失草稿。'
+}, {deep: true})
+onUnmounted(() => { disposed = true })
+
+const products = computed(() => state.products)
+const draft = computed(() => activeProductDraft(state))
+const productRecord = computed(() => selectedProduct(state))
+const isNew = computed(() => state.selected_key === 'new')
+const activeTab = computed(() => state.selected_tab)
+const productErrors = ref<CatalogFieldError[]>([])
+const productWarnings = ref<CatalogFieldError[]>([])
+const productMessage = ref('')
+const templateErrors = ref<CatalogFieldError[]>([])
+const templateMessage = ref('')
+const canReloadTemplate = ref(false)
+const templateSets = computed(() => {
+  const product = productRecord.value
+  return product ? listTemplateSets(product, rules) : []
+})
+const activeDraft = computed(() => activeTemplateDraft(state))
+const allowedColors = computed(() => {
+  const product = productRecord.value
+  if (!product) return []
+  return Array.from(new Set(product.variants.map(variant => variant.color_code)))
+})
+const activeFrozen = computed(() => {
+  const product = productRecord.value
+  const editor = activeDraft.value
+  if (!product || !editor || editor.is_new_set) return false
+  const latest = rules.pickLatestTemplateVersion(product.templates, product.id, editor.set_key)
+  return latest ? product.frozen_templates[latest.template_version_id] === true : false
+})
+const previewVariant = computed(() => (draft.value.variants.length ? draft.value.variants[0] : null))
+
+function inputValue(event: Event): string {
+  return (event.target as HTMLInputElement | HTMLSelectElement).value
+}
+function eventChecked(event: Event): boolean {
+  return (event.target as HTMLInputElement).checked
+}
+
+function errorList(field: string): CatalogFieldError[] {
+  return productValidationErrorsAt(productErrors.value, field)
+}
+function attributeErrors(key: string): CatalogFieldError[] {
+  return errorList(`attributes.${key}`)
+}
+function attributeText(key: string): string {
+  const value = draft.value.attributes[key]
+  return typeof value === 'string' ? value : ''
+}
+function setAttributeText(key: string, value: string): void {
+  draft.value.attributes[key] = value
+}
+function attributeBool(key: string): boolean {
+  return draft.value.attributes[key] === true
+}
+function setAttributeBool(key: string, checked: boolean): void {
+  draft.value.attributes[key] = checked
+}
+function attributeInteger(key: string): string | number {
+  const value = draft.value.attributes[key]
+  return typeof value === 'number' ? value : ''
+}
+function setAttributeInteger(key: string, raw: string): void {
+  if (raw.trim() === '') draft.value.attributes[key] = null
+  else draft.value.attributes[key] = Number(raw)
+}
+function attributeMultiHas(key: string, option: string): boolean {
+  const value = draft.value.attributes[key]
+  return Array.isArray(value) && value.includes(option)
+}
+function toggleAttributeMulti(key: string, option: string, checked: boolean): void {
+  const value = draft.value.attributes[key]
+  const current = Array.isArray(value) ? value.slice() : []
+  if (checked) {
+    if (!current.includes(option)) current.push(option)
+  }
+  draft.value.attributes[key] = current.filter(item => checked ? true : item !== option)
+}
+function rowCode(index: number): string {
+  const row = draft.value.variants[index]
+  if (!row || !draft.value.style_code || !row.color_code || !row.size_code) return '填写款号、颜色和尺码编码后显示服装编码'
+  return garmentCodeFor(draft.value.style_code, row.color_code, row.size_code)
+}
+function variantRowError(index: number): CatalogFieldError[] {
+  return productErrors.value.filter(error => error.field === `variants[${index}]`)
+}
+function variantGeneralErrors(): CatalogFieldError[] {
+  return productErrors.value.filter(error => error.field === 'variants')
+}
+
+function chooseProduct(key: string): void {
+  if (!selectCatalogKey(state, key)) return
+  selectCatalogTab(state, 'product')
+  productErrors.value = []
+  productWarnings.value = []
+  productMessage.value = ''
+  templateErrors.value = []
+  templateMessage.value = ''
+  canReloadTemplate.value = false
+}
+function newProduct(): void {
+  startNewProduct(state)
+  productErrors.value = []
+  productWarnings.value = []
+  productMessage.value = ''
+  templateErrors.value = []
+  templateMessage.value = ''
+  canReloadTemplate.value = false
+}
+function switchTab(tab: 'product' | 'template'): void {
+  if (!selectCatalogTab(state, tab)) {
+    productMessage.value = '请先保存商品，再维护模板。'
+    return
+  }
+  productMessage.value = ''
+}
+function changeContext(field: 'platform' | 'site' | 'category_id' | 'schema_version', event: Event): void {
+  applyProductContext(state, rules, state.selected_key, {[field]: inputValue(event)})
+  productErrors.value = []
+}
+function saveProduct(): void {
+  const result = saveProductDraft(state, rules)
+  if (!result.ok) {
+    productErrors.value = result.errors
+    productWarnings.value = result.warnings
+    productMessage.value = ''
+    return
+  }
+  productErrors.value = []
+  productWarnings.value = result.warnings
+  productMessage.value = `已保存商品 ${result.product.style_code} · ${result.product.name}`
+}
+function cancelProduct(): void {
+  const wasNew = isNew.value
+  resetProductDraft(state)
+  productErrors.value = []
+  productWarnings.value = []
+  productMessage.value = wasNew ? '已清空新建商品草稿。' : '已恢复为上次保存的商品内容。'
+}
+function previewInvalid(): boolean {
+  if (!draft.value.variants.length) return false
+  return !validateProductDraft(draft.value, rules).ok
+}
+
+function slotErrors(slotIndex: number): CatalogFieldError[] {
+  const root = `slots[${slotIndex}]`
+  return templateErrors.value.filter(error =>
+    error.field === root
+    || (error.field.startsWith(`${root}.`) && !error.field.startsWith(`${root}.regions`)),
+  )
+}
+function regionErrors(slotIndex: number, regionIndex: number): CatalogFieldError[] {
+  const root = `slots[${slotIndex}].regions[${regionIndex}]`
+  return templateErrors.value.filter(error => error.field === root || error.field.startsWith(`${root}.`))
+}
+function topTemplateErrors(): CatalogFieldError[] {
+  return templateErrors.value.filter(error => !error.field.startsWith('slots['))
+}
+function openTemplate(setKey: string | null): void {
+  const product = productRecord.value
+  if (!product) return
+  const result = openTemplateEditor(state, rules, product.id, setKey)
+  templateErrors.value = result.ok ? [] : result.errors
+  templateMessage.value = ''
+  canReloadTemplate.value = false
+}
+function saveTemplate(mode: 'save' | 'save_as_new'): void {
+  const result = saveTemplateDraft(state, rules, {mode})
+  if (!result.ok) {
+    templateErrors.value = result.errors
+    templateMessage.value = ''
+    canReloadTemplate.value = result.action === 'reload'
+    return
+  }
+  templateErrors.value = []
+  canReloadTemplate.value = false
+  templateMessage.value = result.action === 'created'
+    ? `已保存模板套系 ${result.template.set_key} · v${result.template.version_no}`
+    : result.action === 'create_version'
+      ? `已另存新版本 v${result.template.version_no}`
+      : `已保存修改（版本 v${result.template.version_no}，行版本 ${result.template.row_version}）`
+}
+function cancelTemplate(): void {
+  closeTemplateEditor(state, true)
+  templateErrors.value = []
+  templateMessage.value = ''
+  canReloadTemplate.value = false
+}
+function reloadTemplate(): void {
+  const product = productRecord.value
+  if (!product) return
+  const result = reloadTemplateDraft(state, rules, product.id)
+  if (!result.ok) {
+    templateErrors.value = result.errors
+    return
+  }
+  templateErrors.value = []
+  templateMessage.value = '已重新加载最新模板版本，请确认后再保存。'
+  canReloadTemplate.value = false
+}
+function freezeTemplate(setKey: string): void {
+  const product = productRecord.value
+  if (!product) return
+  const result = freezeTemplateVersion(state, rules, product.id, setKey)
+  if (!result.ok) {
+    templateErrors.value = result.errors
+    return
+  }
+  templateErrors.value = []
+  templateMessage.value = `已冻结模板套系 ${setKey} 的当前版本 v${result.template.version_no}`
+}
+function setSlotColor(slotIndex: number, event: Event): void {
+  const editor = activeDraft.value
+  if (!editor) return
+  const value = inputValue(event)
+  if (value) editor.slots[slotIndex].color_code = value
+  else delete editor.slots[slotIndex].color_code
+}
+function setPrintWidth(slotIndex: number, regionIndex: number, event: Event): void {
+  const editor = activeDraft.value
+  if (!editor) return
+  const raw = inputValue(event)
+  const placement = editor.slots[slotIndex].regions[regionIndex].placement
+  if (raw === '') delete placement.print_width_mm
+  else placement.print_width_mm = Number(raw)
+}
+function toggleRequiredSide(side: 'front' | 'back', checked: boolean): void {
+  const editor = activeDraft.value
+  if (!editor) return
+  if (checked) {
+    if (!editor.required_sides.includes(side)) editor.required_sides.push(side)
+  } else {
+    editor.required_sides = editor.required_sides.filter(item => item !== side)
+  }
+}
+function addSlot(): void {
+  if (activeDraft.value) addTemplateSlot(activeDraft.value)
+}
+function removeSlot(index: number): void {
+  if (activeDraft.value) removeTemplateSlot(activeDraft.value, index)
+}
+function addRegion(slotIndex: number): void {
+  if (activeDraft.value) addTemplateRegion(activeDraft.value, slotIndex)
+}
+function removeRegion(slotIndex: number, regionIndex: number): void {
+  if (activeDraft.value) removeTemplateRegion(activeDraft.value, slotIndex, regionIndex)
+}
+function shadowItem(assetId: string) {
+  return LOCAL_BASE_ASSETS.find(asset => asset.id === assetId)
+}
+function placementStyle(placement: {x: number; y: number; width: number; height: number; rotation_deg: number}) {
+  return {
+    left: `${Math.max(0, Math.min(1, placement.x)) * 100}%`,
+    top: `${Math.max(0, Math.min(1, placement.y)) * 100}%`,
+    width: `${Math.max(0, Math.min(1, placement.width)) * 100}%`,
+    height: `${Math.max(0, Math.min(1, placement.height)) * 100}%`,
+    transform: `rotate(${Number.isFinite(placement.rotation_deg) ? placement.rotation_deg : 0}deg)`,
+  }
+}
+function regionOnSide(editor: TemplateDraft, slotIndex: number, side: 'front' | 'back') {
+  return editor.slots[slotIndex].regions
+    .map((region, index) => ({region, index}))
+    .filter(item => item.region.side === side)
+}
+function variantDraftSummary(): string {
+  const row = previewVariant.value
+  if (!row) return '尚未填写颜色尺码组合'
+  return `${draft.value.variants.length} 个组合`
+}
+</script>
+
+<template>
+  <section class="catalog">
+    <div class="catalog-toolbar">
+      <div class="catalog-title">
+        <h2><PackageOpen/>商品库</h2>
+        <small>本地模拟数据 · 仅当前浏览器会话保存 · {{ props.profile.username }}</small>
+      </div>
+      <button class="primary" type="button" @click="newProduct"><PackagePlus/>新建商品</button>
+    </div>
+
+    <p v-if="notice" class="notice" role="alert"><X/>{{ notice }}</p>
+
+    <div class="catalog-layout">
+      <aside class="product-side" aria-label="商品列表">
+        <button
+          type="button"
+          class="product-item new-item"
+          :aria-pressed="isNew"
+          @click="chooseProduct('new')"
+        >
+          <span class="item-icon"><PackagePlus/></span>
+          <span class="item-copy">
+            <strong>新建商品草稿</strong>
+            <small>{{ state.product_drafts.new ? '填写基础资料与规格' : '点击新建' }}</small>
+          </span>
+        </button>
+        <div v-if="!products.length" class="empty small-empty">
+          <PackageOpen :size="34"/>
+          <span>暂无已保存商品</span>
+          <small>填写右侧表单并保存后，商品会显示在这里</small>
+        </div>
+        <button
+          v-for="item in products"
+          :key="item.id"
+          type="button"
+          class="product-item"
+          :aria-pressed="state.selected_key===item.id"
+          @click="chooseProduct(item.id)"
+        >
+          <span class="item-icon"><PackageOpen/></span>
+          <span class="item-copy">
+            <strong>{{ item.style_code }} · {{ item.name }}</strong>
+            <small>{{ item.platform }} / {{ item.site }} · {{ item.variants.length }} 个规格 · {{ item.templates.length }} 个模板版本</small>
+          </span>
+        </button>
+      </aside>
+
+      <div class="catalog-main">
+        <div class="tabs" role="tablist" aria-label="商品区域">
+          <button type="button" :aria-pressed="activeTab==='product'" @click="switchTab('product')"><PackageOpen/>基础资料</button>
+          <button
+            type="button"
+            :aria-pressed="activeTab==='template'"
+            :disabled="!productRecord"
+            :title="!productRecord ? '请先保存商品' : '维护模板与版本'"
+            @click="switchTab('template')"
+          ><Layers/>模板与版本</button>
+        </div>
+
+        <template v-if="activeTab==='product'">
+          <div class="editor-head">
+            <h2>{{ isNew ? '新建商品' : `编辑商品 · ${draft.style_code || '未命名'}` }}</h2>
+            <small v-if="productRecord">草稿已自动保存在当前会话；上次保存 {{ productRecord.updated_at.slice(0,19).replace('T',' ') }}</small>
+            <small v-else>新草稿不会伪造后端记录，保存后写入浏览器本地会话</small>
+          </div>
+
+          <p v-if="productMessage" role="status" class="success"><Check/>{{ productMessage }}</p>
+          <div v-if="productErrors.length" class="error-summary" role="alert">
+            <strong>保存未完成，请修正以下问题：</strong>
+            <span v-for="(error, index) in productErrors" :key="`e-${index}-${error.field}-${error.code}`">{{ error.message }}</span>
+          </div>
+          <div v-if="productWarnings.length" class="warning-summary">
+            <span v-for="(warning, index) in productWarnings" :key="`w-${index}-${warning.field}`">{{ warning.message }}</span>
+          </div>
+
+          <form class="product-form" @submit.prevent="saveProduct">
+            <fieldset class="form-block">
+              <legend>基础资料</legend>
+              <div class="form-grid">
+                <label>
+                  <span>款号 <b>*</b></span>
+                  <input v-model="draft.style_code" placeholder="例如 DS01" aria-label="款号" />
+                  <small v-for="(error, index) in errorList('style_code')" :key="`style-code-${index}`" class="field-error">{{ error.message }}</small>
+                </label>
+                <label>
+                  <span>商品名称 <b>*</b></span>
+                  <input v-model="draft.name" placeholder="例如 儿童短袖" aria-label="商品名称" />
+                  <small v-for="(error, index) in errorList('name')" :key="`name-${index}`" class="field-error">{{ error.message }}</small>
+                </label>
+                <label>
+                  <span>平台 <b>*</b></span>
+                  <input :value="draft.platform" placeholder="例如 miaoshou" aria-label="平台" @change="changeContext('platform', $event)" />
+                  <small v-for="(error, index) in errorList('platform')" :key="`platform-${index}`" class="field-error">{{ error.message }}</small>
+                </label>
+                <label>
+                  <span>站点 <b>*</b></span>
+                  <input :value="draft.site" placeholder="例如 TH" aria-label="站点" @change="changeContext('site', $event)" />
+                  <small v-for="(error, index) in errorList('site')" :key="`site-${index}`" class="field-error">{{ error.message }}</small>
+                </label>
+                <label>
+                  <span>类目 <b>*</b></span>
+                  <input :value="draft.category_id" placeholder="例如 children-tshirt" aria-label="类目" @change="changeContext('category_id', $event)" />
+                  <small v-for="(error, index) in errorList('category_id')" :key="`category-${index}`" class="field-error">{{ error.message }}</small>
+                </label>
+                <label>
+                  <span>字段版本 <b>*</b></span>
+                  <input :value="draft.schema_version" placeholder="catalog-v1" aria-label="字段版本" @change="changeContext('schema_version', $event)" />
+                  <small v-for="(error, index) in errorList('schema_version')" :key="`schema-${index}`" class="field-error">{{ error.message }}</small>
+                </label>
+                <label>
+                  <span>价格（十进制文本） <b>*</b></span>
+                  <input v-model="draft.price" placeholder="例如 199.00" inputmode="decimal" aria-label="价格" />
+                  <small v-for="(error, index) in errorList('price')" :key="`price-${index}`" class="field-error">{{ error.message }}</small>
+                </label>
+                <label>
+                  <span>币种 <b>*</b></span>
+                  <input v-model="draft.currency" placeholder="THB" maxlength="3" aria-label="币种" />
+                  <small v-for="(error, index) in errorList('currency')" :key="`currency-${index}`" class="field-error">{{ error.message }}</small>
+                </label>
+                <label>
+                  <span>克重（克） <b>*</b></span>
+                  <input v-model.number="draft.weight_g" type="number" min="1" step="1" aria-label="克重" />
+                  <small v-for="(error, index) in errorList('weight_g')" :key="`weight-${index}`" class="field-error">{{ error.message }}</small>
+                </label>
+              </div>
+              <small>切换平台、站点、类目或字段版本时，将调用款式上下文规则清空旧类目属性。</small>
+            </fieldset>
+
+            <fieldset class="form-block">
+              <legend>类目属性 <small>本地字段字典 {{ LOCAL_FIELD_SPEC.schema_version }}，非平台真实字段</small></legend>
+              <div class="form-grid attributes-grid">
+                <label v-for="field in LOCAL_FIELD_SPEC.fields" :key="field.key">
+                  <span>{{ field.label }} <b v-if="field.required">*</b> <small v-if="field.unit">{{ field.unit }}</small></span>
+                  <template v-if="field.type==='text'">
+                    <input :value="attributeText(field.key)" :aria-label="field.label" @input="setAttributeText(field.key, inputValue($event))" />
+                  </template>
+                  <template v-else-if="field.type==='decimal'">
+                    <input :value="attributeText(field.key)" inputmode="decimal" :aria-label="field.label" @input="setAttributeText(field.key, inputValue($event))" />
+                  </template>
+                  <template v-else-if="field.type==='integer'">
+                    <input :value="attributeInteger(field.key)" type="number" step="1" :aria-label="field.label" @input="setAttributeInteger(field.key, inputValue($event))" />
+                  </template>
+                  <template v-else-if="field.type==='option'">
+                    <select :value="attributeText(field.key)" :aria-label="field.label" @change="setAttributeText(field.key, inputValue($event))">
+                      <option value="">未选择</option>
+                      <option v-for="option in field.options" :key="option.value" :value="option.value">{{ option.label }}</option>
+                    </select>
+                  </template>
+                  <template v-else-if="field.type==='multi_option'">
+                    <span class="checks">
+                      <label v-for="option in field.options" :key="option.value" class="check">
+                        <input
+                          type="checkbox"
+                          :checked="attributeMultiHas(field.key, option.value)"
+                          @change="toggleAttributeMulti(field.key, option.value, eventChecked($event))"
+                        />{{ option.label }}
+                      </label>
+                    </span>
+                  </template>
+                  <template v-else-if="field.type==='boolean'">
+                    <label class="check"><input type="checkbox" :checked="attributeBool(field.key)" @change="setAttributeBool(field.key, eventChecked($event))"/>是</label>
+                  </template>
+                  <small v-for="(error, index) in attributeErrors(field.key)" :key="`${field.key}-${index}`" class="field-error">{{ error.message }}</small>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="form-block">
+              <legend>颜色尺码组合 <small>{{ variantDraftSummary() }} · 只保存显式添加的组合</small></legend>
+              <div v-for="(row, index) in draft.variants" :key="index" class="variant-row">
+                <label>
+                  <span>颜色编码</span>
+                  <input v-model="row.color_code" :aria-label="`第 ${index + 1} 个组合颜色编码`" placeholder="black" />
+                  <small v-for="(error, n) in errorList(`variants[${index}].color_code`)" :key="n" class="field-error">{{ error.message }}</small>
+                </label>
+                <label>
+                  <span>颜色名称</span>
+                  <input v-model="row.color_label" :aria-label="`第 ${index + 1} 个组合颜色名称`" placeholder="黑色" />
+                  <small v-for="(error, n) in errorList(`variants[${index}].color_label`)" :key="n" class="field-error">{{ error.message }}</small>
+                </label>
+                <label>
+                  <span>尺码编码</span>
+                  <input v-model="row.size_code" :aria-label="`第 ${index + 1} 个组合尺码编码`" placeholder="100" />
+                  <small v-for="(error, n) in errorList(`variants[${index}].size_code`)" :key="n" class="field-error">{{ error.message }}</small>
+                </label>
+                <label>
+                  <span>尺码名称</span>
+                  <input v-model="row.size_label" :aria-label="`第 ${index + 1} 个组合尺码名称`" placeholder="100 码" />
+                  <small v-for="(error, n) in errorList(`variants[${index}].size_label`)" :key="n" class="field-error">{{ error.message }}</small>
+                </label>
+                <div class="variant-side">
+                  <code class="garment-code">{{ rowCode(index) }}</code>
+                  <button type="button" class="icon-button" title="移除组合" aria-label="移除组合" @click="removeVariantRow(draft, index)"><Trash2/></button>
+                </div>
+                <small v-for="(error, n) in variantRowError(index)" :key="`row-${n}`" class="field-error row-error">{{ error.message }}</small>
+              </div>
+              <div class="inline-actions">
+                <button type="button" @click="addVariantRow(draft)"><Plus/>添加组合</button>
+                <small v-if="draft.variants.length===0" class="field-error">至少显式选择一个有效组合</small>
+                <small v-for="(error, n) in variantGeneralErrors()" :key="`vg-${n}`" class="field-error">{{ error.message }}</small>
+              </div>
+            </fieldset>
+
+            <div class="form-actions">
+              <button type="submit" class="primary"><Save/>保存商品</button>
+              <button type="button" @click="cancelProduct"><RotateCcw/>取消编辑</button>
+              <small v-if="draft.variants.length" :class="{danger:previewInvalid()}">保存前将同时校验款式基础资料、组合规则和字段字典</small>
+            </div>
+          </form>
+        </template>
+
+        <template v-else>
+          <div class="editor-head">
+            <h2><Layers/>模板与版本</h2>
+            <small v-if="productRecord">{{ productRecord.style_code }} · {{ productRecord.name }} · 本地模板{{ templateSets.length }} 套</small>
+          </div>
+          <p v-if="templateMessage" role="status" class="success"><Check/>{{ templateMessage }}</p>
+          <div v-if="templateErrors.length" class="error-summary" role="alert">
+            <strong>模板操作未完成，请修正以下问题：</strong>
+            <span v-for="(error, index) in templateErrors" :key="`te-${index}-${error.field}-${error.code}`">{{ error.message }}</span>
+            <button v-if="canReloadTemplate" type="button" @click="reloadTemplate"><RefreshCw/>重新加载最新版本</button>
+          </div>
+
+          <div v-if="!productRecord" class="empty">
+            <Layers :size="36"/>
+            <span>请先保存商品，再维护模板与版本</span>
+          </div>
+          <template v-else>
+            <div class="template-toolbar">
+              <button type="button" class="primary" @click="openTemplate(null)"><Plus/>新增模板套系</button>
+              <small>底图使用本地替身；模板保存前会校验槽位、可印区与版本冻结状态。</small>
+            </div>
+
+            <div v-if="!templateSets.length && !activeDraft" class="empty small-empty">
+              <Layers :size="34"/>
+              <span>尚未维护模板</span>
+              <small>点击“新增模板套系”开始配置主图 / SKU / 详情图槽位与正背可印区</small>
+            </div>
+
+            <div v-else class="template-sets">
+              <article v-for="set in templateSets" :key="set.set_key" class="set-card" :class="{frozen:set.frozen}">
+                <div class="set-head">
+                  <div>
+                    <strong>{{ set.set_key }} · {{ set.latest.name }}</strong>
+                    <div class="badges">
+                      <span class="badge">当前 v{{ set.latest.version_no }}</span>
+                      <span v-if="set.frozen" class="badge frozen"><Snowflake/>已冻结</span>
+                      <span v-else class="badge editable">可编辑</span>
+                      <span class="badge">行版本 {{ set.latest.row_version }}</span>
+                    </div>
+                  </div>
+                  <div class="set-actions">
+                    <button type="button" @click="openTemplate(set.set_key)"><Pencil/>编辑模板</button>
+                    <button type="button" :disabled="set.frozen" @click="freezeTemplate(set.set_key)"><Snowflake/>{{ set.frozen ? '已冻结' : '冻结当前版本' }}</button>
+                  </div>
+                </div>
+                <div class="version-history">
+                  <small>版本历史：</small>
+                  <span v-for="version in set.versions" :key="version.template_version_id" class="history-item">
+                    v{{ version.version_no }} {{ productRecord.frozen_templates[version.template_version_id] ? '已冻结' : '保留' }}
+                  </span>
+                </div>
+                <div class="slot-summary">
+                  <span v-for="slot in set.latest.slots" :key="slot.slot_key" class="slot-chip">{{ slot.kind }} · {{ slot.slot_key }} · {{ slot.regions.length }} 区</span>
+                </div>
+              </article>
+            </div>
+
+            <form v-if="activeDraft" class="template-editor" @submit.prevent="saveTemplate('save')">
+              <div class="editor-head">
+                <h2>{{ activeDraft.is_new_set ? '新增模板套系' : `编辑模板套系 · ${activeDraft.set_key}` }}</h2>
+                <span v-if="activeFrozen" class="badge frozen"><Snowflake/>当前版本已冻结，直接保存会被阻止，只能另存新版本</span>
+              </div>
+              <div class="form-grid">
+                <label>
+                  <span>套系键 <b>*</b></span>
+                  <input v-model="activeDraft.set_key" :disabled="!activeDraft.is_new_set" aria-label="模板套系键" />
+                  <small v-for="(error, n) in topTemplateErrors().filter(item => item.field==='set_key')" :key="n" class="field-error">{{ error.message }}</small>
+                </label>
+                <label>
+                  <span>模板名称 <b>*</b></span>
+                  <input v-model="activeDraft.name" aria-label="模板名称" />
+                  <small v-for="(error, n) in topTemplateErrors().filter(item => item.field==='name')" :key="n" class="field-error">{{ error.message }}</small>
+                </label>
+              </div>
+              <div class="required-sides">
+                <span>所需可印面别：</span>
+                <label class="check"><input type="checkbox" :checked="activeDraft.required_sides.includes('front')" @change="toggleRequiredSide('front', eventChecked($event))"/>正面</label>
+                <label class="check"><input type="checkbox" :checked="activeDraft.required_sides.includes('back')" @change="toggleRequiredSide('back', eventChecked($event))"/>背面</label>
+              </div>
+              <small v-for="(error, n) in topTemplateErrors().filter(item => item.field!=='set_key' && item.field!=='name')" :key="`top-${n}`" class="field-error">{{ error.message }}</small>
+
+              <div class="slots">
+                <article v-for="(slot, slotIndex) in activeDraft.slots" :key="slotIndex" class="slot-card">
+                  <div class="slot-head">
+                    <strong>槽位 #{{ slotIndex + 1 }} · {{ slot.slot_key || '未命名' }}</strong>
+                    <button type="button" class="icon-button" title="移除槽位" aria-label="移除槽位" @click="removeSlot(slotIndex)"><Trash2/></button>
+                  </div>
+                  <div class="form-grid slot-grid">
+                    <label>
+                      <span>槽位键 <b>*</b></span>
+                      <input v-model="slot.slot_key" :aria-label="`槽位 ${slotIndex + 1} 键`" />
+                      <small v-for="(error, n) in slotErrors(slotIndex).filter(item => item.field===`slots[${slotIndex}].slot_key`)" :key="n" class="field-error">{{ error.message }}</small>
+                    </label>
+                    <label>
+                      <span>用途 <b>*</b></span>
+                      <select v-model="slot.kind" :aria-label="`槽位 ${slotIndex + 1} 用途`">
+                        <option value="main">主图 main</option>
+                        <option value="sku">SKU 图 sku</option>
+                        <option value="detail">详情图 detail</option>
+                      </select>
+                      <small v-for="(error, n) in slotErrors(slotIndex).filter(item => item.field===`slots[${slotIndex}].kind`)" :key="n" class="field-error">{{ error.message }}</small>
+                    </label>
+                    <label>
+                      <span>颜色（SKU 必填）</span>
+                      <select :value="slot.color_code ?? ''" :aria-label="`槽位 ${slotIndex + 1} 颜色`" @change="setSlotColor(slotIndex, $event)">
+                        <option value="">不指定颜色（主图/详情可用）</option>
+                        <option v-for="color in allowedColors" :key="color" :value="color">{{ color }}</option>
+                      </select>
+                      <small v-for="(error, n) in slotErrors(slotIndex).filter(item => item.field===`slots[${slotIndex}].color_code`)" :key="n" class="field-error">{{ error.message }}</small>
+                    </label>
+                    <label>
+                      <span>底图资产 <b>*</b></span>
+                      <select v-model="slot.base_asset_id" :aria-label="`槽位 ${slotIndex + 1} 底图`">
+                        <option value="">请选择底图</option>
+                        <option v-for="asset in LOCAL_BASE_ASSETS" :key="asset.id" :value="asset.id">{{ asset.label }}</option>
+                      </select>
+                      <small v-for="(error, n) in slotErrors(slotIndex).filter(item => item.field===`slots[${slotIndex}].base_asset_id`)" :key="n" class="field-error">{{ error.message }}</small>
+                    </label>
+                    <label>
+                      <span>排序号</span>
+                      <input v-model.number="slot.sort_no" type="number" min="0" step="1" :aria-label="`槽位 ${slotIndex + 1} 排序`" />
+                      <small v-for="(error, n) in slotErrors(slotIndex).filter(item => item.field===`slots[${slotIndex}].sort_no`)" :key="n" class="field-error">{{ error.message }}</small>
+                    </label>
+                  </div>
+                  <small v-for="(error, n) in slotErrors(slotIndex).filter(item => !['slot_key','kind','color_code','base_asset_id','sort_no'].some(key => item.field===`slots[${slotIndex}].${key}`))" :key="`slot-${n}`" class="field-error">{{ error.message }}</small>
+
+                  <div class="slot-preview">
+                    <div v-for="side in previewSides" :key="side" class="side-preview">
+                      <small>{{ side==='front' ? '正面' : '背面' }}可印区</small>
+                      <div class="preview-canvas" :style="{backgroundColor:shadowItem(slot.base_asset_id)?.color ?? '#31465a'}">
+                        <span
+                          v-for="item in regionOnSide(activeDraft, slotIndex, side)"
+                          :key="item.index"
+                          class="region-box"
+                          :style="placementStyle(item.region.placement)"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="regions">
+                    <div v-for="(region, regionIndex) in slot.regions" :key="regionIndex" class="region-card">
+                      <div class="region-head">
+                        <strong>可印区 #{{ regionIndex + 1 }}</strong>
+                        <button type="button" class="icon-button" title="移除可印区" aria-label="移除可印区" @click="removeRegion(slotIndex, regionIndex)"><X/></button>
+                      </div>
+                      <div class="form-grid region-grid">
+                        <label>
+                          <span>面别</span>
+                          <select v-model="region.side" :aria-label="`槽位 ${slotIndex + 1} 区域 ${regionIndex + 1} 面别`">
+                            <option value="front">正面 front</option>
+                            <option value="back">背面 back</option>
+                          </select>
+                        </label>
+                        <label>
+                          <span>X</span>
+                          <input v-model.number="region.placement.x" type="number" step="0.05" :aria-label="`槽位 ${slotIndex + 1} 区域 ${regionIndex + 1} X`" />
+                        </label>
+                        <label>
+                          <span>Y</span>
+                          <input v-model.number="region.placement.y" type="number" step="0.05" :aria-label="`槽位 ${slotIndex + 1} 区域 ${regionIndex + 1} Y`" />
+                        </label>
+                        <label>
+                          <span>宽</span>
+                          <input v-model.number="region.placement.width" type="number" step="0.05" :aria-label="`槽位 ${slotIndex + 1} 区域 ${regionIndex + 1} 宽`" />
+                        </label>
+                        <label>
+                          <span>高</span>
+                          <input v-model.number="region.placement.height" type="number" step="0.05" :aria-label="`槽位 ${slotIndex + 1} 区域 ${regionIndex + 1} 高`" />
+                        </label>
+                        <label>
+                          <span>旋转°</span>
+                          <input v-model.number="region.placement.rotation_deg" type="number" min="-180" max="180" step="1" :aria-label="`槽位 ${slotIndex + 1} 区域 ${regionIndex + 1} 旋转`" />
+                        </label>
+                        <label>
+                          <span>印刷宽mm</span>
+                          <input
+                            :value="region.placement.print_width_mm ?? ''"
+                            type="number"
+                            min="1"
+                            step="1"
+                            :aria-label="`槽位 ${slotIndex + 1} 区域 ${regionIndex + 1} 印刷宽`"
+                            @input="setPrintWidth(slotIndex, regionIndex, $event)"
+                          />
+                        </label>
+                      </div>
+                      <small v-for="(error, n) in regionErrors(slotIndex, regionIndex)" :key="`re-${n}`" class="field-error">{{ error.message }}</small>
+                    </div>
+                    <button type="button" @click="addRegion(slotIndex)"><Plus/>添加可印区</button>
+                  </div>
+                </article>
+                <button type="button" @click="addSlot"><Plus/>添加槽位</button>
+              </div>
+
+              <div class="form-actions">
+                <button type="submit" class="primary"><Save/>保存模板</button>
+                <button v-if="!activeDraft.is_new_set" type="button" @click="saveTemplate('save_as_new')"><Layers/>另存新版本</button>
+                <button type="button" @click="cancelTemplate"><X/>取消编辑</button>
+                <small v-if="activeFrozen" class="danger">当前版本已冻结：直接保存会被阻止；请使用“另存新版本”。</small>
+              </div>
+            </form>
+          </template>
+        </template>
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.catalog {min-height:65vh}
+.catalog-toolbar,.catalog-title,.catalog-toolbar button,.editor-head,.inline-actions,.form-actions,.template-toolbar,.set-head,.set-actions,.slot-head,.region-head,.checks,.check,.required-sides {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.catalog-toolbar {justify-content:space-between;align-items:flex-start;margin-bottom:16px}
+.catalog-title {align-items:flex-start;flex-direction:column;gap:2px}
+.catalog-title h2 {margin:0}
+.catalog .primary {background:var(--accent);color:var(--cockpit-bg);font-weight:650}
+.catalog .primary:hover {filter:brightness(1.08)}
+.catalog button {padding:8px 12px;border:1px solid var(--line);background:var(--cockpit-input)}
+.catalog button.primary {border-color:transparent}
+.catalog .icon-button {padding:7px;width:34px;height:34px;color:var(--muted)}
+.catalog .icon-button:hover {color:var(--cockpit-danger)}
+.catalog input,.catalog select {width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input);padding:8px 10px;font:inherit;color:inherit}
+.catalog input:disabled {opacity:.65}
+.catalog label {display:flex;flex-direction:column;gap:5px;font-size:13px;min-width:0}
+.catalog label > span {color:var(--muted)}
+.catalog label b {color:var(--cockpit-danger);font-weight:600}
+.catalog .check {flex-direction:row;align-items:center;gap:6px;color:inherit}
+.catalog .check input {width:16px;height:16px;padding:0;accent-color:var(--accent)}
+.catalog-layout {display:grid;grid-template-columns:minmax(210px,250px) minmax(0,1fr);gap:22px;align-items:start}
+.product-side {display:flex;flex-direction:column;gap:8px;border-right:1px solid var(--line);padding-right:16px;min-height:220px}
+.product-item {justify-content:flex-start;text-align:left;gap:10px;border-color:var(--line);background:var(--panel);padding:10px;min-width:0}
+.product-item[aria-pressed=true] {border-color:var(--accent);color:var(--accent);background:var(--soft)}
+.item-icon {width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--cockpit-input);flex:none}
+.item-copy {display:flex;flex-direction:column;gap:2px;min-width:0}
+.item-copy strong,.item-copy small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.item-copy small {color:var(--muted);font-weight:400}
+.new-item {border-style:dashed}
+.catalog-main {min-width:0}
+.editor-head {justify-content:space-between;align-items:baseline;margin-bottom:12px}
+.editor-head h2 {margin:0;font-size:18px}
+.notice,.error-summary,.warning-summary,.success {display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;border-radius:8px;padding:10px 12px;margin:10px 0;font-size:13px}
+.notice,.error-summary {border:1px solid var(--cockpit-danger);color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 8%,transparent)}
+.warning-summary {border:1px solid var(--line);color:var(--muted);background:var(--cockpit-input)}
+.success {border:1px solid var(--accent);color:var(--accent);background:var(--soft)}
+.error-summary {flex-direction:column;gap:4px}
+.error-summary button {margin-top:4px}
+.form-block {border:1px solid var(--line);border-radius:9px;background:var(--panel);padding:14px 16px 16px;margin:0 0 16px}
+.form-block legend {padding:0 6px;font-weight:650;font-size:14px}
+.form-block legend small {font-weight:400}
+.form-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px 14px}
+.attributes-grid {grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.field-error {color:var(--cockpit-danger);font-size:12px;line-height:1.45}
+.row-error {grid-column:1/-1}
+.variant-row {display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(150px,auto);gap:10px;align-items:end;border-top:1px solid var(--line);padding:12px 0}
+.variant-row:first-of-type {border-top:none}
+.variant-side {display:flex;align-items:center;gap:6px;min-width:0;padding-bottom:2px}
+.garment-code {display:block;font-size:12px;border:1px solid var(--line);border-radius:6px;padding:8px;background:var(--cockpit-input);overflow-wrap:anywhere;flex:1}
+.inline-actions {margin-top:8px}
+.form-actions {margin-top:16px}
+.form-actions small {margin-left:auto}
+.template-toolbar {justify-content:space-between;margin-bottom:14px}
+.template-sets {display:grid;gap:12px;margin-bottom:18px}
+.set-card {border:1px solid var(--line);border-radius:9px;background:var(--panel);padding:14px}
+.set-card.frozen {border-color:var(--accent);background:color-mix(in srgb,var(--accent) 4%,var(--panel))}
+.set-head {justify-content:space-between;align-items:flex-start}
+.set-head strong {font-size:14px}
+.badges {display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.badge {display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:2px 8px;font-size:12px;color:var(--muted);background:var(--cockpit-input)}
+.badge svg {width:13px;height:13px}
+.badge.frozen {color:var(--accent);border-color:var(--accent)}
+.badge.editable {color:var(--cockpit-muted)}
+.set-actions {justify-content:flex-end}
+.set-actions button {font-size:12px;padding:6px 9px}
+.version-history {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--muted)}
+.history-item {border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+.slot-summary {display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.slot-chip {font-size:12px;color:var(--muted);border:1px dashed var(--line);border-radius:6px;padding:2px 7px}
+.template-editor {border:1px solid var(--accent);border-radius:10px;padding:16px;background:var(--panel);margin-top:8px}
+.template-editor .form-grid {margin-bottom:12px}
+.required-sides {margin:6px 0 10px;font-size:13px;color:var(--muted)}
+.slots {display:grid;gap:14px;margin-top:12px}
+.slot-card {border:1px solid var(--line);border-radius:9px;padding:12px;background:var(--cockpit-input)}
+.slot-head,.region-head {justify-content:space-between;margin-bottom:10px}
+.slot-preview {display:grid;grid-template-columns:repeat(2,minmax(0,160px));gap:10px;margin:10px 0}
+.side-preview {display:flex;flex-direction:column;gap:4px}
+.preview-canvas {position:relative;width:100%;aspect-ratio:1;border-radius:7px;border:1px solid var(--line);overflow:hidden}
+.region-box {position:absolute;border:1.5px solid #fff;background:rgba(255,255,255,.18);box-shadow:0 0 0 1px rgba(0,0,0,.25);transform-origin:center}
+.regions {display:flex;flex-direction:column;gap:8px}
+.region-card {border:1px dashed var(--line);border-radius:8px;padding:10px;background:var(--panel)}
+.region-grid {grid-template-columns:repeat(auto-fit,minmax(100px,1fr))}
+.small-empty {padding:36px 0;font-size:13px}
+.empty.small-empty {gap:6px}
+.catalog .empty {min-height:140px}
+@media(max-width:980px){.catalog-layout{grid-template-columns:1fr}.product-side{border-right:none;border-bottom:1px solid var(--line);padding:0 0 12px;flex-direction:row;flex-wrap:wrap}.product-item{flex:1 1 220px}.variant-row{grid-template-columns:repeat(2,minmax(0,1fr))}.variant-side{grid-column:1/-1}}
+@media(max-width:640px){.form-grid,.attributes-grid,.region-grid,.slot-preview{grid-template-columns:1fr}.slot-preview{grid-template-columns:repeat(2,minmax(0,1fr))}.catalog-toolbar{align-items:stretch;flex-direction:column}.catalog-toolbar .primary{align-self:flex-start}}
+</style>

@@ -1,6 +1,6 @@
 export type FileAction = 'choose'|'retry'|'cancel'|'download'
 export type Runtime = {
-  imports?:{key:string;name:string;progress:number;state:string;category?:Category;error?:string}[]
+  imports?:{key:string;name:string;progress:number;state:string;category?:Category;kind?:'upload'|'extract';error?:string}[]
   sourceTick?:number
   events:'connecting'|'online'|'offline'|'disabled'
   task:'idle'|'running'|'interrupted'; progress:number; device?:string; lastSeen?:string

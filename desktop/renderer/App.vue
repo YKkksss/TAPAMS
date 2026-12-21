@@ -161,7 +161,7 @@ onUnmounted(() => {
       <TransferBar v-if="page!=='sources' && !warning" :profile="station"/>
       <SourcingPage v-if="page==='sources'" :profile="station"/>
       <SettingsPage v-else-if="page==='settings'" :profile="station" :look="appearance" @change="setLook"/>
-      <InboxPage v-else :rows="batches" :busy="busy" :error="!!warning" :can-read="!!station && !warning"/>
+      <InboxPage v-else :rows="batches" :runtime="station.runtime" :busy="busy" :error="!!warning" :can-read="!!station && !warning" @refresh="sync()"/>
     </main>
   </template>
 </template>

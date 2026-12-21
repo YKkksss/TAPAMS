@@ -10,7 +10,7 @@ function createSourcing(options) {
   const jobs=[], cache=new Map();
   let running=false, tick=0;
   function publish() {
-    update({imports:jobs.map(({key,name,state,progress,category,error})=>({key,name,state,progress,category,error})),sourceTick:tick});
+    update({imports:jobs.map(({key,name,state,progress,category,error,kind})=>({key,name,state,progress,category,error,kind})),sourceTick:tick});
   }
   function remember(id,image) {
     if (cache.size>=48) cache.delete(cache.keys().next().value);
@@ -91,7 +91,7 @@ function createSourcing(options) {
     }
     if (!selected.length) return {status:'skipped',complete:false,images:[]};
     const key='extract-'+randomUUID();
-    const task={key,name:selected.length===1?'本机提取 · '+selected[0].name:'本机提取 · '+selected.length+' 张服装素材',state:'extracting',progress:1,category:'garment',extractInput:{items:input.items.map(item=>({id:item.id,revision:item.revision})),face_mode:input.face_mode||'front'}};
+    const task={key,name:selected.length===1?'本机提取 · '+selected[0].name:'本机提取 · '+selected.length+' 张服装素材',state:'extracting',progress:1,category:'garment',kind:'extract',extractInput:{items:input.items.map(item=>({id:item.id,revision:item.revision})),face_mode:input.face_mode||'front'}};
     jobs.push(task);
     publish();
     try {
@@ -160,7 +160,7 @@ function createSourcing(options) {
       const group=randomUUID();
       for (const file of files) {
         const valid=path.isAbsolute(file)&&/\.(png|jpe?g)$/i.test(file);
-        jobs.push({key:randomUUID(),group,name:path.basename(file),path:file,
+        jobs.push({key:randomUUID(),group,kind:'upload',name:path.basename(file),path:file,
           state:valid?'queued':'invalid',progress:0,error:valid?'':'仅支持 PNG、JPEG'});
       }
     } else if (action==='clear') {

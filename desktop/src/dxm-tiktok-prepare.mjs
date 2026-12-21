@@ -1,10 +1,10 @@
 import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {pathToFileURL} from 'node:url';
+import {adapterRoot} from './adapter-root.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {normalizePackageDefaults} from './dxm-product-import.mjs';
 
-const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 export const TIKTOK_POSTER_PATH=Object.freeze(['日用雑貨(家居用品)','室内装飾(装饰)','ポスター・プリント(印刷制品)']);
 const fail=message=>{throw new Error(message);};
 const positive=value=>value!==null&&value!==''&&Number.isFinite(Number(value))&&Number(value)>0;
@@ -151,7 +151,7 @@ export function comparableTiktokSaveSnapshot(snapshot){
 }
 
 export function createDxmTiktokPreparer(configuration={}){
-  const library=()=>import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib/bit-cdp.mjs')).href);
+  const library=()=>import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||adapterRoot,'lib/bit-cdp.mjs')).href);
   function expectedFor(args){
     const url=new URL(args.platformEditUrl);if(url.origin!=='https://www.dianxiaomi.com'||url.pathname!=='/web/tiktokProduct/edit'||!/^\d{6,30}$/.test(url.searchParams.get('id')||''))fail('TikTok草稿编辑链接无效');
     if(args.targetStore?.platform!=='tiktok'||!args.targetStore.name||!args.erpConnection?.expectedAccount||!args.product?.sourceUrl)fail('TikTok草稿缺少明确的账号、店铺或来源商品');

@@ -1,6 +1,7 @@
 import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {pathToFileURL} from 'node:url';
+import {adapterRoot} from './adapter-root.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {temuGoodsId} from './geekbi.mjs';
 import {readTemuListing,listingReadiness,readCategoryDialog,readTemplateCategoryPath,readPackageUnits} from './dxm-listing-prepare.mjs';
@@ -11,7 +12,6 @@ import {sourcePriceContext,sourcePriceEvidence,verifySourcePriceEvidence,complet
 import {validateExistingDxmPrices,isPriceField,SOURCE_PRICE_POLICY} from './listing-field-policy.mjs';
 export {readDxmCategoryCatalog as readTemuCategoryCatalog};
 
-const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const listUrl='https://www.dianxiaomi.com/web/popTemu/pageList/draft';
 const copy=value=>structuredClone(value);
 const now=()=>new Date().toISOString();
@@ -442,7 +442,7 @@ export function readTemplateField(label){
 }
 
 export function createDxmTemplateBrowser(configuration={},transport){
-  const library=()=>transport||import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib/bit-cdp.mjs')).href);
+  const library=()=>transport||import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||adapterRoot,'lib/bit-cdp.mjs')).href);
   const lastOwnedUrl=new Map();
   function diagnosticText(args,input,limit=300){
     let value=String(input??'');

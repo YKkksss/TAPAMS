@@ -1,9 +1,9 @@
 import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {pathToFileURL} from 'node:url';
+import {adapterRoot} from './adapter-root.mjs';
 import {isDeepStrictEqual} from 'node:util';
 
-const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const positive=value=>Number.isFinite(Number(value))&&Number(value)>0;
 const normalizeTitle=value=>typeof value==='string'?value.replace(/ {2,}/g,' '):value;
 const valueOf=(snapshot,label)=>snapshot.items.find(item=>item.label===label);
@@ -340,7 +340,7 @@ export function listingAction({expected,action,locator,value,initialization}){
 }
 
 export function createDxmListingPreparer(configuration={},transport){
-  const moduleFor=name=>transport?.[name]?Promise.resolve(transport[name]):import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib',name)).href);
+  const moduleFor=name=>transport?.[name]?Promise.resolve(transport[name]):import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||adapterRoot,'lib',name)).href);
   async function owned(args,fn,{keepOnError=false,openIfClosed=true}={}){
     if(args.browserConfig?.type!=='chrome')fail('认领后补全只支持绑定的谷歌浏览器');
     const lib=await moduleFor('bit-cdp.mjs'),info=await connectTaskBrowser(lib,args.browserConfig,openIfClosed),browser=await lib.connect(info.ws);let page,targetId,finished=false;
@@ -354,7 +354,7 @@ export function createDxmListingPreparer(configuration={},transport){
     if(!template?.draftId)fail('请为目标店铺选择已校验的商品母稿');
     return owned(args,async page=>{
       const {waitForMotherForm,readMotherExtras,checkMother}=await moduleFor('temu-mothers.mjs');
-      const {readPage}=await import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'inspect-draft.mjs')).href);
+      const {readPage}=await import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||adapterRoot,'inspect-draft.mjs')).href);
       const exact={...store,...template,expectedStore:store.expectedStore||store.name,expectedSite:store.expectedSite||store.site,erpConnection:args.erpConnection};
       await waitForMotherForm(page,exact,{timeout:90000});
       const mother=await page.evaluate(readPage,exact),extra=await page.evaluate(readMotherExtras);

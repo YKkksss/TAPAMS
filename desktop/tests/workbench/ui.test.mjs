@@ -1,0 +1,164 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import path from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {_electron} from 'playwright'
+import sharp from 'sharp'
+
+async function login(page) {
+  await page.getByLabel('账号',{exact:true}).fill('tester')
+  await page.getByLabel('密码',{exact:true}).fill('password')
+  await page.getByRole('button',{name:'登录',exact:true}).click()
+}
+
+test('登录进入待办、批次、外观与窄屏导航', async t => {
+  const dir = mkdtempSync(path.join(tmpdir(),'tapams-p04b-'))
+  let app
+  t.after(async () => {
+    try { await app?.close() }
+    finally { rmSync(dir,{recursive:true,force:true,maxRetries:6}) }
+  })
+  const bytes = await sharp({create:{width:8,height:8,channels:4,background:'#ccc'}}).png().toBuffer()
+  writeFileSync(path.join(dir,'fixture.png'),bytes)
+  app = await _electron.launch({
+    args:[fileURLToPath(new URL('./fixture.cjs',import.meta.url)), '--user-data-dir='+dir],
+    env:{...process.env, P04_TEST_ROOT:dir, TAPAMS_API_ORIGIN:'https://example.invalid', TAPAMS_STORAGE_ORIGIN:'https://storage.invalid'}, timeout:12000
+  })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(4000)
+  const click = name => page.getByRole('button',{name,exact:true}).click()
+  const shot = async name => {
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    const bytes = await page.screenshot()
+    assert.ok(bytes.length > 5000, name)
+  }
+  await page.setViewportSize({width:390,height:844})
+  await page.getByText('登录工作台').waitFor()
+  await shot('login')
+  await click('注册新账号')
+  await shot('register')
+  await click('已有账号，去登录')
+  await login(page)
+  await page.setViewportSize({width:1200,height:800})
+  await page.getByRole('heading',{name:'待办'}).waitFor()
+  assert.equal(await page.locator('input[type=password]').count(),0)
+  await page.getByText('印花提取').waitFor()
+  const foreign = await app.evaluate(async ({BrowserWindow},preload) => {
+    const win = new BrowserWindow({show:false,webPreferences:{preload,contextIsolation:true,sandbox:true,nodeIntegration:false}})
+    try {
+      await win.loadURL('about:blank')
+      return await win.webContents.executeJavaScript('window.pod.connect()')
+    } finally { win.destroy() }
+  },fileURLToPath(new URL('../../workbench/preload.cjs',import.meta.url)))
+  assert.deepEqual(foreign,{ok:false,error:'denied'})
+  await shot('inbox')
+  await click('待处理 1')
+  assert.equal(await page.locator('details').count(),1)
+  await page.locator('summary').click()
+  await page.getByText(/批次编号/).waitFor()
+  await page.getByText('模板缺失').waitFor()
+  await click('上传素材')
+  await page.getByText('上传中').waitFor()
+  await page.getByRole('link',{name:'设置'}).click()
+  await page.getByText('已核验').waitFor()
+  await click('下载素材')
+  await page.getByText('已保存').waitFor()
+  assert.deepEqual(readFileSync(path.join(dir,'download.png')),bytes)
+  await click('下载素材')
+  await page.getByText(/文件已存在/).waitFor()
+  assert.deepEqual(readFileSync(path.join(dir,'download.png')),bytes)
+  await click('雾光白')
+  await click('翡翠绿')
+  await click('星云紫')
+  await page.reload()
+  await page.getByText('设备与连接').waitFor()
+  assert.equal(await page.locator('html').getAttribute('data-cockpit-accent'),'violet')
+  assert.equal(await page.locator('html').getAttribute('data-cockpit-theme'),'light')
+  await shot('settings')
+  await page.getByRole('link',{name:'选品中心'}).click()
+  await page.getByText('暂无本地素材',{exact:false}).waitFor()
+  for (const width of [2560,1920,1440,1280,1000]) {
+    await page.setViewportSize({width,height:900})
+    const {available,content,left,right}=await page.locator('.sourcing').evaluate(section=>{
+      const area=document.querySelector('#app').getBoundingClientRect()
+      const box=section.getBoundingClientRect()
+      return {available:area.width,content:box.width,left:box.left-area.left,right:area.right-box.right}
+    })
+    assert.ok(Math.abs(content-Math.min(available,Math.max(960,available*.9)))<1, String(width))
+    assert.ok(Math.abs(left-right)<1, '正文应在侧栏右侧的可用空间内居中')
+    await shot('sources-'+width)
+    if (width===2560 && process.env.TAPAMS_LAYOUT_CAPTURE) await page.screenshot({path:process.env.TAPAMS_LAYOUT_CAPTURE})
+  }
+  await page.setViewportSize({width:390,height:844})
+  await shot('compact-sources')
+  await click('菜单')
+  await page.getByRole('link',{name:'设置'}).click()
+  await page.getByText('设备与连接').waitFor()
+  await shot('compact')
+  assert.equal(await page.evaluate(() => typeof window.require),'undefined')
+  assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)),/access-test|refresh-test|sample/)
+  await click('菜单')
+  await page.getByRole('link',{name:'待办'}).click()
+  await page.getByText('印花提取').waitFor()
+  assert.doesNotMatch(await page.locator('body').innerText(),/组织代码|运营/)
+})
+
+test('进程重启恢复加密会话，主动退出和取消勾选均不保留',async t=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'tapams-remember-'))
+  let app
+  t.after(async()=>{
+    try { await app?.close() }
+    finally { rmSync(dir,{recursive:true,force:true,maxRetries:6}) }
+  })
+  async function open(){
+    await app?.close()
+    app=await _electron.launch({
+      args:[fileURLToPath(new URL('./fixture.cjs',import.meta.url)),'--user-data-dir='+dir],
+      env:{...process.env,P04_TEST_ROOT:dir,TAPAMS_API_ORIGIN:'https://example.invalid'},timeout:12000
+    })
+    const page=await app.firstWindow()
+    page.setDefaultTimeout(6000)
+    return page
+  }
+  const file=path.join(dir,'workbench-session.bin')
+  let page=await open()
+  assert.ok(await page.getByRole('checkbox').isChecked())
+  await login(page)
+  await page.getByText('印花提取').waitFor()
+  const encrypted=readFileSync(file)
+  assert.doesNotMatch(encrypted.toString(),/refresh-test|password|access-test/)
+  page=await open()
+  await page.getByText('印花提取').waitFor()
+  assert.notDeepEqual(readFileSync(file),encrypted)
+  await page.getByRole('button',{name:'退出登录'}).click()
+  await page.getByText('登录工作台').waitFor()
+  assert.throws(()=>readFileSync(file),{code:'ENOENT'})
+  await page.getByRole('checkbox').uncheck()
+  await login(page)
+  await page.getByText('印花提取').waitFor()
+  page=await open()
+  await page.getByText('登录工作台').waitFor()
+  assert.throws(()=>readFileSync(file),{code:'ENOENT'})
+})
+
+test('离线启动不能进入待办', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(),'tapams-offline-'))
+  let app
+  try {
+    app = await _electron.launch({
+      args:[fileURLToPath(new URL('./fixture.cjs',import.meta.url)), '--user-data-dir='+dir],
+      env:{...process.env,P04_TEST_ROOT:dir,P04_OFFLINE:'1'},timeout:12000
+    })
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(4000)
+    await login(page)
+    await page.getByText(/服务器暂不可用/).waitFor()
+    assert.equal(await page.locator('details').count(),0)
+    assert.equal(await page.locator('input[type=password]').count(),1)
+  } finally {
+    await app?.close()
+    rmSync(dir,{recursive:true,force:true,maxRetries:6})
+  }
+})

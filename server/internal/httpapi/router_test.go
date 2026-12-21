@@ -27,7 +27,7 @@ func TestRouter(t *testing.T) {
 					return errors.New("依赖未连接")
 				}
 				return nil
-			})
+			}, nil)
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, httptest.NewRequest(test.method, test.path, nil))
 			id := w.Header().Get("X-Request-ID")

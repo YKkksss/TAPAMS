@@ -7,7 +7,7 @@ import {chromium} from 'playwright';
 import {createDxmTemplatePublisher,publicationOutcome,readPublicationList,publicationRowAction} from '../src/dxm-template-publish.mjs';
 import {templateSaveSnapshot} from '../src/dxm-template-browser.mjs';
 import {sourcePriceEvidence} from '../src/dxm-required-platform-browser.mjs';
-import {parseErpResponse,publicationReceipt,listingPublication} from '../../scripts/lib/temu-publish.mjs';
+import {parseErpResponse,publicationReceipt,listingPublication} from '../workspace-support/auto-listing/scripts/lib/temu-publish.mjs';
 
 const origin='https://www.dianxiaomi.com',draftId='910000000000004001',goodsId='601234567890001',sourceUrl=`https://www.temu.com/test-g-${goodsId}.html`,editUrl=`${origin}/web/popTemu/edit?id=${draftId}`;
 const clone=value=>structuredClone(value);

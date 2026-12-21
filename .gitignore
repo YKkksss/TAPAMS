@@ -31,3 +31,10 @@
 /desktop/docs/
 /desktop/public/partner-media/
 /desktop/workspace-support/auto-listing/README.md
+
+# 本机试验工具、样例、外部接口快照与受控原件仅留本地，不纳入仓库跟踪
+/.p02-e2e-bin/
+/examples/
+/docs/api/miaoshou/
+/docs/FU-3-A_泰国服装POD工作台_IT项目执行与验收手册_V1.6.docx
+/docs/系统模块架构图.png

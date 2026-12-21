@@ -1,13 +1,13 @@
 # 泰国服装 POD 系统：接口设计文档
 
-**版本：1.0.0-design.1 · 一期设计稿。** 本文说明 Electron 桌面端、本地执行器与 Go 服务端如何协作。配套 [OpenAPI 3.0.3 契约](./tapams.openapi.json) 收录 13 个模块、71 个路径、88 个 HTTP 操作。示例使用虚拟 ID 与保留域名，不代表服务器已经部署或妙手账号已经联调。
+**版本：1.0.0-design.2 · 一期设计稿（已同步 V1.6）。** 本文说明 Web 工作台、受控本地执行器与 Go 服务端如何协作。图示为 Web 工作台；现阶段由 Electron 承载页面与本地执行器，浏览器独立运行能力不由本契约推定。配套 [OpenAPI 3.0.3 契约](./tapams.openapi.json) 收录 13 个模块、76 个路径、93 个 HTTP 操作（含注册、登录与发布稿查询）。示例使用虚拟 ID 与保留域名，不代表服务器已经部署或妙手账号已经联调。
 
-**设计依据：** [项目需求与补充 S01～S05](./泰国服装POD自动化商品生产与多店铺上架系统-项目需求文档.md) · [技术栈与架构设计](./泰国服装POD系统-技术栈与架构设计.md) · [数据库设计](./泰国服装POD系统-数据库设计文档.md) · [一期开发评估](./泰国服装POD系统-一期详细需求拆解与开发评估.md)。
+**设计依据：** [系统模块架构图 V1.6](./系统模块架构图.png) · [项目需求与补充 S01～S05](./泰国服装POD自动化商品生产与多店铺上架系统-项目需求文档.md) · [技术栈与架构设计](./泰国服装POD系统-技术栈与架构设计.md) · [数据库设计](./泰国服装POD系统-数据库设计文档.md) · [一期开发评估](./泰国服装POD系统-一期详细需求拆解与开发评估.md)。
 
 | 谁在用 | 推荐阅读 |
 | --- | --- |
 | 产品、运营与测试 | 第 1 节业务路径、第 4 节完整示例、第 8 节验收场景 |
-| 桌面端、Go 与联调人员 | 第 2 节接口规范、第 3 节逐项接口、第 5～7 节跨端约束 |
+| Web 工作台、本地执行器、Go 与联调人员 | 第 2 节接口规范、第 3 节逐项接口、第 5～7 节跨端约束 |
 | 生成客户端、建立模拟服务 | 导入同目录的 `tapams.openapi.json`；路径拼接一次 `/api/v1`，在测试环境替换占位域名 |
 
 ## 1. 主流程与边界
@@ -16,7 +16,7 @@
 
 ```mermaid
 sequenceDiagram
-    participant UI as 桌面工作台
+    participant UI as Web 工作台
     participant GO as Go 服务端
     participant PC as 本地执行器
     participant ERP as 妙手 API
@@ -24,11 +24,13 @@ sequenceDiagram
     GO-->>UI: 返回批次，后台处理并通知
     UI->>GO: 审核具体版本
     GO-->>UI: 印花编码、预留格位
-    UI->>GO: 预检组合并提交目标店铺
+    UI->>GO: 固定商品，预检并创建已选印花与模板组合（不选店）
     GO-->>UI: 202 和 batch_id
     PC->>GO: 领取合图步骤并续约
     PC->>GO: 上传成图，回传文件标识
-    GO->>ERP: 按店提交已核验的商品
+    GO-->>UI: 展示独立发布稿、可选店铺和既有发布状态
+    UI->>GO: 按稿提交已勾选店铺，跳过空行
+    GO->>ERP: 仅提交已核验的发布稿与店铺组合
     ERP-->>GO: 受理回执或可查证的结果
     GO-->>UI: SSE 通知状态变化
     UI->>GO: 查询批次、逐店结果和失败详情
@@ -36,18 +38,18 @@ sequenceDiagram
 
 | 链路 | 做什么 | 禁止混淆的边界 |
 | --- | --- | --- |
-| Vue → Electron 主进程 | 通过具名 IPC 选择文件、发起业务操作、展示结果 | 渲染进程不能直接操作 Node、读访问令牌、传入任意脚本 |
-| 桌面主进程 → Go | HTTPS 提交业务请求、领取任务、读取 SSE | 组织由服务端身份决定，桌面端不连接 PostgreSQL 或 Redis |
+| Web 工作台 → 本地执行器 | 通过受限桥接选择文件、发起本地步骤、展示结果 | 页面不能直接操作 Node、读访问令牌、传入任意脚本 |
+| 本地执行器 → Go | HTTPS 提交业务请求、领取任务、读取 SSE | 组织由服务端身份决定，本地执行器不连接 PostgreSQL 或 Redis |
 | 本地执行器 → 用户授权浏览器 | Playwright、CDP 在本机读取支持的页面，必要时执行被授权的页面动作 | Go 不启动或远程调试浏览器；不上传 Cookie、调试地址、浏览器配置文件 |
-| Go → 外部服务 | 选品数据接口、印花二创、妙手店铺与上架、经授权的专业检测 | 外部 AI 生图只进入印花二创；泰语标题使用词库和模板。第三方接口不是桌面端直调接口 |
-| 桌面端 → 对象存储 | 依服务端签发的短期授权上传、下载指定文件 | 不公开整个文件桶。依赖本机的步骤在关机后等待，已上传资料的云端步骤可继续 |
+| Go → 外部服务 | 选品数据接口、印花二创、妙手店铺与上架、经授权的专业检测 | 外部 AI 生图只进入印花二创；泰语标题使用词库和模板。第三方接口不是 Web 工作台或本地执行器直调接口 |
+| Web 工作台 / 本地执行器 → 对象存储 | 依服务端签发的短期授权上传、下载指定文件 | 不公开整个文件桶。依赖本机的步骤在关机后等待，已上传资料的云端步骤可继续 |
 
 ### 1.1 研发先打通的路径
 
-1. 预配置业务身份、妙手连接与归档模板。登录后从 `GET /me` 获得组织、成员、设备和权限；店铺库从授权候选中增加目标店。
+1. 账号注册或登录后，从 `GET /me` 取得当前会话身份。归档、妙手授权及店铺选择在各自业务环节核验，不阻断自有印花入池。
 2. 先接自有印花直通。上传、核验、入池、检查和终审后，确认编号与归档位置可查。再接趋势采集、链接采集及二创分支。
-3. 选中已通过印花、款式版本、模板版本、有效规格与目标店铺，预检数量后创建批次。本地完成图像合成，Go 生成泰语标题和生产 SKU、校验图片并创建逐店记录。
-4. 服务端通过妙手提交并查询；若某项操作必须由浏览器执行，先经过设备授权、领取和提交许可。两条通道不能对同一笔未决发布并行提交。
+3. 固定一个基础商品版本，只为选中的“已审核印花版本 × 该商品模板版本”组合创建发布稿。本地合成主图、SKU 图与详情图，Go 生成差异化泰语标题和生产 SKU，核验图片后才允许选店。
+4. 按发布稿选择目标店铺，仅为勾选格建立逐店记录。服务端通过妙手 ERP API 提交并核对结果；若某项操作必须由浏览器执行，先经过设备授权、领取和提交许可。两条通道不能对同一笔未决发布并行提交。
 
 ## 2. 通用协议
 
@@ -57,7 +59,7 @@ sequenceDiagram
 
 | 请求头 | 使用规则 |
 | --- | --- |
-| `Authorization: Bearer <access_token>` | 除登录及刷新外均需要，包括 SSE。令牌只用于本系统，不能发给签名 URL 或妙手 |
+| `Authorization: Bearer <access_token>` | 除设备连接、旧版凭据交换及刷新外均需要，包括 SSE。令牌只用于本系统，不能发给签名 URL 或妙手 |
 | `Content-Type: application/json` | 有 JSON 请求体时使用；对象存储直传按签发的请求头上传原始字节 |
 | `Idempotency-Key: <UUID>` | 第 3 节标记 K 的操作必传。首次操作生成，网络重试沿用，用户发起新业务动作才更换 |
 | `If-Match: "3"` | 标记 V 的操作必传。使用目标记录 `row_version` 的带双引号十进制值。印花终审用印花版本行，单店重试用逐店记录行，不使用批次版本 |
@@ -74,7 +76,7 @@ sequenceDiagram
 
 ### 2.2 身份、授权与防重
 
-**登录假设：** 一期按预配置成员及一次性登录凭据设计，不开放公众注册。`organization_code` 是登录时选择的组织，不是已获得的权限；只有身份服务校验通过后才能签发会话。具体身份提供方不属于本契约。刷新令牌由系统安全存储保管，刷新成功后轮换，注销后撤销。
+**一期账号会话：** 注册和登录均提交 `username`（3～32 位，不区分大小写，首位字母或数字，其余还可含 `_.-`）、`password`（至少 8 字符，最多 72 UTF-8 字节）、`device_key`（安装 UUID）、`client_version`。账号已存在返回 409，凭据错误返回 401，频率超限返回 429。除注册、登录和刷新外，每个业务接口均要求 `Authorization: Bearer <access_token>`，包括事件流；刷新只接受刷新令牌。访问令牌仅存主进程内存；默认使用本机系统加密保存刷新凭据，重启后在线轮换并校验组织、成员与设备。退出清除并撤销，7 天有效期不随重启延长。新注册账号功能一致，不提供角色和权限管理；同公司共享业务数据，跨组织仍隔离。素材返回 uploaded_by、corrected_by 和各意图的 confirmed_by；审计事件包含 actor_id 与可选 actor_name，操作人以实际会话为准。
 
 | 身份标记 | 允许范围 |
 | --- | --- |
@@ -123,7 +125,8 @@ sequenceDiagram
 
 | 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
 | --- | --- | --- | --- | --- | --- |
-| 登录并登记设备<br>`login` | `POST /sessions` | 凭证交换 | Body `Login` | 201 `Session` | 授权码校验后解析组织成员，登记或复用本机安装标识；不开放自助注册。 |
+| 注册并登录<br>`register` | `POST /accounts` | 凭证交换 | Body `Login` | 201 `Session` | 加入公司工作空间，成员和会话独立，注册请求不能指定组织。 |
+| 登录并登记设备<br>`login` | `POST /sessions` | 凭证交换 | Body `Login` | 201 `Session` | 校验账号密码并复用安装标识。 |
 | 轮换登录令牌<br>`refreshSession` | `POST /sessions/refresh` | 凭证交换 | Body `Refresh` | 200 `Session` | 核对设备、成员与撤销状态。刷新凭据轮换；失效后重新登录。 |
 | 读取当前身份和能力<br>`getMe` | `GET /me` | 登录成员 | 无 | 200 `Account` | 供客户端决定显示哪些操作，服务端仍逐次鉴权。 |
 | 退出当前会话<br>`logout` | `DELETE /sessions/current` | 登录成员 | 无 | 204 | 撤销当前会话，不删除设备或外部平台授权。 |
@@ -168,9 +171,11 @@ sequenceDiagram
 | 修改或停用采集计划<br>`replaceCollectionRule` | `PUT /collection-rules/{id}` | 管理员 · K · V | Body `RuleWrite` | 200 `CollectionRule` | 停用用 enabled=false。历史批次不变。 |
 | 立即运行趋势采集<br>`runCollection` | `POST /collection-rules/{id}/runs` | 运营 · K | 无 | 202 `Queued` | 按当前规则快照采集，不以单链接采集替代趋势接口。 |
 | 按同行商品链接取图<br>`collectLink` | `POST /sources/link` | 运营 · K | Body `LinkIn` | 202 `Queued` | 限定支持的 HTTPS 商品来源；先走可用官方接口。需要本地浏览器时只下发已授权站点任务。 |
-| 现成印花直通或裂变<br>`createSource` | `POST /sources/upload` | 运营 · K | Body `UploadSource` | 202 `Queued` | 只接受已完成上传的印花。direct 不生图；generate 必须有 count 且不得再次对同一请求发起二创。 |
-| 查询选品池<br>`listSources` | `GET /sources` | 登录成员 · 分页 | `batch_id?`、`channel?`、`platform?` | 200 `SourceItemPage` | 按来源批次和渠道筛选。 |
-| 查来源图和关联印花<br>`getSource` | `GET /sources/{id}` | 登录成员 | 无 | 200 `SourceItem` | 原图通过资产 ID 访问。 |
+| 本地素材入池 `createSource` | `POST /sources/upload` | 运营 | UploadSource | 200 SourceReceipt | 每张独立登记，按组织与摘要去重，重复返回已有记录。 |
+| 查询选品池 `listSources` | `GET /sources` | 登录成员 · 分页 | category、sha256、batch_id、day 可选 | 200 SourceItemPage | 当前限本地来源，日期为北京时间。 |
+| 来源详情 `getSource` | `GET /sources/{id}` | 登录成员 | 无 | 200 SourceItem | 通过资产 ID 访问原图。 |
+| 手动改类 `correctSources` | `POST /sources/classify` | 运营 | SourceCorrection | 200 SourceChange | 一次 1～100 张，版本冲突整批回滚。 |
+| 确认处理 `confirmSources` | `POST /sources/confirm` | 运营 | SourceConfirmation | 200 SourceChange | 返回新增组数 changed，重复为 0。不发起付费调用。 |
 | 创建单面或双面提取任务<br>`extractDesign` | `POST /sources/{id}/extract` | 运营 · K | Body `Extraction` | 202 `Queued` | 仅对当前来源图提取，不跨商品配对。由本地执行器完成透明图及位置比例记录。 |
 
 ### 3.5 印花与二创
@@ -214,7 +219,7 @@ sequenceDiagram
 | 查询导出历史<br>`listExports` | `GET /archive-books/{id}/exports` | 登录成员 · 分页 | 无 | 200 `ExportPage` | 仅 ready 版本可以申请下载。 |
 | 查询导出进度和文件<br>`getExport` | `GET /archive-exports/{id}` | 登录成员 | 无 | 200 `Export` | 取得 asset_id 后申请短期下载。 |
 
-### 3.8 商品库与视觉模板
+### 3.8 商品库、视觉模板与发布稿
 
 固定资料、颜色尺码、模板及泰语标题规则使用不可变版本。
 
@@ -231,26 +236,32 @@ sequenceDiagram
 | 查模板版本<br>`getTemplate` | `GET /templates/{id}` | 登录成员 | `template_version_id?` | 200 `Template` | 路径为套系 ID，历史记录通过 template_version_id 查看。 |
 | 修订模板<br>`saveTemplate` | `PUT /templates/{id}` | 运营 · K · V | Body `TemplateWrite` | 200 `Template` | 全量提交；创建新模板版本，不覆盖既有套图。 |
 | 归档模板<br>`archiveTemplate` | `DELETE /templates/{id}` | 运营 · K · V | 无 | 204 | 不影响历史成图及发布记录。 |
+| 查询发布稿<br>`listReleaseDrafts` | `GET /release-drafts` | 登录成员 · 分页 | `style_id?`、`state?`、`draft_no?` | 200 `ReleaseDraftPage` | V1.6 的发布稿由商品、已审核印花和一套模板组成；每个“印花 × 模板”组合独立列出。契约已登记，服务端路由仍待实现。 |
+| 读取发布稿<br>`getReleaseDraft` | `GET /release-drafts/{id}` | 登录成员 | 无 | 200 `ReleaseDraft` | 返回内部稿号、商品/印花/模板版本、图片、泰语标题、生产 SKU 和可选店铺矩阵状态；不能用 SKU 代替稿号。契约已登记，服务端路由仍待实现。 |
 | 读取泰语标题规则<br>`listTitleRules` | `GET /title-rules` | 登录成员 · 分页 | 无 | 200 `TitleRulePage` | 选择固定规则版本，不调用外部 AI。 |
 | 发布泰语词库与模板版本<br>`saveTitleRule` | `POST /title-rules` | 管理员 · K | Body `TitleRuleIn` | 201 `TitleRule` | 同名规则新增版本，保留已生成商品标题。 |
 
 ### 3.9 组合与商品生产
 
-逐项列出印花、款式、模板和目标店，不展开未选择的组合。
+以第 4.3 节的两步选择为默认流程。一个基础商品可以持续维护多套模板，发布稿必须引用具体模板版本。P12、P13 以下写操作属于设计契约，不表示已接入妙手。
 
 | 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
 | --- | --- | --- | --- | --- | --- |
-| 预检组合与数量<br>`previewBatch` | `POST /batches/preview` | 运营 | Body `BatchInput` | 200 `Preview` | 只读计算，不发号、不生成、无费用。检验已批准版本、同款模板、规格及店铺权限。 |
-| 创建组合生产批次<br>`createBatch` | `POST /batches` | 运营 · K | Body `BatchInput` | 202 `Queued` | 冻结选择，按业务键去重；compose_only 不产生外部发布动作；另一个模式在前置完成后逐店提交。 |
+| 预检组合与数量<br>`previewBatch` | `POST /batches/preview` | 运营 | Body `BatchInput` | 200 `Preview` | 只读计算，不发号、不生成、无费用。按显式 `items` 计算发布稿数和“发布稿 × 店铺”任务数，检验已批准版本、同款模板、规格及店铺权限。 |
+| 创建组合生产批次<br>`createBatch` | `POST /batches` | 运营 · K | Body `BatchInput` | 202 `Queued` | 每个 item 生成一份发布稿；按业务键去重。`compose_only` 只生成稿，不创建逐店任务；兼容模式 `compose_and_publish` 全批至少选中一格，前置完成后仅向各行选中店铺提交。 |
 | 查询本系统生成商品<br>`listProducts` | `GET /products` | 登录成员 · 分页 | `batch_id?`、`state?`、`sku?` | 200 `ProductPage` | 不是第三方全店在线商品。 |
 | 读取商品版本<br>`getProduct` | `GET /products/{id}` | 登录成员 | 无 | 200 `Product` | id 是不可变商品版本主键，而非平台商品 ID。 |
 | 微调并重新合成<br>`adjustProduct` | `POST /products/{id}/adjustments` | 运营 · K · V | Body `AdjustIn` | 202 `Queued` | 只在尚未提交时操作。生成新商品版本，保留原图，resource_id 为新版本。不能把已发布商品自动替换重发。 |
-| 将完成的套图发往指定店铺<br>`publishProduct` | `POST /products/{id}/publish` | 运营 · K · V | Body `ShopTargets` | 202 `Queued` | 面向先合成后发布流程。仅接受 ready 或已冻结的完整版本，重新验证店铺及历史发布冲突。 |
+| 将完成的发布稿发往指定店铺<br>`publishProduct` | `POST /products/{id}/publish` | 运营 · K · V | Body `ShopTargets` | 202 `Queued` | 面向先合成后发布流程。仅接受 ready 或已冻结的完整发布稿/商品版本，重新验证店铺及历史发布冲突；重复的“发布稿 × 店铺”只保留一条任务。 |
 | 按完整 SKU 追溯印花<br>`lookupSku` | `GET /production-skus/lookup` | 登录成员 | `sku` | 200 `SkuTrace` | 精确匹配。URL 查询参数中的加号必须编码为 %2B；按冻结版本找回印花。 |
 
 ### 3.10 任务与进度
 
 云端、本地与人工步骤共用任务批次；SSE 只提示变化。
+
+**P03 任务控制：** 批次、步骤按创建时间和 ID 倒序分页，筛选条件变化后从第一页重新查询。取消使用批次的 `row_version`；恢复、重试使用步骤的版本。写请求带 UUID 格式的 `Idempotency-Key` 和带双引号的 `If-Match`，如 `"3"`。同键同意图返回原回执，换内容报 409；缺少版本报 428，过期版本报 412，应刷新快照后重新判断允许操作。
+
+取消仅涉及未开始且无待核对外部动作的工作，不中断在途操作。通用恢复和重试重新检查依赖、运行中的尝试和外部意图，不用于人工审批、提交或对账。
 
 | 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
 | --- | --- | --- | --- | --- | --- |
@@ -279,7 +290,7 @@ sequenceDiagram
 
 | 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
 | --- | --- | --- | --- | --- | --- |
-| 查逐店发布记录<br>`listPublications` | `GET /publications` | 登录成员 · 分页 | `batch_id?`、`shop_id?`、`product_id?`、`state?` | 200 `PublicationPage` | 按商品版本和店铺查业务结果，不联结重试次数计数。 |
+| 查逐店发布记录<br>`listPublications` | `GET /publications` | 登录成员 · 分页 | `batch_id?`、`shop_id?`、`product_id?`、`release_draft_id?`、`state?` | 200 `PublicationPage` | 按发布稿/商品版本和店铺查业务结果，不联结重试次数计数。 |
 | 取逐店发布详情<br>`getPublication` | `GET /publications/{id}` | 登录成员 | 无 | 200 `Publication` | 只返回已经取得证据的最新阶段。 |
 | 查提交历史<br>`listPublicationAttempts` | `GET /publications/{id}/attempts` | 登录成员 · 分页 | 无 | 200 `PublishAttemptPage` | 每条记录对应一次真实发布意图，查询回执不新增提交。 |
 | 查具体尝试的回执<br>`listReceipts` | `GET /publication-attempts/{id}/receipts` | 登录成员 · 分页 | 无 | 200 `ReceiptPage` | 按观测时间返回，脱敏敏感信息。 |
@@ -327,32 +338,21 @@ sequenceDiagram
 }
 ```
 
-桌面端向 `upload_url` 按指定请求头上传原始字节，再对 `POST /assets/{id}/complete` 发起无正文请求。核验结果必须为 `ready`。摘要、真实 MIME、文件大小和组织必须一致；仅上架主图及 SKU 图额外校验 S03。后续引用 `asset_id`，不是临时地址或用户本机路径。
+Web 工作台通过受控上传流程向 `upload_url` 按指定请求头上传原始字节，再对 `POST /assets/{id}/complete` 发起无正文请求；需要读取本机文件时由本地执行器代为完成。核验结果必须为 `ready`。摘要、真实 MIME、文件大小和组织必须一致；仅上架主图及 SKU 图额外校验 S03。后续引用 `asset_id`，不是临时地址或用户本机路径。
 
-`POST /sources/upload` 选择现成图直通：
-
-```json
-{
-  "route": "direct",
-  "face_mode": "front",
-  "faces": [
-    {
-      "side": "front",
-      "asset_id": "10000000-0000-4000-8000-000000000001"
-    }
-  ]
-}
-```
+完成核验后，桌面端本机识别，再逐张 `POST /sources/upload`。同次选择共用 group_id，返回 item 和 duplicate。自动分类为 print 或 garment，confidence 是规则参考分，不是概率。
 
 ```json
-{
-  "batch_id": "10000000-0000-4000-8000-000000000002",
-  "state": "created",
-  "resource_id": "10000000-0000-4000-8000-000000000003"
-}
+{"name":"sample.png","asset_id":"10000000-0000-4000-8000-000000000001","group_id":"10000000-0000-4000-8000-000000000002","auto_category":"print","confidence":82}
 ```
 
-直通跳过二创。另一分支传 `route: "generate"` 和 `count: 5` 等目标数量，不再对该请求额外提交二创。通过来源详情或 `GET /sources?batch_id=…` 取得印花版本。`pair` 模式要求同一款正背面各一，缺面不能作为完整候选；单面允许只有背印。
+用户可先向 `POST /sources/classify` 提交 items（id、revision 数组）与 category。人工修改不覆盖原预测，重复上传不撤销修正。冲突返回 409，须重新获取当前版本。确认时另发 `POST /sources/confirm`：
+
+```json
+{"items":[{"id":"10000000-0000-4000-8000-000000000003","revision":1}],"face_mode":"front","generate":false}
+```
+
+front/back 按张独立处理，pair 仅接受同类两张，按正背顺序配对。服装登记 extract，印花默认 direct，纯印花可选 generate=true 并指定 count 5～10。确认按有序来源、模式、分支和数量去重，只保留意图，后续仍需检查及人工终审。
 
 ### 4.2 检查、人工终审和 Excel
 
@@ -391,11 +391,24 @@ If-Match: "3"
 
 ### 4.3 预检与实际提交
 
-先调用 `POST /batches/preview`。请求与实际提交一致，但首次不带 `preview_hash`。这一行表示一款衣服、一套模板、一个生产规格、两家店。每增加一组印花与模板搭配，显式增加一条 `items`，避免按隐含规则把所有选项交叉相乘。
+**第一步：选组合、生成独立稿。** 固定一个 `style_version_id`，全选有效组合或只保留指定格。每个选中的 `(design_version_id, template_version_id)` 在 `items` 中明确列一行，引用同一款式的有效规格，禁止补全未选组合。双面成套印花按一个版本计。默认 `mode: "compose_only"`、各行 `shop_ids: []`，先用 `POST /batches/preview` 预检，再用 `POST /batches` 生成稿。未选店时 `publication_count` 与 `shop_variant_count` 均为 0。
+
+**第二步：按稿选店。** 取得每份稿的 `ReleaseDraft.id`、`draft_no`、`product_id` 和 `shop_matrix`。全选、行选、列选和逐格勾选都只作用于可选格；最终按 `(release_draft_id, shop_id)` 去重。对有选择的每一行，用 `getProduct` 核对该稿的当前商品版本与 `row_version`，以独立防重键、`If-Match` 和该行非空 `shop_ids` 调用 `POST /products/{id}/publish`。路径 ID 为商品版本 ID，不是基础商品、稿号或 SKU。空行跳过，整表为空时不得发起发布。
+
+| 架构图示例：固定 T01、已审核 P01 | 发布稿 | 该行店铺 | 逐店任务 |
+| --- | --- | --- | ---: |
+| 模特展示 | D01 | A、B | 2 |
+| 平铺展示 | D02 | B、C | 2 |
+| 场景展示 | D03 | A | 1 |
+
+图中代号用于展示，实际传 UUID。第一步 3 份稿，第二步 3 个非空行请求、5 条逐店任务，不是 9 条。按行保存各自的批次回执，不能把多行视为一次原子提交。按 `release_draft_id`、`shop_id` 查询进度、已核实的 `platform_item_url` 和失败原因 `reason`。例如仅 D02/C 明确失败且允许重试时，按该格的发布记录 ID 调用 `retryPublication`，其余四格不重发；未明结果先 `reconcilePublication`。
+
+**兼容示例：先选好目标的联动提交。** 下例仅一份稿选两家店，与上面的 3 稿示例分开。先调用 `POST /batches/preview`，请求与实际提交一致，但首次不带 `preview_hash`。
 
 ```json
 {
   "preview_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "draft_count": 1,
   "product_count": 1,
   "publication_count": 2,
   "unique_sku_count": 1,
@@ -437,7 +450,9 @@ If-Match: "3"
 }
 ```
 
-预检出现 `issues` 时按 `item_index`（从 0 起）和可选 `shop_id` 定位问题。正式提交重新验证权限、版本和文件，不能直接信任客户端计数。摘要过期或存在不兼容变更返回 409，重新预检。`compose_only` 可在本地成图后微调，再选择商品版本发到指定店铺；`compose_and_publish` 走一次勾选的正常路径，不再人工重复点发布。
+生产步骤完成后返回或可查询每份发布稿的 `ReleaseDraft.id`（关联字段 `release_draft_id`）、内部 `draft_no` 和 `template_version_id`。运营可以在没有店铺选择的 `compose_only` 结果上继续打开发布稿矩阵；`compose_and_publish` 中未选店的行只成稿；全批若没有任何选中的店铺格，服务端返回校验错误而不创建外部发布任务。
+
+预检出现 `issues` 时按 `item_index`（从 0 起）和可选 `shop_id` 定位问题。正式提交重新验证权限、版本和文件，不能直接信任客户端计数。摘要过期或存在不兼容变更返回 409，重新预检。`compose_only` 可在本地成图后微调，再选择发布稿/商品版本发到指定店铺；`compose_and_publish` 仅兼容已明确逐稿店铺的输入，不能默认全投，也不再对已提交的格重复调用 `publishProduct`。
 
 生成服装编码 `DS01+black+100`，与纯数字印花编码 `12588` 组合得到 `DS01+black+100+@12588`。SKU 由 Go 按规范生成，不由客户端手拼提交。查询字符串中的 `+` 应编码为 `%2B`：
 
@@ -558,6 +573,7 @@ Authorization: Bearer <access_token>
   "items": [
     {
       "id": "10000000-0000-4000-8000-000000000016",
+      "release_draft_id": "10000000-0000-4000-8000-000000000025",
       "batch_id": "10000000-0000-4000-8000-000000000014",
       "product_id": "10000000-0000-4000-8000-000000000015",
       "shop_id": "10000000-0000-4000-8000-000000000012",
@@ -565,11 +581,13 @@ Authorization: Bearer <access_token>
       "state": "published",
       "attempt_count": 1,
       "platform_item_id": "TH-EXAMPLE-001",
+      "platform_item_url": "https://shop.example.invalid/item/TH-EXAMPLE-001",
       "allowed_actions": [],
       "row_version": 5
     },
     {
       "id": "10000000-0000-4000-8000-000000000017",
+      "release_draft_id": "10000000-0000-4000-8000-000000000025",
       "batch_id": "10000000-0000-4000-8000-000000000014",
       "product_id": "10000000-0000-4000-8000-000000000015",
       "shop_id": "10000000-0000-4000-8000-000000000013",
@@ -646,6 +664,8 @@ Authorization: Bearer <access_token>
 4. 断线或退出时，未产生外部影响的步骤可由服务端回收。已发生或可能发生提交的步骤先对账。人工登录后通过允许的恢复动作继续，不重新无条件发布。
 5. `result` 回报由服务端计算业务摘要。已接受的相同尝试和相同结果可返回原结果；冲突摘要报 409，过期新结果报 410。迟到证据单独核实，不能覆盖新代次。
 
+同一尝试更换幂等键不得再申请提交许可。服务端核验设备店铺绑定、店铺授权、冻结商品和载荷摘要，并在同一事务登记调用与发布尝试。浏览器报提交成功只记录发布受理（`accepted`），步骤进入 `waiting_external`。租约到期时，普通本地步骤可回到 `waiting_device`；已取得许可且未回报的步骤进入 `uncertain`，不得自动重新提交。
+
 ### 6.2 SSE 事件
 
 桌面主进程携带访问令牌建立 `GET /events`，请求 `Accept: text/event-stream`。事件流按组织、成员和设备授权过滤。示例：
@@ -668,9 +688,11 @@ data: {"batch_id":"10000000-0000-4000-8000-000000000014","row_version":5}
 
 按事件 ID 去重；同一资源只接纳更新的 `row_version`。断线重连时传最近处理的 `Last-Event-ID`，重新获取关注资源的快照，不从事件次数推算进度。SSE 失败不重做业务任务，允许低频查询降级。
 
+P03 按页重新验证会话并过滤待领取通知。历史无法重放时流内发送空 `id:` 和 `snapshot.required`，客户端须清除旧游标并补查快照。格式非法的事件 ID 在建流前拒绝。归档事件由后续归档模块产生。
+
 ## 7. 内部边界与外部适配
 
-### 7.1 桌面 IPC 建议
+### 7.1 本地执行器 IPC 建议
 
 这部分是桌面内部调用，不作为额外 HTTP 路径暴露。主进程校验调用窗口和输入类型，Preload 只暴露具名能力。
 

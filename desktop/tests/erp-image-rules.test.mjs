@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mainImageLimits,validateMainImageCount,motherSkuPreviewPolicy,validateMotherSkuPreview,readSkuPreviewImage} from '../../scripts/lib/erp-image-rules.mjs';
+import {mainImageLimits,validateMainImageCount,motherSkuPreviewPolicy,validateMotherSkuPreview,readSkuPreviewImage} from '../workspace-support/auto-listing/scripts/lib/erp-image-rules.mjs';
 import {chromium} from 'playwright';
 import sharp from 'sharp';
 

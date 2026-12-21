@@ -7,7 +7,7 @@ function reportError(error) {
   process.exitCode=1;
 }
 try {
-  const app=await startWorkbench(port,{dataDirectory,configuration:{WORKBENCH_FRESH:'true',WORKBENCH_STYLE_PREVIEW:'true',WORKBENCH_ADAPTER_ROOT:path.resolve(root,'../scripts')}});
+  const app=await startWorkbench(port,{dataDirectory,configuration:{WORKBENCH_FRESH:'true',WORKBENCH_STYLE_PREVIEW:'true',WORKBENCH_ADAPTER_ROOT:path.resolve(root,'workspace-support/auto-listing/scripts')}});
   app.server.on('error',reportError);
   console.log('跨境工作台独立预览：http://127.0.0.1:'+app.server.address().port+'/products\n数据目录：'+dataDirectory+'\n未复制原工作台密钥，也未启动生成或上架任务。');
 } catch (error) {

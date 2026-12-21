@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
+import {adapterRoot} from './adapter-root.mjs';
 import sharp from 'sharp';
 import {createSettings} from './settings.mjs';
 import {readWorkbook} from './workbook.mjs';
@@ -58,7 +59,7 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
       platform:'temu',erp:'店小秘',destination:'pending-draft',publishEnabled:true,maxRows:100,
       defaultFolder:''};
   };
-  const moduleFor=filename=>import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib',filename)).href);
+  const moduleFor=filename=>import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||adapterRoot,'lib',filename)).href);
   const engine=async(connection,platform='temu')=>{requireListingProvider(connection,platform);return adapter||await moduleFor('temu-runner.mjs');};
   const connectionEngine=async(connection)=>erpProviderFor(connection?.provider).id==='miaoshou'?moduleFor('miaoshou-connection.mjs'):engine(connection);
   // ERP owns the browser binding. All listing entry points resolve it here.

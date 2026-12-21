@@ -1,0 +1,83 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {createSession} from '../../workbench/session.cjs'
+
+const user = {member_id:'m',organization_id:'org',device_id:'device',display_name:'成员',role:'viewer',permissions:['listBatches']}
+const session = account => ({access_token:'first',refresh_token:'refresh',account})
+const options = {origin:'https://example.invalid',version:'1'}
+test('重启断网保留密文，恢复后轮换，撤销后清除',async()=>{
+  let stored={refresh:'initial',identity:user}
+  let status=503
+  const store={
+    read:()=>stored,clear:()=>{stored=null},
+    save:(refresh,identity)=>{stored={refresh,identity}}
+  }
+  const open=()=>createSession({...options,store,transport:async(url,opts)=>{
+    if (url.endsWith('/me')) return Response.json(user)
+    assert.ok(url.endsWith('/sessions/refresh'))
+    assert.deepEqual(JSON.parse(opts.body),{refresh_token:stored.refresh})
+    return status===200?Response.json(session(user)):new Response(null,{status})
+  }})
+  const call=open()
+  assert.equal((await call('connect')).error,'offline')
+  assert.equal(stored.refresh,'initial')
+  status=200
+  assert.ok((await call('connect')).ok)
+  assert.equal(stored.refresh,'refresh')
+  call.close()
+  status=401
+  assert.equal((await open()('connect')).error,'expired')
+  assert.equal(stored,null)
+  assert.equal((await open()('connect')).error,'signedOut')
+})
+
+test('加密存储不可用时仅本次登录，不降级为明文',async()=>{
+  let clears=0
+  const call=createSession({...options,store:{
+    clear:()=>{clears++},save:async()=>{throw Error('unavailable')}
+  },transport:async url=>Response.json(url.endsWith('/accounts')?session(user):user)})
+  const result=await call('register',{username:'demo',password:'password',remember:true})
+  assert.ok(result.value.saveFailed)
+  assert.ok(clears>0)
+  call.close()
+})
+test('页面重载时断网不会阻止下一次连接', async () => {
+  let online = true
+  const call = createSession({...options,transport:async url => {
+    if (!online) throw new Error('offline')
+    return Response.json(url.endsWith('/sessions') ? session(user) : user)
+  }})
+  assert.ok((await call('login',{username:'demo',password:'password'})).ok)
+  online = false
+  assert.equal((await call('connect')).error,'offline')
+  assert.equal((await call('batches')).error,'offline')
+  online = true
+  assert.ok((await call('connect')).ok)
+})
+for (const mode of ['ok','expired','wrongOrg','changedPermissions']) {
+  test('会话轮换：' + mode,async () => {
+    let refreshes = 0
+    const call = createSession({...options,transport:async (url, opts) => {
+      assert.equal(opts.redirect,'error')
+      if (url.endsWith('/sessions')) return Response.json(session(user))
+      if (url.endsWith('/me')) return Response.json(user)
+      if (url.endsWith('/refresh')) {
+        refreshes++
+        if (mode==='expired') return new Response(null,{status:401})
+        const next = mode==='wrongOrg'?{...user,organization_id:'other'}:
+          mode==='changedPermissions'?{...user,permissions:[]}:user
+        return Response.json({...session(next),access_token:'second'})
+      }
+      if (url.includes('/batches')) return opts.headers.Authorization === 'Bearer second' ?
+        Response.json({items:[]}) : new Response(null,{status:401})
+      throw new Error('不应调用其他接口')
+    }})
+    assert.equal((await call('batches')).error,'expired')
+    const signed = await call('login',{username:'demo',password:'password'})
+    assert.ok(signed.ok)
+    assert.doesNotMatch(JSON.stringify(signed),/first|refresh|code/)
+    const results = await Promise.all([call('batches'),call('batches')])
+    assert.equal(refreshes,1)
+    for (const item of results) assert.deepEqual(item,mode==='ok'?{ok:true,value:[]}:{ok:false,error:'expired'})
+  })
+}

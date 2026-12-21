@@ -1,0 +1,242 @@
+const {randomUUID} = require('node:crypto');
+const {startRuntime} = require('./runtime.cjs');
+const {uuid} = require('./executor.cjs');
+
+class Failure extends Error {}
+const valid = value => typeof value === 'string' && value.trim() && !/[\r\n\0]/.test(value);
+function check(ok) {
+  if (!ok) throw new Failure('invalid');
+}
+function account(raw) {
+  const {organization_id, member_id, device_id, display_name, role, permissions} = raw || {};
+  check([organization_id, member_id, device_id, display_name, role].every(valid)
+    && Array.isArray(permissions) && permissions.every(valid));
+  return {organization_id, member_id, device_id, display_name, role, permissions};
+}
+const same = (a, b) => ['organization_id','member_id','device_id'].every(k => a[k] === b[k]);
+const sameAccess = (a,b) => same(a,b) && a.role === b.role &&
+  a.permissions.length === b.permissions.length && a.permissions.every(p => b.permissions.includes(p));
+
+function createSession({origin, version, store, deviceKey = randomUUID, transport = fetch, notify = () => {}, ...runtimeOptions}) {
+  const url = new URL(origin);
+  const local = url.protocol === 'http:' && ['127.0.0.1','localhost'].includes(url.hostname);
+  if (url.origin !== origin || (!local && url.protocol !== 'https:' && origin !== 'http://192.168.110.86:18080')) {
+    throw new Error('无效的服务地址');
+  }
+  let current;
+  const rejected = error => ['unauthorized','invalid','input','denied'].includes(error.message);
+  async function persist(session) {
+    if (!session.remember || session !== current) return;
+    try { await store.save(session.refresh, session.user); }
+    catch {
+      session.remember=false;
+      session.saveFailed=true;
+      store.clear();
+    }
+  }
+  async function restore() {
+    const stored=await store?.read();
+    if (!stored) throw new Failure('signedOut');
+    try {
+      const session=tokens(await request('/sessions/refresh','POST',{refresh_token:stored.refresh}));
+      check(same(session.user,stored.identity));
+      session.remember=true;
+      current=session;
+      await persist(session);
+    } catch (error) {
+      if (!rejected(error)) throw error;
+      store.clear();
+      throw new Failure('expired');
+    }
+  }
+  function clear(session) {
+    session?.runtime?.stop();
+    if (session === current) current = undefined;
+  }
+  function expire(session) {
+    if (current === session) {
+      clear(session);
+      store?.clear();
+      notify({expired:true});
+    }
+    throw new Failure('expired');
+  }
+  async function request(path, method = 'GET', body, token, options = {}) {
+    const headers = {Accept:options.stream ? 'text/event-stream' : 'application/json'};
+    if (options.cursor) headers['Last-Event-ID'] = options.cursor;
+    if (body) headers['Content-Type'] = 'application/json';
+    if (token) headers.Authorization = 'Bearer ' + token;
+    if (options.key) headers['Idempotency-Key'] = options.key;
+    const signals = options.signal ? [options.signal] : [];
+    if (!options.stream) signals.push(AbortSignal.timeout(path.startsWith('/assets/') ? 35000 : 8000));
+    const started = performance.now();
+    const response = await transport(origin + '/api/v1' + path, {
+      method, headers, body: JSON.stringify(body), redirect:'error', signal:AbortSignal.any(signals)
+    });
+    if (!response.ok) throw new Failure(({400:'input',401:'unauthorized',403:'denied',409:'conflict',410:'conflict',422:'integrity',429:'limited'})[response.status] || 'offline');
+    if (options.stream) return response;
+    if (response.status === 204) return;
+    const value = await response.json();
+    if (path.startsWith('/device-tasks/') && value?.lease_until) {
+      // 用同一响应的服务器时间换算剩余租期，扣除整次往返和 HTTP 日期的秒级误差。
+      const serverTime = Date.parse(response.headers.get('date'));
+      check(Number.isFinite(serverTime));
+      value.localDeadline = started + (Date.parse(value.lease_until) - serverTime) - 1000;
+    }
+    return value;
+  }
+
+  function tokens(raw) {
+    check(valid(raw?.access_token) && valid(raw.refresh_token));
+    return {access:raw.access_token, refresh:raw.refresh_token, user:account(raw.account)};
+  }
+  async function authorized(path, method, body, options = {}) {
+    const session = current;
+    if (!session) throw new Failure('expired');
+    const original = session.access;
+    if (path === '/devices/current/heartbeat') options = {...options,key:randomUUID()};
+    const send = async () => {
+      if (session !== current) throw new Failure('expired');
+      const value = await request(path, method, body, session.access, options);
+      if (session !== current) throw new Failure('expired');
+      return value;
+    };
+    try { return await send(); }
+    catch (error) {
+      if (error.message !== 'unauthorized') throw error;
+    }
+    try {
+      // SSE、设备和文件共享一次刷新，迟到的 401 不能再次轮换。
+      if (session === current && original === session.access) {
+        session.refreshing ??= request('/sessions/refresh','POST',{refresh_token:session.refresh})
+          .then(async raw => {
+            const next = tokens(raw);
+            check(sameAccess(next.user,session.user));
+            Object.assign(session,next);
+            await persist(session);
+          }).finally(() => { session.refreshing = undefined; });
+        await session.refreshing;
+      }
+    } catch (error) {
+      if (!rejected(error)) throw error;
+      expire(session);
+    }
+    try { return await send(); }
+    catch (error) {
+      if (error.message !== 'unauthorized') throw error;
+      expire(session);
+    }
+  }
+
+  async function profile() {
+    const user = account(await authorized('/me'));
+    const session = current;
+    if (!session || !sameAccess(user,session.user)) expire(session);
+    if (!session.runtime) {
+      const runtime = startRuntime({...runtimeOptions,user,version,transport,notify,
+        api(path,method,body,opts={}) {
+          if (session !== current || runtime.signal.aborted) throw new Failure('expired');
+          const signal = opts.signal ? AbortSignal.any([runtime.signal,opts.signal]) : runtime.signal;
+          return authorized(path,method,body,{...opts,signal});
+        }
+      });
+      session.runtime = runtime;
+      session.user = user;
+      try { await runtime.presence(); }
+      catch (error) { runtime.stop(); session.runtime = undefined; throw error; }
+      runtime.start();
+    } else {
+      await session.runtime.presence();
+    }
+    const runtime = session.runtime.state;
+    return {username:user.display_name,permissions:user.permissions,label:'工作台电脑',version,saveFailed:session.saveFailed,
+      state:runtime.device || 'readonly',lastSeen:runtime.lastSeen,runtime};
+  }
+
+  async function run(action, input) {
+    if (action === 'logout') {
+      const session = current;
+      if (session) session.remember=false;
+      store?.clear();
+      if (!session) return null;
+      session.runtime?.stop();
+      try {
+        await session.refreshing;
+        await authorized('/sessions/current','DELETE');
+      } finally { clear(session); }
+      return null;
+    }
+    if (action === 'login' || action === 'register') {
+      if (current) throw new Failure('conflict');
+      check(valid(input?.username) && valid(input?.password));
+      current = tokens(await request(action === 'login' ? '/sessions' : '/accounts','POST',{
+        username:input.username.trim(),password:input.password,device_key:deviceKey(),client_version:version
+      }));
+      current.remember=!!store && input.remember===true;
+      try {
+        store?.clear();
+        await persist(current);
+        return await profile();
+      }
+      catch (error) { clear(current); throw error; }
+    }
+    if (action === 'connect') {
+      if (!current) await restore();
+      try { return await profile(); }
+      catch (error) {
+        if (rejected(error)) expire(current);
+        throw error;
+      }
+    }
+    if (!current) throw new Failure('expired');
+    if (action==='source' && current.user.permissions.includes('listSources')) {
+      const session=current;
+      const reply=await session.runtime.source(input);
+      if (session!==current || session.runtime.signal.aborted) throw new Failure('expired');
+      return reply;
+    }
+    if (action === 'file' && ['choose','cancel','retry','download'].includes(input)) {
+      if (!current.runtime.transfer(input)) throw new Failure('denied');
+      return null;
+    }
+    if (action === 'steps' && current.user.permissions.includes('listSteps')) {
+      check(typeof input === 'string' && uuid.test(input));
+      const page = await authorized('/batches/' + input + '/steps?limit=100');
+      check(Array.isArray(page?.items));
+      const rows = page.items.map(({id,batch_id,kind,state,progress,last_error}) => {
+        check(batch_id === input && [id,kind,state].every(valid) && Number.isInteger(progress));
+        return {id,kind,state,progress,error:valid(last_error) ? last_error : ''};
+      });
+      return {rows,more:!!page.next_cursor};
+    }
+    if (action === 'batches' && current.user.permissions.includes('listBatches')) {
+      const page = await authorized('/batches?limit=20');
+      check(Array.isArray(page?.items));
+      return page.items.map(({id,kind,state,created_at,step_counts}) => {
+        check([id,kind,state].every(valid) && Number.isFinite(Date.parse(created_at)));
+        const counts = {};
+        for (const key of ['total','succeeded','failed','uncertain','cancelled','pending']) {
+          check(Number.isSafeInteger(step_counts?.[key]) && step_counts[key] >= 0);
+          counts[key] = step_counts[key];
+        }
+        return {id,kind,state,created_at,counts};
+      });
+    }
+    throw new Failure('denied');
+  }
+
+  // 按接收顺序处理，避免并发请求重复轮换同一刷新令牌。
+  let queue = Promise.resolve();
+  function call(action, input) {
+    // 私有预览下载不能阻塞退出、取消或会话刷新。
+    if (action==='source' && input?.action==='picture') {
+      return run(action,input).then(value=>({ok:true,value}),()=>({ok:false,error:'offline'}));
+    }
+    queue = queue.then(() => run(action,input)).then(value => ({ok:true,value}),
+      error => ({ok:false,error:error instanceof Failure ? error.message : 'offline'}));
+    return queue;
+  }
+  call.close = () => clear(current);
+  return call;
+}
+module.exports = {createSession};

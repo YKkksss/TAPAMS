@@ -9,7 +9,7 @@ function desktopProfile({env=process.env,root,packaged,resourcesPath,userDataPat
   // An isolated profile must not inherit API keys or legacy stores from the host.
   const configuration=packaged||isolated?{
     WORKBENCH_FRESH:'true',
-    WORKBENCH_ADAPTER_ROOT:packaged?path.join(resourcesPath,'erp-scripts'):path.resolve(root,'../scripts')
+    WORKBENCH_ADAPTER_ROOT:packaged?path.join(resourcesPath,'erp-scripts'):path.resolve(root,'workspace-support/auto-listing/scripts')
   }:{...env};
   const primary=env.WORKBENCH_DESKTOP_PRIMARY==='true';
   return {dataDirectory,configuration,port,test,isolated,reuseService:(!isolated||primary)&&port!==0,

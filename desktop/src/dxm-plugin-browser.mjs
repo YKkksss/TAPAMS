@@ -1,6 +1,7 @@
 import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {pathToFileURL} from 'node:url';
+import {adapterRoot} from './adapter-root.mjs';
 
 export const DXM_EXTENSION_ID='ioadaikpljilagoddljnamloiebcoopb';
 export const DXM_PLUGIN_URLS=Object.freeze({
@@ -57,10 +58,9 @@ export async function readDxmExtensionsPage({extensionId}){
 }
 
 export function createDxmPluginBrowser(configuration={},transport){
-  const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
   const library=async()=>{
     if(transport)return transport;
-    const directory=path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib');
+    const directory=path.join(configuration.WORKBENCH_ADAPTER_ROOT||adapterRoot,'lib');
     const modules=await Promise.all(['bit-cdp.mjs','chrome-cdp.mjs','chrome-owner.mjs'].map(file=>import(pathToFileURL(path.join(directory,file)).href)));
     return Object.assign({},...modules);
   };

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {chromium} from 'playwright';
-import {publicationReceipt,listingPublication,publishDraftOnPage,checkPublicationOnPage,parseErpResponse} from '../../scripts/lib/temu-publish.mjs';
+import {publicationReceipt,listingPublication,publishDraftOnPage,checkPublicationOnPage,parseErpResponse} from '../workspace-support/auto-listing/scripts/lib/temu-publish.mjs';
 
 test('publication receipts and online statuses must name the exact draft',()=>{
   assert.equal(publicationReceipt({success:true,msg:'success'},'123456789'),null);

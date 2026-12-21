@@ -8,6 +8,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AppAccountCredential struct {
+	Username     string
+	PasswordHash []byte
+	OrgID        pgtype.UUID
+	MemberID     pgtype.UUID
+}
+
 // 归档工作簿
 type AppArchiveBook struct {
 	ID                pgtype.UUID
@@ -80,6 +87,17 @@ type AppAsset struct {
 	CreatedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
 	RowVersion int64
+}
+
+// 文件操作幂等记录
+type AppAssetRequest struct {
+	ID          pgtype.UUID
+	OrgID       pgtype.UUID
+	Operation   string
+	RequestKey  string
+	RequestHash []byte
+	AssetID     pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
 }
 
 // 审计事件
@@ -201,6 +219,12 @@ type AppDeviceShop struct {
 	CreatedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
 	RowVersion int64
+}
+
+type AppEligibleDevice struct {
+	OrgID    pgtype.UUID
+	StepID   pgtype.UUID
+	DeviceID pgtype.UUID
 }
 
 // 外部调用
@@ -327,14 +351,15 @@ type AppMember struct {
 
 // 组织
 type AppOrganization struct {
-	ID         pgtype.UUID
-	Code       string
-	Name       string
-	Timezone   string
-	State      string
-	CreatedAt  pgtype.Timestamptz
-	UpdatedAt  pgtype.Timestamptz
-	RowVersion int64
+	ID               pgtype.UUID
+	Code             string
+	Name             string
+	Timezone         string
+	State            string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	RowVersion       int64
+	CompanyWorkspace bool
 }
 
 // 待投递事件
@@ -354,6 +379,7 @@ type AppOutboxEvent struct {
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
 	RowVersion  int64
+	ConsumedAt  pgtype.Timestamptz
 }
 
 // 印花编号
@@ -568,6 +594,18 @@ type AppSourceImage struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type AppSourceIntent struct {
+	ID          pgtype.UUID
+	OrgID       pgtype.UUID
+	PrimaryID   pgtype.UUID
+	SecondaryID pgtype.UUID
+	FaceMode    string
+	Route       string
+	Copies      int32
+	CreatedBy   pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
+}
+
 // 素材来源
 type AppSourceItem struct {
 	ID             pgtype.UUID
@@ -583,6 +621,8 @@ type AppSourceItem struct {
 	CapturedAt     pgtype.Timestamptz
 	Metadata       []byte
 	CreatedAt      pgtype.Timestamptz
+	Category       string
+	Revision       int32
 }
 
 // 任务步骤
@@ -606,6 +646,7 @@ type AppStep struct {
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
 	RowVersion         int64
+	Progress           int32
 }
 
 // 执行尝试
@@ -671,6 +712,54 @@ type AppStyleVersion struct {
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
 	RowVersion    int64
+}
+
+// 浏览器外部提交的一次性短时许可
+type AppSubmissionPermit struct {
+	ID            pgtype.UUID
+	OrgID         pgtype.UUID
+	StepID        pgtype.UUID
+	StepAttemptID pgtype.UUID
+	DeviceID      pgtype.UUID
+	PublicationID pgtype.UUID
+	ShopID        pgtype.UUID
+	RequestKey    string
+	RequestHash   []byte
+	PayloadHash   []byte
+	OperationKey  string
+	ValidUntil    pgtype.Timestamptz
+	ConsumedAt    pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	RowVersion    int64
+}
+
+// 本地任务领取幂等记录
+type AppTaskClaimRequest struct {
+	ID          pgtype.UUID
+	OrgID       pgtype.UUID
+	RequestKey  string
+	RequestHash []byte
+	DeviceID    pgtype.UUID
+	AttemptID   pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
+}
+
+type AppTaskCommand struct {
+	OrgID       pgtype.UUID
+	RequestKey  pgtype.UUID
+	RequestHash []byte
+	Receipt     []byte
+}
+
+// 任务状态 SSE 事件日志
+type AppTaskEvent struct {
+	SequenceID   int64
+	OrgID        pgtype.UUID
+	EventType    string
+	Payload      []byte
+	CreatedAt    pgtype.Timestamptz
+	TargetStepID pgtype.UUID
 }
 
 // 模板套系

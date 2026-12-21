@@ -11,11 +11,13 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"tapams/server/internal/db"
+	"tapams/server/internal/storage"
 )
 
 type Services struct {
 	Postgres *pgxpool.Pool
 	Redis    *redis.Client
+	Storage  *storage.Store
 }
 
 func Open(ctx context.Context) (*Services, error) {
@@ -31,7 +33,34 @@ func Open(ctx context.Context) (*Services, error) {
 	if err != nil {
 		return nil, errors.New("DATABASE_URL 配置无效")
 	}
-	return &Services{Postgres: pool, Redis: redis.NewClient(opts)}, nil
+	storageConfig, err := storage.ConfigFromEnv()
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	objectStore, err := storage.New(ctx, storageConfig)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	if storageConfig.AutoCreate {
+		var bucketErr error
+		for attempt := 0; attempt < 15; attempt++ {
+			bucketErr = objectStore.EnsureBucket(ctx)
+			if bucketErr == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+			}
+		}
+		if bucketErr != nil {
+			pool.Close()
+			return nil, errors.New("无法创建对象存储桶")
+		}
+	}
+	return &Services{Postgres: pool, Redis: redis.NewClient(opts), Storage: objectStore}, nil
 }
 
 func (s *Services) Close() {
@@ -51,6 +80,9 @@ func (s *Services) Ready(ctx context.Context) error {
 	}
 	if err := s.Redis.Ping(ctx).Err(); err != nil {
 		return errors.New("Redis 不可用")
+	}
+	if s.Storage == nil || s.Storage.Ready(ctx) != nil {
+		return errors.New("对象存储不可用")
 	}
 	return nil
 }

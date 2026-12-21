@@ -1,6 +1,7 @@
 import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {pathToFileURL} from 'node:url';
+import {adapterRoot} from './adapter-root.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {productIdentity} from './temu-front-browser.mjs';
 import {readRequiredFields,completeRequiredFields,planRequiredFields,ordinaryFieldDefault} from './dxm-required-fields.mjs';
@@ -11,7 +12,6 @@ import {runDxmNativePreparation,runDxmNativePending,nativeOwnedDescendants} from
 import {completeNativeBatchFields,captureNativeBatchFieldState,validateNativeBatchOriginalPrices} from './dxm-native-fields.mjs';
 
 const origin='https://www.dianxiaomi.com';
-const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const routes={shein:'sheinProduct',tiktok:'tiktokProduct'};
 const clone=value=>structuredClone(value);
 const now=()=>new Date().toISOString();
@@ -256,7 +256,7 @@ export async function dispatchDxmNativeSave({page,poll,expected,beforeDispatch,i
 }
 
 export function createDxmRequiredPlatformBrowser(configuration={},transport){
-  const library=()=>transport||import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib/bit-cdp.mjs')).href);
+  const library=()=>transport||import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||adapterRoot,'lib/bit-cdp.mjs')).href);
   async function owned(args,work,{preserve=false,openIfClosed=true}={}){
     if(args.browserConfig?.type!=='chrome'||!args.erpConnection?.expectedAccount)throw new Error('请先绑定店小秘账号及谷歌浏览器');
     stop(args);const lib=await library(),info=await connectTaskBrowser(lib,args.browserConfig,openIfClosed),browser=await lib.connect(info.ws);let page,targetId,completed=false;const childPages=new Map();

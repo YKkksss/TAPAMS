@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createExistingChromeConnector,defaultExistingChromeDirectory,parseExistingChromeEndpoint,isExistingChromeWorkUrl} from '../../scripts/lib/chrome-existing.mjs';
-import {connect,pageById} from '../../scripts/lib/bit-cdp.mjs';
+import {createExistingChromeConnector,defaultExistingChromeDirectory,parseExistingChromeEndpoint,isExistingChromeWorkUrl} from '../workspace-support/auto-listing/scripts/lib/chrome-existing.mjs';
+import {connect,pageById} from '../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs';
 
 const localAppData='C:\\Users\\Fixture\\AppData\\Local';
 const userDataDir=defaultExistingChromeDirectory(localAppData);

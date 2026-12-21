@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {inspectChromeOwner,listeningOwners,matchesProfile} from '../../scripts/lib/chrome-owner.mjs';
+import {inspectChromeOwner,listeningOwners,matchesProfile} from '../workspace-support/auto-listing/scripts/lib/chrome-owner.mjs';
 
 const config={debugPort:9222,userDataDir:'C:\\用户 数据\\Chrome Profile'};
 const processInfo={pid:42,name:'chrome.exe',commandLine:'"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" "--user-data-dir=C:\\用户 数据\\Chrome Profile" --remote-debugging-port=9222'};

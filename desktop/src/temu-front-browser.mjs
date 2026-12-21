@@ -1,6 +1,7 @@
 import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {pathToFileURL} from 'node:url';
+import {adapterRoot} from './adapter-root.mjs';
 import {createTemuCaptchaSolver} from './temu-captcha.mjs';
 import {readTemuSourceFacts,normalizeTemuSourceFacts} from './temu-source-facts.mjs';
 
@@ -179,8 +180,7 @@ export function readTemuPage(){
 
 export function createTemuFrontBrowser(configuration={},transport,{captchaClient,captchaSolver}={}){
   const solver=captchaSolver||createTemuCaptchaSolver({configuration,client:captchaClient});
-  const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
-  const library=()=>transport||import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib/bit-cdp.mjs')).href);
+  const library=()=>transport||import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||adapterRoot,'lib/bit-cdp.mjs')).href);
   const stopped=()=>({status:'paused',message:'任务已暂停，当前页面和进度已保留。'});
   async function read(page,args,solve=true){
     if(args.isStopped?.())return stopped();

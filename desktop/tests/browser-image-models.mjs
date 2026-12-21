@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createWorkbench,root} from '../src/server.mjs';
-import {clickRequired,getInteractionMetrics} from '../../scripts/douyin/interaction.mjs';
+import {clickRequired,getInteractionMetrics} from '../tools/interaction.mjs';
 
 const directory=fs.mkdtempSync(path.join(os.tmpdir(),'ec-model-ui-'));
 const output=path.join(root,'reference/image-model-selection-20261103');

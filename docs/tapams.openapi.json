@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "泰国服装 POD 系统 · 一期业务接口",
-    "version": "1.0.0-design.1",
-    "description": "桌面端与 Go 服务端之间的设计契约，未部署。不是妙手开放平台。环境域名为不可用示例。字段、状态及错误恢复语义见配套中文接口设计文档。非明确指定的对象不接受额外字段。"
+    "version": "1.0.0-design.2",
+    "description": "Web 工作台、本地执行器与 Go 服务端之间的设计契约，未部署。不是妙手开放平台。环境域名为不可用示例。字段、状态及错误恢复语义见配套中文接口设计文档。非明确指定的对象不接受额外字段。"
   },
   "servers": [
     {
@@ -71,13 +71,74 @@
     }
   ],
   "paths": {
+    "/accounts": {
+      "post": {
+        "tags": [
+          "身份与设备"
+        ],
+        "summary": "注册并登录",
+        "description": "加入服务端指定的公司工作空间，建立独立成员与会话。公司内共享数据，客户端不能指定组织或操作人。账号已存在时返回 409。",
+        "operationId": "register",
+        "x-actor": "凭证交换",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Login"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已创建",
+            "headers": {
+              "X-Request-ID": {
+                "description": "当前请求的追踪标识",
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "$ref": "#/components/responses/Errordefault"
+          }
+        }
+      }
+    },
     "/sessions": {
       "post": {
         "tags": [
           "身份与设备"
         ],
-        "summary": "登录并登记设备",
-        "description": "授权码校验后解析组织成员，登记或复用本机安装标识；不开放自助注册。 操作身份：凭证交换。",
+        "summary": "用户名密码登录",
+        "description": "验证账号密码并登记或复用本机安装标识。",
         "operationId": "login",
         "x-actor": "凭证交换",
         "security": [],
@@ -1772,38 +1833,23 @@
         "tags": [
           "选品与来源"
         ],
-        "summary": "现成印花直通或裂变",
-        "description": "只接受已完成上传的印花。direct 不生图；generate 必须有 count 且不得再次对同一请求发起二创。 操作身份：运营。",
+        "summary": "已核验素材入池",
+        "description": "按组织和来源文件摘要去重，重复返回已有分类。group_id 由桌面端每批生成。",
         "operationId": "createSource",
         "x-actor": "运营",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Key"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/UploadSource"
-              },
-              "example": {
-                "route": "direct",
-                "face_mode": "front",
-                "faces": [
-                  {
-                    "side": "front",
-                    "asset_id": "10000000-0000-4000-8000-000000000001"
-                  }
-                ]
               }
             }
           }
         },
         "responses": {
-          "202": {
-            "description": "任务已受理，非最终业务结果",
+          "200": {
+            "description": "成功",
             "headers": {
               "X-Request-ID": {
                 "description": "当前请求的追踪标识",
@@ -1816,12 +1862,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Queued"
-                },
-                "example": {
-                  "batch_id": "10000000-0000-4000-8000-000000000002",
-                  "state": "created",
-                  "resource_id": "10000000-0000-4000-8000-000000000003"
+                  "$ref": "#/components/schemas/SourceReceipt"
                 }
               }
             }
@@ -1862,7 +1903,7 @@
           "选品与来源"
         ],
         "summary": "查询选品池",
-        "description": "按来源批次和渠道筛选。 操作身份：登录成员。",
+        "description": "本地来源，按分类、批次、北京时间日期或文件摘要过滤。",
         "operationId": "listSources",
         "x-actor": "登录成员",
         "parameters": [
@@ -1870,32 +1911,48 @@
             "$ref": "#/components/parameters/Cursor"
           },
           {
-            "$ref": "#/components/parameters/Limit"
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 40
+            }
           },
           {
             "name": "batch_id",
             "in": "query",
-            "required": false,
             "schema": {
               "type": "string",
               "format": "uuid"
             }
           },
           {
-            "name": "channel",
+            "name": "day",
             "in": "query",
-            "required": false,
             "schema": {
-              "$ref": "#/components/schemas/SourceChannel"
+              "type": "string",
+              "format": "date"
             }
           },
           {
-            "name": "platform",
+            "name": "category",
             "in": "query",
-            "required": false,
             "schema": {
               "type": "string",
-              "minLength": 1
+              "enum": [
+                "print",
+                "garment"
+              ]
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
             }
           }
         ],
@@ -1948,8 +2005,8 @@
         "tags": [
           "选品与来源"
         ],
-        "summary": "查来源图和关联印花",
-        "description": "原图通过资产 ID 访问。 操作身份：登录成员。",
+        "summary": "获取来源与已确认意图",
+        "description": "原图通过资产 ID 访问。",
         "operationId": "getSource",
         "x-actor": "登录成员",
         "parameters": [
@@ -1988,6 +2045,144 @@
           },
           "404": {
             "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "$ref": "#/components/responses/Errordefault"
+          }
+        }
+      }
+    },
+    "/sources/classify": {
+      "post": {
+        "tags": [
+          "选品与来源"
+        ],
+        "summary": "人工改类",
+        "description": "按版本整批校验，不重传、不覆盖自动预测。",
+        "operationId": "correctSources",
+        "x-actor": "运营",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceCorrection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "headers": {
+              "X-Request-ID": {
+                "description": "当前请求的追踪标识",
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceChange"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "$ref": "#/components/responses/Errordefault"
+          }
+        }
+      }
+    },
+    "/sources/confirm": {
+      "post": {
+        "tags": [
+          "选品与来源"
+        ],
+        "summary": "登记处理意图",
+        "description": "pair 限两张同类，按正背顺序。仅印花可 generate=true 且 count 为 5 至 10，否则 count 省略或为 0。相同组合不重复，不执行生成。",
+        "operationId": "confirmSources",
+        "x-actor": "运营",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "headers": {
+              "X-Request-ID": {
+                "description": "当前请求的追踪标识",
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceChange"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -4478,6 +4673,7 @@
                 },
                 "example": {
                   "preview_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "draft_count": 1,
                   "product_count": 1,
                   "publication_count": 2,
                   "unique_sku_count": 1,
@@ -4661,6 +4857,148 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BatchPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "$ref": "#/components/responses/Errordefault"
+          }
+        }
+      }
+    },
+    "/release-drafts": {
+      "get": {
+        "tags": [
+          "组合与商品生产"
+        ],
+        "summary": "查询发布稿",
+        "description": "发布稿是商品基础资料、已审核印花和一套模板版本的固定组合；不能用生产 SKU 代替发布稿标识。操作身份：登录成员。",
+        "operationId": "listReleaseDrafts",
+        "x-actor": "登录成员",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "name": "style_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ReleaseDraftState"
+            }
+          },
+          {
+            "name": "draft_no",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "headers": {
+              "X-Request-ID": {
+                "description": "当前请求的追踪标识",
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseDraftPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "$ref": "#/components/responses/Errordefault"
+          }
+        }
+      }
+    },
+    "/release-drafts/{id}": {
+      "get": {
+        "tags": [
+          "组合与商品生产"
+        ],
+        "summary": "读取发布稿",
+        "description": "返回发布稿的内部稿号、商品/印花/模板版本、成图、标题、生产 SKU 和店铺矩阵状态。操作身份：登录成员。",
+        "operationId": "getReleaseDraft",
+        "x-actor": "登录成员",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "headers": {
+              "X-Request-ID": {
+                "description": "当前请求的追踪标识",
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseDraft"
                 }
               }
             }
@@ -4926,7 +5264,7 @@
           "组合与商品生产"
         ],
         "summary": "将完成的套图发往指定店铺",
-        "description": "面向先合成后发布流程。仅接受 ready 或已冻结的完整版本，重新验证店铺及历史发布冲突。 操作身份：运营。",
+        "description": "按发布稿逐行提交。id 为该稿当前可发布商品版本 ID，shop_ids 只含本行勾选的店铺。空行不请求，提交前重新验证版本、店铺及历史发布冲突。操作身份：运营。",
         "operationId": "publishProduct",
         "x-actor": "运营",
         "parameters": [
@@ -5253,7 +5591,7 @@
           "任务与进度"
         ],
         "summary": "取消尚未执行的工作",
-        "description": "只停止未提交步骤；在途结果继续核对，不撤销外部操作。 操作身份：运营。",
+        "description": "按批次版本取消未开始且无待核对外部动作的步骤；不撤销在途操作。 操作身份：运营。",
         "operationId": "cancelBatch",
         "x-actor": "运营",
         "parameters": [
@@ -5501,7 +5839,7 @@
           "任务与进度"
         ],
         "summary": "订阅任务事件",
-        "description": "按会话权限推送资源变更及待领取通知。支持 Last-Event-ID，断流后仍要查快照。 操作身份：登录成员。",
+        "description": "按会话和设备权限推送资源变更及待领取通知。支持 Last-Event-ID，收到 snapshot.required 时清除游标并重新查询快照。 操作身份：登录成员。",
         "operationId": "subscribeEvents",
         "x-actor": "登录成员",
         "parameters": [
@@ -5778,7 +6116,7 @@
           "本地执行器"
         ],
         "summary": "登记浏览器提交意图",
-        "description": "只适用于 browser_submit，在点击前取得在线许可。许可只对应一次提交意图，重放许可响应不允许再次点击。 操作身份：执行器。",
+        "description": "仅 browser_submit 在点击前申请。同一次尝试更换幂等键也不能重复获得许可，响应重放不允许再次点击。 操作身份：执行器。",
         "operationId": "authorizeSubmission",
         "x-actor": "执行器",
         "parameters": [
@@ -5858,7 +6196,7 @@
           "本地执行器"
         ],
         "summary": "回传本地执行结果",
-        "description": "同次同摘要返回原结果；旧代次不得覆盖新状态。提交结果未知转对账，不签发第二次发布许可。 操作身份：执行器。",
+        "description": "同次同摘要返回原结果；旧代次不得覆盖新状态。浏览器提交成功仅表示受理，未知结果转核对，不签发第二次发布许可。 操作身份：执行器。",
         "operationId": "returnTask",
         "x-actor": "执行器",
         "parameters": [
@@ -5958,7 +6296,7 @@
           "逐店发布"
         ],
         "summary": "查逐店发布记录",
-        "description": "按商品版本和店铺查业务结果，不联结重试次数计数。 操作身份：登录成员。",
+        "description": "按发布稿、商品版本和目标店铺查逐店结果，不按尝试次数重复计数。操作身份：登录成员。",
         "operationId": "listPublications",
         "x-actor": "登录成员",
         "parameters": [
@@ -5988,6 +6326,15 @@
           },
           {
             "name": "product_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "release_draft_id",
             "in": "query",
             "required": false,
             "schema": {
@@ -6033,7 +6380,9 @@
                       "attempt_count": 1,
                       "platform_item_id": "TH-EXAMPLE-001",
                       "allowed_actions": [],
-                      "row_version": 5
+                      "row_version": 5,
+                      "release_draft_id": "10000000-0000-4000-8000-000000000025",
+                      "platform_item_url": "https://shop.example.invalid/item/TH-EXAMPLE-001"
                     },
                     {
                       "id": "10000000-0000-4000-8000-000000000017",
@@ -6046,7 +6395,8 @@
                       "allowed_actions": [
                         "reconcile"
                       ],
-                      "row_version": 4
+                      "row_version": 4,
+                      "release_draft_id": "10000000-0000-4000-8000-000000000025"
                     }
                   ]
                 }
@@ -7333,34 +7683,33 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "organization_code",
-          "auth_code",
+          "username",
+          "password",
           "device_key",
-          "device_label",
           "client_version"
         ],
         "properties": {
-          "organization_code": {
+          "username": {
             "type": "string",
-            "minLength": 1
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$",
+            "description": "不区分大小写"
           },
-          "auth_code": {
+          "password": {
             "type": "string",
-            "minLength": 1,
-            "description": "受信身份系统颁发的一次性登录凭据，并非用户 ID 或妙手令牌"
+            "writeOnly": true,
+            "format": "password",
+            "minLength": 8,
+            "maxLength": 72,
+            "description": "UTF-8 不超过 72 字节"
           },
           "device_key": {
             "type": "string",
-            "minLength": 1,
-            "description": "本机生成的稳定安装标识，不作为认证秘密"
-          },
-          "device_label": {
-            "type": "string",
-            "minLength": 1
+            "format": "uuid"
           },
           "client_version": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 64
           }
         }
       },
@@ -7968,9 +8317,9 @@
           "upload_url": {
             "type": "string",
             "minLength": 1,
-            "description": "HTTPS 地址",
+            "description": "开发环境可为 HTTP；生产必须使用 HTTPS 地址",
             "format": "uri",
-            "pattern": "^https://"
+            "pattern": "^https?://"
           },
           "headers": {
             "type": "object",
@@ -8003,9 +8352,9 @@
           "download_url": {
             "type": "string",
             "minLength": 1,
-            "description": "HTTPS 地址",
+            "description": "开发环境可为 HTTP；生产必须使用 HTTPS 地址",
             "format": "uri",
-            "pattern": "^https://"
+            "pattern": "^https?://"
           },
           "expires_at": {
             "type": "string",
@@ -8221,64 +8570,135 @@
         "additionalProperties": false,
         "required": [
           "id",
+          "revision",
+          "name",
+          "auto_category",
+          "confidence",
           "batch_id",
+          "asset_id",
           "channel",
-          "route",
+          "sha256",
+          "width",
+          "height",
+          "size_bytes",
           "captured_at",
-          "images",
-          "design_version_ids"
+          "category",
+          "intents"
         ],
         "properties": {
+          "uploaded_by": {"type":"string","description":"首次上传登记人"},
+          "corrected_by": {"type":"string","description":"最近一次人工改类人"},
           "id": {
             "type": "string",
-            "minLength": 1,
             "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "auto_category": {
+            "type": "string",
+            "enum": [
+              "print",
+              "garment"
+            ]
+          },
+          "confidence": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 100
           },
           "batch_id": {
             "type": "string",
-            "minLength": 1,
+            "format": "uuid"
+          },
+          "asset_id": {
+            "type": "string",
             "format": "uuid"
           },
           "channel": {
-            "$ref": "#/components/schemas/SourceChannel"
-          },
-          "route": {
             "type": "string",
             "enum": [
-              "extract",
-              "direct",
-              "generate"
+              "upload"
             ]
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 1
           },
           "captured_at": {
             "type": "string",
-            "minLength": 1,
-            "description": "UTC 时间",
             "format": "date-time"
           },
-          "platform": {
+          "category": {
             "type": "string",
-            "minLength": 1
+            "enum": [
+              "print",
+              "garment"
+            ]
           },
-          "external_item_id": {
-            "type": "string",
-            "minLength": 1
-          },
-          "images": {
+          "intents": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/SourceImage"
-            },
-            "minItems": 0
-          },
-          "design_version_ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "format": "uuid"
-            },
-            "minItems": 0
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "route",
+                "count",
+                "side",
+                "partner_id"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "route": {
+                  "type": "string",
+                  "enum": [
+                    "direct",
+                    "generate",
+                    "extract"
+                  ]
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10
+                },
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "front",
+                    "back"
+                  ]
+                },
+                "confirmed_by": {"type":"string","description":"登记本次处理意图的成员"},
+                "partner_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "nullable": true
+                }
+              }
+            }
           }
         }
       },
@@ -8354,70 +8774,162 @@
         }
       },
       "UploadSource": {
-        "oneOf": [
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "face_mode",
-              "faces",
-              "route"
-            ],
-            "properties": {
-              "face_mode": {
-                "$ref": "#/components/schemas/FaceMode"
-              },
-              "faces": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Face"
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "auto_category",
+          "confidence",
+          "asset_id",
+          "group_id"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "auto_category": {
+            "type": "string",
+            "enum": [
+              "print",
+              "garment"
+            ]
+          },
+          "confidence": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 100
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "group_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "SourceReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item",
+          "duplicate"
+        ],
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/SourceItem"
+          },
+          "duplicate": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SourceCorrection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "category"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "revision"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
                 },
-                "minItems": 1,
-                "maxItems": 2
-              },
-              "route": {
-                "type": "string",
-                "enum": [
-                  "direct"
-                ]
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1
+                }
               }
             }
           },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "face_mode",
-              "faces",
-              "route",
-              "count"
-            ],
-            "properties": {
-              "face_mode": {
-                "$ref": "#/components/schemas/FaceMode"
-              },
-              "faces": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Face"
+          "category": {
+            "type": "string",
+            "enum": [
+              "print",
+              "garment"
+            ]
+          }
+        }
+      },
+      "SourceConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "face_mode"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "revision"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
                 },
-                "minItems": 1,
-                "maxItems": 2
-              },
-              "route": {
-                "type": "string",
-                "enum": [
-                  "generate"
-                ]
-              },
-              "count": {
-                "type": "integer",
-                "minimum": 5,
-                "maximum": 10
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1
+                }
               }
             }
+          },
+          "face_mode": {
+            "type": "string",
+            "enum": [
+              "front",
+              "back",
+              "pair"
+            ]
+          },
+          "generate": {
+            "type": "boolean",
+            "default": false
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
           }
-        ]
+        }
+      },
+      "SourceChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "changed"
+        ],
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          }
+        }
       },
       "CollectionRulePage": {
         "type": "object",
@@ -10189,8 +10701,9 @@
               "minLength": 1,
               "format": "uuid"
             },
-            "minItems": 1,
-            "uniqueItems": true
+            "minItems": 0,
+            "uniqueItems": true,
+            "description": "先合成时传 []；兼容联动提交时只列本稿勾选的店铺，不从其他稿复制。"
           },
           "adjustments": {
             "type": "array",
@@ -10199,7 +10712,8 @@
             },
             "minItems": 0
           }
-        }
+        },
+        "description": "同一款式版本下勾选的一对已审核印花版本和模板版本，生成一份独立发布稿。"
       },
       "BatchInput": {
         "type": "object",
@@ -10229,13 +10743,15 @@
             "description": "可选的预检摘要。提供时须验证与当前输入和依赖版本一致",
             "pattern": "^[a-f0-9]{64}$"
           }
-        }
+        },
+        "description": "固定一个 style_version_id，items 仅含实际勾选的印花版本与模板版本组合。相同组合不得重复生成。compose_only 要求各行 shop_ids 均为空；compose_and_publish 要求全批至少选中一个店铺格。服务端跨行复核。"
       },
       "Preview": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "preview_hash",
+          "draft_count",
           "product_count",
           "publication_count",
           "unique_sku_count",
@@ -10249,13 +10765,19 @@
             "description": "小写 SHA-256 十六进制摘要",
             "pattern": "^[a-f0-9]{64}$"
           },
+          "draft_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "本次有效勾选的印花版本与模板版本组合数"
+          },
           "product_count": {
             "type": "integer",
             "minimum": 0
           },
           "publication_count": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "逐稿统计已选店铺格数，未选格不计，先合成时为 0"
           },
           "unique_sku_count": {
             "type": "integer",
@@ -10299,6 +10821,186 @@
           }
         }
       },
+      "ReleaseDraftState": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "rendering",
+          "ready",
+          "frozen",
+          "retired"
+        ]
+      },
+      "ReleaseDraft": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "draft_no",
+          "style_version_id",
+          "template_version_id",
+          "design_version_id",
+          "print_code",
+          "state",
+          "shop_matrix"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "format": "uuid"
+          },
+          "draft_no": {
+            "type": "string",
+            "minLength": 1
+          },
+          "style_version_id": {
+            "type": "string",
+            "minLength": 1,
+            "format": "uuid"
+          },
+          "template_version_id": {
+            "type": "string",
+            "minLength": 1,
+            "format": "uuid"
+          },
+          "design_version_id": {
+            "type": "string",
+            "minLength": 1,
+            "format": "uuid"
+          },
+          "print_code": {
+            "type": "string",
+            "minLength": 1,
+            "description": "纯数字文本，保留前导零",
+            "pattern": "^[0-9]+$"
+          },
+          "product_id": {
+            "type": "string",
+            "minLength": 1,
+            "format": "uuid"
+          },
+          "title_th": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReleaseDraftState"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "output_key",
+                "kind",
+                "asset_id",
+                "sort_no"
+              ],
+              "properties": {
+                "output_key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/ImageKind"
+                },
+                "color_code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "asset_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "format": "uuid"
+                },
+                "sort_no": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "minItems": 0
+          },
+          "skus": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "variant_id",
+                "sku"
+              ],
+              "properties": {
+                "variant_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "format": "uuid"
+                },
+                "sku": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "minItems": 0
+          },
+          "shop_matrix": {
+            "type": "array",
+            "description": "发布稿 × 已授权店铺的可选状态与既有任务状态",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "shop_id",
+                "selectable"
+              ],
+              "properties": {
+                "shop_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "format": "uuid"
+                },
+                "selectable": {
+                  "type": "boolean"
+                },
+                "publication_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "format": "uuid"
+                },
+                "publication_state": {
+                  "$ref": "#/components/schemas/PublishState"
+                }
+              }
+            },
+            "minItems": 0
+          }
+        }
+      },
+      "ReleaseDraftPage": {
+        "type": "object",
+        "description": "游标分页",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseDraft"
+            },
+            "minItems": 0
+          },
+          "next_cursor": {
+            "type": "string",
+            "minLength": 1,
+            "description": "末页省略，翻页时不得改变筛选条件"
+          }
+        }
+      },
       "ProductState": {
         "type": "string",
         "enum": [
@@ -10317,6 +11019,7 @@
           "product_key",
           "version_no",
           "batch_id",
+          "release_draft_id",
           "style_version_id",
           "template_version_id",
           "print_code",
@@ -10345,6 +11048,11 @@
             "type": "string",
             "minLength": 1,
             "format": "uuid"
+          },
+          "release_draft_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "关联的 ReleaseDraft.id，不使用生产 SKU 代替"
           },
           "style_version_id": {
             "type": "string",
@@ -11212,6 +11920,7 @@
         "required": [
           "id",
           "batch_id",
+          "release_draft_id",
           "product_id",
           "shop_id",
           "step_id",
@@ -11230,6 +11939,11 @@
             "type": "string",
             "minLength": 1,
             "format": "uuid"
+          },
+          "release_draft_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "关联的 ReleaseDraft.id，不使用生产 SKU 代替"
           },
           "product_id": {
             "type": "string",
@@ -11282,6 +11996,11 @@
           "row_version": {
             "type": "integer",
             "minimum": 1
+          },
+          "platform_item_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "经核实的商品链接，未获得时省略；不凭商品号拼接地址。"
           }
         }
       },
@@ -11583,6 +12302,7 @@
             "description": "UTC 时间",
             "format": "date-time"
           },
+          "actor_name": {"type":"string","description":"操作成员显示名，系统行为可省略"},
           "actor_id": {
             "type": "string",
             "minLength": 1,

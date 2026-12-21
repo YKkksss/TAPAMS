@@ -1,0 +1,72 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import {randomUUID} from 'node:crypto'
+import sharp from 'sharp'
+import {createFiles} from '../../workbench/files.cjs'
+
+async function setup(t) {
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-transfer-'))
+  t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:4}))
+  const source=path.join(dir,'a.png'), dest=path.join(dir,'b.png')
+  const bytes=await sharp({create:{width:8,height:8,channels:3,background:'#abc'}}).png().toBuffer()
+  await fs.writeFile(source,bytes)
+  const asset=randomUUID()
+  const storageOrigin='https://storage.invalid'
+  const states=[],keys=[]
+  const model={origin:storageOrigin,calls:0}
+  const transfer=createFiles({
+    signal:new AbortController().signal,storageOrigin,
+    dialogs:{open:async()=>source,save:async()=>dest},update:({file})=>states.push(file),
+    api:async (url,method,body,options)=>{
+      const expires_at=new Date(Date.now()+60000).toISOString()
+      if(url.endsWith('uploads')) {
+        keys.push(options.key)
+        model.meta=body
+        return {asset_id:asset,method:'PUT',upload_url:model.origin+'/private?signature=fake',expires_at}
+      }
+      if(url.endsWith('download')) return {asset_id:asset,download_url:model.origin+'/private',expires_at}
+      return {...model.meta,state:url.endsWith('complete')?'ready':'pending',id:asset}
+    },
+    transport:async (_,options)=>{
+      model.calls++
+      if(model.wait){
+        model.wait()
+        return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(Error('cancelled')),{once:true}))
+      }
+      return new Response(options.method==='PUT' ? null:Buffer.alloc(bytes.length))
+    }
+  })
+  return {transfer,model,states,keys,dest}
+}
+test('取消传输后重试使用同一幂等键，页面消息不包含路径或签名',async t=>{
+  const {transfer,model,states,keys}=await setup(t)
+  const started=new Promise(resolve=>{model.wait=resolve})
+  const first=transfer('choose')
+  await started
+  await transfer('cancel')
+  await first
+  assert.equal(states.at(-1).state,'cancelled')
+  model.wait=null
+  await transfer('retry')
+  assert.equal(states.at(-1).state,'ready')
+  assert.equal(keys.length,2)
+  assert.equal(keys[0],keys[1])
+  assert.doesNotMatch(JSON.stringify(states),/signature|storage.invalid|tapams-transfer/)
+})
+test('非配置的存储地址不发送图片',async t=>{
+  const {transfer,model,states}=await setup(t)
+  model.origin='https://other.invalid'
+  await transfer('choose')
+  assert.equal(model.calls,0)
+  assert.equal(states.at(-1).error,'integrity')
+})
+test('下载内容大小相同但校验失败，不生成文件',async t=>{
+  const {transfer,states,dest}=await setup(t)
+  await transfer('choose')
+  await transfer('download')
+  assert.equal(states.at(-1).error,'integrity')
+  await assert.rejects(fs.stat(dest),{code:'ENOENT'})
+})

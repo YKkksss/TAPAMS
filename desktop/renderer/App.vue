@@ -1,0 +1,167 @@
+<script setup lang="ts">
+import {onMounted,onUnmounted,ref} from 'vue'
+import {Orbit, Inbox, Settings2, Menu, Monitor, LogOut, RefreshCw, Images} from '@lucide/vue'
+import SourcingPage from './SourcingPage.vue'
+import type {Profile, Batch, Appearance} from './model'
+import AccountPage from './AccountPage.vue'
+import InboxPage from './InboxPage.vue'
+import SettingsPage from './SettingsPage.vue'
+import TransferBar from './TransferBar.vue'
+
+const station = ref<Profile|null>(null)
+const initialized = ref(false)
+const leaving = ref(false)
+const reconnecting = ref(false)
+const page = ref('inbox')
+const open = ref(false)
+const busy = ref(false)
+const warning = ref('')
+const synced = ref('')
+const batches = ref<Batch[]>([])
+const appearance = ref(window.WorkspaceAppearance.current)
+let unsubscribe: (()=>void)|undefined
+let retry: ReturnType<typeof setTimeout>|undefined
+let delay = 3000
+let pending = false
+let generation = 0
+
+function route() {
+  open.value = false
+  page.value = location.hash === '#/settings' ? 'settings' : location.hash==='#/sources'?'sources':'inbox'
+  if (location.hash !== '#/' + page.value) location.replace('#/' + page.value)
+}
+function reconnect() {
+  clearTimeout(retry)
+  retry = setTimeout(() => sync(), delay)
+  delay = Math.min(delay * 2, 30000)
+}
+function signed(user:Profile) {
+  station.value=user
+  warning.value=''
+  location.hash='#/inbox'
+  void sync(true)
+}
+async function logout() {
+  leaving.value=true
+  disconnect('')
+  try {
+    const reply=await window.pod.logout()
+    if (!reply.ok) warning.value='已退出本机，服务器未确认会话撤销。'
+  } catch { warning.value='服务器未确认会话撤销。' }
+  finally { leaving.value=false }
+}
+function disconnect(message='登录已失效，请重新登录。') {
+  reconnecting.value=false
+  clearTimeout(retry)
+  pending=false
+  open.value=false
+  generation++
+  station.value = null
+  batches.value = []
+  synced.value = ''
+  warning.value = message
+}
+async function sync(snapshot = false) {
+  if (busy.value) { pending = true; return }
+  const current = generation
+  busy.value = true
+  clearTimeout(retry)
+  try {
+    if (!snapshot || !station.value) {
+      const connection = await window.pod.connect()
+      if (generation !== current) return
+      if (!connection.ok) throw Error(connection.error)
+      reconnecting.value=false
+      station.value = connection.value
+    }
+    const result = await window.pod.batches()
+    if (generation !== current) return
+    if (!result.ok) throw Error(result.error)
+    batches.value = result.value
+    warning.value = ''
+    delay = 3000
+    synced.value = new Date().toLocaleTimeString('zh-CN',{hour12:false})
+  } catch (err) {
+    if (generation !== current) return
+    if (err instanceof Error && err.message==='signedOut') return disconnect('')
+    if (err instanceof Error && err.message==='expired') return disconnect()
+    const blocked = err instanceof Error && ['unauthorized','denied','invalid'].includes(err.message)
+    if (blocked && !station.value) return disconnect()
+    reconnecting.value=!station.value
+    warning.value = blocked ? '账号暂不可用，请重新登录。' : '服务器暂不可用，正在自动重连。'
+    reconnect()
+  } finally {
+    initialized.value = true
+    busy.value = false
+    if (pending) { pending = false; void sync(true) }
+  }
+}
+function setLook(patch:Partial<Appearance>) { window.WorkspaceAppearance.update(patch) }
+function readLook() { appearance.value = window.WorkspaceAppearance.current }
+onMounted(() => {
+  route()
+  document.addEventListener('cockpit:appearance-changed',readLook)
+  window.addEventListener('hashchange',route)
+  unsubscribe = window.pod.subscribe(({state,expired,snapshot}) => {
+    if (expired) return disconnect()
+    if (!station.value) return
+    if (state) {
+      station.value.runtime = state
+      if (state.device) station.value.state = state.device
+      if (state.lastSeen) station.value.lastSeen = state.lastSeen
+    }
+    if (snapshot) void sync(true)
+  })
+  void sync()
+})
+onUnmounted(() => {
+  generation++
+  unsubscribe?.()
+  clearTimeout(retry)
+  document.removeEventListener('cockpit:appearance-changed',readLook)
+  window.removeEventListener('hashchange',route)
+})
+</script>
+
+<template>
+  <main v-if="!initialized || leaving" class="loading">请稍候…</main>
+  <main v-else-if="!station && reconnecting" class="loading">
+    <div><p role="status">{{warning}}</p><button @click="logout">退出登录</button></div>
+  </main>
+  <AccountPage v-else-if="!station" :notice="warning" @signed="signed"/>
+  <template v-else>
+    <header class="workbench-header workspace-shell" :class="{'is-menu-open':open}">
+      <a class="workbench-brand" href="#/inbox"><span class="workbench-logo"><Orbit/></span><span class="ws-shell-brand-copy">服装 POD<span class="ws-shell-brand-subtitle">泰国工作台</span></span></a>
+      <button class="ws-shell-menu-toggle" aria-label="菜单" :aria-expanded="open" @click="open=!open"><Menu/></button>
+      <div class="ws-shell-menu">
+        <div class="ws-shell-nav-caption">工作空间</div>
+        <nav class="workbench-nav" @click="open=false">
+          <a href="#/sources" :aria-current="page==='sources'?'page':undefined"><Images/>选品中心<i v-if="page==='sources'" class="ws-shell-active-dot"/></a>
+          <a href="#/inbox" :aria-current="page==='inbox'?'page':undefined"><Inbox/>待办<i v-if="page==='inbox'" class="ws-shell-active-dot"/></a>
+          <a href="#/settings" :aria-current="page==='settings'?'page':undefined"><Settings2/>设置<i v-if="page==='settings'" class="ws-shell-active-dot"/></a>
+        </nav>
+        <div class="ws-shell-bottom">
+          <div v-if="station && station.runtime.events!=='disabled'" class="ws-shell-sync" :data-state="station?.runtime.events==='online'?'ready':'error'">
+            <i class="ws-shell-sync-dot"/>{{station?.runtime.events==='online'?'实时连接':station?.runtime.events==='connecting'?'连接中':'重连中 · 定时同步'}}
+          </div>
+          <div class="ws-shell-local"><span class="ws-shell-local-icon"><Monitor/></span><div>
+            <strong>{{station.username}}</strong><span class="ws-shell-context">{{warning?'连接异常':station?'服务器已连接':'连接服务器中'}}</span>
+          </div><button class="tool" title="退出登录" aria-label="退出登录" @click="logout"><LogOut/></button></div>
+        </div>
+      </div>
+    </header>
+    <main class="content">
+      <div class="heading">
+        <h1>{{page==='settings'?'设置':page==='sources'?'选品中心':'待办'}}</h1>
+        <small aria-live="polite">{{busy?'同步中…':warning?'同步失败':synced+' 已同步'}}</small>
+        <button class="tool" title="重新同步" aria-label="重新同步" :disabled="busy" @click="sync()"><RefreshCw/></button>
+      </div>
+      <p v-if="warning" role="alert">{{warning}}</p>
+      <p v-if="station.saveFailed" role="alert">本机无法安全保存会话，关闭工作台后需重新登录。</p>
+      <TransferBar v-if="page!=='sources' && !warning" :profile="station"/>
+      <SourcingPage v-if="page==='sources'" :profile="station"/>
+      <SettingsPage v-else-if="page==='settings'" :profile="station" :look="appearance" @change="setLook"/>
+      <InboxPage v-else :rows="batches" :busy="busy" :error="!!warning" :can-read="!!station && !warning"/>
+    </main>
+  </template>
+</template>

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {chromium} from 'playwright';
-import {uploadMainImages} from '../../scripts/lib/temu-runner.mjs';
+import {uploadMainImages} from '../workspace-support/auto-listing/scripts/lib/temu-runner.mjs';
 
 const host='https://wxalbum-10001658-file.dianxiaomi.com/';
 const bytes=Buffer.from('fixture-upload-bytes');

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {checkMother,checkMotherCopy} from '../workspace-support/auto-listing/scripts/lib/temu-mothers.mjs';
-import {motherSkuPreviewPolicy,validateMotherSkuPreview} from '../../scripts/lib/erp-image-rules.mjs';
+import {motherSkuPreviewPolicy,validateMotherSkuPreview} from '../workspace-support/auto-listing/scripts/lib/erp-image-rules.mjs';
 import {merchantFixture} from './merchant-fixture.mjs';
 const snapshot=()=>({items:['产品分类','承诺发货时效','运费模板'].map(label=>({label,selections:['已填写'],checked:[],controls:[]})),variantFields:{variationSku:['A'],price:['10'],skuLength:['10'],skuWidth:['10'],skuHeight:['10'],weight:['10'],stock:['2']},media:{skuPreviewImages:['sku.jpg'],mainImages:['main.jpg'],detailImages:['detail.jpg']}});
 const extra=()=>({variants:[{kind:'风格',values:['A']},{kind:'颜色',values:[]}],warehouses:['加拿大仓'],description:{images:['detail.jpg'],text:''}});

@@ -11,18 +11,32 @@
     "dev": "node --watch tools/start-primary-workbench.mjs",
     "test": "node --test tests/*.test.mjs",
     "check": "node tools/check-source.mjs",
+    "test:core": "node --test tests/desktop-profile.test.mjs tests/chrome-owner.test.mjs tests/chrome-existing.test.mjs tests/browser-connections.test.mjs tests/desktop-core.test.mjs",
+    "audit:desktop": "node tests/desktop-package-audit.mjs",
+    "build:workbench": "vue-tsc --noEmit -p renderer && vite build renderer",
+    "pack:workbench": "npm run build:workbench && electron-builder --config workbench/builder.cjs --win portable && node tests/workbench/audit.mjs",
+    "test:p04": "npm run build:workbench && node tests/workbench/audit.mjs && node tests/workbench/integration.mjs",
+    "workbench": "npm run build:workbench && electron workbench/main.cjs",
+    "test:workbench": "npm run build:workbench && node --test tests/workbench/*.test.mjs",
     "desktop": "node tools/start-primary-desktop.mjs",
     "build:desktop": "electron-builder --config desktop/builder.cjs --win portable"
   },
   "dependencies": {
+    "eventsource-parser": "3.1.1",
     "https-proxy-agent": "7.0.6",
     "sharp": "^0.35.5",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
+    "@lucide/vue": "1.94.0",
+    "@vitejs/plugin-vue": "6.1.2",
     "electron": "^45.2.3",
     "electron-builder": "^26.18.0",
-    "playwright": "^1.65.1"
+    "playwright": "^1.65.1",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vue": "3.5.48",
+    "vue-tsc": "3.4.3"
   },
   "main": "desktop/main.cjs",
   "description": "跨境电商内容制作与上架工作台",

@@ -74,7 +74,7 @@ export function createBrowserConnections({preferences,inspector=readChromeSnapsh
   };
   const inspectExisting=async browser=>{
     try{
-      const directory=configuration.WORKBENCH_ADAPTER_ROOT||path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../scripts');
+      const directory=configuration.WORKBENCH_ADAPTER_ROOT||path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../workspace-support/auto-listing/scripts');
       const inspect=existingInspector||(await import(pathToFileURL(path.join(directory,'lib/chrome-existing.mjs')).href)).inspectExistingChrome;
       const result=await inspect(browser),state=['available','needs-authorization','unavailable'].includes(result?.state)?result.state:'unavailable';
       return {state,connectionMode:'existing',connected:result?.connected===true,message:String(result?.message||'无法核对当前 Chrome，请先在日常浏览器开启远程调试后重新检查。').slice(0,700)};

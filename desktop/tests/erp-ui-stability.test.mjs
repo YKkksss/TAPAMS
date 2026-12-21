@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {openDescriptionEditor,waitAndClick} from '../../scripts/lib/draft-ui.mjs';
-import {navigateAndWait,readAutomationState} from '../../scripts/lib/erp-page-state.mjs';
-import {createDraftSession} from '../../scripts/lib/draft-session.mjs';
+import {openDescriptionEditor,waitAndClick} from '../workspace-support/auto-listing/scripts/lib/draft-ui.mjs';
+import {navigateAndWait,readAutomationState} from '../workspace-support/auto-listing/scripts/lib/erp-page-state.mjs';
+import {createDraftSession} from '../workspace-support/auto-listing/scripts/lib/draft-session.mjs';
 
 let sharedBrowser;
 test.before(async()=>{sharedBrowser=await chromium.launch({channel:'msedge',headless:true});});

@@ -34,6 +34,8 @@ x-app: &app
       condition: service_completed_successfully
     redis:
       condition: service_healthy
+    minio:
+      condition: service_started
 
 services:
   postgres:
@@ -92,17 +94,47 @@ services:
     command: ["/bin/api"]
     environment:
       HTTP_ADDR: ":8080"
+      TAPAMS_WORKSTATION_PUBLIC_KEY: ${TAPAMS_WORKSTATION_PUBLIC_KEY:-}
+      TAPAMS_WORKSTATION_CODE: ${TAPAMS_WORKSTATION_CODE:-}
+      TAPAMS_WORKSTATION_ORG: ${TAPAMS_WORKSTATION_ORG:-}
+      TAPAMS_WORKSTATION_MEMBER: ${TAPAMS_WORKSTATION_MEMBER:-}
+      TAPAMS_AUTH_KEY: ${TAPAMS_AUTH_KEY:?请先配置独立的身份签名密钥}
       DATABASE_URL: postgres://tapams_api:${API_DB_PASSWORD}@postgres:5432/tapams?sslmode=disable
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      OBJECT_STORAGE_ENDPOINT: ${OBJECT_STORAGE_ENDPOINT:-http://minio:9000}
+      OBJECT_STORAGE_PUBLIC_ENDPOINT: ${OBJECT_STORAGE_PUBLIC_ENDPOINT:-http://192.168.110.86:19000}
+      OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-tapams-private}
+      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-tapams-admin}
+      OBJECT_STORAGE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?请先初始化 docker/.env}
+      OBJECT_STORAGE_FORCE_PATH_STYLE: ${OBJECT_STORAGE_FORCE_PATH_STYLE:-true}
+      OBJECT_STORAGE_AUTO_CREATE_BUCKET: ${OBJECT_STORAGE_AUTO_CREATE_BUCKET:-true}
+      OBJECT_STORAGE_UPLOAD_TTL: ${OBJECT_STORAGE_UPLOAD_TTL:-15m}
+      OBJECT_STORAGE_DOWNLOAD_TTL: ${OBJECT_STORAGE_DOWNLOAD_TTL:-10m}
     stop_grace_period: 15s
 
   worker:
     <<: *app
     command: ["/bin/worker"]
+    secrets:
+      - miaoshou_app_key
+      - miaoshou_app_secret
     environment:
+      MIAOSHOU_APP_KEY_FILE: /run/secrets/miaoshou_app_key
+      MIAOSHOU_APP_SECRET_FILE: /run/secrets/miaoshou_app_secret
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
       DATABASE_URL: postgres://tapams_worker:${WORKER_DB_PASSWORD}@postgres:5432/tapams?sslmode=disable
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      OBJECT_STORAGE_ENDPOINT: ${OBJECT_STORAGE_ENDPOINT:-http://minio:9000}
+      OBJECT_STORAGE_PUBLIC_ENDPOINT: ${OBJECT_STORAGE_PUBLIC_ENDPOINT:-http://192.168.110.86:19000}
+      OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-tapams-private}
+      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-tapams-admin}
+      OBJECT_STORAGE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?请先初始化 docker/.env}
+      OBJECT_STORAGE_FORCE_PATH_STYLE: ${OBJECT_STORAGE_FORCE_PATH_STYLE:-true}
+      OBJECT_STORAGE_AUTO_CREATE_BUCKET: ${OBJECT_STORAGE_AUTO_CREATE_BUCKET:-true}
+      OBJECT_STORAGE_UPLOAD_TTL: ${OBJECT_STORAGE_UPLOAD_TTL:-15m}
+      OBJECT_STORAGE_DOWNLOAD_TTL: ${OBJECT_STORAGE_DOWNLOAD_TTL:-10m}
     stop_grace_period: 30s
 
   nginx:
@@ -125,7 +157,7 @@ services:
   # 仅用于本地 S3 联调。后端接入前不下发存储密钥，也不公开管理控制台。
   minio:
     <<: *service
-    profiles: ["storage"]
+    # 本地开发默认启用 MinIO，生产切换到受控 COS/OSS 配置。
     image: cgr.dev/chainguard/minio@sha256:0dab2f9fee1c1139ae8753b5e35bb4461af2a276cfe0923a2504c75a6170bc64
     networks: [app]
     command: ["server", "/data"]
@@ -134,9 +166,15 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?请先初始化 docker/.env}
       MINIO_BROWSER: "off"
     ports:
-      - "127.0.0.1:${S3_PORT:-19000}:9000"
+      - "${S3_BIND:-0.0.0.0}:${S3_PORT:-19000}:9000"
     volumes:
       - ${OBJECTS_SOURCE:-objects}:/data
+
+secrets:
+  miaoshou_app_key:
+    file: ./secrets/miaoshou_app_key
+  miaoshou_app_secret:
+    file: ./secrets/miaoshou_app_secret
 
 configs:
   redis-config:

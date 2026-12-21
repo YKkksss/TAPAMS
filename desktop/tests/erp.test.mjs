@@ -7,7 +7,7 @@ import sharp from 'sharp';
 import {createErpService} from '../src/erp.mjs';
 import {createWorkbench} from '../src/server.mjs';
 import {createSettings} from '../src/settings.mjs';
-import {connectionStatus} from '../../scripts/lib/miaoshou-connection.mjs';
+import {connectionStatus} from '../workspace-support/auto-listing/scripts/lib/miaoshou-connection.mjs';
 
 function configureFixture(preferences){
   // Keep these tests independent of the user's legacy config and browser login.

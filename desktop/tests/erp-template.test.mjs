@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {locateTemplate,applyTemplate} from '../../scripts/lib/draft-ui.mjs';
+import {locateTemplate,applyTemplate} from '../workspace-support/auto-listing/scripts/lib/draft-ui.mjs';
 
 test('template lookup requires a unique full name, checks all search pages and never references missing or ambiguous templates',async t=>{
   const browser=await chromium.launch({channel:'msedge',headless:true});t.after(()=>browser.close());

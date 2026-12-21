@@ -26,7 +26,7 @@ Invoke-RestMethod http://192.168.110.86:18080/readyz -NoProxy
 | api | Go/Gin 接口与探针，容器内监听 8080 | 无 |
 | worker | Asynq 消费者，当前仅支持探测任务；并发数默认 4，可设为 1 至 128 | 无 |
 | nginx | HTTP 反向代理、限流、健康检查和 SSE 路由 | 192.168.110.86:18080 |
-| minio | 可选，供后续图片和 Excel 文件的 S3 兼容存储联调使用 | 127.0.0.1:19000 |
+| minio | 本地开发用 S3 兼容私有对象存储，保存图片和 Excel 文件 | 配置的局域网地址:19000 |
 
 三个 Go 进程共用 [后端镜像](../server/deploy/Dockerfile)，更新代码或迁移后重新执行带 `--build` 的启动命令。数据库和 Redis 仅加入内部数据网络。API 和 Worker 另加入应用网络，以便后续调用妙手等外部服务。Electron、浏览器和本地合图不进容器。
 
@@ -34,16 +34,32 @@ Invoke-RestMethod http://192.168.110.86:18080/readyz -NoProxy
 
 [Nginx 配置](nginx/nginx.conf) 保留 `/api/v1/` 前缀，联调默认每 IP 每秒 30 次请求、允许突发 60 次，请求体上限 8 MiB。该限制不是主图和 SKU 的文件验收标准。`/api/v1/events` 已关闭代理缓冲；目前后端尚未实现 SSE，接入时还要调整 [API 的 30 秒写超时](../server/cmd/api/main.go) 并验证心跳与重连。
 
-## 可选对象存储
+## 妙手密钥首次填写
 
-本机通过 SSH 按需启用，存储端口仅监听服务器回环地址。服务器上 `data/objects` 已预留给容器用户 65532。
+在本机 PowerShell 中执行以下命令，按提示依次输入 AppKey 和 AppSecret，每项按一次回车。输入时不显示字符，不要将密钥写入命令、聊天、代码或本机配置。
 
 ```powershell
-ssh yks@192.168.110.86 'docker compose -f /home/yks/workspace/projects/tapams/docker/compose.yaml --profile storage up -d minio'
+ssh -t yks@192.168.110.86 "bash /home/yks/workspace/projects/tapams/docker/miaoshou-secrets.sh --fill"
+```
+
+[初始化脚本](miaoshou-secrets.sh) 在服务器上依赖 `flock` 和 `setfacl`。部署时执行 `--init`，仅补齐缺失文件并设置权限，不覆盖已有内容。`--fill` 仅在两份文件均为空时允许填写。若提示已有内容，先核实是否已填写或上次写入中断，不要删除文件重试。
+
+服务器的 `docker/secrets/miaoshou_app_key` 和 `docker/secrets/miaoshou_app_secret` 是受权限保护的明文文件，部署账号可读写。Compose 仅向 Worker 只读挂载，`MIAOSHOU_APP_KEY_FILE` 和 `MIAOSHOU_APP_SECRET_FILE` 只保存容器内的文件路径。写入成功不代表妙手鉴权通过，当前 Worker 尚未实现妙手客户端。
+
+## MinIO 对象存储
+
+MinIO 由 Compose 默认启动，默认监听服务器所有地址的 19000 端口，必须用主机防火墙限制为可信局域网。服务器上 `data/objects` 已预留给容器用户 65532。API 使用内部 `http://minio:9000`，签发给桌面端的 URL 使用 `OBJECT_STORAGE_PUBLIC_ENDPOINT`，两者不能混用。
+
+腾讯云 COS 的桶、最小权限、生命周期、环境变量和迁移步骤见[腾讯云 COS 对象存储配置文档](../docs/泰国服装POD系统-腾讯云COS对象存储配置文档.md)。当前 Compose 仍是 MinIO 联调配置，切换 COS 前必须单独处理对象存储密钥注入和 MinIO 服务移除。
+
+```powershell
+ssh yks@192.168.110.86 'docker compose -f /home/yks/workspace/projects/tapams/docker/compose.yaml up -d minio'
 ssh yks@192.168.110.86 'curl -fsSI http://127.0.0.1:19000/minio/health/ready'
 ```
 
-预期 HTTP 200。仅启用本机 S3 接口，管理控制台关闭。此时还没有业务桶、上传策略或 Go 存储适配器。接入时应创建私有桶和最小权限服务账号，不把管理密钥交给桌面端。生成预签名地址时应使用客户端可访问的地址，不能直接使用容器名。
+预期 HTTP 200。仅启用 S3 接口，管理控制台关闭。API 首次启动会按 `OBJECT_STORAGE_AUTO_CREATE_BUCKET` 创建私有桶；生产应预创建私有桶、使用最小权限服务账号并将该选项关闭，不把管理密钥交给桌面端。文件上传、完成核验、查询和下载签名接口见 [后端说明](../server/README.md) 及唯一 OpenAPI 契约。
+
+迁移到腾讯云 COS 或阿里云 OSS 时，先执行对象迁移和摘要抽样校验，再仅替换 `OBJECT_STORAGE_ENDPOINT`、`OBJECT_STORAGE_PUBLIC_ENDPOINT`、区域、桶及凭据。保留数据库中的 `bucket` 与 `object_key`，不要在业务代码中写入云厂商 SDK；切换期间应停止写入或使用双写/回滚窗口。
 
 ## 日常管理
 

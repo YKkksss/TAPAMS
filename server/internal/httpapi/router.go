@@ -2,15 +2,40 @@ package httpapi
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+
+	"tapams/server/internal/assets"
+	"tapams/server/internal/events"
+	"tapams/server/internal/identity"
+	"tapams/server/internal/tasks"
 )
 
-func Router(ready func(context.Context) error) http.Handler {
+func Router(ready func(context.Context) error, service *identity.Service, assetServices ...*assets.Service) http.Handler {
+	var assetService *assets.Service
+	if len(assetServices) > 0 {
+		assetService = assetServices[0]
+	}
+	return routerWithServices(ready, service, assetService, nil, nil)
+}
+
+// RouterWithTasks 在保留 Router 兼容调用的同时接入 P03 设备任务接口。
+func RouterWithTasks(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service) http.Handler {
+	return routerWithServices(ready, service, assetService, taskService, nil)
+}
+
+// RouterWithTasksAndEvents 在任务接口的基础上接入组织隔离的 SSE 事件流。
+func RouterWithTasksAndEvents(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service) http.Handler {
+	return routerWithServices(ready, service, assetService, taskService, eventService)
+}
+
+func routerWithServices(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service) http.Handler {
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		id := uuid.NewString()
@@ -19,10 +44,25 @@ func Router(ready func(context.Context) error) http.Handler {
 		c.Next()
 		slog.Info("HTTP 请求", "request_id", id, "method", c.Request.Method,
 			"route", c.FullPath(), "status", c.Writer.Status(), "duration", time.Since(start))
-	}, gin.CustomRecovery(func(c *gin.Context, _ any) {
+	}, gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, _ any) {
+		slog.Error("请求处理异常", "request_id", c.Writer.Header().Get("X-Request-ID"))
 		fail(c, 500, "INTERNAL_ERROR", "内部错误", "contact_admin")
 	}))
 	r.HandleMethodNotAllowed = true
+	// 业务路由默认要求有效签名，具体处理器仍在业务事务内检查会话撤销、版本及数据归属。
+	r.Use(func(c *gin.Context) {
+		path := c.FullPath()
+		if !strings.HasPrefix(path, "/api/v1/") {
+			return
+		}
+		if c.Request.Method == http.MethodPost && (path == "/api/v1/accounts" || path == "/api/v1/sessions" || path == "/api/v1/sessions/refresh" || (service.LegacyEnabled() && path == "/api/v1/workstation/session")) {
+			return
+		}
+		scheme, raw, ok := strings.Cut(c.GetHeader("Authorization"), " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") || len(c.Request.Header.Values("Authorization")) != 1 || !service.ValidAccessSignature(raw) {
+			fail(c, 401, "SESSION_EXPIRED", "请先登录或重新登录", "reauthenticate")
+		}
+	})
 	r.NoRoute(func(c *gin.Context) {
 		fail(c, 404, "NOT_FOUND", "接口不存在", "none")
 	})
@@ -41,6 +81,17 @@ func Router(ready func(context.Context) error) http.Handler {
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ready"})
 	})
+	registerIdentity(r, service)
+	if assetService != nil {
+		registerAssets(r, service, assetService)
+		registerSources(r, service)
+	}
+	if taskService != nil {
+		registerTasks(r, service, taskService)
+	}
+	if eventService != nil {
+		registerEvents(r, service, eventService)
+	}
 	return r
 }
 

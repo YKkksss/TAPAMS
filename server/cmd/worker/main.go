@@ -10,6 +10,7 @@ import (
 	"github.com/hibiken/asynq"
 
 	"tapams/server/internal/platform"
+	"tapams/server/internal/queue"
 )
 
 func main() {
@@ -28,7 +29,8 @@ func run() error {
 		}
 		concurrency = n
 	}
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	services, err := platform.Open(ctx)
 	if err != nil {
 		return err
@@ -37,10 +39,18 @@ func run() error {
 	if err := services.Ready(ctx); err != nil {
 		return err
 	}
+	publisher := queue.NewPublisher(services.Postgres, services.Redis, queue.PublisherConfig{})
+	go func() {
+		if err := publisher.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			slog.Error("Outbox 发布器退出", "error", err)
+		}
+	}()
 	server := asynq.NewServerFromRedisClient(services.Redis, asynq.Config{
 		Concurrency: concurrency, Queues: map[string]int{"tapams": 1},
 	})
 	mux := asynq.NewServeMux()
+	consumer := queue.Consumer{Pool: services.Postgres}
+	mux.HandleFunc(queue.TaskTypeOutbox, consumer.Process)
 	mux.HandleFunc("system:probe", func(ctx context.Context, _ *asynq.Task) error {
 		if err := services.Ready(ctx); err != nil {
 			return err
@@ -48,5 +58,7 @@ func run() error {
 		slog.Info("队列探测通过")
 		return nil
 	})
-	return server.Run(mux)
+	err = server.Run(mux)
+	cancel()
+	return err
 }

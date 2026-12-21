@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -12,8 +13,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"tapams/server/internal/assets"
+	"tapams/server/internal/events"
 	"tapams/server/internal/httpapi"
+	"tapams/server/internal/identity"
 	"tapams/server/internal/platform"
+	"tapams/server/internal/tasks"
 )
 
 func main() {
@@ -26,6 +31,10 @@ func main() {
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	key, err := identity.LoadKey()
+	if err != nil {
+		return err
+	}
 	services, err := platform.Open(ctx)
 	if err != nil {
 		return err
@@ -36,8 +45,10 @@ func run() error {
 		addr = "127.0.0.1:8080"
 	}
 	gin.SetMode(gin.ReleaseMode)
+	auth := identity.New(services.Postgres, key)
 	server := &http.Server{
-		Addr: addr, Handler: httpapi.Router(services.Ready),
+		BaseContext: func(net.Listener) context.Context { return ctx },
+		Addr:        addr, Handler: httpapi.RouterWithTasksAndEvents(services.Ready, auth, assets.New(services.Storage), tasks.New(), events.New(auth)),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
 	}

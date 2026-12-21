@@ -1,6 +1,7 @@
 import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {pathToFileURL} from 'node:url';
+import {adapterRoot} from './adapter-root.mjs';
 import {COLLECTION_URL} from './collection-browser.mjs';
 import {temuGoodsId} from './geekbi.mjs';
 import {COLLECTION_SOURCE_MODE_SELECTOR,readCollectionSourceMode,withCollectionSourceMode} from './dxm-collection-query.mjs';
@@ -155,8 +156,7 @@ function validSource(args){
 }
 
 export function createDxmClaimBrowser(configuration={},transport){
-  const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
-  const library=()=>transport||import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib/bit-cdp.mjs')).href);
+  const library=()=>transport||import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||adapterRoot,'lib/bit-cdp.mjs')).href);
   async function withPage(bound,fn,{startUrl=COLLECTION_URL,openIfClosed=true}={}){
     if(bound.browserConfig?.type!=='chrome')throw new Error('自动认领仅支持绑定的谷歌浏览器');
     if(!bound.erpConnection?.expectedAccount)throw new Error('请先绑定店小秘账号');

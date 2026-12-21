@@ -1,11 +1,11 @@
 import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {pathToFileURL} from 'node:url';
+import {adapterRoot} from './adapter-root.mjs';
 import {COLLECTION_URL} from './collection-browser.mjs';
 import {temuGoodsId} from './geekbi.mjs';
 import {collectionClaimDestination,resolveCollectionClaimStore,assertCollectionClaimIdentities} from './listing-destinations.mjs';
 
-const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const clone=value=>structuredClone(value);
 const stopped=args=>{if(args.isStopped?.())throw new Error('认领任务已暂停，未继续操作');};
 const commonId=value=>{try{const url=new URL(value);return url.origin==='https://www.dianxiaomi.com'&&url.pathname==='/web/productCrawl/edit'&&/^\d{6,32}$/.test(url.searchParams.get('id')||'')?url.searchParams.get('id'):null;}catch{return null;}};
@@ -296,7 +296,7 @@ export function readAllocationReceipt(){
 }
 
 export function createDxmAllocationBrowser(configuration={},transport){
-  const library=()=>transport||import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib/bit-cdp.mjs')).href);
+  const library=()=>transport||import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||adapterRoot,'lib/bit-cdp.mjs')).href);
   const attempted=new Set();
   async function withPage(args,work){
     if(args.browserConfig?.type!=='chrome'||!args.erpConnection?.expectedAccount)throw new Error('认领分配需要绑定店小秘账号的谷歌浏览器');

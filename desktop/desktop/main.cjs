@@ -3,6 +3,7 @@ const path=require('node:path');
 const fs=require('node:fs');
 const {pathToFileURL}=require('node:url');
 const {desktopProfile}=require('./profile.cjs');
+const windowOptions=require('./window-options.cjs');
 let window,workbench,origin,quitting=false;
 function showWorkbenchWindow() {
   if (!window || window.isDestroyed()) return;
@@ -37,7 +38,7 @@ else {
     }
     const trusted=e=>e.sender===window?.webContents&&e.senderFrame?.url?.startsWith(origin+'/');
     ipcMain.handle('choose-folder',async e=>{if(!trusted(e))throw new Error('无效窗口');const r=await dialog.showOpenDialog(window,{title:'选择素材或导出文件夹',properties:['openDirectory','createDirectory']});return r.canceled?null:r.filePaths[0];});
-    window=new BrowserWindow({width:1440,height:1000,minWidth:1000,minHeight:720,show:false,title:profile.title,backgroundColor:'#f8fafc',autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+    window=new BrowserWindow(windowOptions(profile.title));
     if(profile.isolated)window.on('page-title-updated',event=>{event.preventDefault();window.setTitle(profile.title);});
     const external=async url=>{try{const u=new URL(url);if(['http:','https:'].includes(u.protocol))await shell.openExternal(url);}catch{}};
     window.webContents.setWindowOpenHandler(({url})=>{if(url.startsWith(origin+'/media/')){const child=new BrowserWindow({width:900,height:900,parent:window,autoHideMenuBar:true,webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true}});child.loadURL(url);}else external(url);return {action:'deny'};});

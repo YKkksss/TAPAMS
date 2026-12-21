@@ -2,6 +2,7 @@ import {connectTaskBrowser} from './task-browser-connection.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {adapterRoot} from './adapter-root.mjs';
 import {productIdentity} from './temu-front-browser.mjs';
 import {readTemuListing,listingReadiness,readTemplateCategoryPath} from './dxm-listing-prepare.mjs';
 import {readTemplateIdentity,templateSaveSnapshotsMatch,templateUiAction} from './dxm-template-browser.mjs';
@@ -77,7 +78,7 @@ export function publicationOutcome(result,{movedToPending=false,publicationNotSu
 }
 
 export function createDxmTemplatePublisher(configuration={},transport){
-  const libraries=async()=>({browser:transport||await import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib/bit-cdp.mjs')).href),publication:transport?.publication||await import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib/temu-publish.mjs')).href)});
+  const libraries=async()=>({browser:transport||await import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||adapterRoot,'lib/bit-cdp.mjs')).href),publication:transport?.publication||await import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||adapterRoot,'lib/temu-publish.mjs')).href)});
   function identity(args,{forPublish=false,forMove=false}={}){
     const {row,storeBinding,templateSnapshot}=args;
     if(templateSnapshot?.platform!=='temu'||!row||!storeBinding||args.browserConfig?.type!=='chrome'||!args.erpConnection?.expectedAccount||!validEdit(row.platformEditUrl)||productIdentity(row.sourceUrl)!==row.goodsId)throw new Error('缺少已核实的Temu草稿、来源商品或账号绑定');

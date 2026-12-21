@@ -4,12 +4,17 @@ BEGIN;
 
 DO $$
 BEGIN
-    IF (SELECT count(*) FROM pg_tables WHERE schemaname = 'app') <> 49
+    IF (SELECT count(*) FROM pg_tables WHERE schemaname = 'app') <> 56
        OR (SELECT count(*) FROM pg_class WHERE relnamespace = 'app'::regnamespace
-           AND relkind = 'r' AND relrowsecurity AND relforcerowsecurity) <> 47 THEN
+           AND relkind = 'r' AND relrowsecurity AND relforcerowsecurity) <> 53 THEN
         RAISE EXCEPTION '基线表数量或行级安全配置不符';
     END IF;
+    IF EXISTS (SELECT FROM pg_class WHERE relnamespace='app'::regnamespace AND relkind='r'
+        AND relname NOT IN ('organizations','users') AND (NOT relrowsecurity OR (NOT relforcerowsecurity AND relname<>'outbox_events'))) THEN
+        RAISE EXCEPTION '业务表行级安全缺失';
+    END IF;
     IF has_table_privilege('tapams_worker','app.sessions','SELECT')
+       OR has_table_privilege('tapams_worker','app.account_credentials','SELECT')
        OR has_any_column_privilege('tapams_worker','app.members','UPDATE')
        OR has_any_column_privilege('tapams_api','app.audit_events','UPDATE')
        OR has_table_privilege('tapams_api','app.reviews','DELETE') THEN

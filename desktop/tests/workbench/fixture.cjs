@@ -1,0 +1,57 @@
+const {app,dialog} = require('electron');
+const pathOf = require('node:path');
+const {randomUUID} = require('node:crypto');
+const source = pathOf.join(process.env.P04_TEST_ROOT,'fixture.png');
+const saved = pathOf.join(process.env.P04_TEST_ROOT,'download.png');
+const batch = randomUUID(), asset = randomUUID();
+dialog.showOpenDialog = async () => ({filePaths:[source]});
+dialog.showSaveDialog = async () => ({filePath:saved});
+let metadata, bytes;
+app.setPath('appData', process.env.P04_TEST_ROOT);
+const account = {organization_id:'org', member_id:'member', device_id:'device', display_name:'测试成员',
+  role:'operator',permissions:['listBatches','devicePresence','assetUpload','assetComplete','assetRead','assetDownload','listSteps','listSources','createSource']};
+global.fetch = async (url, options) => {
+  if (process.env.P04_OFFLINE === '1') throw new Error('offline');
+  if (new URL(url).origin === 'https://storage.invalid') {
+    if (options.headers.Authorization || options.redirect !== 'error') throw Error('异常传输');
+    if (options.method === 'PUT') {
+      bytes = options.body;
+      await new Promise(resolve=>setTimeout(resolve,450));
+      return new Response(null);
+    }
+    return new Response(bytes);
+  }
+  const path = new URL(url).pathname;
+  const body = JSON.parse(options.body || 'null');
+  const expires_at = new Date(Date.now()+60000).toISOString();
+  if (path === '/api/v1/assets/uploads') {
+    metadata = body;
+    return Response.json({method:'PUT',asset_id:asset,upload_url:'https://storage.invalid/data',expires_at});
+  }
+  if (path === '/api/v1/assets/' + asset + '/complete') {
+    return Response.json({...metadata,id:asset,state:'ready'});
+  }
+  if (path === '/api/v1/assets/' + asset + '/download') {
+    return Response.json({asset_id:asset,download_url:'https://storage.invalid/data',expires_at});
+  }
+  if (path === '/api/v1/batches/' + batch + '/steps') {
+    return Response.json({items:[{id:randomUUID(),batch_id:batch,state:'failed',kind:'compose',progress:20,last_error:'模板缺失'}]});
+  }
+  if (path === '/api/v1/sessions') {
+    return Response.json({account,access_token:'access-test',refresh_token:'refresh-test'});
+  }
+  if (path === '/api/v1/sessions/refresh' && body.refresh_token==='refresh-test') {
+    return Response.json({account,access_token:'access-next',refresh_token:'refresh-next'});
+  }
+  if (!['Bearer access-test','Bearer access-next'].includes(options.headers.Authorization)) return new Response(null,{status:401});
+  if (path === '/api/v1/sessions/current') return new Response(null,{status:204});
+  if (path === '/api/v1/me') return Response.json(account);
+  if (path === '/api/v1/sources') return Response.json({items:[]});
+  if (path === '/api/v1/devices/current/heartbeat') return Response.json({id:'device', state:'online', last_seen_at:'2026-12-20T08:00:00Z'});
+  if (path === '/api/v1/batches') return Response.json({items:['extract','compose'].map((kind,i) => ({
+    id:i ? batch : 'sample-0', kind, state:i ? 'failed' : 'succeeded', created_at:'2026-12-20T08:01:00Z',
+    step_counts:{total:3, failed:i, succeeded:3-i, pending:0, uncertain:0, cancelled:0}
+  }))});
+  throw new Error('未知请求');
+};
+require('../../workbench/main.cjs');

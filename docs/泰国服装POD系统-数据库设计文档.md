@@ -1,6 +1,8 @@
 # 泰国服装 POD 系统：数据库设计文档
 
-**设计基线：** 一期采用 PostgreSQL 作为业务主库，Go API 和 Go Worker 通过 pgx、sqlc 访问，Goose 管理迁移。TypeScript 桌面端只通过业务接口领取任务、提交操作与读取结果，不持有数据库凭据。浏览器自动化完全留在用户电脑。
+**设计基线：** 一期采用 PostgreSQL 作为业务主库，Go API 和 Go Worker 通过 pgx、sqlc 访问，Goose 管理迁移。TypeScript Web 工作台只通过业务接口读取和提交记录；需要本机浏览器或目录能力时由受控本地执行器领取任务，不持有数据库凭据。浏览器自动化完全留在用户电脑。
+
+**账号模式（迁移 00020）：** `app.account_credentials` 以小写用户名为主键，保存 bcrypt 密码摘要和唯一的组织、成员组合，不存明文。强制行级安全，按事务内完整账号查询，仅 API 可插入和查询，Worker 不可读。迁移 00022 将唯一的 company_workspace 作为自助注册目标。无旧密码账号时建立公司，有且仅有一个旧账号组织时沿用，多个组织则中止待人工核实。成员、凭据、会话独立，业务记录以组织共享，组织间仍强制隔离。审计 actor_id 取自有效会话；操作记录通过成员关联显示名。
 
 **适用范围：** 这是供研发建模、编写迁移和测试用的设计稿，实际表结构以[已部署迁移](../server/db/migrations/)为准。依据[项目需求文档](./泰国服装POD自动化商品生产与多店铺上架系统-项目需求文档.md)及其 S01～S05、[技术栈与架构设计](./泰国服装POD系统-技术栈与架构设计.md)和[一期详细需求拆解与开发评估](./泰国服装POD系统-一期详细需求拆解与开发评估.md)。字段、状态和技术约束属于实现建议，不增加合同验收项。
 
@@ -14,15 +16,16 @@
 
 ## 1. 设计目标与存储边界
 
-系统必须能回答三类问题：工厂拿到 SKU 应使用哪套图、运营审核过的印花写到了哪一版 Excel、某件商品在某家店究竟提交了几次。以下三组标识互不替代：
+系统必须能回答三类问题：工厂拿到 SKU 应使用哪套图、运营审核过的印花写到了哪一版 Excel、某份发布稿在某家店究竟提交了几次。V1.6 要求明确区分商品、发布稿和上架任务，以下标识互不替代：
 
 | 标识 | 示例 | 一条记录的含义 |
 | --- | --- | --- |
 | 印花编码 | `12588` | 对应组织内的专属图案及可追溯的生产版本，不等于全球商品 ID |
 | 生产 SKU | `DS01+black+100+@12588` | 指定款式、颜色、尺码和印花的生产规格，不含店铺或展示模板 |
-| 商品版本与发布记录 | 商品 V1 → 甲店、乙店 | 相同生产规格可以用于多套模板及多个链接。不同店的发布各有结果，失败重试属于原发布记录的新尝试 |
+| 发布稿 | `D01`（模板 T1 + 印花 12588） | 一个商品基础资料、一个已审核印花和一套模板的固定组合；同一生产 SKU 可对应多个发布稿 |
+| 上架任务与发布记录 | 发布稿 D01 → 甲店、乙店 | 一条任务只表示一个发布稿投往一家店。不同店的发布各有结果，失败重试属于原发布记录的新尝试 |
 
-**示例：** 一个图案与一个款式生成两套独立展示商品，每套各投两家店，只有黑色 100 码。结果是 1 个生产 SKU、2 个商品版本、2 条商品与 SKU 的关联、4 条逐店发布记录。乙店其中一条明确失败再重试后，发布记录仍为 4 条，提交尝试可达 5 次。
+**[系统模块架构图 V1.6](./系统模块架构图.png) 的计数示例：** 固定商品 T01、已审核印花 P01，勾选模特、平铺、场景三套模板，分别生成 D01、D02、D03。此时 3 份稿、0 条逐店记录。假定只有黑色 100 码，三稿可共用 1 个生产 SKU，分别建立 3 条商品版本与 SKU 关联。再选择 D01→A/B、D02→B/C、D03→A，仅创建 5 条逐店记录。若每格均提交过一次，仅 D02/C 明确失败并重试一次，仍为 5 条记录，共 6 次提交尝试；未勾选的 4 格从未提交。T01、P01、D01 等为演示代号，实际业务使用主键，生产印花编码仍为纯数字文本。
 
 | 存储位置 | 应保存 | 不作为其职责 |
 | --- | --- | --- |
@@ -40,6 +43,7 @@
 ```mermaid
 erDiagram
     source_items ||--o{ source_images : contains
+    source_items ||--o{ source_intents : confirms
     source_items ||--o{ designs : originates
     designs ||--|{ design_versions : versions
     design_versions ||--o{ design_faces : faces
@@ -60,7 +64,10 @@ erDiagram
     template_versions ||--o{ template_slots : layout
     variants ||--o{ production_skus : combines
     print_codes ||--o{ production_skus : identifies
-    style_versions ||--o{ products : specifies
+    style_versions ||--o{ release_drafts : based_on
+    template_versions ||--o{ release_drafts : uses
+    print_codes ||--o{ release_drafts : printed_on
+    release_drafts ||--o{ products : renders
     template_versions ||--o{ products : renders
     print_codes ||--o{ products : printed_on
     products ||--o{ product_images : images
@@ -79,6 +86,7 @@ erDiagram
     steps ||--o{ step_attempts : executes
     devices o|--o{ step_attempts : leases
     batches ||--o{ publications : targets
+    release_drafts ||--o{ publications : targets_shops
     products ||--o{ publications : published_as
     shops ||--o{ publications : receives
     publications ||--o{ publication_attempts : submits
@@ -88,7 +96,7 @@ erDiagram
     steps ||--o{ outbox_events : dispatches
 ```
 
-一个批次可以只做采集、生成或归档，未必有发布记录。一条发布记录指定一个商品版本和目标店；一次发布尝试保留当次提交快照及独立回执。后台查询回执不计作又一次发布。
+一个批次可以只做采集、生成或归档，未必有发布记录。一条发布记录指定一个发布稿（及其生成的商品版本）和目标店；一次发布尝试保留当次提交快照及独立回执。后台查询回执不计作又一次发布。
 
 ## 3. 全库规范与字典读法
 
@@ -118,7 +126,7 @@ erDiagram
 | `organizations` | `code text`、`name text`、`timezone text`、`state text` | 全局 `UNIQUE(code)`；状态 `active / suspended`。全局组织根 |
 | `users` | `auth_subject text`、`display_name text`、`state text` | 全局 `UNIQUE(auth_subject)`，由认证来源命名空间和稳定主体构成；不以昵称识别用户 |
 | `members` | `user_id→users`、`role text`、`state text` | `U(user_id)`；一期角色建议为管理员、运营、只读。禁用成员时撤销会话，保留历史操作人 |
-| `devices` | `device_key text`、`label text`、`registered_by→members`、`client_version text`、`capabilities text[]`、`last_seen_at timestamptz?`、`state text` | `U(device_key)`；设备标识由注册流程分配，不是访问密钥。可用能力如本机浏览器、图片合成；在线由最后心跳推导 |
+| `devices` | `device_key text`、`label text`、`registered_by→members`、`client_version text`、`capabilities text[]`、`last_seen_at timestamptz?`、`state text` | `U(registered_by,device_key)`；设备标识由注册流程分配，不是访问密钥。可用能力如本机浏览器、图片合成；在线由最后心跳推导 |
 | `sessions` | `member_id→members`、`device_id→devices`、`refresh_digest bytea`、`expires_at timestamptz`、`revoked_at timestamptz?` | `U(refresh_digest)`；仅保存高熵刷新凭证的验证摘要，校验组织、成员、设备和有效期；服务进程不借用用户会话 |
 | `integrations` | `provider text`、`account_key text`、`credential_ref text`、`state text`、`expires_at timestamptz?`、`last_checked_at timestamptz?` | `U(provider,account_key)`。妙手、趋势、生图、专业检测等授权连接；只存密钥管理系统中的引用 |
 | `shops` | `integration_id→integrations`、`platform text`、`site text`、`external_shop_id text`、`name text`、`auth_state text`、`auth_expires_at timestamptz?`、`last_synced_at timestamptz?`、`removed_at timestamptz?`、`removed_by→members?` | `U(integration_id,platform,site,external_shop_id)`。授权状态 `active / expired / revoked / unknown` 与本系统选用状态分离，名称不是唯一键 |
@@ -136,8 +144,11 @@ erDiagram
 | `collection_rules` | `platform text`、`market text`、`integration_id→integrations`、`schedule text`、`timezone text`、`filters jsonb`、`next_run_at timestamptz?`、`enabled boolean` | 趋势选品配置。过滤条件含趋势类型、短袖或卫衣等品类；调度以规则 ID 加计划时刻防止重复触发 |
 | `source_items` | `channel text`、`source_key text`、`platform text?`、`external_item_id text?`、`source_url text?`、`rule_id→collection_rules?`、`batch_id→batches`、`route text`、`captured_at timestamptz`、`metadata jsonb` | `U(source_key)`。来源 `trend / link / upload`；处理分支 `extract / direct / generate`。外链去除令牌等敏感参数，原始来源与目标销售平台分开 |
 | `source_images` | `source_id→source_items`、`asset_id→assets`、`role text`、`sort_no int`、`group_key text?` | `U(source_id,sort_no)`；角色为服装参考、正面、背面、现成印花或其他。组标识辅助同一商品中的多款配对 |
+| `source_intents`（v21） | primary_id、secondary_id? → source_items，face_mode、route、copies、created_by、created_at | 单面只有主来源；成套依次为正背。组织、有序来源、面模式、处理分支、数量联合唯一，空背面按相同值处理。只记录意图，不代表生成任务或审核结果 |
 
-**去重粒度：** 趋势采集可按来源、站点、来源商品号和素材摘要生成 `source_key`；显式直传使用请求防重键。同一请求重放不重复入池，源图变化可作为新记录保留。不同来源的同一张图片可以共用组织内的文件，但不能借内容摘要合并两个业务来源。历史采集批次通过步骤结果记录实际命中的来源 ID。
+迁移 00021 后共 56 表，53 表强制行级隔离。本地每图一条 source_items，来源键为 upload:SHA256，组织内唯一；同批共用上传批次。metadata 保存文件名、初判、参考分；新增 category（print/garment）、revision（从 1 开始，人工改类时递增）。source_items.route 是当前默认分流，已确认分支按 source_intents 快照读取。新表强制组织隔离，API 只读及追加，Worker 只读。
+
+**去重粒度：** 趋势采集可按来源、站点、来源商品号和素材摘要生成 `source_key`；本地直传按组织和文件字节摘要去重，P02 传输重试另用请求防重键。同一请求重放不重复入池，源图变化可作为新记录保留。不同来源的同一张图片可以共用组织内的文件，但不能借内容摘要合并两个业务来源。历史采集批次通过步骤结果记录实际命中的来源 ID。
 
 ### 5.2 图案、印面及成套候选
 
@@ -196,14 +207,19 @@ erDiagram
 | `template_slots` | `template_version_id→template_versions`、`slot_key text`、`kind text`、`color_code text?`、`sort_no int`、`base_asset_id→assets`、`regions jsonb` | `U(template_version_id,slot_key)`。用途 `main / sku / detail`。区域数组逐项声明正背面、边界和变换，支持一张底图放多个区域 |
 | `title_rules` | `rule_key text`、`version_no int`、`locale text`、`phrases jsonb`、`patterns jsonb`、`restrictions jsonb` | `U(rule_key,version_no)`，只追加。记录泰语词库、组合句式、禁词和长度规则，用程序生成，不调用外部 AI |
 
-### 7.2 商品版本与生产规格
+### 7.2 商品、发布稿与生产规格
+
+**设计与部署差异：** 本节与第 9 节为 P12～P14 目标模型。至迁移 00020，[商品表](../server/db/migrations/00008_products.sql)已关联款式版本、模板版本和印花编码；[逐店表](../server/db/migrations/00009_publications.sql)的唯一键仍为 `(org_id,batch_id,product_id,shop_id)`。尚无独立 `release_drafts` 表及两处 `release_draft_id` 外键。正式实现前须通过新增迁移补齐、核对存量映射及组织隔离，不能用生产 SKU 合并不同稿件，不能修改已应用的迁移。
 
 | 表名 | 业务字段 | 约束和含义 |
 | --- | --- | --- |
-| `products` | `product_key uuid`、`version_no int`、`batch_id→batches`、`style_version_id→style_versions`、`template_version_id→template_versions`、`print_code_id→print_codes`、`title_rule_id→title_rules`、`title_th text`、`state text`、`frozen_at timestamptz?` | `U(product_key,version_no)`。一行是一套实际展示商品的一个版本。`draft / rendering / ready / frozen / retired`。同款不同套系分别保存，修订沿用逻辑键、新增版本号 |
+| `release_drafts` | `draft_no text`、`style_version_id→style_versions`、`template_version_id→template_versions`、`print_code_id→print_codes`、`title_rule_id→title_rules`、`state text`、`created_by→members?`、`created_at timestamptz` | `U(draft_no)`。V1.6 的“发布稿”是一个商品基础资料、一个已审核印花和一套模板的固定组合；每个“印花 × 模板”组合独立生成一份发布稿，状态 `draft / rendering / ready / frozen / retired`。保存模板版本和生成时的业务快照，不能只用生产 SKU 识别 |
+| `products` | `product_key uuid`、`version_no int`、`batch_id→batches`、`release_draft_id→release_drafts`、`style_version_id→style_versions`、`template_version_id→template_versions`、`print_code_id→print_codes`、`title_rule_id→title_rules`、`title_th text`、`state text`、`frozen_at timestamptz?` | `U(product_key,version_no)`。一行是发布稿生成的实际商品版本；`release_draft_id` 固定其商品、印花和模板组合。`draft / rendering / ready / frozen / retired`。同款不同套系分别保存，修订沿用逻辑键、新增版本号 |
 | `product_images` | `product_id→products`、`slot_id→template_slots`、`output_key text`、`kind text`、`color_code text?`、`sort_no int`、`transform jsonb`、`asset_id→assets`、`validation jsonb` | `U(product_id,output_key)`。每张最终图保存实际位置、微调参数和校验依据；同一模板槽可对不同颜色生成独立产物 |
 | `production_skus` | `variant_id→variants`、`print_code_id→print_codes`、`sku text`、`retired_at timestamptz?` | `U(variant_id,print_code_id)`、`U(sku)`。工厂生产身份，不能按店铺或模板重复发码 |
 | `product_skus` | `product_id→products`、`production_sku_id→production_skus`、`price numeric(18,4)`、`currency text`、`sort_no int` | `U(product_id,production_sku_id)`。一件展示商品可含多条生产规格；同一生产 SKU 可出现在多个商品。价格为该版本快照，不代表实时店铺报价 |
+
+**发布稿与商品的边界：** 商品库中的 `styles/style_versions` 是甲方长期维护的基础资料；`template_sets/template_versions` 是挂在商品下、可持续更新的视觉模板；`release_drafts` 是一次“印花 × 模板”组合；`products` 是该发布稿生成后的图片、标题和规格冻结快照。发布任务必须引用发布稿/商品版本和店铺，不能只保存 SKU。 生成时由 `print_code_id` 回溯已审核的 `design_version_id`，核对模板所属商品和规格；后续改模板不改变已有稿。逐店写入时核对 `products.release_draft_id = publications.release_draft_id`，禁止把其他稿的成图或商品版本混入当前格。
 
 **冻结前的四项检查：**
 
@@ -230,13 +246,13 @@ erDiagram
 
 | 表名 | 业务字段 | 约束和含义 |
 | --- | --- | --- |
-| `publications` | `batch_id→batches`、`product_id→products`、`shop_id→shops`、`step_id→steps`、`state text`、`platform_item_id text?`、`shop_snapshot jsonb`、`last_observed_at timestamptz?` | `U(batch_id,product_id,shop_id)`、`U(step_id)`。每条记录只处理一个冻结商品投往一家店，外部商品号不能作为全局主键 |
+| `publications` | `batch_id→batches`、`product_id→products`、`release_draft_id→release_drafts`、`shop_id→shops`、`step_id→steps`、`state text`、`platform_item_id text?`、`shop_snapshot jsonb`、`last_observed_at timestamptz?` | `U(batch_id,release_draft_id,shop_id)`、`U(step_id)`。每条记录只处理一个发布稿（及其冻结商品版本）投往一家店；外部商品号和生产 SKU 都不能作为全局主键 |
 | `publication_attempts` | `publication_id→publications`、`attempt_no int`、`call_id→external_calls`、`request_snapshot jsonb`、`payload_hash bytea`、`state text`、`requested_by→members?`、`finished_at timestamptz?` | `U(publication_id,attempt_no)`、`U(call_id)`。一行一次实际提交意图。记录当次类目、价格、物流、映射和商品版本摘要；API 或浏览器通道在调用记录中确定 |
 | `publication_receipts` | `attempt_id→publication_attempts`、`event_key text`、`source text`、`provider_state text`、`mapped_state text`、`platform_item_id text?`、`reason_code text?`、`reason_text text?`、`observed_at timestamptz`、`evidence jsonb` | `U(attempt_id,event_key)`，只追加。区分接口返回、状态查询、浏览器结果和人工核对；保留脱敏原始状态、观测时间及入库时间 |
 
-**发布键的作用范围：** 批次可以复用以前生成的冻结商品，不要求 `products.batch_id` 等于当前发布批次。要求 `publications.step_id` 属于本次批次、目标店铺匹配且为发布步骤。首次创建逐店记录时核验店铺尚可选；实际执行前再次检查授权。成功状态必须对应可核实的外部证据，只有本系统生成的商品资料不能算发布成功。
+**发布键的作用范围：** 批次可以复用以前生成的冻结发布稿和商品，不要求 `products.batch_id` 等于当前发布批次。发布矩阵按“发布稿 × 店铺”展开，按行、按列或逐格选择最终都归一为同一对 `(release_draft_id, shop_id)`，重复勾选只保留一条任务；没有选中格时不得创建发布任务。要求 `publications.step_id` 属于本次批次、目标店铺匹配且为发布步骤。首次创建逐店记录时核验店铺尚可选；实际执行前再次检查授权。成功状态必须对应可核实的外部证据，只有本系统生成的商品资料不能算发布成功。 任务中心从已核实回执的 `evidence` 读取商品链接（接口 `platform_item_url`），从对应尝试的回执或步骤错误读取失败原因；无证据时不拼接链接。跨批次重复投递不能只靠批内唯一键，应先核查同稿同店历史和未决尝试。
 
-**修改与重试：** 同商品同店改正店铺侧字段后，将新的提交快照追加到原发布记录。若需要换印花、款式、模板或改动冻结的生产资料，另建商品版本后发布，历史记录不可替换。不同尝试各自接收回执；延迟到达的旧回执不得直接覆盖当前尝试。发现两个真实平台商品号时转人工核对并保留双方证据。
+**修改与重试：** 同发布稿同店改正店铺侧字段后，将新的提交快照追加到原发布记录。若需要换印花、款式、模板或改动冻结的生产资料，另建发布稿/商品版本后发布，历史记录不可替换。不同模板可以共用同一生产 SKU；妙手或目标平台是否允许同店同 SKU 的不同模板版本必须在联调中确认，受限时提示冲突，不自动改写 SKU。不同尝试各自接收回执；延迟到达的旧回执不得直接覆盖当前尝试。发现两个真实平台商品号时转人工核对并保留双方证据。
 
 ## 10. 外部调用与用量记录
 
@@ -289,7 +305,8 @@ RETURNING next_value - 1 AS allocated_number, min_width;
 
 | 操作 | 单个事务内 | 事务外 |
 | --- | --- | --- |
-| 批量勾选 | 以请求键和摘要建立或复用批次，固化所选印花、款式、模板、店铺标识与输入版本，写入首批步骤 | 逐步展开组合。大批量按确定的步骤键分片，重复分片不得再建相同商品或步骤 |
+| 生成发布稿 | 固定 `style_version_id`，在 `batches.selection` 保存选中的印花版本与模板版本配对、规格和规则版本；每对独立建稿 | 分片重放沿用相同步骤键，不能把两个独立列表相乘；`compose_only` 不产生逐店记录 |
+| 选择店铺 | 按稿固化有效商品版本和勾选店铺，创建发布步骤与逐店记录；每个非空行的请求单独防重 | 见[接口设计第 4.3 节](./泰国服装POD系统-接口设计文档.md)，只展开显式格，空行不派发，不能因其中一行失败而重发其他行 |
 | 生成商品 | 按稳定 `product_key` 建版本，写入 SKU 映射和本地合图步骤 | 客户端领取合图，上传成图后由服务端核验 |
 | 建立逐店记录 | 冻结商品，核对店铺，按批次、商品、店铺唯一键建发布记录和关联步骤，写待投递事件 | 队列只送步骤引用。Worker 或本地执行器核对后领取 |
 | 发起外部动作 | 锁发布记录，校验当前状态、尝试、通道与输入摘要，新增 `external_calls` 和 `publication_attempts`，登记提交意图 | 授权接口调用或本机浏览器提交，不并发走第二条通道 |
@@ -464,7 +481,19 @@ WITH CHECK (org_id = NULLIF(current_setting('app.org_id', true), '')::uuid);
 
 ### 16.1 Goose 迁移分组
 
-本设计共 **49 张逻辑表**，其中包含旧版导入映射表。迁移文件位于 `server/db/migrations/`，sqlc 查询放在 `server/db/queries/`。首个迁移创建 app 模式；下表 01～10 组依次对应 Goose 版本 2～11，均已应用到局域网联调库。建表不代表业务事务、接口或旧数据导入已完成。
+初始设计共 **49 张逻辑表**，其中包含旧版导入映射表。迁移文件位于 `server/db/migrations/`，sqlc 查询放在 `server/db/queries/`。首个迁移创建 app 模式；下表 01～10 组依次对应 Goose 版本 2～11，均已应用到局域网联调库。建表不代表业务事务、接口或旧数据导入已完成。
+
+**运行时扩展（隔离库 v19）：** 第 12～19 版在基线上新增 5 张表，`app` 共 54 张表，52 张启用行级安全策略（RLS），其中 51 张强制执行。全局身份表 `organizations`、`users` 不按组织过滤；`outbox_events` 保留受控投递函数所需的例外，常驻运行账号仍受组织策略限制。此处版本不代表共享环境已升级。
+
+| 版本 | 新增表 | 职责 |
+| --- | --- | --- |
+| 12 | `asset_requests` | 文件请求防重 |
+| 13～16 | `task_claim_requests` | 领取回执、尝试租约约束、运行权限及 Outbox 投递 |
+| 17 | `submission_permits` | 绑定设备、尝试、店铺和载荷的提交意图 |
+| 18 | `task_events` | SSE 事件序号、变更摘要与历史补发 |
+| 19 | `task_commands` | 批次取消及步骤恢复、重试的请求摘要与幂等回执 |
+
+[第 19 版迁移](../server/db/migrations/00019_task_control.sql) 同时限制每次尝试只有一张提交许可，增加消费确认时间和目标步骤，建立设备资格视图。组织内写事件按事务串行，避免较小序号晚提交而被重连游标漏过；业务状态、事件与入队记录在同一事务中提交。
 
 | 顺序 | 迁移内容 | 表名（同组按从左到右的依赖顺序） |
 | --- | --- | --- |
@@ -518,7 +547,7 @@ WITH CHECK (org_id = NULLIF(current_setting('app.org_id', true), '')::uuid);
 | SKU S04 | `DS01+black+100+@12588`、含前导零的编码以及跨模板复用 | 文本完整保留，查到对应印花版本；模板增加不重复发生产码 |
 | 店铺库 S01 | 移除店铺后重新同步、重新添加 | 普通同步不恢复选用状态，显式重加复用原店铺标识，历史记录仍可查询 |
 | 本地设备离线 | 执行权超时、新设备领取后旧设备迟交结果 | 旧代次不能覆盖新结果；存在外部提交意图的步骤先对账 |
-| 逐店重试 | 2 个展示商品各投 2 家店，1 条明确失败再重试 | 4 条发布记录、5 次尝试；其余 3 条成功记录不变 |
+| 两步选择与逐店重试 | 第 1 节图示 3 份稿选 5 格，只有 D02/C 明确失败再重试 | 5 条发布记录、6 次提交尝试；其余 4 条成功记录不变；未勾选的格没有任务 |
 | 回执不明 | 请求已发但网络中断，随后收到延迟或重复回执 | 不切换浏览器重复提交；相同事件只记一次，不倒退到早期状态 |
 | 队列恢复 | 业务提交后 Redis 不可用，投递成功但进程未回写 | 可补发，重复到达不重复执行业务副作用 |
 | 迁移与恢复 | 同一份历史数据导入两次，再从备份恢复 | 业务记录数和关键映射稳定，能从生产 SKU 查到正确的图片和发布证明 |

@@ -26,10 +26,13 @@ async function start() {
   const win = new BrowserWindow(options);
   const entry = pathToFileURL(path.join(__dirname,'../renderer/dist/index.html')).href;
   const contents = win.webContents;
+  let designBridge;
   const call = createSession({
     origin, version:require('../package.json').version, deviceKey,
     store:sessionStore({directory:app.getPath('userData'),origin,deviceKey,safeStorage}),
     storageOrigin:process.env.TAPAMS_STORAGE_ORIGIN || 'http://192.168.110.86:19000',
+    extraction:{python:process.env.P08_PYTHON,models:process.env.P08_MODELS},
+    onDesign(controller) { designBridge = controller || undefined; },
     notify(message) {
       if (!contents.isDestroyed() && contents.getURL().split('#')[0] === entry) {
         contents.send('pod:update',message);
@@ -63,6 +66,12 @@ async function start() {
       return call(name, input);
     });
   }
+  ipcMain.handle('pod:design', (event, input) => {
+    if (event.sender !== contents || event.senderFrame !== contents.mainFrame ||
+        event.senderFrame.url.split('#')[0] !== entry) return {ok:false,error:'DENIED'};
+    if (!designBridge) return {ok:false,error:'UNAVAILABLE'};
+    return designBridge.call(input);
+  });
   app.on('second-instance', () => { win.restore(); win.focus(); });
   await win.loadURL(entry);
   win.show();

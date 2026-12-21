@@ -130,4 +130,87 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
     } finally { active = undefined; }
   };
 }
-module.exports = {createFiles};
+
+// 受控资产回传/读取共用同一来源、协议、有效期和摘要核对。
+function directAddress(value, storageOrigin) {
+  verify(typeof storageOrigin === 'string' && storageOrigin.length > 0);
+  const addr = new URL(value);
+  verify(addr.origin === storageOrigin && !addr.username && !addr.password &&
+    (addr.protocol === 'https:' || storageOrigin === 'http://192.168.110.86:19000' ||
+     addr.hostname === '127.0.0.1'));
+  return addr;
+}
+
+function ticketExpiry(ticket) {
+  verify(typeof ticket?.expires_at === 'string' && Date.parse(ticket.expires_at) > Date.now());
+}
+
+async function fetchAsset({api, id, signal}) {
+  verify(uuid.test(id) && typeof api === 'function');
+  const asset = await api('/assets/' + id, 'GET', undefined, signal ? {signal} : {});
+  verify(asset && asset.id === id && typeof asset.kind === 'string' &&
+    typeof asset.state === 'string' && asset.kind.length > 0);
+  if (asset.sha256 !== undefined) verify(typeof asset.sha256 === 'string' && /^[a-f0-9]{64}$/.test(asset.sha256));
+  if (asset.size_bytes !== undefined) verify(Number.isSafeInteger(asset.size_bytes) &&
+    asset.size_bytes > 0 && asset.size_bytes <= limit);
+  if (asset.width_px !== undefined) verify(Number.isSafeInteger(asset.width_px) && asset.width_px > 0);
+  if (asset.height_px !== undefined) verify(Number.isSafeInteger(asset.height_px) && asset.height_px > 0);
+  return asset;
+}
+
+async function downloadAsset({api, asset, signal, storageOrigin, transport = fetch}) {
+  verify(asset && uuid.test(asset.id) && asset.state === 'ready' &&
+    typeof asset.mime_type === 'string' && asset.mime_type.startsWith('image/') &&
+    typeof asset.sha256 === 'string' && /^[a-f0-9]{64}$/.test(asset.sha256) &&
+    Number.isSafeInteger(asset.size_bytes) && asset.size_bytes > 0 && asset.size_bytes <= limit);
+  const cancel = signal || new AbortController().signal;
+  cancel.throwIfAborted();
+  const ticket = await api('/assets/' + asset.id + '/download', 'POST', undefined, {signal: cancel});
+  verify(ticket?.asset_id === asset.id);
+  const addr = directAddress(ticket.download_url, storageOrigin);
+  ticketExpiry(ticket);
+  const response = await transport(addr, {
+    method: 'GET', signal: AbortSignal.any([cancel, AbortSignal.timeout(90000)]),
+    headers: {}, redirect: 'error', credentials: 'omit'
+  });
+  verify(response.ok && response.body);
+  const data = Buffer.alloc(asset.size_bytes);
+  let offset = 0;
+  for await (const chunk of response.body) {
+    verify(offset + chunk.length <= data.length);
+    data.set(chunk, offset);
+    offset += chunk.length;
+  }
+  cancel.throwIfAborted();
+  verify(offset === data.length && sha(data) === asset.sha256);
+  return data;
+}
+
+async function uploadArtifact({api, bytes, kind, mimeType, key, signal, storageOrigin, transport = fetch}) {
+  verify(bytes instanceof Uint8Array && bytes.byteLength > 0 && bytes.byteLength <= limit &&
+    kind === 'print_art' && mimeType === 'image/png' && uuid.test(key));
+  verify(Buffer.from(bytes.buffer, bytes.byteOffset, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')));
+  const cancel = signal || new AbortController().signal;
+  cancel.throwIfAborted();
+  const digest = sha(bytes);
+  const meta = {kind, mime_type: mimeType, size_bytes: bytes.byteLength, sha256: digest};
+  const ticket = await api('/assets/uploads', 'POST', meta, {key, signal: cancel});
+  verify(ticket?.method === 'PUT' && uuid.test(ticket.asset_id));
+  const addr = directAddress(ticket.upload_url, storageOrigin);
+  ticketExpiry(ticket);
+  cancel.throwIfAborted();
+  const response = await transport(addr, {
+    method: 'PUT', body: bytes,
+    signal: AbortSignal.any([cancel, AbortSignal.timeout(90000)]),
+    headers: {'Content-Type': mimeType}, redirect: 'error', credentials: 'omit'
+  });
+  verify(response.ok);
+  cancel.throwIfAborted();
+  const complete = await api('/assets/' + ticket.asset_id + '/complete', 'POST', undefined, {signal: cancel});
+  verify(complete?.id === ticket.asset_id && complete.state === 'ready' && complete.kind === kind &&
+    complete.mime_type === mimeType && complete.sha256 === digest && complete.size_bytes === bytes.byteLength);
+  if (complete.width_px !== undefined) verify(Number.isSafeInteger(complete.width_px) && complete.width_px > 0);
+  if (complete.height_px !== undefined) verify(Number.isSafeInteger(complete.height_px) && complete.height_px > 0);
+  return complete;
+}
+module.exports = {createFiles, fetchAsset, downloadAsset, uploadArtifact};

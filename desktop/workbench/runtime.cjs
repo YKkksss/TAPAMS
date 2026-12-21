@@ -2,8 +2,9 @@ const {createExecutor} = require('./executor.cjs');
 const {createFiles} = require('./files.cjs');
 const {createSourcing} = require('./sourcing.cjs');
 const {subscribe} = require('./events.cjs');
+const {createDesignRuntime} = require('./design-runtime.cjs');
 
-function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,transport,heartbeatMs=30000}) {
+function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,transport,heartbeatMs=30000,extraction,onDesign}) {
   const controller = new AbortController();
   const {signal} = controller;
   const state = {events:'connecting',task:'idle',progress:0};
@@ -21,6 +22,8 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
   const executor = createExecutor({api,signal,update,
     handlers:['devicePresence','claimTask','renewTask','returnTask'].every(allowed) ? handlers : {}});
   const files = createFiles({api,signal,dialogs,storageOrigin,transport,update});
+  const design = createDesignRuntime({api,signal,allowed,storageOrigin,transport,extraction});
+  onDesign?.(design);
   let timer;
   async function presence() {
     if (!allowed('devicePresence')) return;
@@ -57,6 +60,7 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
       controller.abort();
       clearTimeout(timer);
       clearTimeout(pending);
+      onDesign?.(null);
     },
     signal
   };

@@ -1,3 +1,5 @@
 @echo off
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0start.ps1"
+chcp 65001 >nul
+cd /d "%~dp0"
+call npm.cmd run workbench
 if errorlevel 1 pause

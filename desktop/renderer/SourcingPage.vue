@@ -2,46 +2,20 @@
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import {UploadCloud,Shirt,Image as Picture,RefreshCw,X,RotateCcw,ArrowLeftRight,Check,ChevronDown,FolderOpen,Link,ChartSpline} from '@lucide/vue'
 import type {Category,Profile,Source,Result} from './model'
+import {
+  getLocalExtractionPreviews,
+  getLocalExtractionTasks,
+  retryLocalExtraction,
+  startLocalExtractionTasks,
+  subscribeLocalExtractionTasks,
+  type ExtractPreview,
+  type ExtractionMode,
+  type ExtractionRuntime,
+  type ExtractionStatus,
+  type LocalExtractionTask,
+} from './task-center'
 
-type DesignBridge = <T>(action: string, params?: Record<string, unknown>) => Promise<Result<T>>
-type DesignFace = {side: 'front' | 'back'; asset_id?: string; reference_asset_id?: string}
-type DesignVersion = {
-  id: string
-  design_id?: string
-  source_id?: string
-  version_no: number
-  state: string
-  face_mode?: 'front' | 'back' | 'pair'
-  faces: DesignFace[]
-  intent_id?: string
-}
-type DesignProcessValue =
-  | {status: 'saved'; version: DesignVersion}
-  | {status: 'review' | 'skipped' | 'cancelled'; reasons?: string[]}
-type ExtractMode = 'front' | 'back' | 'pair'
-type ExtractStatus = 'registering' | 'processing' | 'success' | 'failed'
-type ExtractPreview = {side: 'front' | 'back'; data: string}
-type ExtractionTask = {
-  key: string
-  intent_id: string
-  source_id: string
-  source_ids: string[]
-  source_names: string[]
-  mode: ExtractMode
-  status: ExtractStatus
-  attempts: number
-  error: string
-  reasons: string[]
-  version?: DesignVersion
-  previews: ExtractPreview[]
-  updated_at: string
-}
-type ConfirmedTarget = {
-  intent_id: string
-  source_id: string
-  source_ids: string[]
-  source_names: string[]
-}
+type DesignBridge = NonNullable<ExtractionRuntime['design']>
 
 const source=window.pod.source
 const designBridge=(window.pod as typeof window.pod & {design?: DesignBridge}).design
@@ -50,13 +24,10 @@ const names={print:'印花素材',garment:'服装素材'}
 const tabs={'':'全部',...names}
 const states:Record<string,string>={queued:'排队中',uploading:'上传中',verifying:'核验中',classifying:'识别中',ready:'已入库',duplicate:'重复，已跳过',cancelled:'已取消'}
 const routes={direct:'待终审',generate:'待裂变',extract:'待提取'}
-const extractStatusText:Record<ExtractStatus,string>={registering:'登记中',processing:'处理中',success:'提取成功',failed:'提取失败'}
-const reasonLabels:Record<string,string>={
-  missing_face:'缺少背面图',
-  low_resolution:'图片分辨率不足',
-  needs_review:'需要人工复核',
-  missing_asset:'缺少原图或透明结果',
-  invalid_asset:'原图校验失败',
+const extractStatusText:Record<ExtractionStatus,string>={registering:'登记中',processing:'处理中',success:'提取成功',failed:'提取失败'}
+const extractionSourceBridge:ExtractionRuntime['source']=<T>(action:string,params?:Record<string,unknown>)=>window.pod.source<T>(action,params)
+function extractionRuntime():ExtractionRuntime {
+  return {source:extractionSourceBridge,design:designBridge,now:()=>new Date().toISOString()}
 }
 const jobs=computed(()=>props.profile.runtime.imports||[])
 const pending=computed(()=>jobs.value.filter(j=>['queued','uploading','verifying','classifying'].includes(j.state)).length)
@@ -68,11 +39,12 @@ const cursor=ref(''), message=ref(''), error=ref(''), large=ref('')
 const loading=ref(false), saving=ref(false), dragging=ref(false)
 const thumbs=ref<Record<string,string>>({})
 const dialog=ref<HTMLDialogElement>(), detail=ref<Source>()
-const mode=ref<ExtractMode>('front'), generate=ref(false), count=ref(5)
-const extractionTasks=ref<ExtractionTask[]>([])
-const extracting=ref(false)
-const pendingTaskKeys:string[]=[]
-let taskSerial=0
+const mode=ref<ExtractionMode>('front'), generate=ref(false), count=ref(5)
+const extractionTasks=ref<LocalExtractionTask[]>(getLocalExtractionTasks())
+const extracting=computed(()=>extractionTasks.value.some(task=>task.status==='registering'||task.status==='processing'))
+let unsubscribeTasks:(()=>void)|undefined
+let wasExtracting=false
+unsubscribeTasks=subscribeLocalExtractionTasks(tasks=>{ extractionTasks.value=tasks })
 const canPair=computed(()=>selected.value.length===2 && selected.value[0].category===selected.value[1].category)
 const onlyPrint=computed(()=>selected.value.every(s=>s.category==='print'))
 const needsExtraction=computed(()=>!onlyPrint.value)
@@ -94,52 +66,16 @@ let serial=0,previewID=0,timer:ReturnType<typeof setTimeout>|undefined
 let disposed=false
 const describe=(e:string)=>({conflict:'素材已经变更，请刷新后重新选择。',input:'请检查素材分类、正背配对和数量。',denied:'当前服务尚未开放选品中心。'}[e]||'暂时无法读取或保存素材，请稍后重试。')
 
-function isRecord(value:unknown):value is Record<string,unknown> {
-  return typeof value==='object' && value!==null && !Array.isArray(value)
-}
-function designErrorText(code:string):string {
-  const messages:Record<string,string>={
-    BUSY:'本机正在处理另一项提取，请稍后重试提取。',
-    DENIED:'当前会话无权执行本机提取。',
-    INVALID_INPUT:'素材或处理参数无效，无法执行本机提取。',
-    CONFLICT:'已有提取记录与当前素材不一致，请核对后重试提取。',
-    UNCERTAIN:'提取结果暂未确认，请稍后重试提取并重新打开核对。',
-  }
-  return messages[code] || '本机提取器暂不可用或处理失败，请稍后重试提取。'
-}
-function reasonText(reasons?:unknown):string {
-  const list=Array.isArray(reasons)?reasons.filter((item):item is string=>typeof item==='string'):[]
-  const labels=Array.from(new Set(list.map(reason=>reasonLabels[reason] || '需要人工复核')))
-  return labels.length?labels.join('、'):'未返回可用透明结果'
-}
-function isDesignVersion(value:unknown):value is DesignVersion {
-  return isRecord(value)
-    && typeof value.id==='string' && value.id.length>0
-    && typeof value.version_no==='number' && Number.isInteger(value.version_no) && value.version_no>0
-    && typeof value.state==='string' && value.state.length>0
-    && Array.isArray(value.faces) && value.faces.length>0 && value.faces.length<=2
-    && value.faces.every(face=>isRecord(face) && (face.side==='front' || face.side==='back'))
-}
-async function designCall<T>(action:string,params:Record<string,unknown>):Promise<Result<T>> {
-  if (typeof designBridge!=='function') return {ok:false,error:'UNAVAILABLE'}
-  try {
-    const reply=await designBridge<T>(action,params)
-    if (!isRecord(reply) || typeof reply.ok!=='boolean') return {ok:false,error:'UNAVAILABLE'}
-    return reply as unknown as Result<T>
-  } catch {
-    return {ok:false,error:'UNAVAILABLE'}
-  }
-}
-function extractStatusLabel(status:ExtractStatus):string {
+function extractStatusLabel(status:ExtractionStatus):string {
   return extractStatusText[status]
 }
 function activeExtractionCount():number {
   return extractionTasks.value.filter(task=>task.status==='registering' || task.status==='processing').length
 }
-function extractionCount(status:ExtractStatus):number {
+function extractionCount(status:ExtractionStatus):number {
   return extractionTasks.value.filter(task=>task.status===status).length
 }
-function taskForSource(s:Source):ExtractionTask|undefined {
+function taskForSource(s:Source):LocalExtractionTask|undefined {
   for (let index=extractionTasks.value.length-1;index>=0;index-=1) {
     if (extractionTasks.value[index].source_ids.includes(s.id)) return extractionTasks.value[index]
   }
@@ -153,169 +89,22 @@ function sourceCaption(s:Source):string {
 function sourceTaskClass(s:Source):string {
   return taskForSource(s)?.status || ''
 }
-function findTask(key:string):ExtractionTask|undefined {
-  return extractionTasks.value.find(task=>task.key===key)
+function previewsFor(task:LocalExtractionTask):ExtractPreview[] {
+  if (task.status!=='success' || !task.version) return []
+  return getLocalExtractionPreviews(task.key)
 }
-function nextTaskKey():string {
-  taskSerial+=1
-  return `local-extract-${taskSerial}`
+function retryExtraction(key:string):void {
+  if (saving.value) return
+  retryLocalExtraction(key,extractionRuntime())
 }
-function createExtractionTasks(items:Source[], extractMode:ExtractMode):ExtractionTask[] {
-  const garmentItems=items.filter(item=>item.category==='garment')
-  const unique=[...new Map(garmentItems.map(item=>[item.id,item])).values()]
-  if (!unique.length) return []
-  const now=new Date().toISOString()
-  if (extractMode==='pair') {
-    const pair=unique.slice(0,2)
-    return [{
-      key:nextTaskKey(),intent_id:'',source_id:pair[0].id,
-      source_ids:pair.map(item=>item.id),source_names:pair.map(item=>item.name),
-      mode:'pair',status:'registering',attempts:0,error:'',reasons:[],previews:[],updated_at:now,
-    }]
+watch(extractionTasks,tasks=>{
+  const active=tasks.some(task=>task.status==='registering'||task.status==='processing')
+  if (wasExtracting && !active && tasks.length && !disposed) {
+    const success=extractionCount('success'), failed=extractionCount('failed')
+    message.value=failed?`本机提取完成：成功 ${success} 项，失败 ${failed} 项，可在提取结果中重试`:`本机提取完成：成功 ${success} 项，透明印花预览已生成`
   }
-  return unique.map(item=>({
-    key:nextTaskKey(),intent_id:'',source_id:item.id,
-    source_ids:[item.id],source_names:[item.name],
-    mode:extractMode,status:'registering',attempts:0,error:'',reasons:[],previews:[],updated_at:now,
-  }))
-}
-async function resolveTaskTarget(task:ExtractionTask):Promise<{ok:true;target:ConfirmedTarget}|{ok:false;error:string}> {
-  if (task.mode==='pair') {
-    if (task.source_ids.length!==2) return {ok:false,error:'处理意图已登记，但正背配对素材不完整，请重新确认处理。'}
-    const replies=await Promise.all(task.source_ids.map(id=>source<Source>('detail',{id})))
-    if (replies.some(reply=>!reply.ok)) return {ok:false,error:'处理意图已登记，但读取素材详情失败，请重试提取。'}
-    const details=replies.map(reply=>(reply as {ok:true;value:Source}).value)
-    const ids=new Set(details.map(item=>item.id))
-    for (const current of details) {
-      for (const intent of current.intents || []) {
-        if (intent.route!=='extract' || !intent.partner_id || !ids.has(intent.partner_id)) continue
-        const partner=details.find(item=>item.id===intent.partner_id)
-        const other=partner?.intents.find(candidate=>candidate.id===intent.id)
-        if (!partner || !other) continue
-        const front=intent.side==='front'?current:other.side==='front'?partner:undefined
-        const back=intent.side==='back'?current:other.side==='back'?partner:undefined
-        if (front && back) return {
-          ok:true,
-          target:{intent_id:intent.id,source_id:front.id,source_ids:[front.id,back.id],source_names:[front.name,back.name]},
-        }
-      }
-    }
-    return {ok:false,error:'处理意图已登记，但未找到配对的正背提取记录，请重试提取。'}
-  }
-  for (const id of task.source_ids) {
-    const reply=await source<Source>('detail',{id})
-    if (!reply.ok) return {ok:false,error:'处理意图已登记，但读取素材详情失败，请重试提取。'}
-    const current=reply.value
-    const intent=(current.intents || []).find(item=>item.route==='extract' && item.side===task.mode && item.partner_id===null)
-    if (!intent) return {ok:false,error:'处理意图已登记，但未找到可用的提取记录，请重试提取。'}
-    return {ok:true,target:{intent_id:intent.id,source_id:current.id,source_ids:[current.id],source_names:[current.name]}}
-  }
-  return {ok:false,error:'处理意图已登记，但未找到可用的提取记录，请重试提取。'}
-}
-function failTask(task:ExtractionTask,messageText:string):void {
-  task.status='failed'
-  task.error=messageText
-  task.reasons=[]
-  task.previews=[]
-  task.updated_at=new Date().toISOString()
-}
-async function executeTask(key:string):Promise<void> {
-  const task=findTask(key)
-  if (!task || disposed) return
-  task.error=''
-  task.reasons=[]
-  task.previews=[]
-  task.attempts+=1
-  task.updated_at=new Date().toISOString()
-  try {
-    if (!task.intent_id) {
-      task.status='registering'
-      const resolved=await resolveTaskTarget(task)
-      if (disposed) return
-      if (!resolved.ok) {failTask(task,resolved.error);return}
-      task.intent_id=resolved.target.intent_id
-      task.source_id=resolved.target.source_id
-      task.source_ids=resolved.target.source_ids
-      task.source_names=resolved.target.source_names
-    }
-    if (disposed) return
-    task.status='processing'
-    task.updated_at=new Date().toISOString()
-    const reply=await designCall<DesignProcessValue>('process',{source_id:task.source_id,intent_id:task.intent_id})
-    if (disposed) return
-    if (!reply.ok) {failTask(task,designErrorText(reply.error));return}
-    if (!isRecord(reply.value) || typeof reply.value.status!=='string') {
-      failTask(task,'本机提取结果格式无效，未获得透明印花，请重试提取。')
-      return
-    }
-    const value=reply.value
-    if (value.status!=='saved') {
-      if (value.status==='cancelled') failTask(task,'本机提取已取消，可重试提取。')
-      else if (value.status==='review') failTask(task,`本机提取未通过：${reasonText(value.reasons)}，请修正素材或重试提取。`)
-      else if (value.status==='skipped') failTask(task,'当前素材未进入本机提取（已跳过），请确认素材类型后重试提取。')
-      else failTask(task,'本机提取未返回可用透明印花，请重试提取。')
-      return
-    }
-    if (!isDesignVersion(value.version)) {
-      failTask(task,'本机提取结果校验失败，未获得可用透明印花，请重试提取。')
-      return
-    }
-    const version=value.version
-    const previews:ExtractPreview[]=[]
-    for (const face of version.faces) {
-      const picture=await designCall<string>('picture',{id:version.id,side:face.side,kind:'art',large:true})
-      if (disposed) return
-      if (!picture.ok || typeof picture.value!=='string' || !picture.value.startsWith('data:image/png;base64,')) {
-        failTask(task,'已生成提取版本，但透明印花预览不可用，请重试提取。')
-        return
-      }
-      previews.push({side:face.side,data:picture.value})
-    }
-    if (!previews.length) {failTask(task,'本机提取未返回透明印花预览，请重试提取。');return}
-    task.status='success'
-    task.version=version
-    task.previews=previews
-    task.error=''
-    task.reasons=[]
-    task.updated_at=new Date().toISOString()
-  } catch {
-    if (!disposed) failTask(task,'本机提取处理失败，请重试提取。')
-  }
-}
-async function runQueue():Promise<void> {
-  if (extracting.value || disposed) return
-  extracting.value=true
-  try {
-    while (pendingTaskKeys.length && !disposed) {
-      const key=pendingTaskKeys.shift()!
-      await executeTask(key)
-    }
-  } finally {
-    extracting.value=false
-    if (!disposed && extractionTasks.value.length) {
-      const success=extractionCount('success'), failed=extractionCount('failed')
-      message.value=failed?`本机提取完成：成功 ${success} 项，失败 ${failed} 项，可在提取结果中重试`:`本机提取完成：成功 ${success} 项，透明印花预览已生成`
-    }
-  }
-}
-function enqueueExtractions(tasks:ExtractionTask[]):void {
-  if (!tasks.length) return
-  extractionTasks.value.push(...tasks)
-  for (const task of tasks) pendingTaskKeys.push(task.key)
-  void runQueue()
-}
-async function retryExtraction(key:string):Promise<void> {
-  if (extracting.value || saving.value) return
-  const task=findTask(key)
-  if (!task || task.status==='processing' || task.status==='registering' || task.status==='success') return
-  task.status=task.intent_id?'processing':'registering'
-  task.error=''
-  task.reasons=[]
-  task.previews=[]
-  task.updated_at=new Date().toISOString()
-  pendingTaskKeys.push(key)
-  void runQueue()
-}
+  wasExtracting=active
+},{deep:true})
 
 async function load(more=false) {
   const seq=++serial
@@ -361,7 +150,7 @@ watch(()=>props.profile.runtime.sourceTick,()=>{
   timer=setTimeout(()=>void load(),250)
 })
 onMounted(()=>void load())
-onUnmounted(()=>{disposed=true;clearTimeout(timer)})
+onUnmounted(()=>{disposed=true;clearTimeout(timer);unsubscribeTasks?.()})
 async function upload(files?:File[]) {
   if (!enabled.value || extracting.value) return
   dragging.value=false
@@ -420,9 +209,9 @@ async function save(items:Source[],category?:Category) {
     return
   }
   if (hasGarment) {
-    const tasks=createExtractionTasks(snapshot,mode.value)
+    const garmentInputs=snapshot.filter(item=>item.category==='garment').map(item=>({id:item.id,name:item.name}))
+    const tasks=garmentInputs.length ? startLocalExtractionTasks(garmentInputs,mode.value,extractionRuntime()) : []
     if (tasks.length) {
-      enqueueExtractions(tasks)
       message.value=`已登记 ${reply.value.changed} 组处理意图，正在本机提取 ${tasks.length} 项服装素材…`
     } else {
       message.value=`已登记 ${reply.value.changed} 组处理意图，未发现需要本机提取的服装素材`
@@ -491,7 +280,7 @@ async function save(items:Source[],category?:Category) {
             </template>
           </div>
           <div v-if="task.status==='success'" class="extract-previews">
-            <figure v-for="preview in task.previews" :key="preview.side">
+            <figure v-for="preview in previewsFor(task)" :key="preview.side">
               <div class="transparent-preview"><img :src="preview.data" :alt="'透明印花预览 '+(preview.side==='front'?'正面':'背面')"></div>
               <figcaption>{{preview.side==='front'?'正面':'背面'}} · 透明 PNG</figcaption>
             </figure>

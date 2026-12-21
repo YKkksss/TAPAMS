@@ -2,6 +2,7 @@
 import {onMounted,onUnmounted,ref} from 'vue'
 import {Orbit, Inbox, Settings2, Menu, Monitor, LogOut, RefreshCw, Images} from '@lucide/vue'
 import SourcingPage from './SourcingPage.vue'
+import {clearLocalExtractionSession, getLocalExtractionTasks, mergeBatchSnapshot, subscribeLocalExtractionTasks, type LocalExtractionTask} from './task-center'
 import type {Profile, Batch, Appearance} from './model'
 import AccountPage from './AccountPage.vue'
 import InboxPage from './InboxPage.vue'
@@ -18,8 +19,10 @@ const busy = ref(false)
 const warning = ref('')
 const synced = ref('')
 const batches = ref<Batch[]>([])
+const localTasks = ref<LocalExtractionTask[]>(getLocalExtractionTasks())
 const appearance = ref(window.WorkspaceAppearance.current)
 let unsubscribe: (()=>void)|undefined
+let unsubscribeTasks: (()=>void)|undefined
 let retry: ReturnType<typeof setTimeout>|undefined
 let delay = 3000
 let pending = false
@@ -36,6 +39,8 @@ function reconnect() {
   delay = Math.min(delay * 2, 30000)
 }
 function signed(user:Profile) {
+  clearLocalExtractionSession()
+  localTasks.value = getLocalExtractionTasks()
   station.value=user
   warning.value=''
   location.hash='#/inbox'
@@ -58,6 +63,8 @@ function disconnect(message='登录已失效，请重新登录。') {
   generation++
   station.value = null
   batches.value = []
+  clearLocalExtractionSession()
+  localTasks.value = getLocalExtractionTasks()
   synced.value = ''
   warning.value = message
 }
@@ -77,7 +84,7 @@ async function sync(snapshot = false) {
     const result = await window.pod.batches()
     if (generation !== current) return
     if (!result.ok) throw Error(result.error)
-    batches.value = result.value
+    batches.value = mergeBatchSnapshot(batches.value, result.value)
     warning.value = ''
     delay = 3000
     synced.value = new Date().toLocaleTimeString('zh-CN',{hour12:false})
@@ -112,11 +119,13 @@ onMounted(() => {
     }
     if (snapshot) void sync(true)
   })
+  unsubscribeTasks = subscribeLocalExtractionTasks(tasks => { localTasks.value = tasks })
   void sync()
 })
 onUnmounted(() => {
   generation++
   unsubscribe?.()
+  unsubscribeTasks?.()
   clearTimeout(retry)
   document.removeEventListener('cockpit:appearance-changed',readLook)
   window.removeEventListener('hashchange',route)
@@ -137,7 +146,7 @@ onUnmounted(() => {
         <div class="ws-shell-nav-caption">工作空间</div>
         <nav class="workbench-nav" @click="open=false">
           <a href="#/sources" :aria-current="page==='sources'?'page':undefined"><Images/>选品中心<i v-if="page==='sources'" class="ws-shell-active-dot"/></a>
-          <a href="#/inbox" :aria-current="page==='inbox'?'page':undefined"><Inbox/>待办<i v-if="page==='inbox'" class="ws-shell-active-dot"/></a>
+          <a href="#/inbox" :aria-current="page==='inbox'?'page':undefined"><Inbox/>任务中心<i v-if="page==='inbox'" class="ws-shell-active-dot"/></a>
           <a href="#/settings" :aria-current="page==='settings'?'page':undefined"><Settings2/>设置<i v-if="page==='settings'" class="ws-shell-active-dot"/></a>
         </nav>
         <div class="ws-shell-bottom">
@@ -152,7 +161,7 @@ onUnmounted(() => {
     </header>
     <main class="content">
       <div class="heading">
-        <h1>{{page==='settings'?'设置':page==='sources'?'选品中心':'待办'}}</h1>
+        <h1>{{page==='settings'?'设置':page==='sources'?'选品中心':page==='inbox'?'任务中心（待办）':'待办'}}</h1>
         <small aria-live="polite">{{busy?'同步中…':warning?'同步失败':synced+' 已同步'}}</small>
         <button class="tool" title="重新同步" aria-label="重新同步" :disabled="busy" @click="sync()"><RefreshCw/></button>
       </div>
@@ -161,7 +170,7 @@ onUnmounted(() => {
       <TransferBar v-if="page!=='sources' && !warning" :profile="station"/>
       <SourcingPage v-if="page==='sources'" :profile="station"/>
       <SettingsPage v-else-if="page==='settings'" :profile="station" :look="appearance" @change="setLook"/>
-      <InboxPage v-else :rows="batches" :busy="busy" :error="!!warning" :can-read="!!station && !warning"/>
+      <InboxPage v-else :rows="batches" :local-tasks="localTasks" :busy="busy" :error="!!warning" :warning="warning" :connection="station.runtime.events" :can-read="!!station && !warning"/>
     </main>
   </template>
 </template>

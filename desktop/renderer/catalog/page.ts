@@ -1,0 +1,1063 @@
+/**
+ * P06 商品库本地页面状态与纯逻辑编排。
+ *
+ * 规则全部由调用方传入 TASK-017～022 的纯函数（CatalogRules），本文件仅负责：
+ * - 本地商品、规格与模板版本状态（浏览器本地会话可持久化）；
+ * - 草稿隔离、切换恢复、损坏数据清理；
+ * - 将规则错误整理成可定位到字段的中文提示。
+ * 不访问真实接口、Node 环境变量或任意文件。
+ */
+import type {FieldPrecheckOptions, FieldPrecheckResult, FieldSpec} from './fields'
+import type {StyleEditorState, StyleScope, StyleValidationResult} from './style'
+import type {ResolvedVariant, VariantResolution} from './variants'
+import type {
+  ImageKind,
+  Placement,
+  Side,
+  TemplateCoverage,
+  TemplateRegionIn,
+  TemplateRuleContext,
+  TemplateSlotIn,
+  TemplateValidationResult,
+  TemplateWrite,
+} from './templates'
+import type {
+  Template,
+  TemplateEditBase,
+  TemplateEditDecision,
+} from './versions'
+
+export type CatalogStorage = {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+  removeItem(key: string): void
+}
+
+export type CatalogRules = {
+  validateStyleBase(input: unknown, fieldSpec?: FieldSpec | null): StyleValidationResult
+  switchStyleContext(state: StyleEditorState, next: Partial<StyleScope>): StyleEditorState
+  resolveSelectedVariants(styleCode: unknown, selected: unknown): VariantResolution
+  precheckFields(fieldSpec: unknown, attributes: unknown, options?: FieldPrecheckOptions): FieldPrecheckResult
+  validateTemplateWrite(input: unknown, context: TemplateRuleContext): TemplateValidationResult
+  captureTemplateEditBase(template: Template): TemplateEditBase
+  pickLatestTemplateVersion(templates: readonly Template[], styleId: string, setKey: string): Template | null
+  decideTemplateEdit(input: unknown): TemplateEditDecision
+}
+
+export const CATALOG_STORAGE_KEY = 'tapams.p06.catalog.v1'
+
+/** 本地脱敏字段字典；不是平台真实字段，仅用于演示字段校验与条件属性。 */
+export const LOCAL_FIELD_SPEC: FieldSpec = {
+  schema_version: 'catalog-v1',
+  max_image_bytes: 2_000_000,
+  fields: [
+    {key: 'fabric', label: '面料', type: 'text', required: true},
+    {
+      key: 'season',
+      label: '季节',
+      type: 'option',
+      required: false,
+      options: [
+        {value: 'summer', label: '夏季'},
+        {value: 'winter', label: '冬季'},
+      ],
+    },
+    {
+      key: 'care',
+      label: '洗护方式',
+      type: 'multi_option',
+      required: false,
+      options: [
+        {value: 'wash', label: '水洗'},
+        {value: 'dry', label: '干燥'},
+        {value: 'iron', label: '熨烫'},
+      ],
+    },
+    {key: 'organic', label: '有机棉', type: 'boolean', required: false},
+    {key: 'gsm', label: '面料克重', type: 'decimal', required: false, unit: 'g/m²'},
+    {key: 'pack_qty', label: '每包件数', type: 'integer', required: false},
+  ],
+}
+
+export type LocalBaseAsset = {
+  id: string
+  label: string
+  kind: ImageKind
+  color: string
+}
+
+/** 本地底图替身，只用于槽位校验与页面预览，不读取任何本机文件。 */
+export const LOCAL_BASE_ASSETS: readonly LocalBaseAsset[] = Object.freeze([
+  {id: '10000000-0000-4000-8000-000000000101', label: '正面底图 A', kind: 'main', color: '#3b6ea8'},
+  {id: '10000000-0000-4000-8000-000000000102', label: '背面底图 B', kind: 'main', color: '#6c5ca8'},
+  {id: '10000000-0000-4000-8000-000000000103', label: '详情底图 C', kind: 'detail', color: '#3d8a7a'},
+])
+
+export type TemplateDraft = {
+  product_id: string
+  set_key: string
+  name: string
+  slots: TemplateSlotIn[]
+  required_sides: Side[]
+  is_new_set: boolean
+  base: TemplateEditBase | null
+}
+
+export type ProductDraft = {
+  style_code: string
+  name: string
+  platform: string
+  site: string
+  category_id: string
+  schema_version: string
+  price: string
+  currency: string
+  weight_g: number
+  logistics: Record<string, unknown>
+  attributes: Record<string, unknown>
+  variants: Array<{
+    color_code: string
+    color_label: string
+    size_code: string
+    size_label: string
+    merchant_sku?: string
+  }>
+}
+
+export type ProductRecord = {
+  id: string
+  style_code: string
+  name: string
+  platform: string
+  site: string
+  category_id: string
+  schema_version: string
+  price: string
+  currency: string
+  weight_g: number
+  logistics: Record<string, unknown>
+  attributes: Record<string, unknown>
+  variants: ResolvedVariant[]
+  templates: Template[]
+  frozen_templates: Record<string, boolean>
+  created_at: string
+  updated_at: string
+}
+
+export type CatalogState = {
+  schema: 1
+  products: ProductRecord[]
+  product_drafts: Record<string, ProductDraft>
+  selected_key: string
+  selected_tab: 'product' | 'template'
+  template_drafts: Record<string, TemplateDraft>
+  active_template_key: string | null
+}
+
+export type CatalogFieldError = {
+  field: string
+  message: string
+  code?: string
+  side?: string
+}
+
+export type CatalogSaveOptions = {
+  idGenerator?: () => string
+  now?: () => string
+  fieldSpec?: FieldSpec
+}
+
+export type ProductValidation = {
+  ok: boolean
+  errors: CatalogFieldError[]
+  warnings: CatalogFieldError[]
+  resolved: ResolvedVariant[]
+}
+
+export type ProductSaveResult =
+  | {ok: true; product: ProductRecord; warnings: CatalogFieldError[]}
+  | {ok: false; errors: CatalogFieldError[]; warnings: CatalogFieldError[]}
+
+export type TemplateValidation = {
+  ok: boolean
+  errors: CatalogFieldError[]
+  coverage: TemplateCoverage | null
+}
+
+export type TemplateSaveResult =
+  | {
+      ok: true
+      action: 'created' | 'overwrite' | 'create_version'
+      template: Template
+      coverage: TemplateCoverage | null
+    }
+  | {
+      ok: false
+      action: 'blocked_frozen' | 'reload' | 'reject'
+      errors: CatalogFieldError[]
+      coverage: TemplateCoverage | null
+    }
+
+export type TemplateSaveOptions = CatalogSaveOptions & {
+  mode?: 'save' | 'save_as_new'
+  product_id?: string
+  key?: string
+}
+
+export type TemplateFreezeResult =
+  | {ok: true; template: Template}
+  | {ok: false; errors: CatalogFieldError[]}
+
+export type TemplateEditorOpenResult =
+  | {ok: true; key: string; draft: TemplateDraft}
+  | {ok: false; errors: CatalogFieldError[]}
+
+export type TemplateSetSummary = {
+  set_key: string
+  latest: Template
+  versions: Template[]
+  frozen: boolean
+}
+
+export type LoadCatalogResult = {
+  state: CatalogState
+  notice: string
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+function defaultNow(): string {
+  return new Date().toISOString()
+}
+
+function defaultId(): string {
+  const crypto = globalThis.crypto
+  if (crypto && typeof crypto.randomUUID === 'function') return 'local-' + crypto.randomUUID()
+  return 'local-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+}
+
+function dedupeErrors(errors: CatalogFieldError[]): CatalogFieldError[] {
+  const seen = new Set<string>()
+  const result: CatalogFieldError[] = []
+  for (const error of errors) {
+    const key = `${error.field}|${error.code ?? ''}|${error.message}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(error)
+  }
+  return result
+}
+
+function defaultAttributes(): Record<string, unknown> {
+  return {fabric: '', season: '', care: [], organic: false, gsm: '', pack_qty: null}
+}
+
+export function emptyProductDraft(): ProductDraft {
+  return {
+    style_code: '',
+    name: '',
+    platform: '',
+    site: '',
+    category_id: '',
+    schema_version: LOCAL_FIELD_SPEC.schema_version,
+    price: '',
+    currency: 'THB',
+    weight_g: 180,
+    logistics: {},
+    attributes: defaultAttributes(),
+    variants: [{color_code: '', color_label: '', size_code: '', size_label: ''}],
+  }
+}
+
+export function draftFromProduct(product: ProductRecord): ProductDraft {
+  return {
+    style_code: product.style_code,
+    name: product.name,
+    platform: product.platform,
+    site: product.site,
+    category_id: product.category_id,
+    schema_version: product.schema_version,
+    price: product.price,
+    currency: product.currency,
+    weight_g: product.weight_g,
+    logistics: cloneJson(product.logistics),
+    attributes: cloneJson(product.attributes),
+    variants: product.variants.map(variant => ({
+      color_code: variant.color_code,
+      color_label: variant.color_label,
+      size_code: variant.size_code,
+      size_label: variant.size_label,
+      ...(variant.merchant_sku ? {merchant_sku: variant.merchant_sku} : {}),
+    })),
+  }
+}
+
+function defaultState(): CatalogState {
+  return {
+    schema: 1,
+    products: [],
+    product_drafts: {new: emptyProductDraft()},
+    selected_key: 'new',
+    selected_tab: 'product',
+    template_drafts: {},
+    active_template_key: null,
+  }
+}
+
+export function createMemoryStorage(initial: Record<string, string> = {}): CatalogStorage {
+  const data = new Map<string, string>(Object.entries(initial))
+  return {
+    getItem(key) {
+      return data.has(key) ? data.get(key) ?? null : null
+    },
+    setItem(key, value) {
+      data.set(key, value)
+    },
+    removeItem(key) {
+      data.delete(key)
+    },
+  }
+}
+
+function isProductDraft(value: unknown): value is ProductDraft {
+  return isRecord(value)
+    && typeof value.style_code === 'string'
+    && typeof value.name === 'string'
+    && typeof value.platform === 'string'
+    && typeof value.site === 'string'
+    && typeof value.category_id === 'string'
+    && typeof value.schema_version === 'string'
+    && typeof value.price === 'string'
+    && typeof value.currency === 'string'
+    && typeof value.weight_g === 'number'
+    && isRecord(value.logistics)
+    && isRecord(value.attributes)
+    && Array.isArray(value.variants)
+    && value.variants.every(item => isRecord(item))
+}
+
+function isTemplateDraft(value: unknown): value is TemplateDraft {
+  return isRecord(value)
+    && typeof value.product_id === 'string'
+    && typeof value.set_key === 'string'
+    && typeof value.name === 'string'
+    && Array.isArray(value.slots)
+    && Array.isArray(value.required_sides)
+    && typeof value.is_new_set === 'boolean'
+    && (value.base === null || isRecord(value.base))
+}
+
+function isProductRecord(value: unknown): value is ProductRecord {
+  return isRecord(value)
+    && typeof value.id === 'string'
+    && typeof value.style_code === 'string'
+    && typeof value.name === 'string'
+    && typeof value.platform === 'string'
+    && typeof value.site === 'string'
+    && typeof value.category_id === 'string'
+    && typeof value.schema_version === 'string'
+    && typeof value.price === 'string'
+    && typeof value.currency === 'string'
+    && typeof value.weight_g === 'number'
+    && isRecord(value.logistics)
+    && isRecord(value.attributes)
+    && Array.isArray(value.variants)
+    && Array.isArray(value.templates)
+    && isRecord(value.frozen_templates)
+    && typeof value.created_at === 'string'
+    && typeof value.updated_at === 'string'
+}
+
+function isValidCatalogState(value: unknown): value is CatalogState {
+  if (!isRecord(value) || value.schema !== 1) return false
+  if (!Array.isArray(value.products) || !value.products.every(isProductRecord)) return false
+  if (!isRecord(value.product_drafts)) return false
+  if (!Object.values(value.product_drafts).every(isProductDraft)) return false
+  if (typeof value.selected_key !== 'string') return false
+  if (value.selected_tab !== 'product' && value.selected_tab !== 'template') return false
+  if (!isRecord(value.template_drafts)) return false
+  if (!Object.values(value.template_drafts).every(isTemplateDraft)) return false
+  if (value.active_template_key !== null && typeof value.active_template_key !== 'string') return false
+  return true
+}
+
+/** 从本地会话恢复；数据不存在时返回空状态，结构损坏时清空并给出提示。 */
+export function loadCatalogState(storage: CatalogStorage): LoadCatalogResult {
+  let raw: string | null
+  try {
+    raw = storage.getItem(CATALOG_STORAGE_KEY)
+  } catch {
+    return {state: defaultState(), notice: '无法读取本地商品库草稿，已使用空状态。'}
+  }
+  if (raw === null || raw === '') return {state: defaultState(), notice: ''}
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!isValidCatalogState(parsed)) throw new Error('invalid_catalog_state')
+    const state = parsed
+    if (!state.product_drafts.new) state.product_drafts.new = emptyProductDraft()
+    if (state.selected_key !== 'new' && !state.products.some(product => product.id === state.selected_key)) {
+      state.selected_key = 'new'
+      state.selected_tab = 'product'
+    }
+    if (state.selected_key === 'new') {
+      state.selected_tab = 'product'
+    } else if (!state.product_drafts[state.selected_key]) {
+      const product = state.products.find(item => item.id === state.selected_key)
+      if (product) state.product_drafts[state.selected_key] = draftFromProduct(product)
+    }
+    if (state.active_template_key !== null && !state.template_drafts[state.active_template_key]) {
+      state.active_template_key = null
+    }
+    return {state, notice: ''}
+  } catch {
+    try {
+      storage.removeItem(CATALOG_STORAGE_KEY)
+    } catch {
+      // 存储不可用时仍返回干净状态。
+    }
+    return {state: defaultState(), notice: '本地商品库草稿数据损坏，已清空并恢复默认状态。'}
+  }
+}
+
+export function saveCatalogState(storage: CatalogStorage, state: CatalogState): boolean {
+  try {
+    storage.setItem(CATALOG_STORAGE_KEY, JSON.stringify(state))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function findProduct(state: CatalogState, productId: string | null | undefined): ProductRecord | undefined {
+  if (!productId) return undefined
+  return state.products.find(product => product.id === productId)
+}
+
+export function selectedProduct(state: CatalogState): ProductRecord | undefined {
+  return findProduct(state, state.selected_key)
+}
+
+export function selectCatalogKey(state: CatalogState, key: string): boolean {
+  if (key === 'new') {
+    if (!state.product_drafts.new) state.product_drafts.new = emptyProductDraft()
+    state.selected_key = 'new'
+    state.selected_tab = 'product'
+    return true
+  }
+  const product = findProduct(state, key)
+  if (!product) return false
+  if (!state.product_drafts[key]) state.product_drafts[key] = draftFromProduct(product)
+  state.selected_key = key
+  return true
+}
+
+export function selectCatalogTab(state: CatalogState, tab: 'product' | 'template'): boolean {
+  if (tab === 'template' && !selectedProduct(state)) return false
+  state.selected_tab = tab
+  return true
+}
+
+export function startNewProduct(state: CatalogState): ProductDraft {
+  if (!state.product_drafts.new) state.product_drafts.new = emptyProductDraft()
+  state.selected_key = 'new'
+  state.selected_tab = 'product'
+  return state.product_drafts.new
+}
+
+export function resetProductDraft(state: CatalogState): ProductDraft {
+  const key = state.selected_key
+  if (key === 'new') {
+    state.product_drafts.new = emptyProductDraft()
+    return state.product_drafts.new
+  }
+  const product = findProduct(state, key)
+  if (product) {
+    state.product_drafts[key] = draftFromProduct(product)
+    return state.product_drafts[key]
+  }
+  state.selected_key = 'new'
+  state.selected_tab = 'product'
+  state.product_drafts.new = emptyProductDraft()
+  return state.product_drafts.new
+}
+
+export function activeProductDraft(state: CatalogState): ProductDraft {
+  const key = state.selected_key
+  if (!state.product_drafts[key]) {
+    const product = findProduct(state, key)
+    state.product_drafts[key] = product ? draftFromProduct(product) : emptyProductDraft()
+  }
+  return state.product_drafts[key]
+}
+
+export function addVariantRow(draft: ProductDraft): void {
+  draft.variants.push({color_code: '', color_label: '', size_code: '', size_label: ''})
+}
+
+export function removeVariantRow(draft: ProductDraft, index: number): void {
+  if (index < 0 || index >= draft.variants.length) return
+  draft.variants.splice(index, 1)
+}
+
+/** 通过 style.switchStyleContext 处理平台/站点/类目/字段版本切换，变更时清空旧属性。 */
+export function applyProductContext(
+  state: CatalogState,
+  rules: CatalogRules,
+  key: string,
+  patch: Partial<StyleScope>,
+): ProductDraft | null {
+  const draft = state.product_drafts[key]
+  if (!draft) return null
+  const stateInput: StyleEditorState = {
+    style_code: draft.style_code,
+    name: draft.name,
+    platform: draft.platform,
+    site: draft.site,
+    category_id: draft.category_id,
+    schema_version: draft.schema_version,
+    price: draft.price,
+    currency: draft.currency,
+    weight_g: draft.weight_g,
+    logistics: cloneJson(draft.logistics),
+    attributes: cloneJson(draft.attributes),
+    variants: cloneJson(draft.variants),
+  }
+  const next = rules.switchStyleContext(stateInput, patch)
+  draft.platform = next.platform
+  draft.site = next.site
+  draft.category_id = next.category_id
+  draft.schema_version = next.schema_version
+  draft.attributes = cloneJson(next.attributes)
+  draft.logistics = cloneJson(next.logistics)
+  return draft
+}
+
+export function validateProductDraft(
+  draft: ProductDraft,
+  rules: CatalogRules,
+  fieldSpec: FieldSpec = LOCAL_FIELD_SPEC,
+): ProductValidation {
+  const errors: CatalogFieldError[] = []
+  const warnings: CatalogFieldError[] = []
+  const styleResult = rules.validateStyleBase({
+    style_code: draft.style_code,
+    name: draft.name,
+    platform: draft.platform,
+    site: draft.site,
+    category_id: draft.category_id,
+    schema_version: draft.schema_version,
+    price: draft.price,
+    currency: draft.currency,
+    weight_g: draft.weight_g,
+    logistics: draft.logistics,
+    attributes: draft.attributes,
+  })
+  if (!styleResult.ok) {
+    for (const issue of styleResult.issues) {
+      errors.push({field: issue.field, code: issue.code, message: issue.message})
+    }
+  }
+  const variantResult = rules.resolveSelectedVariants(draft.style_code, draft.variants)
+  if (!variantResult.ok) {
+    for (const issue of variantResult.errors) {
+      errors.push({field: issue.path, code: issue.code, message: issue.message})
+    }
+  }
+  const fieldResult = rules.precheckFields(fieldSpec, draft.attributes, {
+    expected_schema_version: draft.schema_version,
+  })
+  for (const issue of [...fieldResult.errors, ...fieldResult.pending]) {
+    errors.push({field: issue.field, code: issue.code, message: issue.message})
+  }
+  for (const issue of fieldResult.warnings) {
+    warnings.push({field: issue.field, code: issue.code, message: issue.message})
+  }
+  return {
+    ok: errors.length === 0,
+    errors: dedupeErrors(errors),
+    warnings: dedupeErrors(warnings),
+    resolved: variantResult.ok ? variantResult.value : [],
+  }
+}
+
+export function saveProductDraft(
+  state: CatalogState,
+  rules: CatalogRules,
+  options: CatalogSaveOptions & {key?: string} = {},
+): ProductSaveResult {
+  const key = options.key ?? state.selected_key
+  const draft = state.product_drafts[key]
+  if (!draft) {
+    return {
+      ok: false,
+      errors: [{field: 'input', code: 'DRAFT_MISSING', message: '未找到可保存的商品草稿'}],
+      warnings: [],
+    }
+  }
+  const validation = validateProductDraft(draft, rules, options.fieldSpec ?? LOCAL_FIELD_SPEC)
+  if (!validation.ok) {
+    return {ok: false, errors: validation.errors, warnings: validation.warnings}
+  }
+  const idGenerator = options.idGenerator ?? defaultId
+  const now = (options.now ?? defaultNow)()
+  const existing = key === 'new' ? undefined : findProduct(state, key)
+  const id = existing ? existing.id : idGenerator()
+  const baseFields = {
+    style_code: draft.style_code,
+    name: draft.name,
+    platform: draft.platform,
+    site: draft.site,
+    category_id: draft.category_id,
+    schema_version: draft.schema_version,
+    price: draft.price,
+    currency: draft.currency,
+    weight_g: draft.weight_g,
+    logistics: cloneJson(draft.logistics),
+    attributes: cloneJson(draft.attributes),
+  }
+  const product: ProductRecord = existing
+    ? {
+        ...existing,
+        ...baseFields,
+        variants: validation.resolved.map((variant, index) => ({
+          ...variant,
+          ...(draft.variants[index]?.merchant_sku ? {merchant_sku: draft.variants[index].merchant_sku} : {}),
+        })),
+        updated_at: now,
+      }
+    : {
+        id,
+        ...baseFields,
+        variants: validation.resolved.map((variant, index) => ({
+          ...variant,
+          ...(draft.variants[index]?.merchant_sku ? {merchant_sku: draft.variants[index].merchant_sku} : {}),
+        })),
+        templates: [],
+        frozen_templates: {},
+        created_at: now,
+        updated_at: now,
+      }
+  if (existing) {
+    state.products = state.products.map(item => (item.id === id ? product : item))
+  } else {
+    state.products.push(product)
+  }
+  if (key === 'new') {
+    delete state.product_drafts.new
+    state.product_drafts[id] = draftFromProduct(product)
+    state.selected_key = id
+    if (state.selected_tab === 'template') state.selected_tab = 'product'
+  }
+  return {ok: true, product, warnings: validation.warnings}
+}
+
+export function productValidationErrorsAt(errors: readonly CatalogFieldError[], field: string): CatalogFieldError[] {
+  return errors.filter(error => error.field === field)
+}
+
+export function templateKey(productId: string, setKey: string, isNew: boolean): string {
+  return `${productId}::${isNew ? '*' : setKey}`
+}
+
+export function templateDraftKey(productId: string, setKey: string, isNew: boolean): string {
+  return templateKey(productId, setKey, isNew)
+}
+
+function defaultPlacement(): Placement {
+  return {x: 0.1, y: 0.1, width: 0.8, height: 0.8, rotation_deg: 0}
+}
+
+function defaultSlot(): TemplateSlotIn {
+  return {
+    slot_key: 'main',
+    kind: 'main',
+    base_asset_id: LOCAL_BASE_ASSETS[0].id,
+    sort_no: 0,
+    regions: [
+      {side: 'front', placement: defaultPlacement()},
+      {side: 'back', placement: defaultPlacement()},
+    ],
+  }
+}
+
+export function nextTemplateSetKey(product: ProductRecord): string {
+  let max = 0
+  for (const template of product.templates) {
+    const match = /^set-(\d+)$/.exec(template.set_key)
+    if (match) max = Math.max(max, Number(match[1]))
+  }
+  return `set-${max + 1}`
+}
+
+export function openTemplateEditor(
+  state: CatalogState,
+  rules: CatalogRules,
+  productId: string,
+  setKey: string | null = null,
+): TemplateEditorOpenResult {
+  const product = findProduct(state, productId)
+  if (!product) {
+    return {ok: false, errors: [{field: 'product', code: 'NOT_FOUND', message: '商品不存在，无法维护模板'}]}
+  }
+  if (setKey === null) {
+    const key = templateKey(product.id, '*', true)
+    let draft = state.template_drafts[key]
+    if (!draft) {
+      const nextKey = nextTemplateSetKey(product)
+      draft = {
+        product_id: product.id,
+        set_key: nextKey,
+        name: `新模板 ${nextKey}`,
+        slots: [defaultSlot()],
+        required_sides: ['front', 'back'],
+        is_new_set: true,
+        base: null,
+      }
+      state.template_drafts[key] = draft
+    }
+    state.selected_key = product.id
+    state.selected_tab = 'template'
+    state.active_template_key = key
+    return {ok: true, key, draft}
+  }
+  const latest = rules.pickLatestTemplateVersion(product.templates, product.id, setKey)
+  if (!latest) {
+    return {
+      ok: false,
+      errors: [{field: 'set_key', code: 'TEMPLATE_NOT_FOUND', message: `未找到模板套系 ${setKey}`}],
+    }
+  }
+  const key = templateDraftKey(product.id, setKey, false)
+  let draft = state.template_drafts[key]
+  if (!draft) {
+    draft = {
+      product_id: product.id,
+      set_key: setKey,
+      name: latest.name,
+      slots: cloneJson(latest.slots),
+      required_sides: ['front', 'back'],
+      is_new_set: false,
+      base: rules.captureTemplateEditBase(latest),
+    }
+    state.template_drafts[key] = draft
+  }
+  state.selected_key = product.id
+  state.selected_tab = 'template'
+  state.active_template_key = key
+  return {ok: true, key, draft}
+}
+
+export function activeTemplateDraft(state: CatalogState): TemplateDraft | null {
+  if (!state.active_template_key) return null
+  return state.template_drafts[state.active_template_key] ?? null
+}
+
+export function closeTemplateEditor(state: CatalogState, discard = false): void {
+  const key = state.active_template_key
+  if (key && discard) delete state.template_drafts[key]
+  state.active_template_key = null
+}
+
+export function reloadTemplateDraft(
+  state: CatalogState,
+  rules: CatalogRules,
+  productId: string,
+  key?: string,
+): TemplateEditorOpenResult {
+  const product = findProduct(state, productId)
+  const mapKey = key ?? state.active_template_key
+  if (!product || !mapKey) {
+    return {ok: false, errors: [{field: 'template', code: 'NOT_FOUND', message: '未找到可重新加载的模板'}]}
+  }
+  const draft = state.template_drafts[mapKey]
+  if (!draft || draft.is_new_set) {
+    return {ok: false, errors: [{field: 'template', code: 'NOT_FOUND', message: '新模板套系无需重新加载'}]}
+  }
+  const latest = rules.pickLatestTemplateVersion(product.templates, product.id, draft.set_key)
+  if (!latest) {
+    return {
+      ok: false,
+      errors: [{field: 'set_key', code: 'TEMPLATE_NOT_FOUND', message: `未找到模板套系 ${draft.set_key}`}],
+    }
+  }
+  draft.name = latest.name
+  draft.slots = cloneJson(latest.slots)
+  draft.base = rules.captureTemplateEditBase(latest)
+  state.active_template_key = mapKey
+  state.selected_key = product.id
+  state.selected_tab = 'template'
+  return {ok: true, key: mapKey, draft}
+}
+
+export function validateTemplateDraft(
+  state: CatalogState,
+  rules: CatalogRules,
+  productId: string,
+  key?: string,
+): TemplateValidation {
+  const product = findProduct(state, productId)
+  const draftKey = key ?? state.active_template_key
+  const draft = draftKey ? state.template_drafts[draftKey] : undefined
+  if (!product || !draft) {
+    return {
+      ok: false,
+      errors: [{field: 'template', code: 'DRAFT_MISSING', message: '未找到可校验的模板草稿'}],
+      coverage: null,
+    }
+  }
+  const context: TemplateRuleContext = {
+    allowedColorCodes: Array.from(new Set(product.variants.map(variant => variant.color_code))),
+    baseAssetIds: LOCAL_BASE_ASSETS.map(asset => asset.id),
+    requiredSides: draft.required_sides,
+  }
+  const write: TemplateWrite = {
+    set_key: draft.set_key,
+    name: draft.name,
+    slots: cloneJson(draft.slots),
+  }
+  const validation = rules.validateTemplateWrite(write, context)
+  const errors: CatalogFieldError[] = validation.issues.map(issue => ({
+    field: issue.path,
+    code: issue.code,
+    message: issue.message,
+    ...(issue.side ? {side: issue.side} : {}),
+  }))
+  if (draft.is_new_set && product.templates.some(template => template.set_key === draft.set_key)) {
+    errors.push({
+      field: 'set_key',
+      code: 'DUPLICATE_SET_KEY',
+      message: `套系键 ${draft.set_key} 已存在，请更换或编辑已有套系`,
+    })
+  }
+  const deduped = dedupeErrors(errors)
+  return {ok: deduped.length === 0, errors: deduped, coverage: validation.coverage}
+}
+
+export function saveTemplateDraft(
+  state: CatalogState,
+  rules: CatalogRules,
+  options: TemplateSaveOptions = {},
+): TemplateSaveResult {
+  const draftKey = options.key ?? state.active_template_key
+  const draft = draftKey ? state.template_drafts[draftKey] : undefined
+  if (!draft) {
+    return {
+      ok: false,
+      action: 'reject',
+      errors: [{field: 'template', code: 'DRAFT_MISSING', message: '未找到可保存的模板草稿'}],
+      coverage: null,
+    }
+  }
+  const product = findProduct(state, options.product_id ?? draft.product_id)
+  if (!product) {
+    return {
+      ok: false,
+      action: 'reject',
+      errors: [{field: 'product', code: 'NOT_FOUND', message: '商品不存在，无法保存模板'}],
+      coverage: null,
+    }
+  }
+  const validation = validateTemplateDraft(state, rules, product.id, draftKey ?? undefined)
+  if (!validation.ok) {
+    return {ok: false, action: 'reject', errors: validation.errors, coverage: validation.coverage}
+  }
+  const idGenerator = options.idGenerator ?? defaultId
+  const now = (options.now ?? defaultNow)()
+
+  if (draft.is_new_set) {
+    const template: Template = {
+      id: idGenerator(),
+      style_id: product.id,
+      set_key: draft.set_key,
+      name: draft.name,
+      slots: cloneJson(draft.slots),
+      template_version_id: idGenerator(),
+      version_no: 1,
+      row_version: 1,
+    }
+    product.templates.push(template)
+    product.frozen_templates[template.template_version_id] = false
+    product.updated_at = now
+    const newKey = templateDraftKey(product.id, draft.set_key, false)
+    if (draftKey) delete state.template_drafts[draftKey]
+    draft.is_new_set = false
+    draft.set_key = template.set_key
+    draft.slots = cloneJson(template.slots)
+    draft.base = rules.captureTemplateEditBase(template)
+    state.template_drafts[newKey] = draft
+    state.active_template_key = newKey
+    return {ok: true, action: 'created', template, coverage: validation.coverage}
+  }
+
+  const latest = rules.pickLatestTemplateVersion(product.templates, product.id, draft.set_key)
+  if (!latest) {
+    return {
+      ok: false,
+      action: 'reject',
+      errors: [{field: 'set_key', code: 'TEMPLATE_NOT_FOUND', message: `未找到模板套系 ${draft.set_key}`}],
+      coverage: validation.coverage,
+    }
+  }
+  const base = draft.base ?? rules.captureTemplateEditBase(latest)
+  const frozen = product.frozen_templates[latest.template_version_id] === true
+  const decision = rules.decideTemplateEdit({
+    style_id: product.id,
+    set_key: draft.set_key,
+    base,
+    templates: cloneJson(product.templates),
+    frozen,
+    references: [],
+    draft: {
+      set_key: draft.set_key,
+      name: draft.name,
+      slots: cloneJson(draft.slots),
+    },
+  })
+  if (!decision.ok) {
+    return {
+      ok: false,
+      action: decision.action === 'reload' ? 'reload' : 'reject',
+      errors: decision.errors.map(issue => ({
+        field: issue.path,
+        code: issue.code,
+        message: issue.message,
+      })),
+      coverage: validation.coverage,
+    }
+  }
+
+  if (decision.action === 'create_version' && options.mode !== 'save_as_new') {
+    const frozenReason = decision.reason === 'frozen' || decision.reason === 'frozen_and_referenced'
+    return {
+      ok: false,
+      action: 'blocked_frozen',
+      errors: [{
+        field: 'template',
+        code: frozenReason ? 'FROZEN_VERSION' : 'REFERENCED_VERSION',
+        message: frozenReason
+          ? '当前模板版本已冻结，不能直接修改；请另存新版本。'
+          : '当前模板版本已被生产引用，不能直接修改；请另存新版本。',
+      }],
+      coverage: validation.coverage,
+    }
+  }
+
+  if (decision.action === 'overwrite' && options.mode !== 'save_as_new') {
+    const updated: Template = {
+      ...latest,
+      name: draft.name,
+      slots: cloneJson(draft.slots),
+      row_version: latest.row_version + 1,
+    }
+    product.templates = product.templates.map(template =>
+      template.template_version_id === latest.template_version_id ? updated : template,
+    )
+    product.updated_at = now
+    draft.base = rules.captureTemplateEditBase(updated)
+    return {ok: true, action: 'overwrite', template: updated, coverage: validation.coverage}
+  }
+
+  const created: Template = {
+    id: latest.id,
+    style_id: product.id,
+    set_key: draft.set_key,
+    name: draft.name,
+    slots: cloneJson(draft.slots),
+    template_version_id: idGenerator(),
+    version_no: latest.version_no + 1,
+    row_version: 1,
+  }
+  product.templates.push(created)
+  product.frozen_templates[created.template_version_id] = false
+  product.updated_at = now
+  draft.base = rules.captureTemplateEditBase(created)
+  draft.slots = cloneJson(created.slots)
+  return {ok: true, action: 'create_version', template: created, coverage: validation.coverage}
+}
+
+export function freezeTemplateVersion(
+  state: CatalogState,
+  rules: CatalogRules,
+  productId: string,
+  setKey: string,
+  options: CatalogSaveOptions = {},
+): TemplateFreezeResult {
+  const product = findProduct(state, productId)
+  if (!product) {
+    return {ok: false, errors: [{field: 'product', code: 'NOT_FOUND', message: '商品不存在，无法冻结模板'}]}
+  }
+  const latest = rules.pickLatestTemplateVersion(product.templates, product.id, setKey)
+  if (!latest) {
+    return {
+      ok: false,
+      errors: [{field: 'set_key', code: 'TEMPLATE_NOT_FOUND', message: `未找到模板套系 ${setKey}`}],
+    }
+  }
+  product.frozen_templates[latest.template_version_id] = true
+  product.updated_at = (options.now ?? defaultNow)()
+  return {ok: true, template: cloneJson(latest)}
+}
+
+export function listTemplateSets(product: ProductRecord, rules: CatalogRules): TemplateSetSummary[] {
+  const grouped = new Map<string, Template[]>()
+  for (const template of product.templates) {
+    const list = grouped.get(template.set_key) ?? []
+    list.push(template)
+    grouped.set(template.set_key, list)
+  }
+  const result: TemplateSetSummary[] = []
+  for (const setKey of Array.from(grouped.keys()).sort()) {
+    const versions = (grouped.get(setKey) ?? []).slice().sort((a, b) => a.version_no - b.version_no)
+    const latest = rules.pickLatestTemplateVersion(product.templates, product.id, setKey)
+    if (!latest) continue
+    result.push({
+      set_key: setKey,
+      latest,
+      versions,
+      frozen: product.frozen_templates[latest.template_version_id] === true,
+    })
+  }
+  return result
+}
+
+export function addTemplateSlot(draft: TemplateDraft): void {
+  const index = draft.slots.length
+  draft.slots.push({
+    slot_key: `slot-${index + 1}`,
+    kind: 'sku',
+    color_code: '',
+    base_asset_id: LOCAL_BASE_ASSETS[0].id,
+    sort_no: index,
+    regions: [{side: 'front', placement: defaultPlacement()}],
+  })
+}
+
+export function removeTemplateSlot(draft: TemplateDraft, index: number): void {
+  if (index < 0 || index >= draft.slots.length) return
+  draft.slots.splice(index, 1)
+}
+
+export function addTemplateRegion(draft: TemplateDraft, slotIndex: number): void {
+  const slot = draft.slots[slotIndex]
+  if (!slot) return
+  const used = new Set(slot.regions.map(region => region.side))
+  const side: Side = used.has('front') ? 'back' : 'front'
+  slot.regions.push({side, placement: defaultPlacement()})
+}
+
+export function removeTemplateRegion(draft: TemplateDraft, slotIndex: number, regionIndex: number): void {
+  const slot = draft.slots[slotIndex]
+  if (!slot || regionIndex < 0 || regionIndex >= slot.regions.length) return
+  slot.regions.splice(regionIndex, 1)
+}
+
+export function templateRegionSummary(region: TemplateRegionIn): string {
+  const p = region.placement
+  return `${region.side === 'front' ? '正面' : '背面'} x=${p.x} y=${p.y} 宽=${p.width} 高=${p.height} 旋转=${p.rotation_deg}°${p.print_width_mm !== undefined ? ` 宽${p.print_width_mm}mm` : ''}`
+}

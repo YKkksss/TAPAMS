@@ -44,7 +44,7 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
     } finally { await file.close(); }
     const digest = sha(data);
     verify(!job.meta || job.meta.sha256 === digest);
-    job.meta = {kind:'source',mime_type:mime(data),size_bytes:data.length,sha256:digest};
+    job.meta = {kind:job.kind || 'source',mime_type:mime(data),size_bytes:data.length,sha256:digest};
     const opts = {signal:cancel};
     if (source && await source.exists(digest,opts)) return;
     let status;

@@ -182,6 +182,18 @@ sequenceDiagram
 
 按印花版本审核和归档。接口中的 design_version_id 与逻辑图案 design_id 不同。
 
+#### 本期 P07/P08 本地闭环已实现接口
+
+一期桌面端先使用下面三个轻量接口完成“本地 CPU 提取 -> 印花库 -> 人工终审”。它们与后续完整的 `/design-versions` 契约并存，后续接入第三方生图或合规检查时再扩展版本能力。
+
+| 操作 | 方法和路径 | 请求/响应 | 说明 |
+| --- | --- | --- | --- |
+| 查询本机提取印花库 | `GET /designs?state=candidate\|approved\|rejected` | 返回 `LocalDesign[]` | `draft` 在接口外映射为 `candidate`；每个正/背面返回私有下载签名地址。 |
+| 保存提取候选 | `POST /designs` | `LocalDesignCreate` -> `LocalDesign` | 仅接受已核验的 `print_art` 资产；同一版本最多正、背两面；初始为候选，不代表合规或最终通过。 |
+| 人工审核 | `POST /designs/{version_id}/review` | `{ "decision": "approve"\|"reject" }` | 通过写入 `approved` 并冻结版本；驳回写入 `rejected`，可重新执行本机提取。 |
+
+桌面端上传的透明 `print.png` 仍复用 `POST /assets/uploads`、对象存储直传和 `POST /assets/{id}/complete` 的完整性核验链路，服务端不会把 data URL 或未经核验的文件直接写入印花库。
+
 | 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
 | --- | --- | --- | --- | --- | --- |
 | 查印花与审核队列<br>`listDesigns` | `GET /design-versions` | 登录成员 · 分页 | `state?`、`source_id?`、`face_mode?`、`print_code?` | 200 `DesignVersionPage` | 按版本状态、来源、印面及编码筛选。 |

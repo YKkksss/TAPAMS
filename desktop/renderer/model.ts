@@ -25,6 +25,11 @@ export type Source={
   uploaded_by?:string;corrected_by?:string
   intents:{id:string;route:'extract'|'generate'|'direct';count:number;side:'front'|'back';partner_id:string|null;confirmed_by?:string}[]
 }
+export type Design={
+  id:string; source_id:string; source_ids?:string[]; origin:string; label?:string; version_id:string; version_no:number
+  face_mode:'front'|'back'|'pair'; state:'candidate'|'approved'|'rejected'|'draft'; created_at:string
+  faces:{id:string;side:'front'|'back';art_asset_id:string;download_url?:string;quality?:Record<string,unknown>}[]
+}
 export type Appearance = {theme:'dark'|'light'; accent:'ocean'|'emerald'|'violet'; material:boolean; motion:boolean}
 
 declare global {

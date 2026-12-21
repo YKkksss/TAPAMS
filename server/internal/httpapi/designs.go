@@ -1,0 +1,70 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"tapams/server/internal/designs"
+	"tapams/server/internal/identity"
+)
+
+func registerDesigns(r *gin.Engine, identityService *identity.Service, designService *designs.Service) {
+	group := r.Group("/api/v1/designs")
+	group.GET("", designHandler(identityService, designService, "list"))
+	group.POST("", designHandler(identityService, designService, "create"))
+	group.POST("/:id/review", designHandler(identityService, designService, "review"))
+}
+
+func designHandler(identityService *identity.Service, designService *designs.Service, op string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+		defer cancel()
+		_, token, ok := strings.Cut(c.GetHeader("Authorization"), " ")
+		if !ok || token == "" { fail(c, http.StatusUnauthorized, "SESSION_EXPIRED", "会话无效或已过期", "refresh"); return }
+		requestID := c.Writer.Header().Get("X-Request-ID")
+		var output any
+		err := identityService.Authorized(ctx, token, requestID, map[string]string{"list":"listSources", "create":"confirmSources", "review":"confirmSources"}[op], func(sc *identity.Scope) error {
+			switch op {
+			case "list":
+				var e error
+				output, e = designService.List(ctx, sc, c.Query("state"))
+				return e
+			case "create":
+				var in designs.CreateInput
+				if decodeAssetJSON(c, &in) != nil { return identity.ErrInput }
+				var e error
+				output, e = designService.Create(ctx, sc, in)
+				return e
+			case "review":
+				id, e := uuid.Parse(c.Param("id")); if e != nil || id == uuid.Nil { return identity.ErrInput }
+				var in struct{ Decision string `json:"decision"` }
+				if decodeAssetJSON(c, &in) != nil { return identity.ErrInput }
+				output, e = designService.Review(ctx, sc, id, in.Decision)
+				return e
+			}
+			return identity.ErrInput
+		})
+		switch {
+		case err == nil:
+			c.JSON(http.StatusOK, output)
+		case errors.Is(err, identity.ErrInput), errors.Is(err, designs.ErrInvalid):
+			fail(c, 400, "INVALID_ARGUMENT", "印花参数无效", "correct")
+		case errors.Is(err, identity.ErrDenied):
+			fail(c, 403, "FORBIDDEN", "没有印花库操作权限", "contact_admin")
+		case errors.Is(err, designs.ErrMissing):
+			fail(c, 404, "NOT_FOUND", "印花版本不存在", "refresh")
+		case errors.Is(err, designs.ErrConflict):
+			fail(c, 409, "DESIGN_CONFLICT", "印花资产未准备好或状态冲突", "refresh")
+		case errors.Is(err, identity.ErrCredential):
+			fail(c, 401, "SESSION_EXPIRED", "会话无效或已过期", "refresh")
+		default:
+			fail(c, 503, "UPSTREAM_UNAVAILABLE", "印花库服务暂不可用", "wait")
+		}
+	}
+}

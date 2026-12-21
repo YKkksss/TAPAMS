@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"tapams/server/internal/assets"
+	"tapams/server/internal/designs"
 	"tapams/server/internal/events"
 	"tapams/server/internal/identity"
 	"tapams/server/internal/tasks"
@@ -35,7 +36,16 @@ func RouterWithTasksAndEvents(ready func(context.Context) error, service *identi
 	return routerWithServices(ready, service, assetService, taskService, eventService)
 }
 
+// RouterWithTasksAndEventsAndDesigns 接入 P07/P08 印花库闭环接口。
+func RouterWithTasksAndEventsAndDesigns(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service, designService *designs.Service) http.Handler {
+	return routerWithServicesAndDesigns(ready, service, assetService, taskService, eventService, designService)
+}
+
 func routerWithServices(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service) http.Handler {
+	return routerWithServicesAndDesigns(ready, service, assetService, taskService, eventService, nil)
+}
+
+func routerWithServicesAndDesigns(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service, designService *designs.Service) http.Handler {
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		id := uuid.NewString()
@@ -85,6 +95,7 @@ func routerWithServices(ready func(context.Context) error, service *identity.Ser
 	if assetService != nil {
 		registerAssets(r, service, assetService)
 		registerSources(r, service)
+		if designService != nil { registerDesigns(r, service, designService) }
 	}
 	if taskService != nil {
 		registerTasks(r, service, taskService)

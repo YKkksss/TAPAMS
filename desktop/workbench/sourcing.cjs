@@ -3,9 +3,10 @@ const path=require('node:path');
 const {createFiles}=require('./files.cjs');
 const {uuid}=require('./executor.cjs');
 const {analyze,preview}=require('./classify.cjs');
+const {runLocalExtraction}=require('./local-extraction.cjs');
 
 function createSourcing(options) {
-  const {api,signal,dialogs,update,allowed}=options;
+  const {api,signal,dialogs,update,allowed,storageOrigin,transport}=options;
   const jobs=[], cache=new Map();
   let running=false, tick=0;
   function publish() {
@@ -80,6 +81,52 @@ function createSourcing(options) {
     const {image}=analyze(bytes,{width_px:row.width,height_px:row.height});
     return large?preview(image,1400):remember(id,image);
   }
+  async function extract(input) {
+    if (!allowed('confirmSources') || !Array.isArray(input.items) || !input.items.length) throw Error('denied');
+    const selected=[];
+    for (const ref of input.items) {
+      if (!uuid.test(ref?.id)) throw Error('input');
+      const row=await api('/sources/'+ref.id,'GET');
+      if (row.category==='garment') selected.push(row);
+    }
+    if (!selected.length) return {status:'skipped',complete:false,images:[]};
+    const key='extract-'+randomUUID();
+    const task={key,name:selected.length===1?'本机提取 · '+selected[0].name:'本机提取 · '+selected.length+' 张服装素材',state:'extracting',progress:1,category:'garment',extractInput:{items:input.items.map(item=>({id:item.id,revision:item.revision})),face_mode:input.face_mode||'front'}};
+    jobs.push(task);
+    publish();
+    try {
+      const faceMode=input.face_mode||'front';
+      const result=await runLocalExtraction({api,signal,storageOrigin,transport,sources:selected,faceMode});
+      const groups=new Map();
+      for (const image of result.images||[]) {
+        const key=image.group_key||'default';
+        if (!groups.has(key)) groups.set(key,[]);
+        groups.get(key).push(image);
+      }
+      const designs=[];
+      for (const faces of groups.values()) {
+        const normalized=faces.filter(face=>face.asset_id).map(face=>({
+          side:face.side || (faceMode==='back'?'back':'front'),
+          art_asset_id:face.asset_id,
+          reference_source_id:face.side==='back' ? (selected[1]?.id||selected[0].id) : selected[0].id,
+          quality:{status:face.status,group_key:face.group_key,processor:'local_cpu'},
+        }));
+        if (!normalized.length) continue;
+        const saved=await api('/designs','POST',{source_id:selected[0].id,face_mode:faceMode,label:'本机提取 · '+selected[0].name,faces:normalized});
+        designs.push(saved);
+      }
+      result.designs=designs;
+      task.progress=100;
+      task.state=designs.length?'ready':'failed';
+      if (!designs.length) task.error='未得到可用候选，请查看素材或稍后重试';
+      return result;
+    } catch (error) {
+      task.progress=100;
+      task.state='failed';
+      task.error=error?.message||'本机提取失败';
+      throw error;
+    } finally { publish(); }
+  }
   return async function command(input) {
     const {action,id}=input;
     if (action==='picture') return picture(id,!!input.large);
@@ -92,8 +139,18 @@ function createSourcing(options) {
       return api('/sources?'+params);
     }
     if (action==='detail' && uuid.test(id)) return api('/sources/'+id);
+    if (action==='designs') return api('/designs'+(input.state?'?state='+encodeURIComponent(input.state):''));
+    if (action==='reviewDesign' && uuid.test(id) && allowed('confirmSources')) return api('/designs/'+id+'/review','POST',input.body);
     if (action==='correct' && allowed('correctSources')) return api('/sources/classify','POST',input.body);
     if (action==='confirm' && allowed('confirmSources')) return api('/sources/confirm','POST',input.body);
+    if (action==='retryDesign' && allowed('confirmSources')) {
+      const ids=Array.isArray(input.source_ids)?input.source_ids.filter(uuid.test):[];
+      if (!ids.length) throw Error('input');
+      const refs=[];
+      for (const sourceID of ids) { const row=await api('/sources/'+sourceID,'GET'); refs.push({id:row.id,revision:row.revision}); }
+      return extract({items:refs,face_mode:input.face_mode||'front'});
+    }
+    if (action==='extract') return extract(input);
     if (!allowed('createSource')) throw Error('invalid');
     if (action==='choose' || action==='drop') {
       const files=action==='drop'?input.files:await dialogs.multiple();
@@ -114,6 +171,10 @@ function createSourcing(options) {
       if (action==='cancel') {
         if (job.controller) job.controller.abort();
         else if (job.state==='queued') job.state='cancelled';
+      }
+      if (action==='retry' && job.extractInput && ['failed','cancelled'].includes(job.state)) {
+        void extract(job.extractInput);
+        return null;
       }
       if (action==='retry' && ['failed','cancelled'].includes(job.state)) {
         Object.assign(job,{state:'queued',progress:0,error:''});

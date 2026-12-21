@@ -2273,6 +2273,37 @@
         }
       }
     },
+    "/designs": {
+      "get": {
+        "tags": ["印花与二创"],
+        "summary": "查询本机提取印花库",
+        "description": "返回本地 CPU 提取后待人工终审、已通过或已驳回的印花版本。draft 对外显示为 candidate。",
+        "operationId": "listLocalDesigns",
+        "x-actor": "登录成员",
+        "parameters": [{"name":"state","in":"query","required":false,"schema":{"type":"string","enum":["candidate","approved","rejected"]}}],
+        "responses": {"200":{"description":"印花列表","content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/LocalDesign"}}}}},"401":{"$ref":"#/components/responses/Error401"},"503":{"$ref":"#/components/responses/Error503"}}
+      },
+      "post": {
+        "tags": ["印花与二创"],
+        "summary": "保存本机提取候选",
+        "description": "透明 print_art 资产完成核验后创建图案、版本和正背面记录，初始状态为 candidate。",
+        "operationId": "createLocalDesign",
+        "x-actor": "运营",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/LocalDesignCreate"}}}},
+        "responses": {"200":{"description":"印花已保存","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LocalDesign"}}}},"400":{"$ref":"#/components/responses/Error400"},"409":{"$ref":"#/components/responses/Error409"},"503":{"$ref":"#/components/responses/Error503"}}
+      }
+    },
+    "/designs/{version_id}/review": {
+      "post": {
+        "tags": ["印花与二创"],
+        "summary": "人工通过或驳回本机提取候选",
+        "operationId": "reviewLocalDesign",
+        "x-actor": "运营",
+        "parameters": [{"name":"version_id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["decision"],"properties":{"decision":{"type":"string","enum":["approve","reject"]}}}}}},
+        "responses": {"200":{"description":"审核结果","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LocalDesign"}}}},"400":{"$ref":"#/components/responses/Error400"},"404":{"$ref":"#/components/responses/Error404"},"503":{"$ref":"#/components/responses/Error503"}}
+      }
+    },
     "/design-versions": {
       "get": {
         "tags": [
@@ -12381,6 +12412,29 @@
             "format": "date-time"
           }
         }
+      },
+      "LocalDesign": {
+        "type": "object",
+        "required": ["id","source_id","version_id","face_mode","state","faces"],
+        "properties": {
+          "id": {"type":"string","format":"uuid"},
+          "source_id": {"type":"string","format":"uuid"},
+          "source_ids": {"type":"array","items":{"type":"string","format":"uuid"}},
+          "origin": {"type":"string","enum":["extracted","uploaded","generated"]},
+          "label": {"type":"string"},
+          "version_id": {"type":"string","format":"uuid"},
+          "version_no": {"type":"integer","minimum":1},
+          "face_mode": {"type":"string","enum":["front","back","pair"]},
+          "state": {"type":"string","enum":["candidate","approved","rejected"]},
+          "created_at": {"type":"string","format":"date-time"},
+          "faces": {"type":"array","items":{"type":"object","required":["id","side","art_asset_id"],"properties":{"id":{"type":"string","format":"uuid"},"side":{"type":"string","enum":["front","back"]},"art_asset_id":{"type":"string","format":"uuid"},"download_url":{"type":"string","format":"uri"},"quality":{"type":"object"}}}}
+        }
+      },
+      "LocalDesignCreate": {
+        "type":"object",
+        "additionalProperties":false,
+        "required":["source_id","face_mode","faces"],
+        "properties":{"source_id":{"type":"string","format":"uuid"},"face_mode":{"type":"string","enum":["front","back","pair"]},"label":{"type":"string","maxLength":255},"faces":{"type":"array","minItems":1,"maxItems":2,"items":{"type":"object","required":["side","art_asset_id"],"properties":{"side":{"type":"string","enum":["front","back"]},"art_asset_id":{"type":"string","format":"uuid"},"reference_source_id":{"type":"string","format":"uuid"},"placement":{"type":"object"},"quality":{"type":"object"}}}}}
       },
       "UsagePage": {
         "type": "object",

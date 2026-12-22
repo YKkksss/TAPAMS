@@ -56,7 +56,7 @@ async function start() {
   contents.setWindowOpenHandler(() => ({action:'deny'}));
   contents.on('will-navigate', event => event.preventDefault());
   contents.session.setPermissionRequestHandler((_wc,_permission,done) => done(false));
-  for (const name of ['connect','login','register','logout','batches','file','steps','source','integrations','saveIntegration','deleteIntegration']) {
+  for (const name of ['connect','login','register','logout','batches','file','steps','source','integrations','saveIntegration','deleteIntegration','catalog']) {
     ipcMain.handle('pod:' + name, (event, input) => {
       if (event.sender !== contents || event.senderFrame !== contents.mainFrame ||
           event.senderFrame.url.split('#')[0] !== entry) return {ok:false,error:'denied'};

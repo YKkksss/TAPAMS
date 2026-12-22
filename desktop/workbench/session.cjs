@@ -240,6 +240,23 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       check(valid(input) && input.length <= 64);
       return await authorized('/integrations/config/' + encodeURIComponent(input), 'DELETE');
     }
+    if (action === 'catalog') {
+      check(valid(input?.action));
+      const params = input?.params && typeof input.params === 'object' && !Array.isArray(input.params) ? input.params : {};
+      const op = input.action;
+      if (['listStyles','getStyle','listTemplates','getTemplate'].includes(op) && !current.user.permissions.includes('listCatalog')) throw new Failure('denied');
+      if (['createStyle','updateStyle','createTemplate','saveTemplate','archiveStyle','archiveTemplate'].includes(op) && !current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
+      let path;
+      if (op === 'listStyles') path = '/styles?keyword=' + encodeURIComponent(typeof params.keyword === 'string' ? params.keyword : '') + '&include_archived=' + (params.include_archived === true ? 'true' : 'false');
+      else if (op === 'createStyle') path = '/styles';
+      else if (op === 'getStyle' || op === 'updateStyle' || op === 'archiveStyle' || op === 'listTemplates') { check(valid(params.id)); path = '/styles/' + encodeURIComponent(params.id) + (op === 'listTemplates' ? '/templates' : ''); }
+      else if (op === 'createTemplate') { check(valid(params.style_id)); path = '/styles/' + encodeURIComponent(params.style_id) + '/templates'; }
+      else if (op === 'getTemplate' || op === 'saveTemplate' || op === 'archiveTemplate') { check(valid(params.id)); path = '/templates/' + encodeURIComponent(params.id); }
+      else throw new Failure('invalid');
+      const method = ['createStyle','createTemplate'].includes(op) ? 'POST' : ['updateStyle','saveTemplate'].includes(op) ? 'PUT' : ['archiveStyle','archiveTemplate'].includes(op) ? 'DELETE' : 'GET';
+      const body = method === 'POST' ? (op === 'createTemplate' ? {...params, style_id:undefined} : params) : undefined;
+      return await authorized(path,method,body);
+    }
     throw new Failure('denied');
   }
 

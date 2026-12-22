@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onUnmounted,reactive,ref,watch} from 'vue'
+import {computed,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
 import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload} from '@lucide/vue'
 import type {Profile} from './model'
 import {validateStyleBase, switchStyleContext} from './catalog/style'
@@ -8,7 +8,8 @@ import {precheckFields} from './catalog/fields'
 import {validateTemplateWrite} from './catalog/templates'
 import {captureTemplateEditBase, decideTemplateEdit, pickLatestTemplateVersion} from './catalog/versions'
 import {createProductInfoSeed, importedProductsToRecords, parseProductInfoWorkbook} from './catalog/product-info'
-import type {CatalogFieldError, CatalogRules, TemplateDraft} from './catalog/page'
+import type {CatalogFieldError, CatalogRules, ProductRecord, TemplateDraft} from './catalog/page'
+import type {Template as CatalogTemplate} from './catalog/versions'
 import {
   LOCAL_BASE_ASSETS,
   LOCAL_FIELD_SPEC,
@@ -94,6 +95,8 @@ const activeFrozen = computed(() => {
 const previewVariant = computed(() => (draft.value.variants.length ? draft.value.variants[0] : null))
 const importInput = ref<HTMLInputElement | null>(null)
 const importing = ref(false)
+const remoteSyncing = ref(false)
+const remoteNotice = ref('')
 
 if (state.products.length === 0) {
   const seed = createProductInfoSeed()
@@ -107,6 +110,82 @@ if (state.products.length === 0) {
 function inputValue(event: Event): string {
   return (event.target as HTMLInputElement | HTMLSelectElement).value
 }
+
+function remoteStyleToProduct(raw: any): ProductRecord | null {
+  if (!raw || typeof raw.id !== 'string' || typeof raw.style_code !== 'string') return null
+  const now = new Date().toISOString()
+  return {
+    id: raw.id, style_code: raw.style_code, name: raw.name || raw.style_code,
+    platform: raw.platform || '', site: raw.site || '', category_id: raw.category_id || '',
+    schema_version: raw.schema_version || 'catalog-v1', price: String(raw.price ?? '0'), currency: raw.currency || 'THB',
+    weight_g: Number(raw.weight_g) || 180, logistics: raw.logistics && typeof raw.logistics === 'object' ? raw.logistics : {},
+    attributes: raw.attributes && typeof raw.attributes === 'object' ? raw.attributes : {},
+    variants: Array.isArray(raw.variants) ? raw.variants.map((v: any) => ({
+      color_code: String(v.color_code || ''), color_label: String(v.color_label || ''), size_code: String(v.size_code || ''),
+      size_label: String(v.size_label || ''), garment_code: String(v.garment_code || `${raw.style_code}+${v.color_code}+${v.size_code}`),
+      ...(v.merchant_sku ? {merchant_sku: String(v.merchant_sku)} : {}),
+    })) : [],
+    templates: [], frozen_templates: {}, created_at: raw.created_at || now, updated_at: raw.updated_at || now,
+  }
+}
+
+function remoteTemplateToTemplate(raw: any): CatalogTemplate | null {
+  if (!raw || typeof raw.id !== 'string' || typeof raw.style_id !== 'string') return null
+  return {
+    id: raw.id, style_id: raw.style_id, set_key: String(raw.set_key || ''), name: String(raw.name || ''),
+    template_version_id: String(raw.template_version_id || ''), version_no: Number(raw.version_no) || 1,
+    row_version: Number(raw.row_version) || 1,
+    slots: Array.isArray(raw.slots) ? raw.slots.map((slot: any) => ({
+      slot_key: String(slot.slot_key || ''), kind: slot.kind, color_code: slot.color_code || undefined,
+      base_asset_id: String(slot.base_asset_id || ''), sort_no: Number(slot.sort_no) || 0,
+      regions: Array.isArray(slot.regions) ? slot.regions : (slot.regions?.placements || []),
+    })) : [],
+  }
+}
+
+async function loadRemoteCatalog(): Promise<void> {
+  remoteSyncing.value = true
+  const reply = await window.pod.catalog('listStyles', {})
+  if (!reply.ok || !Array.isArray(reply.value)) {
+    remoteNotice.value = '服务器商品库暂不可用，当前显示本地草稿。'
+    remoteSyncing.value = false
+    return
+  }
+  const remote = reply.value.map(remoteStyleToProduct).filter((item): item is ProductRecord => !!item)
+  if (remote.length) {
+    state.products = remote
+    for (const product of remote) {
+      state.product_drafts[product.id] = draftFromProduct(product)
+      const templates = await window.pod.catalog('listTemplates', {id: product.id})
+      if (templates.ok && Array.isArray(templates.value)) {
+        product.templates = templates.value.map(remoteTemplateToTemplate).filter((item): item is CatalogTemplate => !!item)
+        product.frozen_templates = Object.fromEntries(product.templates.map(item => [item.template_version_id, false]))
+      }
+    }
+    state.selected_key = remote[0].id
+    state.selected_tab = 'product'
+    remoteNotice.value = `已从服务器加载 ${remote.length} 个商品`
+  } else {
+    remoteNotice.value = '服务器商品库为空，可先保存或导入商品资料。'
+  }
+  remoteSyncing.value = false
+}
+
+async function saveRemoteProduct(product: ProductRecord): Promise<ProductRecord | null> {
+  const payload = {
+    style_code: product.style_code, name: product.name, platform: product.platform, site: product.site,
+    category_id: product.category_id, price: product.price, currency: product.currency, weight_g: product.weight_g,
+    logistics: product.logistics, attributes: product.attributes, schema_version: product.schema_version,
+    variants: product.variants.map(v => ({color_code: v.color_code, color_label: v.color_label, size_code: v.size_code, size_label: v.size_label})),
+  }
+  const action = product.id.startsWith('local-') ? 'createStyle' : 'updateStyle'
+  const input = action === 'createStyle' ? payload : {id: product.id, ...payload}
+  const reply = await window.pod.catalog(action, input)
+  if (!reply.ok) return null
+  return remoteStyleToProduct(reply.value)
+}
+
+onMounted(() => { void loadRemoteCatalog() })
 function eventChecked(event: Event): boolean {
   return (event.target as HTMLInputElement).checked
 }
@@ -234,7 +313,7 @@ function changeContext(field: 'platform' | 'site' | 'category_id' | 'schema_vers
   applyProductContext(state, rules, state.selected_key, {[field]: inputValue(event)})
   productErrors.value = []
 }
-function saveProduct(): void {
+async function saveProduct(): Promise<void> {
   const result = saveProductDraft(state, rules)
   if (!result.ok) {
     productErrors.value = result.errors
@@ -244,7 +323,26 @@ function saveProduct(): void {
   }
   productErrors.value = []
   productWarnings.value = result.warnings
-  productMessage.value = `已保存商品 ${result.product.style_code} · ${result.product.name}`
+  productMessage.value = `已保存本地草稿 ${result.product.style_code} · ${result.product.name}`
+  remoteSyncing.value = true
+  const remote = await saveRemoteProduct(result.product)
+  remoteSyncing.value = false
+  if (!remote) {
+    remoteNotice.value = '服务器保存失败，当前商品仍保留在本地草稿中。'
+    return
+  }
+  if (remote.id !== result.product.id) {
+    const index = state.products.findIndex(item => item.id === result.product.id)
+    if (index >= 0) state.products[index] = remote
+    const draftState = state.product_drafts[result.product.id]
+    delete state.product_drafts[result.product.id]
+    if (draftState) state.product_drafts[remote.id] = draftState
+    if (state.selected_key === result.product.id) state.selected_key = remote.id
+  } else {
+    const index = state.products.findIndex(item => item.id === result.product.id)
+    if (index >= 0) state.products[index] = remote
+  }
+  productMessage.value = `已保存到服务器：${remote.style_code} · ${remote.name}`
 }
 function cancelProduct(): void {
   const wasNew = isNew.value
@@ -390,7 +488,7 @@ function variantDraftSummary(): string {
     <div class="catalog-toolbar">
       <div class="catalog-title">
         <h2><PackageOpen/>商品库</h2>
-        <small>本地模拟数据 · 仅当前浏览器会话保存 · {{ props.profile.username }}</small>
+        <small>{{ remoteSyncing ? '正在同步服务器商品库…' : '服务器商品库 · 本地草稿自动保留' }} · {{ props.profile.username }}</small>
       </div>
       <div class="catalog-toolbar-actions">
         <input ref="importInput" class="visually-hidden" type="file" accept=".xlsx" aria-label="选择产品信息 Excel" @change="importProductWorkbook" />
@@ -400,6 +498,7 @@ function variantDraftSummary(): string {
     </div>
 
     <p v-if="notice" class="notice" role="alert"><X/>{{ notice }}</p>
+    <p v-if="remoteNotice" class="notice" role="status"><RefreshCw/>{{ remoteNotice }}</p>
 
     <div class="catalog-layout">
       <aside class="product-side" aria-label="商品列表">
@@ -452,7 +551,7 @@ function variantDraftSummary(): string {
           <div class="editor-head">
             <h2>{{ isNew ? '新建商品' : `编辑商品 · ${draft.style_code || '未命名'}` }}</h2>
             <small v-if="productRecord">草稿已自动保存在当前会话；上次保存 {{ productRecord.updated_at.slice(0,19).replace('T',' ') }}</small>
-            <small v-else>新草稿不会伪造后端记录，保存后写入浏览器本地会话</small>
+            <small v-else>新草稿会先本地校验，再尝试写入服务器商品库</small>
           </div>
 
           <p v-if="productMessage" role="status" class="success"><Check/>{{ productMessage }}</p>

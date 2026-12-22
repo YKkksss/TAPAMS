@@ -462,7 +462,7 @@ test('AC04 切换商品/区域保留未提交表单，刷新后恢复草稿与�
   assert.equal(activeProductDraft(productState).name, '儿童短袖')
 })
 
-test('AC01/AC04 页面接线与边界：App 导航、CatalogPage 复用规则且无真实服务调用', async () => {
+test('AC01/AC04 页面接线与边界：App 导航、CatalogPage 复用规则并通过受控桥接同步服务端', async () => {
   const app = await readFile(new URL('../../renderer/App.vue', import.meta.url), 'utf8')
   const pageVue = await readFile(new URL('../../renderer/CatalogPage.vue', import.meta.url), 'utf8')
   const pageModule = await readFile(new URL('../../renderer/catalog/page.ts', import.meta.url), 'utf8')
@@ -480,7 +480,8 @@ test('AC01/AC04 页面接线与边界：App 导航、CatalogPage 复用规则且
     assert.ok(pageVue.includes(helper), `CatalogPage 未调用页面逻辑：${helper}`)
   }
   assert.ok(pageVue.includes('window.localStorage'))
-  assert.doesNotMatch(pageVue, /window\.pod|fetch\(|XMLHttpRequest|axios|WebSocket/)
+  assert.match(pageVue, /window\.pod\.catalog/)
+  assert.doesNotMatch(pageVue, /fetch\(|XMLHttpRequest|axios|WebSocket/)
   assert.doesNotMatch(pageModule, /window\.pod|fetch\(|XMLHttpRequest|axios|WebSocket|node:fs|process\.env/)
   assert.equal(LOCAL_FIELD_SPEC.schema_version, 'catalog-v1')
   assert.ok(LOCAL_BASE_ASSETS.every(asset => /^[0-9a-f-]{36}$/i.test(asset.id)))

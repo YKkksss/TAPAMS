@@ -53,6 +53,7 @@ declare global {
       integrations():Promise<Result<IntegrationConfig[]>>
       saveIntegration(provider:string,fields:Record<string,string>):Promise<Result<IntegrationConfig>>
       deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
+      catalog(action:string,params?:unknown):Promise<Result<unknown>>
     }
     WorkspaceAppearance:{current:Appearance; update(data:Partial<Appearance>):void}
   }

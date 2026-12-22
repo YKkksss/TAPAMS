@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"tapams/server/internal/assets"
+	"tapams/server/internal/catalog"
 	"tapams/server/internal/designs"
 	"tapams/server/internal/events"
 	"tapams/server/internal/identity"
@@ -93,10 +94,13 @@ func routerWithServicesAndDesigns(ready func(context.Context) error, service *id
 	})
 	registerIdentity(r, service)
 	registerIntegrationCredentials(r, service)
+	registerCatalog(r, service, catalog.New())
 	if assetService != nil {
 		registerAssets(r, service, assetService)
 		registerSources(r, service)
-		if designService != nil { registerDesigns(r, service, designService) }
+		if designService != nil {
+			registerDesigns(r, service, designService)
+		}
 	}
 	if taskService != nil {
 		registerTasks(r, service, taskService)

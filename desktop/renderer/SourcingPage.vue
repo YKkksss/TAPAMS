@@ -100,7 +100,8 @@ async function savePrints() {
   } finally { picking.value=false }
 }
 const compliancePolicy=ref({check_enabled:true,ip_enabled:false,ip_configured:false}), policySaving=ref(false)
-const rejectReasons=ref<Record<string,string>>({})
+const rejectDialog=ref<HTMLDialogElement>(), rejectTarget=ref<Design>()
+const rejectReason=ref(''), rejectError=ref(''), reviewing=ref(false)
 const day=ref(''),batch=ref('')
 const cursor=ref(''), message=ref(''), error=ref(''), large=ref('')
 const loading=ref(false), saving=ref(false), dragging=ref(false)
@@ -142,14 +143,28 @@ async function savePolicy() {
   message.value='合规检查策略已保存'
   await loadPolicy()
 }
+function openReject(item:Design) {
+  rejectTarget.value=item
+  rejectReason.value=rejectError.value=''
+  rejectDialog.value?.showModal()
+}
 async function reviewDesign(item:Design, decision:'approve'|'reject') {
-  const reason=rejectReasons.value[item.version_id]?.trim()||''
-  if (decision==='reject'&&!reason) { error.value='驳回前必须填写理由'; return }
-  const reply=await window.pod.source('reviewDesign',{id:item.version_id,body:{decision,reason,request_key:`desktop-${item.version_id}-${decision}`}})
-  if (!reply.ok) { error.value=describe(reply.error); return }
-  const code=reply.ok&&reply.value&&typeof reply.value==='object'&&'print_code' in reply.value?String(reply.value.print_code||''):''
-  message.value=decision==='approve'?`印花已通过人工终审${code?`，印花编号 ${code}`:''}`:'印花已驳回，可重新提取'
-  await loadDesigns()
+  const reason=decision==='reject'?rejectReason.value.trim():''
+  if (reviewing.value || (decision==='reject'&&!reason)) return
+  reviewing.value=true
+  message.value=error.value=rejectError.value=''
+  try {
+    const reply=await window.pod.source<{print_code?:string}>('reviewDesign',{id:item.version_id,body:{decision,reason,request_key:`desktop-${item.version_id}-${decision}`}})
+    if (!reply.ok) {
+      if (decision==='reject') rejectError.value=describe(reply.error)
+      else error.value=describe(reply.error)
+      return
+    }
+    if (decision==='reject') rejectDialog.value?.close()
+    const code=reply.value?.print_code
+    message.value=decision==='approve'?`印花已通过人工终审${code?`，印花编号 ${code}`:''}`:'印花已驳回'
+    await loadDesigns()
+  } finally { reviewing.value=false }
 }
 async function retryDesign(item:Design) {
   const reply=await window.pod.source('retryDesign',{source_ids:item.source_ids||[item.source_id],face_mode:item.face_mode})
@@ -452,10 +467,30 @@ async function save(items:Source[],category?:Category) {
           </div>
           <small v-else-if="design.state==='approved'" class="policy-warning">暂无有效编号，请刷新核对</small>
           <small v-if="design.faces.some(f=>f.quality?.simulation)">模拟样图 · 不发生产编号</small>
-          <div v-else-if="design.state==='candidate'" class="design-actions"><button class="primary" @click="reviewDesign(design,'approve')"><Check :size="15"/>通过并发号</button><input v-model="rejectReasons[design.version_id]" placeholder="驳回理由（必填）" aria-label="驳回理由" /><button @click="reviewDesign(design,'reject')"><X :size="15"/>驳回</button></div>
+          <div v-else-if="design.state==='candidate'" class="design-actions">
+            <button class="primary" :disabled="reviewing" @click="reviewDesign(design,'approve')"><Check :size="15"/>通过并发号</button>
+            <button :disabled="reviewing" @click="openReject(design)"><X :size="15"/>驳回</button>
+          </div>
+          <p v-if="design.state==='rejected' && design.review_reason" class="review">驳回理由：{{design.review_reason}}</p>
           <div v-if="design.state==='rejected' && design.origin==='extracted'" class="row design-actions"><button @click="retryDesign(design)"><RotateCcw :size="15"/>重新提取</button></div>
         </article>
       </div>
+      <dialog ref="rejectDialog" class="reject-dialog" aria-labelledby="reject-title" @cancel="reviewing && $event.preventDefault()" @close="rejectTarget=undefined">
+        <form @submit.prevent="rejectTarget && reviewDesign(rejectTarget,'reject')">
+          <div class="row title">
+            <h2 id="reject-title">驳回印花</h2>
+            <button type="button" aria-label="关闭" :disabled="reviewing" @click="rejectDialog?.close()"><X :size="16"/></button>
+          </div>
+          <strong>{{rejectTarget?.label || '未命名印花'}}</strong>
+          <label for="reject-reason">驳回理由（必填）</label>
+          <textarea id="reject-reason" v-model="rejectReason" rows="4" autofocus required :disabled="reviewing" placeholder="例如：印花边缘不完整，需重新提取"></textarea>
+          <p v-if="rejectError" class="review" role="alert">{{rejectError}}</p>
+          <div class="design-actions">
+            <button type="button" :disabled="reviewing" @click="rejectDialog?.close()">取消</button>
+            <button type="submit" class="review" :disabled="reviewing || !rejectReason.trim()">{{reviewing?'提交中…':'确认驳回'}}</button>
+          </div>
+        </form>
+      </dialog>
     </template>
   </section>
 </template>
@@ -485,7 +520,10 @@ async function save(items:Source[],category?:Category) {
 .design-faces figure {margin:0;background:#fff;border-radius:5px;overflow:hidden}
 .design-faces figcaption {font-size:11px;color:#444;padding:3px 6px}
 .design-actions {margin-top:12px;justify-content:flex-end}
-.design-actions input {flex:1;min-width:140px}
+.reject-dialog {width:min(440px,95%);overflow-wrap:anywhere}
+.reject-dialog label {display:block;margin:16px 0 8px}
+.reject-dialog textarea {box-sizing:border-box;width:100%;resize:vertical;padding:10px;font:inherit;color:inherit;background:var(--cockpit-input);border:1px solid var(--line);border-radius:6px}
+.reject-dialog textarea:focus {outline:1px solid var(--accent)}
 .print-code {color:var(--accent);font-weight:650;margin-top:10px;justify-content:space-between;font-size:13px}
 .print-code label {display:flex;align-items:center;gap:6px;overflow-wrap:anywhere;min-width:0;user-select:text}
 .print-code input {accent-color:var(--accent)}
@@ -520,7 +558,7 @@ article .picture {width:100%;aspect-ratio:1;padding:0;border-radius:0;background
 .caption {padding:10px 12px;font-size:13px}
 .caption .row {gap:6px;margin:5px 0;color:var(--accent)}
 .caption .row small {margin-left:auto}
-.review {color:var(--cockpit-danger)}
+.review {color:var(--cockpit-danger);overflow-wrap:anywhere}
 .actions {position:sticky;top:8px;z-index:2;background:var(--cockpit-bg);padding:8px 0;border-bottom:1px solid var(--line);margin-bottom:16px}
 dialog {width:min(620px,95%);background:var(--cockpit-bg);color:inherit;border:1px solid var(--line);border-radius:8px;padding:24px}
 dialog::backdrop {background:#0008;backdrop-filter:blur(5px)}

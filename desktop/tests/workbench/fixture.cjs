@@ -94,6 +94,11 @@ global.fetch = async (url, options) => {
     }
     return Response.json(prints);
   }
+  if (process.env.TEST_PRINT_UPLOAD && path==='/api/v1/designs/'+prints[0]?.version_id+'/review') {
+    if (body.decision!=='reject'||!body.reason?.trim()) return new Response(null,{status:400});
+    Object.assign(prints[0],{state:'rejected',review_reason:body.reason});
+    return Response.json({decision:'reject',reason:body.reason});
+  }
   const assetID=path.split('/')[4];
   if (art.has(assetID) && path.endsWith('/download')) {
     return Response.json({asset_id:assetID,download_url:'https://storage.invalid/'+assetID,expires_at});

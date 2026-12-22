@@ -1,5 +1,6 @@
 const {createExecutor} = require('./executor.cjs');
 const {createFiles} = require('./files.cjs');
+const {preview} = require('./classify.cjs');
 const {createSourcing} = require('./sourcing.cjs');
 const {subscribe} = require('./events.cjs');
 
@@ -21,6 +22,33 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
   const executor = createExecutor({api,signal,update,
     handlers:['devicePresence','claimTask','renewTask','returnTask'].every(allowed) ? handlers : {}});
   const files = createFiles({api,signal,dialogs,storageOrigin,transport,update});
+  // 只在当前会话复用缩略图；大底图逐张下载和解码，不占用登录、退出队列。
+  const thumbnails = new Map();
+  let previewQueue = Promise.resolve();
+  async function loadPreview(id) {
+    signal.throwIfAborted();
+    const meta = await api('/assets/'+id);
+    if (meta?.id !== id || meta.state !== 'ready' || !['template','print_art'].includes(meta.kind) ||
+        !['image/png','image/jpeg'].includes(meta.mime_type) ||
+        !(meta.width_px > 0 && meta.height_px > 0 && meta.width_px*meta.height_px <= 32000000)) {
+      throw Error('integrity');
+    }
+    const receive = createFiles({api,signal,storageOrigin,transport,source:{preview:true,job:{id,meta}}});
+    const bytes = await receive(signal);
+    const image = require('electron').nativeImage.createFromBuffer(bytes);
+    if (image.isEmpty()) throw Error('integrity');
+    return preview(image,384);
+  }
+  function assetPreview(id) {
+    if (thumbnails.has(id)) return thumbnails.get(id);
+    const result = previewQueue.then(()=>loadPreview(id));
+    thumbnails.set(id,result);
+    if (thumbnails.size > 48) thumbnails.delete(thumbnails.keys().next().value);
+    previewQueue = result.then(()=>{},()=>{
+      if (thumbnails.get(id) === result) thumbnails.delete(id);
+    });
+    return result;
+  }
   let timer;
   async function presence() {
     if (!allowed('devicePresence')) return;
@@ -37,7 +65,7 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
     if (!signal.aborted) timer = setTimeout(tick,heartbeatMs).unref();
   }
   return {
-    state, presence,
+    state, presence, assetPreview,
     source:createSourcing({api,signal,dialogs,storageOrigin,transport,update,allowed}),
     start() {
       timer = setTimeout(tick,heartbeatMs).unref();
@@ -55,6 +83,7 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
     },
     stop() {
       controller.abort();
+      thumbnails.clear();
       clearTimeout(timer);
       clearTimeout(pending);
     },

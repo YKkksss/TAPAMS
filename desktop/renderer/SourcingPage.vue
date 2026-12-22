@@ -2,6 +2,7 @@
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import {UploadCloud,Shirt,Image as Picture,RefreshCw,X,RotateCcw,ArrowLeftRight,Check,ChevronDown,FolderOpen,Link,ChartSpline} from '@lucide/vue'
 import type {Category,Profile,Source,Result,Design} from './model'
+import AssetPreview from './AssetPreview.vue'
 
 const source=window.pod.source
 const props=defineProps<{profile:Profile}>()
@@ -314,7 +315,7 @@ async function save(items:Source[],category?:Category) {
         <article v-for="design in designs" :key="design.version_id" class="design-card">
           <div class="row design-heading"><strong>{{design.label || '未命名印花'}}</strong><span :class="['badge',design.state]">{{design.state==='candidate'?'待终审':design.state==='approved'?'已通过':design.state==='rejected'?'已驳回':design.state}}</span></div>
           <div class="design-faces">
-            <figure v-for="face in design.faces" :key="face.id"><img v-if="face.download_url" :src="face.download_url" :alt="face.side==='front'?'正面印花':'背面印花'"><figcaption>{{face.side==='front'?'正面':'背面'}}</figcaption></figure>
+            <figure v-for="face in design.faces" :key="face.id"><AssetPreview :id="face.art_asset_id" :alt="face.side==='front'?'正面印花':'背面印花'"/><figcaption>{{face.side==='front'?'正面':'背面'}}</figcaption></figure>
           </div>
           <small>提取时间：{{new Date(design.created_at).toLocaleString()}}</small>
           <div v-if="design.inspection_state" class="inspection-summary" aria-label="合规检查结果"><span>质量：{{inspectionText(design.inspection_state.quality)}}</span><span>文字：{{inspectionText(design.inspection_state.text)}}</span><span>专业 IP：{{inspectionText(design.inspection_state.professional_ip)}}</span></div>
@@ -343,7 +344,6 @@ async function save(items:Source[],category?:Category) {
 .badge.candidate {color:var(--accent)} .badge.approved {color:#58c58d} .badge.rejected {color:var(--cockpit-danger)}
 .design-faces {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
 .design-faces figure {margin:0;background:#fff;border-radius:5px;overflow:hidden}
-.design-faces img {display:block;width:100%;aspect-ratio:1;object-fit:contain}
 .design-faces figcaption {font-size:11px;color:#444;padding:3px 6px}
 .design-actions {margin-top:12px;justify-content:flex-end}
 .design-actions input {flex:1;min-width:140px}

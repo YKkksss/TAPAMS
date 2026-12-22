@@ -209,9 +209,12 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       });
       return {rows,more:!!page.next_cursor};
     }
-    if (action === 'assetDownload' && current.user.permissions.includes('assetDownload')) {
+    if (action === 'assetPreview' && current.user.permissions.includes('assetDownload') && current.user.permissions.includes('assetRead')) {
       check(typeof input === 'string' && uuid.test(input));
-      return await authorized('/assets/' + input + '/download','POST');
+      const session = current;
+      const image = await session.runtime.assetPreview(input);
+      if (session !== current || session.runtime.signal.aborted) throw new Failure('expired');
+      return image;
     }
     if (action === 'batches' && current.user.permissions.includes('listBatches')) {
       const page = await authorized('/batches?limit=20');
@@ -268,7 +271,7 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
   let queue = Promise.resolve();
   function call(action, input) {
     // 私有预览下载不能阻塞退出、取消或会话刷新。
-    if (action==='source' && input?.action==='picture') {
+    if (action==='assetPreview' || (action==='source' && input?.action==='picture')) {
       return run(action,input).then(value=>({ok:true,value}),()=>({ok:false,error:'offline'}));
     }
     queue = queue.then(() => run(action,input)).then(value => ({ok:true,value}),

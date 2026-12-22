@@ -2,6 +2,7 @@
 import {computed,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
 import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload} from '@lucide/vue'
 import type {Profile} from './model'
+import AssetPreview from './AssetPreview.vue'
 import {validateStyleBase, switchStyleContext} from './catalog/style'
 import {garmentCodeFor, resolveSelectedVariants} from './catalog/variants'
 import {precheckFields} from './catalog/fields'
@@ -97,7 +98,6 @@ const importInput = ref<HTMLInputElement | null>(null)
 const importing = ref(false)
 const remoteSyncing = ref(false)
 const remoteError = ref('')
-const templateAssetUrls = reactive<Record<string, string>>({})
 
 if (state.products.length === 0) {
   const seed = createProductInfoSeed()
@@ -144,15 +144,6 @@ function remoteTemplateToTemplate(raw: any): CatalogTemplate | null {
   }
 }
 
-async function loadTemplateAssetUrls(product: ProductRecord): Promise<void> {
-  const assetIDs = Array.from(new Set(product.templates.flatMap(template => template.slots.map(slot => slot.base_asset_id))))
-  await Promise.all(assetIDs.map(async assetID => {
-    if (templateAssetUrls[assetID]) return
-    const reply = await window.pod.assetDownload(assetID)
-    if (reply.ok && typeof reply.value?.download_url === 'string') templateAssetUrls[assetID] = reply.value.download_url
-  }))
-}
-
 async function loadRemoteCatalog(): Promise<void> {
   remoteSyncing.value = true
   const reply = await window.pod.catalog('listStyles', {})
@@ -170,7 +161,6 @@ async function loadRemoteCatalog(): Promise<void> {
       if (templates.ok && Array.isArray(templates.value)) {
         product.templates = templates.value.map(remoteTemplateToTemplate).filter((item): item is CatalogTemplate => !!item)
         product.frozen_templates = Object.fromEntries(product.templates.map(item => [item.template_version_id, false]))
-        await loadTemplateAssetUrls(product)
       }
     }
     state.selected_key = remote[0].id
@@ -768,7 +758,7 @@ function variantDraftSummary(): string {
                 </div>
                 <div class="template-thumbs">
                   <template v-for="slot in set.latest.slots.slice(0, 6)" :key="`thumb-${slot.slot_key}`">
-                    <img v-if="templateAssetUrls[slot.base_asset_id]" :src="templateAssetUrls[slot.base_asset_id]" :alt="`${set.latest.name} ${slot.color_code || ''}`" loading="lazy" />
+                    <AssetPreview v-if="slot.base_asset_id && !isLocalBaseAsset(slot.base_asset_id)" :id="slot.base_asset_id" :alt="`${set.latest.name} ${slot.color_code || ''}`" />
                   </template>
                 </div>
               </article>
@@ -848,7 +838,7 @@ function variantDraftSummary(): string {
                     <div v-for="side in previewSides" :key="side" class="side-preview">
                       <small>{{ side==='front' ? '正面' : '背面' }}可印区</small>
                       <div class="preview-canvas" :style="{backgroundColor:shadowItem(slot.base_asset_id)?.color ?? '#31465a'}">
-                        <img v-if="templateAssetUrls[slot.base_asset_id]" class="slot-preview-image" :src="templateAssetUrls[slot.base_asset_id]" :alt="`${slot.color_code || '通用'} 底图`" />
+                        <AssetPreview v-if="slot.base_asset_id && !isLocalBaseAsset(slot.base_asset_id)" class="slot-preview-image" :id="slot.base_asset_id" :alt="`${slot.color_code || '通用'} 底图`" />
                         <span
                           v-for="item in regionOnSide(activeDraft, slotIndex, side)"
                           :key="item.index"
@@ -998,7 +988,7 @@ function variantDraftSummary(): string {
 .slot-summary {display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .slot-chip {font-size:12px;color:var(--muted);border:1px dashed var(--line);border-radius:6px;padding:2px 7px}
 .template-thumbs {display:grid;grid-template-columns:repeat(6,minmax(70px,1fr));gap:8px;margin-top:12px}
-.template-thumbs img {width:100%;aspect-ratio:1;object-fit:contain;border:1px solid var(--line);border-radius:6px;background:#fff}
+.template-thumbs .asset-preview {border:1px solid var(--line);border-radius:6px}
 .template-editor {border:1px solid var(--accent);border-radius:10px;padding:16px;background:var(--panel);margin-top:8px}
 .template-editor .form-grid {margin-bottom:12px}
 .required-sides {margin:6px 0 10px;font-size:13px;color:var(--muted)}
@@ -1008,8 +998,8 @@ function variantDraftSummary(): string {
 .slot-preview {display:grid;grid-template-columns:repeat(2,minmax(0,160px));gap:10px;margin:10px 0}
 .side-preview {display:flex;flex-direction:column;gap:4px}
 .preview-canvas {position:relative;width:100%;aspect-ratio:1;border-radius:7px;border:1px solid var(--line);overflow:hidden}
-.slot-preview-image {position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff}
-.region-box {position:absolute;border:1.5px solid #fff;background:rgba(255,255,255,.18);box-shadow:0 0 0 1px rgba(0,0,0,.25);transform-origin:center}
+.slot-preview-image {position:absolute;inset:0}
+.region-box {position:absolute;pointer-events:none;border:1.5px solid #fff;background:rgba(255,255,255,.18);box-shadow:0 0 0 1px rgba(0,0,0,.25);transform-origin:center}
 .regions {display:flex;flex-direction:column;gap:8px}
 .region-card {border:1px dashed var(--line);border-radius:8px;padding:10px;background:var(--panel)}
 .region-grid {grid-template-columns:repeat(auto-fit,minmax(100px,1fr))}

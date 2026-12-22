@@ -1,19 +1,25 @@
 const {app,dialog} = require('electron');
 const pathOf = require('node:path');
-const {randomUUID} = require('node:crypto');
+const {randomUUID,createHash} = require('node:crypto');
 const source = pathOf.join(process.env.P04_TEST_ROOT,'fixture.png');
 const saved = pathOf.join(process.env.P04_TEST_ROOT,'download.png');
 const batch = randomUUID(), asset = randomUUID();
+const style = randomUUID(), template = randomUUID(), base = randomUUID();
+let previewAttempts = 0;
 dialog.showOpenDialog = async () => ({filePaths:[source]});
 dialog.showSaveDialog = async () => ({filePath:saved});
 let metadata, bytes;
 app.setPath('appData', process.env.P04_TEST_ROOT);
 const account = {organization_id:'org', member_id:'member', device_id:'device', display_name:'测试成员',
-  role:'operator',permissions:['listBatches','devicePresence','assetUpload','assetComplete','assetRead','assetDownload','listSteps','listSources','createSource']};
+  role:'operator',permissions:['listBatches','devicePresence','assetUpload','assetComplete','assetRead','assetDownload','listSteps','listSources','createSource','listCatalog']};
 global.fetch = async (url, options) => {
   if (process.env.P04_OFFLINE === '1') throw new Error('offline');
   if (new URL(url).origin === 'https://storage.invalid') {
     if (options.headers.Authorization || options.redirect !== 'error') throw Error('异常传输');
+    if (new URL(url).pathname === '/preview') {
+      if (!previewAttempts++) return new Response(null,{status:403});
+      return new Response(require('node:fs').readFileSync(source));
+    }
     if (options.method === 'PUT') {
       bytes = options.body;
       await new Promise(resolve=>setTimeout(resolve,450));
@@ -46,6 +52,21 @@ global.fetch = async (url, options) => {
   if (!['Bearer access-test','Bearer access-next'].includes(options.headers.Authorization)) return new Response(null,{status:401});
   if (path === '/api/v1/sessions/current') return new Response(null,{status:204});
   if (path === '/api/v1/me') return Response.json(account);
+  if (path === '/api/v1/styles') return Response.json([{id:style,style_code:'TEST01',name:'预览测试'}]);
+  if (path === '/api/v1/styles/'+style+'/templates') return Response.json([{
+    id:template,style_id:style,set_key:'test',name:'模板预览',template_version_id:randomUUID(),version_no:1,row_version:1,
+    slots:[{slot_key:'main',kind:'main',base_asset_id:base,sort_no:0,regions:[
+      {side:'front',placement:{x:0.1,y:0.1,width:0.8,height:0.8,rotation_deg:0}}
+    ]}]
+  }]);
+  if (path === '/api/v1/assets/'+base) {
+    const data=require('node:fs').readFileSync(source);
+    return Response.json({id:base,kind:'template',state:'ready',width_px:640,height_px:480,
+      mime_type:'image/png',size_bytes:data.length,sha256:createHash('sha256').update(data).digest('hex')});
+  }
+  if (path === '/api/v1/assets/'+base+'/download') {
+    return Response.json({asset_id:base,download_url:'https://storage.invalid/preview',expires_at});
+  }
   if (path === '/api/v1/sources') return Response.json({items:[]});
   if (path === '/api/v1/devices/current/heartbeat') return Response.json({id:'device', state:'online', last_seen_at:'2026-12-20T08:00:00Z'});
   if (path === '/api/v1/batches') return Response.json({items:['extract','compose'].map((kind,i) => ({

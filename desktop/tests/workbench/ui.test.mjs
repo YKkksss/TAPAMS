@@ -152,6 +152,39 @@ test('进程重启恢复加密会话，主动退出和取消勾选均不保留',
   assert.throws(()=>readFileSync(file),{code:'ENOENT'})
 })
 
+test('私有模板下载失败可重试，列表与编辑区显示已解码的缩略图',async t=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'tapams-template-'))
+  let app
+  t.after(async()=>{
+    try { await app?.close() }
+    finally { rmSync(dir,{recursive:true,force:true,maxRetries:6}) }
+  })
+  await sharp({create:{width:640,height:480,channels:4,background:'#089ecc'}}).png().toFile(path.join(dir,'fixture.png'))
+  app=await _electron.launch({
+    args:[fileURLToPath(new URL('./fixture.cjs',import.meta.url)),'--user-data-dir='+dir],
+    env:{...process.env,P04_TEST_ROOT:dir,TAPAMS_API_ORIGIN:'https://example.invalid',TAPAMS_STORAGE_ORIGIN:'https://storage.invalid'},timeout:12000
+  })
+  const page=await app.firstWindow()
+  page.setDefaultTimeout(5000)
+  await login(page)
+  await page.getByRole('link',{name:'商品库',exact:true}).click()
+  await page.getByText(/TEST01 · 预览测试/).first().waitFor()
+  await page.getByRole('button',{name:'模板与版本'}).click()
+  await page.getByRole('button',{name:/重新加载 模板预览/}).click()
+  const checkImage=async locator=>{
+    await locator.scrollIntoViewIfNeeded()
+    const dims=await locator.locator('img').evaluate(async img=>{
+      await img.decode()
+      return [img.naturalWidth,img.naturalHeight,img.src.startsWith('data:image/png;')]
+    })
+    assert.deepEqual(dims,[384,288,true])
+  }
+  await checkImage(page.locator('.template-thumbs'))
+  await page.getByRole('button',{name:'编辑模板'}).click()
+  await checkImage(page.locator('.preview-canvas').first())
+  await checkImage(page.locator('.preview-canvas').last())
+})
+
 test('离线启动不能进入首页', async () => {
   const dir = mkdtempSync(path.join(tmpdir(),'tapams-offline-'))
   let app

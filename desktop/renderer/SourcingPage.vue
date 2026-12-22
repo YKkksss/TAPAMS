@@ -15,6 +15,8 @@ const failures=computed(()=>jobs.value.filter(j=>['failed','invalid'].includes(j
 const enabled=computed(()=>props.profile.permissions.includes('createSource'))
 const rows=ref<Source[]>([]), selected=ref<Source[]>([]), filter=ref<Category|''>('')
 const library=ref(false), designs=ref<Design[]>([]), designState=ref(''), designsLoading=ref(false)
+const compliancePolicy=ref({check_enabled:true,ip_enabled:false,ip_configured:false}), policySaving=ref(false)
+const rejectReasons=ref<Record<string,string>>({})
 const day=ref(''),batch=ref('')
 const cursor=ref(''), message=ref(''), error=ref(''), large=ref('')
 const loading=ref(false), saving=ref(false), dragging=ref(false)
@@ -29,7 +31,8 @@ const checked=(s:Source)=>selected.value.some(item=>item.id===s.id)
 const queue=ref<HTMLDetailsElement>()
 let serial=0,previewID=0,timer:ReturnType<typeof setTimeout>|undefined
 let disposed=false
-const describe=(e:string)=>({conflict:'素材已经变更，请刷新后重新选择。',input:'请检查素材分类、正背配对和数量。',denied:'当前服务尚未开放选品中心。'}[e]||'暂时无法读取或保存素材，请稍后重试。')
+const describe=(e:string)=>({conflict:'素材已经变更，请刷新后重新选择。',input:'请检查素材分类、正背配对和数量。',denied:'当前服务尚未开放选品中心。',COMPLIANCE_BLOCKED:'合规检查未通过，不能批准印花。',COMPLIANCE_CONFLICT:'该印花版本已经审核，不能重复操作。',COMPLIANCE_INVALID:'审核参数无效，驳回必须填写理由。',DESIGN_CONFLICT:'印花资产未准备好，请稍后重试。'}[e]||'暂时无法读取或保存素材，请稍后重试。')
+const inspectionText=(value?:string)=>({clear:'通过',flagged:'需处理',error:'检测失败',skipped:'已跳过',pending:'处理中',running:'检测中'}[value||'']||'待确认')
 async function loadDesigns() {
   designsLoading.value=true
   const reply=await window.pod.source<Design[]>('designs',{state:designState.value})
@@ -37,10 +40,25 @@ async function loadDesigns() {
   if (!reply.ok) error.value=describe(reply.error)
   else designs.value=reply.value
 }
-async function reviewDesign(item:Design, decision:'approve'|'reject') {
-  const reply=await window.pod.source('reviewDesign',{id:item.version_id,body:{decision}})
+async function loadPolicy() {
+  const reply=await window.pod.source<{check_enabled:boolean;ip_enabled:boolean;ip_configured:boolean}>('policy')
+  if (reply.ok) compliancePolicy.value=reply.value
+}
+async function savePolicy() {
+  policySaving.value=true
+  const reply=await window.pod.source('savePolicy',{body:{check_enabled:compliancePolicy.value.check_enabled,ip_enabled:compliancePolicy.value.ip_enabled}})
+  policySaving.value=false
   if (!reply.ok) { error.value=describe(reply.error); return }
-  message.value=decision==='approve'?'印花已通过人工终审':'印花已驳回，可重新提取'
+  message.value='合规检查策略已保存'
+  await loadPolicy()
+}
+async function reviewDesign(item:Design, decision:'approve'|'reject') {
+  const reason=rejectReasons.value[item.version_id]?.trim()||''
+  if (decision==='reject'&&!reason) { error.value='驳回前必须填写理由'; return }
+  const reply=await window.pod.source('reviewDesign',{id:item.version_id,body:{decision,reason,request_key:`desktop-${item.version_id}-${decision}`}})
+  if (!reply.ok) { error.value=describe(reply.error); return }
+  const code=reply.ok&&reply.value&&typeof reply.value==='object'&&'print_code' in reply.value?String(reply.value.print_code||''):''
+  message.value=decision==='approve'?`印花已通过人工终审${code?`，印花编号 ${code}`:''}`:'印花已驳回，可重新提取'
   await loadDesigns()
 }
 async function retryDesign(item:Design) {
@@ -51,7 +69,7 @@ async function retryDesign(item:Design) {
 function switchView(value:boolean) {
   library.value=value
   error.value=''
-  if (value) void loadDesigns()
+  if (value) { void loadPolicy(); void loadDesigns() }
 }
 async function load(more=false) {
   const seq=++serial
@@ -284,8 +302,11 @@ async function save(items:Source[],category?:Category) {
         <select v-model="designState" aria-label="印花状态" @change="loadDesigns">
           <option value="">全部状态</option><option value="candidate">待人工终审</option><option value="approved">已通过</option><option value="rejected">已驳回</option>
         </select>
+        <label class="policy-toggle"><input v-model="compliancePolicy.check_enabled" type="checkbox" :disabled="policySaving" @change="savePolicy">是否检查印花</label>
+        <label class="policy-toggle"><input v-model="compliancePolicy.ip_enabled" type="checkbox" :disabled="policySaving" @change="savePolicy">专业 IP 检测</label>
         <button class="tool" title="刷新印花库" aria-label="刷新印花库" :disabled="designsLoading" @click="loadDesigns"><RefreshCw/></button>
       </div>
+      <p v-if="compliancePolicy.ip_enabled&&!compliancePolicy.ip_configured" class="policy-warning" role="alert">已开启专业 IP 检测，但尚未配置服务；开启时不能批准印花。</p>
       <p v-if="message" role="status">{{message}}</p>
       <p v-if="error" role="alert">{{error}}</p>
       <div v-if="!designs.length && !designsLoading" class="empty"><Picture :size="38"/>暂无印花候选<small>完成本机提取后，候选会自动保存到这里</small></div>
@@ -296,7 +317,9 @@ async function save(items:Source[],category?:Category) {
             <figure v-for="face in design.faces" :key="face.id"><img v-if="face.download_url" :src="face.download_url" :alt="face.side==='front'?'正面印花':'背面印花'"><figcaption>{{face.side==='front'?'正面':'背面'}}</figcaption></figure>
           </div>
           <small>提取时间：{{new Date(design.created_at).toLocaleString()}}</small>
-          <div v-if="design.state==='candidate'" class="row design-actions"><button class="primary" @click="reviewDesign(design,'approve')"><Check :size="15"/>通过</button><button @click="reviewDesign(design,'reject')"><X :size="15"/>驳回</button></div>
+          <div v-if="design.inspection_state" class="inspection-summary" aria-label="合规检查结果"><span>质量：{{inspectionText(design.inspection_state.quality)}}</span><span>文字：{{inspectionText(design.inspection_state.text)}}</span><span>专业 IP：{{inspectionText(design.inspection_state.professional_ip)}}</span></div>
+          <small v-if="design.print_code" class="print-code">印花编号：{{design.print_code}}</small>
+          <div v-if="design.state==='candidate'" class="design-actions"><button class="primary" @click="reviewDesign(design,'approve')"><Check :size="15"/>通过并发号</button><input v-model="rejectReasons[design.version_id]" placeholder="驳回理由（必填）" aria-label="驳回理由" /><button @click="reviewDesign(design,'reject')"><X :size="15"/>驳回</button></div>
           <div v-if="design.state==='rejected'" class="row design-actions"><button @click="retryDesign(design)"><RotateCcw :size="15"/>重新提取</button></div>
         </article>
       </div>
@@ -311,6 +334,8 @@ async function save(items:Source[],category?:Category) {
 .library-toolbar {margin-bottom:18px}
 .library-toolbar h2 {margin:0}
 .library-toolbar select {margin-left:auto;background:var(--cockpit-input);border:1px solid var(--line);color:inherit;border-radius:6px;padding:8px}
+.policy-toggle {display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);white-space:nowrap}
+.policy-warning {color:var(--cockpit-danger);font-size:13px;margin:0 0 12px}
 .design-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
 .design-card {border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:14px}
 .design-heading {justify-content:space-between;margin-bottom:10px}
@@ -321,6 +346,10 @@ async function save(items:Source[],category?:Category) {
 .design-faces img {display:block;width:100%;aspect-ratio:1;object-fit:contain}
 .design-faces figcaption {font-size:11px;color:#444;padding:3px 6px}
 .design-actions {margin-top:12px;justify-content:flex-end}
+.design-actions input {flex:1;min-width:140px}
+.print-code {color:var(--accent);font-weight:650}
+.inspection-summary {display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:11px;color:var(--muted)}
+.inspection-summary span {padding:3px 6px;border:1px solid var(--line);border-radius:4px;background:var(--cockpit-input)}
 .dragging {outline:2px dashed var(--accent);outline-offset:5px}
 .row,.channels small,label {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .channels {gap:22px;margin-bottom:20px}

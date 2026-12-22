@@ -141,6 +141,8 @@ function createSourcing(options) {
     if (action==='detail' && uuid.test(id)) return api('/sources/'+id);
     if (action==='designs') return api('/designs'+(input.state?'?state='+encodeURIComponent(input.state):''));
     if (action==='reviewDesign' && uuid.test(id) && allowed('confirmSources')) return api('/designs/'+id+'/review','POST',input.body);
+    if (action==='policy' && allowed('confirmSources')) return api('/compliance/policy');
+    if (action==='savePolicy' && allowed('confirmSources')) return api('/compliance/policy','PUT',input.body);
     if (action==='correct' && allowed('correctSources')) return api('/sources/classify','POST',input.body);
     if (action==='confirm' && allowed('confirmSources')) return api('/sources/confirm','POST',input.body);
     if (action==='retryDesign' && allowed('confirmSources')) {

@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"tapams/server/internal/assets"
+	"tapams/server/internal/compliance"
 	"tapams/server/internal/designs"
 	"tapams/server/internal/events"
 	"tapams/server/internal/httpapi"
@@ -49,7 +50,7 @@ func run() error {
 	auth := identity.New(services.Postgres, key)
 	server := &http.Server{
 		BaseContext: func(net.Listener) context.Context { return ctx },
-		Addr:        addr, Handler: httpapi.RouterWithTasksAndEventsAndDesigns(services.Ready, auth, assets.New(services.Storage), tasks.New(), events.New(auth), designs.New(services.Storage)),
+		Addr:        addr, Handler: httpapi.RouterWithTasksAndEventsAndDesignsAndCompliance(services.Ready, auth, assets.New(services.Storage), tasks.New(), events.New(auth), designs.New(services.Storage), compliance.New()),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
 	}

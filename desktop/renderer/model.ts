@@ -29,6 +29,7 @@ export type Design={
   id:string; source_id:string; source_ids?:string[]; origin:string; label?:string; version_id:string; version_no:number
   face_mode:'front'|'back'|'pair'; state:'candidate'|'approved'|'rejected'|'draft'; created_at:string
   faces:{id:string;side:'front'|'back';art_asset_id:string;download_url?:string;quality?:Record<string,unknown>}[]
+  print_code?:string; review_decision?:string; review_reason?:string; inspection_state?:Record<string,string>
 }
 export type Appearance = {theme:'dark'|'light'; accent:'ocean'|'emerald'|'violet'; material:boolean; motion:boolean}
 export type IntegrationField = {key:string; configured:boolean; masked_value?:string; secret:boolean}

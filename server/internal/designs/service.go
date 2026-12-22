@@ -17,8 +17,8 @@ import (
 )
 
 var (
-	ErrInvalid = errors.New("印花参数无效")
-	ErrMissing = errors.New("印花记录不存在")
+	ErrInvalid  = errors.New("印花参数无效")
+	ErrMissing  = errors.New("印花记录不存在")
 	ErrConflict = errors.New("印花状态冲突")
 )
 
@@ -35,9 +35,9 @@ type FaceInput struct {
 }
 
 type CreateInput struct {
-	SourceID uuid.UUID  `json:"source_id"`
-	FaceMode string     `json:"face_mode"`
-	Label    string     `json:"label"`
+	SourceID uuid.UUID   `json:"source_id"`
+	FaceMode string      `json:"face_mode"`
+	Label    string      `json:"label"`
 	Faces    []FaceInput `json:"faces"`
 }
 
@@ -52,17 +52,21 @@ type Face struct {
 }
 
 type Item struct {
-	ID         uuid.UUID `json:"id"`
-	SourceID   uuid.UUID `json:"source_id"`
-	SourceIDs  []uuid.UUID `json:"source_ids,omitempty"`
-	Origin     string    `json:"origin"`
-	Label      string    `json:"label,omitempty"`
-	VersionID  uuid.UUID `json:"version_id"`
-	VersionNo  int32     `json:"version_no"`
-	FaceMode   string    `json:"face_mode"`
-	State      string    `json:"state"`
-	CreatedAt  string    `json:"created_at"`
-	Faces      []Face    `json:"faces"`
+	ID              uuid.UUID         `json:"id"`
+	SourceID        uuid.UUID         `json:"source_id"`
+	SourceIDs       []uuid.UUID       `json:"source_ids,omitempty"`
+	Origin          string            `json:"origin"`
+	Label           string            `json:"label,omitempty"`
+	VersionID       uuid.UUID         `json:"version_id"`
+	VersionNo       int32             `json:"version_no"`
+	FaceMode        string            `json:"face_mode"`
+	State           string            `json:"state"`
+	CreatedAt       string            `json:"created_at"`
+	Faces           []Face            `json:"faces"`
+	PrintCode       string            `json:"print_code,omitempty"`
+	ReviewDecision  string            `json:"review_decision,omitempty"`
+	ReviewReason    string            `json:"review_reason,omitempty"`
+	InspectionState map[string]string `json:"inspection_state,omitempty"`
 }
 
 func (s *Service) Create(ctx context.Context, sc *identity.Scope, in CreateInput) (Item, error) {
@@ -85,9 +89,15 @@ func (s *Service) Create(ctx context.Context, sc *identity.Scope, in CreateInput
 	}
 	q, org := sc.Queries(), pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}
 	category, categoryErr := q.GetSourceCategory(ctx, db.GetSourceCategoryParams{OrgID: org, ID: pgtype.UUID{Bytes: in.SourceID, Valid: true}})
-	if errors.Is(categoryErr, pgx.ErrNoRows) { return out, ErrMissing }
-	if categoryErr != nil { return out, categoryErr }
-	if category != "garment" { return out, ErrInvalid }
+	if errors.Is(categoryErr, pgx.ErrNoRows) {
+		return out, ErrMissing
+	}
+	if categoryErr != nil {
+		return out, categoryErr
+	}
+	if category != "garment" {
+		return out, ErrInvalid
+	}
 	design, err := q.CreateDesign(ctx, db.CreateDesignParams{ID: pgtype.UUID{Bytes: uuid.New(), Valid: true}, OrgID: org, SourceID: pgtype.UUID{Bytes: in.SourceID, Valid: true}, Origin: "extracted", Label: pgtype.Text{String: strings.TrimSpace(in.Label), Valid: strings.TrimSpace(in.Label) != ""}})
 	if err != nil {
 		return out, err
@@ -105,17 +115,27 @@ func (s *Service) Create(ctx context.Context, sc *identity.Scope, in CreateInput
 		var reference pgtype.UUID
 		if input.ReferenceSourceID != uuid.Nil {
 			reference, err = findReference(ctx, q, org, input.ReferenceSourceID)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) { return Item{}, err }
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return Item{}, err
+			}
 		}
 		placement := input.Placement
-		if len(placement) == 0 { placement = []byte("null") }
+		if len(placement) == 0 {
+			placement = []byte("null")
+		}
 		quality := input.Quality
-		if len(quality) == 0 { quality = []byte(`{"source":"local_cpu","status":"candidate"}`) }
+		if len(quality) == 0 {
+			quality = []byte(`{"source":"local_cpu","status":"candidate"}`)
+		}
 		face, faceErr := q.CreateDesignFace(ctx, db.CreateDesignFaceParams{ID: pgtype.UUID{Bytes: uuid.New(), Valid: true}, OrgID: org, DesignVersionID: version.ID, Side: input.Side, ArtAssetID: asset.ID, ReferenceImageID: reference, Placement: placement, Quality: quality})
-		if faceErr != nil { return Item{}, faceErr }
+		if faceErr != nil {
+			return Item{}, faceErr
+		}
 		out.Faces = append(out.Faces, Face{ID: uuid.UUID(face.ID.Bytes), Side: face.Side, ArtAssetID: uuid.UUID(face.ArtAssetID.Bytes), ReferenceImageID: uuid.UUID(face.ReferenceImageID.Bytes), Placement: face.Placement, Quality: face.Quality})
 	}
-	if err := sc.Audit(ctx, "design.create", "design", out.ID, []byte(`{"origin":"extracted"}`)); err != nil { return Item{}, err }
+	if err := sc.Audit(ctx, "design.create", "design", out.ID, []byte(`{"origin":"extracted"}`)); err != nil {
+		return Item{}, err
+	}
 	return out, nil
 }
 
@@ -128,19 +148,45 @@ func (s *Service) List(ctx context.Context, sc *identity.Scope, state string) ([
 	if state != "" && state != "candidate" && state != "approved" && state != "rejected" && state != "draft" {
 		return nil, ErrInvalid
 	}
-	if state == "candidate" { state = "draft" }
+	if state == "candidate" {
+		state = "draft"
+	}
 	rows, err := sc.Queries().ListDesigns(ctx, db.ListDesignsParams{OrgID: pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, Column2: state})
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	items := make([]Item, 0)
 	byVersion := map[uuid.UUID]int{}
 	for _, row := range rows {
 		id := uuid.UUID(row.VersionID.Bytes)
 		idx, ok := byVersion[id]
-		if !ok { idx = len(items); byVersion[id] = idx; items = append(items, Item{ID: uuid.UUID(row.DesignID.Bytes), SourceID: uuid.UUID(row.SourceID.Bytes), SourceIDs: []uuid.UUID{uuid.UUID(row.SourceID.Bytes)}, Origin: row.Origin, Label: row.Label.String, VersionID: id, VersionNo: row.VersionNo, FaceMode: row.FaceMode, State: map[string]string{"draft":"candidate"}[row.State], CreatedAt: row.VersionCreatedAt.Time.Format("2006-01-02T15:04:05.000Z"), Faces: []Face{}}); if items[idx].State == "" { items[idx].State = row.State } }
+		if !ok {
+			idx = len(items)
+			byVersion[id] = idx
+			items = append(items, Item{ID: uuid.UUID(row.DesignID.Bytes), SourceID: uuid.UUID(row.SourceID.Bytes), SourceIDs: []uuid.UUID{uuid.UUID(row.SourceID.Bytes)}, Origin: row.Origin, Label: row.Label.String, VersionID: id, VersionNo: row.VersionNo, FaceMode: row.FaceMode, State: map[string]string{"draft": "candidate"}[row.State], CreatedAt: row.VersionCreatedAt.Time.Format("2006-01-02T15:04:05.000Z"), Faces: []Face{}})
+			if items[idx].State == "" {
+				items[idx].State = row.State
+			}
+		}
+		if summary, e := sc.Queries().GetDesignComplianceSummary(ctx, pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, row.VersionID); e == nil {
+			items[idx].PrintCode = summary.Code
+			items[idx].ReviewDecision = summary.Decision
+			items[idx].ReviewReason = summary.Reason
+			items[idx].InspectionState = map[string]string{}
+			_ = json.Unmarshal(summary.States, &items[idx].InspectionState)
+		}
 		if row.FaceSourceID.Valid {
 			faceSource := uuid.UUID(row.FaceSourceID.Bytes)
-			found := false; for _, source := range items[idx].SourceIDs { if source == faceSource { found = true; break } }
-			if !found { items[idx].SourceIDs = append(items[idx].SourceIDs, faceSource) }
+			found := false
+			for _, source := range items[idx].SourceIDs {
+				if source == faceSource {
+					found = true
+					break
+				}
+			}
+			if !found {
+				items[idx].SourceIDs = append(items[idx].SourceIDs, faceSource)
+			}
 		}
 		url := ""
 		if s.store != nil {
@@ -148,17 +194,25 @@ func (s *Service) List(ctx context.Context, sc *identity.Scope, state string) ([
 				url, _, _ = s.store.GetURL(ctx, asset.ObjectKey)
 			}
 		}
-		items[idx].Faces = append(items[idx].Faces, Face{ID: uuid.UUID(row.FaceID.Bytes), Side: row.Side, ArtAssetID: uuid.UUID(row.ArtAssetID.Bytes), ReferenceImageID: uuid.UUID(row.ReferenceImageID.Bytes), Placement: row.Placement, Quality: row.Quality, DownloadURL:url})
+		items[idx].Faces = append(items[idx].Faces, Face{ID: uuid.UUID(row.FaceID.Bytes), Side: row.Side, ArtAssetID: uuid.UUID(row.ArtAssetID.Bytes), ReferenceImageID: uuid.UUID(row.ReferenceImageID.Bytes), Placement: row.Placement, Quality: row.Quality, DownloadURL: url})
 	}
 	return items, nil
 }
 
 func (s *Service) Review(ctx context.Context, sc *identity.Scope, versionID uuid.UUID, decision string) (Item, error) {
-	state := map[string]string{"approve":"approved", "reject":"rejected"}[decision]
-	if state == "" || versionID == uuid.Nil { return Item{}, ErrInvalid }
+	state := map[string]string{"approve": "approved", "reject": "rejected"}[decision]
+	if state == "" || versionID == uuid.Nil {
+		return Item{}, ErrInvalid
+	}
 	row, err := sc.Queries().ReviewDesign(ctx, db.ReviewDesignParams{OrgID: pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, ID: pgtype.UUID{Bytes: versionID, Valid: true}, State: state})
-	if errors.Is(err, pgx.ErrNoRows) { return Item{}, ErrMissing }
-	if err != nil { return Item{}, err }
-	if err := sc.Audit(ctx, "design."+decision, "design_version", versionID, []byte(`{"decision":"`+decision+`"}`)); err != nil { return Item{}, err }
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Item{}, ErrMissing
+	}
+	if err != nil {
+		return Item{}, err
+	}
+	if err := sc.Audit(ctx, "design."+decision, "design_version", versionID, []byte(`{"decision":"`+decision+`"}`)); err != nil {
+		return Item{}, err
+	}
 	return Item{VersionID: uuid.UUID(row.ID.Bytes), State: state}, nil
 }

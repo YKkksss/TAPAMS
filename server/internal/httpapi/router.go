@@ -13,6 +13,7 @@ import (
 
 	"tapams/server/internal/assets"
 	"tapams/server/internal/catalog"
+	"tapams/server/internal/compliance"
 	"tapams/server/internal/designs"
 	"tapams/server/internal/events"
 	"tapams/server/internal/identity"
@@ -39,14 +40,23 @@ func RouterWithTasksAndEvents(ready func(context.Context) error, service *identi
 
 // RouterWithTasksAndEventsAndDesigns 接入 P07/P08 印花库闭环接口。
 func RouterWithTasksAndEventsAndDesigns(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service, designService *designs.Service) http.Handler {
-	return routerWithServicesAndDesigns(ready, service, assetService, taskService, eventService, designService)
+	return routerWithServicesAndDesignsAndCompliance(ready, service, assetService, taskService, eventService, designService, nil)
+}
+
+// RouterWithTasksAndEventsAndDesignsAndCompliance 接入 P10 合规、终审和发号流程。
+func RouterWithTasksAndEventsAndDesignsAndCompliance(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service, designService *designs.Service, complianceService *compliance.Service) http.Handler {
+	return routerWithServicesAndDesignsAndCompliance(ready, service, assetService, taskService, eventService, designService, complianceService)
 }
 
 func routerWithServices(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service) http.Handler {
-	return routerWithServicesAndDesigns(ready, service, assetService, taskService, eventService, nil)
+	return routerWithServicesAndDesignsAndCompliance(ready, service, assetService, taskService, eventService, nil, nil)
 }
 
 func routerWithServicesAndDesigns(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service, designService *designs.Service) http.Handler {
+	return routerWithServicesAndDesignsAndCompliance(ready, service, assetService, taskService, eventService, designService, nil)
+}
+
+func routerWithServicesAndDesignsAndCompliance(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service, designService *designs.Service, complianceService *compliance.Service) http.Handler {
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		id := uuid.NewString()
@@ -99,7 +109,10 @@ func routerWithServicesAndDesigns(ready func(context.Context) error, service *id
 		registerAssets(r, service, assetService)
 		registerSources(r, service)
 		if designService != nil {
-			registerDesigns(r, service, designService)
+			registerDesigns(r, service, designService, complianceService)
+		}
+		if complianceService != nil {
+			registerCompliance(r, service, complianceService)
 		}
 	}
 	if taskService != nil {

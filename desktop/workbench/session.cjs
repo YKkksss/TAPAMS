@@ -209,6 +209,10 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       });
       return {rows,more:!!page.next_cursor};
     }
+    if (action === 'assetDownload' && current.user.permissions.includes('assetDownload')) {
+      check(typeof input === 'string' && uuid.test(input));
+      return await authorized('/assets/' + input + '/download','POST');
+    }
     if (action === 'batches' && current.user.permissions.includes('listBatches')) {
       const page = await authorized('/batches?limit=20');
       check(Array.isArray(page?.items));

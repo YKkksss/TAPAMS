@@ -48,6 +48,7 @@ declare global {
       source<T>(action:string,params?:object):Promise<Result<T>>
       drop(files:File[]):Promise<Result<string|null>>
       steps(id:string):Promise<Result<Steps>>
+      assetDownload(id:string):Promise<Result<{asset_id:string;download_url:string;expires_at:string}>>
       subscribe(callback:(message:{state?:Runtime;expired?:boolean;snapshot?:boolean})=>void):()=>void
       batches():Promise<Result<Batch[]>>
       integrations():Promise<Result<IntegrationConfig[]>>

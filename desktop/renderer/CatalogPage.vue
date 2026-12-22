@@ -97,6 +97,7 @@ const importInput = ref<HTMLInputElement | null>(null)
 const importing = ref(false)
 const remoteSyncing = ref(false)
 const remoteError = ref('')
+const templateAssetUrls = reactive<Record<string, string>>({})
 
 if (state.products.length === 0) {
   const seed = createProductInfoSeed()
@@ -143,6 +144,15 @@ function remoteTemplateToTemplate(raw: any): CatalogTemplate | null {
   }
 }
 
+async function loadTemplateAssetUrls(product: ProductRecord): Promise<void> {
+  const assetIDs = Array.from(new Set(product.templates.flatMap(template => template.slots.map(slot => slot.base_asset_id))))
+  await Promise.all(assetIDs.map(async assetID => {
+    if (templateAssetUrls[assetID]) return
+    const reply = await window.pod.assetDownload(assetID)
+    if (reply.ok && typeof reply.value?.download_url === 'string') templateAssetUrls[assetID] = reply.value.download_url
+  }))
+}
+
 async function loadRemoteCatalog(): Promise<void> {
   remoteSyncing.value = true
   const reply = await window.pod.catalog('listStyles', {})
@@ -160,6 +170,7 @@ async function loadRemoteCatalog(): Promise<void> {
       if (templates.ok && Array.isArray(templates.value)) {
         product.templates = templates.value.map(remoteTemplateToTemplate).filter((item): item is CatalogTemplate => !!item)
         product.frozen_templates = Object.fromEntries(product.templates.map(item => [item.template_version_id, false]))
+        await loadTemplateAssetUrls(product)
       }
     }
     state.selected_key = remote[0].id
@@ -460,6 +471,9 @@ function removeRegion(slotIndex: number, regionIndex: number): void {
 function shadowItem(assetId: string) {
   return LOCAL_BASE_ASSETS.find(asset => asset.id === assetId)
 }
+function isLocalBaseAsset(assetId: string): boolean {
+  return LOCAL_BASE_ASSETS.some(asset => asset.id === assetId)
+}
 function placementStyle(placement: {x: number; y: number; width: number; height: number; rotation_deg: number}) {
   return {
     left: `${Math.max(0, Math.min(1, placement.x)) * 100}%`,
@@ -717,7 +731,7 @@ function variantDraftSummary(): string {
           <template v-else>
             <div class="template-toolbar">
               <button type="button" class="primary" @click="openTemplate(null)"><Plus/>新增模板套系</button>
-              <small>底图使用本地替身；模板保存前会校验槽位、可印区与版本冻结状态。</small>
+              <small>底图已关联服务器素材；模板保存前会校验槽位、可印区与版本冻结状态。</small>
             </div>
 
             <div v-if="!templateSets.length && !activeDraft" class="empty small-empty">
@@ -750,7 +764,12 @@ function variantDraftSummary(): string {
                   </span>
                 </div>
                 <div class="slot-summary">
-                  <span v-for="slot in set.latest.slots" :key="slot.slot_key" class="slot-chip">{{ slot.kind }} · {{ slot.slot_key }} · {{ slot.regions.length }} 区</span>
+                  <span v-for="slot in set.latest.slots" :key="slot.slot_key" class="slot-chip">{{ slot.kind }} · {{ slot.color_code || '通用' }} · {{ slot.regions.length }} 区</span>
+                </div>
+                <div class="template-thumbs">
+                  <template v-for="slot in set.latest.slots.slice(0, 6)" :key="`thumb-${slot.slot_key}`">
+                    <img v-if="templateAssetUrls[slot.base_asset_id]" :src="templateAssetUrls[slot.base_asset_id]" :alt="`${set.latest.name} ${slot.color_code || ''}`" loading="lazy" />
+                  </template>
                 </div>
               </article>
             </div>
@@ -812,6 +831,7 @@ function variantDraftSummary(): string {
                       <span>底图资产 <b>*</b></span>
                       <select v-model="slot.base_asset_id" :aria-label="`槽位 ${slotIndex + 1} 底图`">
                         <option value="">请选择底图</option>
+                        <option v-if="slot.base_asset_id && !isLocalBaseAsset(slot.base_asset_id)" :value="slot.base_asset_id">已上传底图 · {{ slot.color_code || '通用' }}</option>
                         <option v-for="asset in LOCAL_BASE_ASSETS" :key="asset.id" :value="asset.id">{{ asset.label }}</option>
                       </select>
                       <small v-for="(error, n) in slotErrors(slotIndex).filter(item => item.field===`slots[${slotIndex}].base_asset_id`)" :key="n" class="field-error">{{ error.message }}</small>
@@ -828,6 +848,7 @@ function variantDraftSummary(): string {
                     <div v-for="side in previewSides" :key="side" class="side-preview">
                       <small>{{ side==='front' ? '正面' : '背面' }}可印区</small>
                       <div class="preview-canvas" :style="{backgroundColor:shadowItem(slot.base_asset_id)?.color ?? '#31465a'}">
+                        <img v-if="templateAssetUrls[slot.base_asset_id]" class="slot-preview-image" :src="templateAssetUrls[slot.base_asset_id]" :alt="`${slot.color_code || '通用'} 底图`" />
                         <span
                           v-for="item in regionOnSide(activeDraft, slotIndex, side)"
                           :key="item.index"
@@ -976,6 +997,8 @@ function variantDraftSummary(): string {
 .history-item {border:1px solid var(--line);border-radius:5px;padding:1px 6px}
 .slot-summary {display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .slot-chip {font-size:12px;color:var(--muted);border:1px dashed var(--line);border-radius:6px;padding:2px 7px}
+.template-thumbs {display:grid;grid-template-columns:repeat(6,minmax(70px,1fr));gap:8px;margin-top:12px}
+.template-thumbs img {width:100%;aspect-ratio:1;object-fit:contain;border:1px solid var(--line);border-radius:6px;background:#fff}
 .template-editor {border:1px solid var(--accent);border-radius:10px;padding:16px;background:var(--panel);margin-top:8px}
 .template-editor .form-grid {margin-bottom:12px}
 .required-sides {margin:6px 0 10px;font-size:13px;color:var(--muted)}
@@ -985,6 +1008,7 @@ function variantDraftSummary(): string {
 .slot-preview {display:grid;grid-template-columns:repeat(2,minmax(0,160px));gap:10px;margin:10px 0}
 .side-preview {display:flex;flex-direction:column;gap:4px}
 .preview-canvas {position:relative;width:100%;aspect-ratio:1;border-radius:7px;border:1px solid var(--line);overflow:hidden}
+.slot-preview-image {position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff}
 .region-box {position:absolute;border:1.5px solid #fff;background:rgba(255,255,255,.18);box-shadow:0 0 0 1px rgba(0,0,0,.25);transform-origin:center}
 .regions {display:flex;flex-direction:column;gap:8px}
 .region-card {border:1px dashed var(--line);border-radius:8px;padding:10px;background:var(--panel)}

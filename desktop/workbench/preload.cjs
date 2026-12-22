@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('pod', {
   },
   drop: files => ipcRenderer.invoke('pod:source',{action:'drop',files:files.map(file=>webUtils.getPathForFile(file))}),
   steps: id => ipcRenderer.invoke('pod:steps',id),
+  assetDownload: id => ipcRenderer.invoke('pod:assetDownload',id),
   subscribe(callback) {
     const receiver = (_event, message) => callback(message);
     ipcRenderer.on('pod:update',receiver);

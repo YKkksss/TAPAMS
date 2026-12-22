@@ -37,6 +37,10 @@ async function start() {
       }
     },
     dialogs:{
+      async draftDirectory(){
+        const result=await dialog.showOpenDialog(win,{title:'导出发布资料包',properties:['openDirectory','createDirectory']});
+        return result.canceled?null:result.filePaths[0];
+      },
       copyCode: code => clipboard.writeText(code),
       async printDirectory() {
         const result=await dialog.showOpenDialog(win,{title:'选择印花原图保存目录',properties:['openDirectory','createDirectory']});

@@ -167,16 +167,29 @@ type CreativeWork struct {
 	Epoch                    int64
 }
 
-func (q *Queries) TakeCreative(ctx context.Context, org uuid.UUID) (CreativeWork, error) {
+// 执行上限为 18 分钟。超时通常意味着进程被中断，不能假设供应商未扣费。
+func (q *Queries) ExpirePaidCreative(ctx context.Context, org uuid.UUID) (uuid.UUID, error) {
+	var batch uuid.UUID
+	err := q.db.QueryRow(ctx, `WITH stale AS (
+ SELECT s.id FROM app.steps s JOIN app.batches b ON b.org_id=s.org_id AND b.id=s.batch_id
+ WHERE s.org_id=$1 AND s.kind='generate' AND s.step_key LIKE 'studio:%'
+ AND b.selection->>'model'<>'simulation' AND s.state='running' AND s.updated_at<now()-interval '25 minutes'
+ ORDER BY s.updated_at FOR UPDATE OF s SKIP LOCKED LIMIT 1)
+ UPDATE app.steps s SET state='uncertain',last_error='执行中断，请核对算舟生成结果和扣费，禁止自动重发',
+ updated_at=now(),row_version=row_version+1 FROM stale WHERE s.id=stale.id RETURNING s.batch_id`, org).Scan(&batch)
+	return batch, err
+}
+
+func (q *Queries) TakeCreative(ctx context.Context, org uuid.UUID, paid bool) (CreativeWork, error) {
 	w := CreativeWork{Org: org}
 	// 只有零费用模拟任务允许超时回收。未知的付费结果必须人工核对。
 	err := q.db.QueryRow(ctx, `WITH next AS (
  SELECT s.id,b.selection,b.created_by FROM app.steps s JOIN app.batches b ON b.org_id=s.org_id AND b.id=s.batch_id
- WHERE s.org_id=$1 AND s.kind='generate' AND s.step_key LIKE 'studio:%' AND b.selection->>'model'='simulation'
- AND (s.state='waiting_external' OR (s.state='running' AND s.updated_at<now()-interval '5 minutes'))
+ WHERE s.org_id=$1 AND s.kind='generate' AND s.step_key LIKE 'studio:%' AND (b.selection->>'model'<>'simulation')=$2
+ AND (s.state='waiting_external' OR (NOT $2 AND s.state='running' AND s.updated_at<now()-interval '5 minutes'))
  ORDER BY s.created_at,s.id FOR UPDATE OF s SKIP LOCKED LIMIT 1)
  UPDATE app.steps s SET state='running',updated_at=now(),row_version=s.row_version+1,progress=5
- FROM next WHERE s.id=next.id AND s.org_id=$1 RETURNING s.batch_id,s.id,s.input,s.row_version,next.selection,next.created_by`, org).Scan(&w.Batch, &w.Step, &w.Input, &w.Epoch, &w.Settings, &w.Member)
+ FROM next WHERE s.id=next.id AND s.org_id=$1 RETURNING s.batch_id,s.id,s.input,s.row_version,next.selection,next.created_by`, org, paid).Scan(&w.Batch, &w.Step, &w.Input, &w.Epoch, &w.Settings, &w.Member)
 	return w, err
 }
 func (q *Queries) FinishCreative(ctx context.Context, w CreativeWork, out *CreativeResult, state, reason string) error {
@@ -220,7 +233,15 @@ func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uu
 		in.Source = &source
 	}
 	version, design := uuid.New(), uuid.New()
-	_, err = q.db.Exec(ctx, `INSERT INTO app.designs(id,org_id,source_id,origin,label) VALUES($1,$2,$3,'generated',$4)`, design, org, *in.Source, "模拟创作 · "+in.Label)
+	var simulated bool
+	if err = q.db.QueryRow(ctx, `SELECT selection->>'model'='simulation' FROM app.batches WHERE org_id=$1 AND id=$2`, org, batch).Scan(&simulated); err != nil {
+		return uuid.Nil, err
+	}
+	label := "AI 创作 · "
+	if simulated {
+		label = "模拟创作 · "
+	}
+	_, err = q.db.Exec(ctx, `INSERT INTO app.designs(id,org_id,source_id,origin,label) VALUES($1,$2,$3,'generated',$4)`, design, org, *in.Source, label+in.Label)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -230,7 +251,7 @@ func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uu
 	}
 	for _, f := range out.Faces {
 		_, err = q.db.Exec(ctx, `INSERT INTO app.design_faces(id,org_id,design_version_id,side,art_asset_id,reference_image_id,placement,quality)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, uuid.New(), org, version, f.Side, f.Asset, f.Reference, f.Placement, map[string]interface{}{"batch_id": batch, "parent_version_id": in.Version, "slot": in.Slot, "simulation": true})
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, uuid.New(), org, version, f.Side, f.Asset, f.Reference, f.Placement, map[string]interface{}{"batch_id": batch, "parent_version_id": in.Version, "slot": in.Slot, "simulation": simulated})
 		if err != nil {
 			return uuid.Nil, err
 		}

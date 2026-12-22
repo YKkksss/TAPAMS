@@ -1,0 +1,75 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {randomUUID, createHash} from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import os from 'node:os'
+import sharp from 'sharp'
+import xlsx from 'xlsx'
+import {plan,createComposition,exportDraft} from '../../workbench/composition.cjs'
+
+const adjust={original:true,x:0,y:0,scale:100}
+const front={side:'front',x:0.3,y:0.3,width:0.4,height:0.4}
+const slot={id:randomUUID(),base_asset_id:randomUUID(),kind:'sku',color_code:'black',regions:{placements:[front]}}
+const face={side:'front',art_asset_id:randomUUID(),placement:{...front,x:0.1}}
+const designs=['123','124'].map(print_code=>({print_code,state:'approved',version_id:randomUUID(),faces:[face]}))
+const templates=['A','B','C'].map(name=>({name,template_version_id:randomUUID(),slots:[slot]}))
+
+test('缺少配对背面或颜色时不生成残缺的发布稿',()=>{
+ assert.throws(()=>plan(templates[0],{...designs[0],faces:[face,{side:'back'}]},['black'],adjust),/coverage/)
+ assert.throws(()=>plan(templates[0],designs[0],['blue'],adjust),/coverage/)
+})
+
+test('两印花三套模板减一组，按原位置合成、独立上传保存并导出', {timeout:20000},async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-p12-'))
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}))
+ const files=new Map(),assets=new Map(),jobs=[],drafts=[]
+ for(const [id,kind,background] of [[face.art_asset_id,'print_art','#ff0000'],[slot.base_asset_id,'template','#ffffff']]){
+  const data=await sharp({create:{width:100,height:100,channels:3,background}}).png().toBuffer()
+  files.set(id,data)
+  assets.set(id,{id,kind,state:'ready',size_bytes:data.length,sha256:createHash('sha256').update(data).digest('hex')})
+ }
+ const storageOrigin='https://test.invalid'
+ const ticket=id=>({asset_id:id,expires_at:new Date(Date.now()+60000).toISOString(),method:'PUT',upload_url:storageOrigin+'/'+id,download_url:storageOrigin+'/'+id})
+ const transport=async(url,opts)=>{
+  const id=url.pathname.slice(1)
+  if(opts.method==='PUT')files.set(id,opts.body)
+  return new Response(files.get(id))
+ }
+ async function api(route,method,data){
+  if(route.startsWith('/styles/'))return templates
+  if(route.startsWith('/designs?'))return designs
+  if(route==='/publication-drafts'){drafts.push(data);return {id:data.id}}
+  if(route==='/assets/uploads'){
+   const id=randomUUID()
+   assets.set(id,{...data,id,state:'ready'})
+   return ticket(id)
+  }
+  const id=route.split('/')[2]
+  return route.endsWith('/download')?ticket(id):assets.get(id)
+ }
+ const done=Promise.withResolvers()
+ const run=createComposition({api,storageOrigin,transport,allowed:()=>true,signal:new AbortController().signal},jobs,()=>{
+  if(jobs.some(j=>j.state==='failed'))done.reject(Error(jobs.find(j=>j.error).error))
+  if(jobs.length===5&&jobs.every(j=>j.state==='saved'))done.resolve()
+ })
+ const pairs=designs.flatMap(d=>templates.map(v=>({design:d.version_id,template:v.template_version_id,title:'เสื้อ',description:'สินค้า'}))).slice(1)
+ assert.deepEqual(await run({op:'create',style:randomUUID(),version:randomUUID(),pairs,colors:['black'],adjust}),{count:5})
+ await done.promise
+ assert.equal(new Set(drafts.map(d=>d.id)).size,5)
+ const d=drafts[0]
+ assert.deepEqual(d.images.map(i=>i.kind),['sku','main','detail'])
+ const img=files.get(d.images[0].asset_id)
+ assert.ok(img.length<2000000)
+ const {width,height,density}=await sharp(img).metadata()
+ assert.deepEqual([width,height,density],[1000,1000,96])
+ const pixel=await sharp(img).extract({left:150,top:500,width:1,height:1}).raw().toBuffer()
+ assert.ok(pixel[0]>245&&pixel[1]<10)
+ const sku='DS01+black+100+@123'
+ await exportDraft(dir,{...d,base:{name:'测试',style:{}},skus:[{sku}]},id=>files.get(id))
+ const folder=path.join(dir,(await fs.readdir(dir))[0])
+ const book=xlsx.read(await fs.readFile(path.join(folder,'product.xlsx')),{type:'buffer'})
+ assert.equal(xlsx.utils.sheet_to_json(book.Sheets.SKU)[0].SKU,sku)
+ assert.equal(xlsx.utils.sheet_to_json(book.Sheets['图片']).length,3)
+ assert.deepEqual(await fs.readFile(path.join(folder,'sku-1.jpg')),img)
+})

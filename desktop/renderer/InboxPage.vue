@@ -13,8 +13,8 @@ const attention=computed(()=>props.rows.filter(row=>row.counts.uncertain||row.co
 const shownLocal=computed(()=>filter.value?localAttention.value:localTasks.value)
 const shownRemote=computed(()=>filter.value?attention.value:props.rows)
 const totalAttention=computed(()=>localAttention.value.length+attention.value.length)
-const localKind=(task:{kind?:string;category?:string})=>task.kind==='download'?'印花下载':task.kind==='extract'?'印花提取':task.kind==='upload'?'文件上传':task.category==='garment'?'本地处理':'本机任务'
-const localStatus=(task:{state:string;error?:string})=>task.error||states[task.state]||task.state
+const localKind=(task:{kind?:string;category?:string})=>task.kind==='compose'?'组合贴图':task.kind==='download'?'印花下载':task.kind==='extract'?'印花提取':task.kind==='upload'?'文件上传':task.category==='garment'?'本地处理':'本机任务'
+const localStatus=(task:{state:string;error?:string})=>task.error||(task.state==='composing'?'合成中':task.state==='savingDraft'?'保存发布稿':states[task.state]||task.state)
 
 watch([expanded,()=>props.rows],async(_,__,onCleanup)=>{
   let stale=false; onCleanup(()=>{stale=true}); detail.value=undefined; failed.value=false
@@ -44,7 +44,7 @@ async function cancel(task:{key:string}) {
     <div v-if="!shownLocal.length" class="task-empty"><Inbox :size="26"/>{{filter?'暂无失败或取消的本机任务':'暂无本机任务'}}</div>
     <div v-else class="task-table-wrap">
       <table class="task-table"><thead><tr><th>任务</th><th>类型</th><th>状态</th><th>进度</th><th>操作</th></tr></thead><tbody>
-        <tr v-for="task in shownLocal" :key="task.key"><td class="task-name" :title="task.name">{{task.name}}</td><td>{{localKind(task)}}</td><td :class="{danger:!!task.error}">{{localStatus(task)}}</td><td><progress :value="task.progress" max="100"/><small>{{task.progress}}%</small></td><td class="task-actions"><button v-if="['failed','cancelled'].includes(task.state)" title="重试" aria-label="重试" @click="retry(task)"><RotateCcw :size="15"/></button><button v-else-if="['queued','uploading','verifying','classifying','extracting','downloading'].includes(task.state)" title="取消" aria-label="取消" @click="cancel(task)"><X :size="15"/></button></td></tr>
+        <tr v-for="task in shownLocal" :key="task.key"><td class="task-name" :title="task.name">{{task.name}}</td><td>{{localKind(task)}}</td><td :class="{danger:!!task.error}">{{localStatus(task)}}</td><td><progress :value="task.progress" max="100"/><small>{{task.progress}}%</small></td><td class="task-actions"><button v-if="['failed','cancelled'].includes(task.state)" title="重试" aria-label="重试" @click="retry(task)"><RotateCcw :size="15"/></button><button v-else-if="['queued','uploading','verifying','classifying','extracting','downloading','composing'].includes(task.state)" title="取消" aria-label="取消" @click="cancel(task)"><X :size="15"/></button></td></tr>
       </tbody></table>
     </div>
   </section>

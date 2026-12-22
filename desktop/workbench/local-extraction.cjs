@@ -78,6 +78,7 @@ async function readCandidates(output, report) {
         const side = /-(front|back)$/i.exec(directory)?.[1]?.toLowerCase() || null;
         images.push({
           group_key: group.group_key || null,
+          placement:group.inputs?.find(row=>row.directory===directory)?.source_placement||null,
           status: group.status,
           side,
           file,

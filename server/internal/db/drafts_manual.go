@@ -1,0 +1,174 @@
+package db
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"strings"
+)
+
+func (q *Queries) RecordImageDensity(ctx context.Context, org, id uuid.UUID, x, y int) error {
+	_, e := q.db.Exec(ctx, `UPDATE app.assets SET dpi_x=$3::int,dpi_y=$4::int WHERE org_id=$1 AND id=$2 AND state='ready'`, org, id, x, y)
+	return e
+}
+
+type DraftImage struct {
+	Slot      uuid.UUID       `json:"slot_id"`
+	Asset     uuid.UUID       `json:"asset_id"`
+	Kind      string          `json:"kind"`
+	Color     string          `json:"color_code"`
+	Transform json.RawMessage `json:"transform"`
+}
+type Draft struct {
+	ID          uuid.UUID    `json:"id"`
+	Style       uuid.UUID    `json:"style_version_id"`
+	Template    uuid.UUID    `json:"template_version_id"`
+	Design      uuid.UUID    `json:"version_id"`
+	Code        string       `json:"print_code"`
+	Title       string       `json:"title_th"`
+	Description string       `json:"description_th"`
+	Colors      []string     `json:"colors"`
+	Images      []DraftImage `json:"images"`
+}
+
+func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft) error {
+	if d.ID == uuid.Nil || len(d.Images) == 0 || len(d.Images) > 300 || len(d.Colors) == 0 || len(d.Colors) > 100 || strings.TrimSpace(d.Title) == "" || len(d.Title) > 1000 || strings.TrimSpace(d.Description) == "" || len(d.Description) > 8000 {
+		return pgx.ErrNoRows
+	}
+	raw, e := json.Marshal(d)
+	if e != nil {
+		return e
+	}
+	sum := sha256.Sum256(raw)
+	key := "draft:" + d.ID.String()
+	// 批次按稿号幂等，重复提交只允许相同内容。
+	tag, e := q.db.Exec(ctx, `INSERT INTO app.batches(id,org_id,kind,request_key,request_hash,created_by,selection,state,finished_at)
+ VALUES($1,$2,'compose',$3,$4,$5,$6,'succeeded',now()) ON CONFLICT(org_id,request_key) DO NOTHING`, d.ID, org, key, sum[:], member, raw)
+	if e != nil {
+		return e
+	}
+	if tag.RowsAffected() == 0 {
+		var id uuid.UUID
+		return q.db.QueryRow(ctx, `SELECT id FROM app.batches WHERE org_id=$1 AND request_key=$2 AND request_hash=$3`, org, key, sum[:]).Scan(&id)
+	}
+	var printID, styleID uuid.UUID
+	var snapshot json.RawMessage
+	var mode string
+	e = q.db.QueryRow(ctx, `SELECT pc.id,sv.style_id,v.face_mode,jsonb_build_object('name',s.name,'style_code',s.style_code,'style',to_jsonb(sv),'template_name',ts.name,'template_version',tv.version_no)
+ FROM app.style_versions sv JOIN app.styles s ON s.org_id=sv.org_id AND s.id=sv.style_id
+ JOIN app.template_sets ts ON ts.org_id=s.org_id AND ts.style_id=s.id
+ JOIN app.template_versions tv ON tv.org_id=ts.org_id AND tv.set_id=ts.id
+ JOIN app.print_codes pc ON pc.org_id=s.org_id AND pc.design_version_id=$4 AND pc.code=$5
+ JOIN app.design_versions v ON v.org_id=pc.org_id AND v.id=pc.design_version_id
+ WHERE s.org_id=$1 AND sv.id=$2 AND tv.id=$3 AND s.archived_at IS NULL AND ts.archived_at IS NULL
+ AND pc.retired_at IS NULL AND v.state='approved' FOR SHARE OF sv,tv,pc,v`, org, d.Style, d.Template, d.Design, d.Code).Scan(&printID, &styleID, &mode, &snapshot)
+	if e != nil {
+		return e
+	}
+	_, e = q.db.Exec(ctx, `INSERT INTO app.title_rules(id,org_id,rule_key,version_no,locale,phrases,patterns,restrictions)
+ VALUES(gen_random_uuid(),$1,'pod-th',1,'th-TH','[]','["type design style code"]','{}') ON CONFLICT DO NOTHING`, org)
+	if e != nil {
+		return e
+	}
+	_, e = q.db.Exec(ctx, `INSERT INTO app.products(id,org_id,product_key,version_no,batch_id,style_version_id,template_version_id,print_code_id,title_rule_id,title_th,state)
+ SELECT $1,$2,$1,1,$1,$3,$4,$5,id,$6,'draft' FROM app.title_rules WHERE org_id=$2 AND rule_key='pod-th' AND version_no=1`, d.ID, org, d.Style, d.Template, printID, d.Title)
+	if e != nil {
+		return e
+	}
+	colors := map[string]bool{}
+	for _, color := range d.Colors {
+		if color == "" || colors[color] {
+			return pgx.ErrNoRows
+		}
+		colors[color] = true
+	}
+	sku := map[[2]string]bool{}
+	kinds := map[string]bool{}
+	for i, img := range d.Images {
+		if img.Kind != "main" && img.Kind != "sku" && img.Kind != "detail" || len(img.Transform) == 0 || (img.Color != "" && !colors[img.Color]) {
+			return pgx.ErrNoRows
+		}
+		kinds[img.Kind] = true
+		var placement struct {
+			Side                string
+			X, Y, Width, Height float64
+		}
+		if json.Unmarshal(img.Transform, &placement) != nil || (placement.Side != "front" && placement.Side != "back") ||
+			(mode != "pair" && mode != placement.Side) || placement.X < 0 || placement.X > 1 || placement.Y < 0 || placement.Y > 1 ||
+			placement.Width <= 0 || placement.Width > 1 || placement.Height <= 0 || placement.Height > 1 {
+			return pgx.ErrNoRows
+		}
+		if img.Kind == "sku" {
+			if !colors[img.Color] {
+				return pgx.ErrNoRows
+			}
+			sku[[2]string{img.Color, placement.Side}] = true
+		}
+		tag, e = q.db.Exec(ctx, `INSERT INTO app.product_images(id,org_id,product_id,slot_id,output_key,kind,color_code,sort_no,transform,asset_id,validation)
+ SELECT gen_random_uuid(),$1,$2,t.id,$3::text,$4,NULLIF($5,''),$6,$7,a.id,jsonb_build_object('width',a.width_px,'height',a.height_px,'bytes',a.size_bytes,'dpi',a.dpi_x)
+ FROM app.template_slots t JOIN app.assets a ON a.org_id=t.org_id AND a.id=$8
+ WHERE t.org_id=$1 AND t.id=$9 AND t.template_version_id=$10 AND (coalesce(t.color_code,'')='' OR t.color_code=$5)
+ AND a.kind=$4 AND a.state='ready' AND a.width_px=1000 AND a.height_px=1000 AND a.size_bytes<2000000
+ AND a.dpi_x BETWEEN 72 AND 150 AND a.dpi_y BETWEEN 72 AND 150`, org, d.ID, img.Asset.String(), img.Kind, img.Color, i, img.Transform, img.Asset, img.Slot, d.Template)
+		if e != nil {
+			return e
+		}
+		if tag.RowsAffected() != 1 {
+			return pgx.ErrNoRows
+		}
+	}
+	if !kinds["main"] || !kinds["detail"] {
+		return pgx.ErrNoRows
+	}
+	for color := range colors {
+		for _, side := range []string{"front", "back"} {
+			if (mode == "pair" || mode == side) && !sku[[2]string{color, side}] {
+				return pgx.ErrNoRows
+			}
+		}
+	}
+	// 多套模板共享相同生产 SKU，商品稿及图片按独立稿号保存。
+	_, e = q.db.Exec(ctx, `INSERT INTO app.production_skus(id,org_id,variant_id,print_code_id,sku)
+ SELECT gen_random_uuid(),org_id,id,$3,garment_code||'+@'||$4 FROM app.variants
+ WHERE org_id=$1 AND style_id=$2 AND archived_at IS NULL AND color_code=ANY($5::text[]) ORDER BY id
+ ON CONFLICT(org_id,variant_id,print_code_id) DO NOTHING`, org, styleID, printID, d.Code, d.Colors)
+	if e != nil {
+		return e
+	}
+	var variants json.RawMessage
+	e = q.db.QueryRow(ctx, `WITH added AS(
+ INSERT INTO app.product_skus(id,org_id,product_id,production_sku_id,price,currency,sort_no)
+ SELECT gen_random_uuid(),v.org_id,$2,p.id,sv.price,sv.currency,row_number() OVER(ORDER BY v.color_code,v.size_code)::int
+ FROM app.variants v JOIN app.production_skus p ON p.org_id=v.org_id AND p.variant_id=v.id AND p.print_code_id=$3 AND p.retired_at IS NULL
+ JOIN app.style_versions sv ON sv.org_id=v.org_id AND sv.style_id=v.style_id AND sv.id=$4
+ WHERE v.org_id=$1 AND v.archived_at IS NULL AND v.color_code=ANY($5::text[]) RETURNING production_sku_id)
+ SELECT jsonb_agg(jsonb_build_object('color_code',v.color_code,'size_code',v.size_code,'sku',p.sku) ORDER BY v.color_code,v.size_code)
+ FROM added JOIN app.production_skus p ON p.id=added.production_sku_id AND p.org_id=$1 JOIN app.variants v ON v.org_id=p.org_id AND v.id=p.variant_id
+ HAVING count(distinct v.color_code)=cardinality($5::text[])`, org, d.ID, printID, d.Style, d.Colors).Scan(&variants)
+	if e != nil {
+		return e
+	}
+	_, e = q.db.Exec(ctx, `INSERT INTO app.steps(id,org_id,batch_id,step_key,kind,executor,state,input,result,progress)
+ VALUES(gen_random_uuid(),$1,$2,'draft','compose','cloud','succeeded',$3,$4,100)`, org, d.ID, snapshot, variants)
+	return e
+}
+func (q *Queries) Drafts(ctx context.Context, org uuid.UUID) ([]json.RawMessage, error) {
+	rows, err := q.db.Query(ctx, `SELECT b.selection||jsonb_build_object('base',s.input,'skus',s.result,'created_at',b.created_at)
+ FROM app.batches b JOIN app.steps s ON s.org_id=b.org_id AND s.batch_id=b.id AND s.step_key='draft'
+ WHERE b.org_id=$1 AND b.kind='compose' AND b.request_key LIKE 'draft:%' ORDER BY b.created_at DESC`, org)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []json.RawMessage{}
+	for rows.Next() {
+		var raw json.RawMessage
+		if err = rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		out = append(out, raw)
+	}
+	return out, rows.Err()
+}

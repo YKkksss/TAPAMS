@@ -90,6 +90,9 @@ func within(ctx context.Context, pool *pgxpool.Pool, org uuid.UUID, fn func(*db.
 	})
 }
 func Run(ctx context.Context, pool *pgxpool.Pool, store *storage.Store) {
+	RunQueue(ctx, pool, store, nil)
+}
+func RunQueue(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, credential func(context.Context, *db.Queries, uuid.UUID) string) {
 	for ctx.Err() == nil {
 		orgs, err := db.New(pool).RuntimeOrganizations(ctx)
 		worked := false
@@ -97,9 +100,22 @@ func Run(ctx context.Context, pool *pgxpool.Pool, store *storage.Store) {
 			for _, o := range orgs {
 				org := uuid.UUID(o.Bytes)
 				var w db.CreativeWork
+				var provider Provider = Simulation{}
 				err = within(ctx, pool, org, func(q *db.Queries) error {
+					if credential != nil {
+						batch, err := q.ExpirePaidCreative(ctx, org)
+						if err == nil {
+							return Refresh(ctx, q, org, batch)
+						}
+						if !errors.Is(err, pgx.ErrNoRows) {
+							return err
+						}
+					}
 					var e error
-					w, e = q.TakeCreative(ctx, org)
+					w, e = q.TakeCreative(ctx, org, credential != nil)
+					if e == nil && credential != nil {
+						provider = &Suanzhou{Key: credential(ctx, q, org)}
+					}
 					return e
 				})
 				if errors.Is(err, pgx.ErrNoRows) {
@@ -110,7 +126,10 @@ func Run(ctx context.Context, pool *pgxpool.Pool, store *storage.Store) {
 					break
 				}
 				worked = true
-				err = execute(ctx, pool, store, Simulation{}, w)
+				if w.Step == uuid.Nil {
+					continue
+				}
+				err = execute(ctx, pool, store, provider, w)
 				if err != nil {
 					break
 				}
@@ -166,7 +185,7 @@ type outputFile struct {
 
 func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, provider Provider, w db.CreativeWork) error {
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 18*time.Minute)
 	defer cancel()
 	var s Settings
 	var files []outputFile
@@ -243,6 +262,9 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 		state, reason := "succeeded", ""
 		if failed {
 			state, reason = "failed", "参考图读取、生成或保存失败"
+			if remote, ok := provider.(*Suanzhou); ok && remote.Submitted {
+				state, reason = "uncertain", "已向算舟提交，生成结果或扣费待核对，禁止自动重发"
+			}
 		}
 		for _, f := range files {
 			if err := q.SaveCreativeAsset(parent, w.Org, f.id, store.Bucket(), f.key, f.sha[:], f.size, s.Width, s.Height, f.alpha); err != nil {

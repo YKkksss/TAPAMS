@@ -195,6 +195,15 @@ func (s *Service) Complete(ctx context.Context, sc *identity.Scope, id uuid.UUID
 		}
 		return Asset{}, err
 	}
+	// 发布图由合成器写入 JPEG JFIF 的英寸密度字段，不能采信客户端自报值。
+	if (row.Kind == "main" || row.Kind == "detail" || row.Kind == "sku") && actual == "image/jpeg" && len(data) >= 20 && string(data[2:6]) == "\xff\xe0\x00\x10" && string(data[6:11]) == "JFIF\x00" && data[13] == 1 {
+		x, y := int(data[14])*256+int(data[15]), int(data[16])*256+int(data[17])
+		if x > 0 && y > 0 {
+			if err = sc.Queries().RecordImageDensity(ctx, sc.OrganizationID(), id, x, y); err != nil {
+				return Asset{}, err
+			}
+		}
+	}
 	if err := sc.Audit(ctx, "asset.complete", "asset", id, nil); err != nil {
 		return Asset{}, err
 	}
@@ -254,6 +263,7 @@ func toPGUUID(v uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: v, Valid: v !
 func assetFromRow(v db.GetAssetRow) Asset {
 	return Asset{ID: uuid.UUID(v.ID.Bytes), Kind: v.Kind, State: v.State, MimeType: v.MimeType.String, SHA256: hex.EncodeToString(v.Sha256), SizeBytes: v.SizeBytes.Int64, WidthPx: v.WidthPx.Int32, HeightPx: v.HeightPx.Int32}
 }
+
 // FromObjectRow 仅返回可公开给当前组织的资产元数据，不包含存储路径。
 func FromObjectRow(v db.GetAssetObjectRow) Asset {
 	return Asset{ID: uuid.UUID(v.ID.Bytes), Kind: v.Kind, State: v.State, MimeType: v.MimeType.String, SHA256: hex.EncodeToString(v.Sha256), SizeBytes: v.SizeBytes.Int64, WidthPx: v.WidthPx.Int32, HeightPx: v.HeightPx.Int32}

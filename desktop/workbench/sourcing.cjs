@@ -13,6 +13,7 @@ function createSourcing(options) {
   function publish() {
     update({imports:jobs.map(({key,name,state,progress,category,error,kind})=>({key,name,state,progress,category,error,kind})),sourceTick:tick});
   }
+  const composition=require('./composition.cjs').createComposition(options,jobs,publish);
   const downloadPrints=createPrintDownload(options,jobs,publish);
   function remember(id,thumbnail) {
     if (cache.size>=48) cache.delete(cache.keys().next().value);
@@ -126,6 +127,7 @@ function createSourcing(options) {
         const normalized=faces.filter(face=>face.asset_id).map(face=>({
           side:face.side || (faceMode==='back'?'back':'front'),
           art_asset_id:face.asset_id,
+          placement:face.placement||null,
           reference_source_id:face.side==='back' ? (selected[1]?.id||selected[0].id) : selected[0].id,
           quality:{status:face.status,group_key:face.group_key,processor:'local_cpu'},
         }));
@@ -147,6 +149,8 @@ function createSourcing(options) {
   }
   async function command(input) {
     const {action,id}=input;
+    if (action==='composition')return composition(input);
+    if (['cancel','retry'].includes(action)&&jobs.some(j=>j.key===id&&j.kind==='compose'))return composition({op:action,id});
     if (action==='studio') {
       const {op,body}=input;
       if (op==='history') return api('/generations'+(input.before?'?before='+encodeURIComponent(input.before):''));
@@ -229,7 +233,7 @@ function createSourcing(options) {
       if(input.printOnly && !allowed('confirmSources')) throw Error('denied');
       const files=action==='drop'?input.files:await dialogs.multiple();
       if (signal.aborted || !files?.length) return null;
-      const imports=jobs.filter(j=>j.kind!=='download');
+      const imports=jobs.filter(j=>j.kind!=='download'&&j.kind!=='compose');
       if (files.length>100 || files.length+imports.filter(j=>!['ready','duplicate'].includes(j.state)).length>200) return 'limit';
       for (let n=imports.length+files.length;n>200;n--) jobs.splice(jobs.findIndex(j=>['ready','duplicate'].includes(j.state)),1);
       const group=randomUUID();
@@ -239,7 +243,7 @@ function createSourcing(options) {
           state:valid?'queued':'invalid',progress:0,error:valid?'':'仅支持 PNG、JPEG'});
       }
     } else if (action==='clear') {
-      for (let i=jobs.length-1;i>=0;i--) if (jobs[i].kind!=='download' && !jobs[i].controller && jobs[i].state!=='queued') jobs.splice(i,1);
+      for (let i=jobs.length-1;i>=0;i--) if (jobs[i].kind!=='download'&&jobs[i].kind!=='compose' && !jobs[i].controller && jobs[i].state!=='queued') jobs.splice(i,1);
     } else {
       const job=jobs.find(j=>j.key===id);
       if (!job) return null;

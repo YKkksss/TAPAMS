@@ -100,7 +100,7 @@ type integrationDefinition struct {
 
 var integrationDefinitions = []integrationDefinition{
 	{Provider: "echotik", Label: "EchoTik 选品数据", AuthMode: "basic", BaseURL: "https://open.echotik.live/api/v3", Fields: []string{"username", "password"}, Required: []string{"username", "password"}, Note: "官方 Basic Authentication；服务端按接口路径调用 /api/v3。"},
-	{Provider: "image_generation", Label: "第三方 AI 生图", AuthMode: "api_key", Fields: []string{"api_key"}, Required: []string{"api_key"}, Note: "供应商确定后由服务端适配器配置请求地址，前端只填写密钥。"},
+	{Provider: "image_generation", Label: "算舟 AI 生图", AuthMode: "api_key", Fields: []string{"api_key"}, Required: []string{"api_key"}, Note: "算舟专用图片 API Key，公司成员共享。仅明确提交真实模型任务时产生调用。"},
 	{Provider: "ip_detection", Label: "第三方 IP 侵权检测", AuthMode: "api_key", Fields: []string{"api_key"}, Required: []string{"api_key"}, Note: "供应商确定后由服务端适配器配置请求地址，前端只填写密钥。"},
 	{Provider: "miaoshou", Label: "妙手 ERP", AuthMode: "app_secret", Fields: []string{"app_key", "app_secret"}, Required: []string{"app_key", "app_secret"}, Note: "妙手的 AppKey/AppSecret 由服务端适配器使用，前端不暴露签名细节。"},
 }
@@ -125,10 +125,10 @@ func maskCredential(value string) string {
 }
 
 type integrationFieldView struct {
-	Key          string `json:"key"`
-	Configured   bool   `json:"configured"`
-	MaskedValue  string `json:"masked_value,omitempty"`
-	Secret       bool   `json:"secret"`
+	Key         string `json:"key"`
+	Configured  bool   `json:"configured"`
+	MaskedValue string `json:"masked_value,omitempty"`
+	Secret      bool   `json:"secret"`
 }
 
 type integrationConfigView struct {
@@ -242,7 +242,9 @@ func saveIntegrationConfig(c *gin.Context, ctx context.Context, sc *identity.Sco
 	if !exists || c.Request.ContentLength > 64*1024 {
 		return integrationConfigView{}, identity.ErrInput
 	}
-	var body struct{ Fields map[string]string `json:"fields"` }
+	var body struct {
+		Fields map[string]string `json:"fields"`
+	}
 	decoder := json.NewDecoder(io.LimitReader(c.Request.Body, 64*1024))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil || body.Fields == nil {
@@ -320,4 +322,3 @@ func init() {
 	// 保证定义顺序稳定，便于前端展示和审计对照。
 	sort.SliceStable(integrationDefinitions, func(i, j int) bool { return integrationDefinitions[i].Provider < integrationDefinitions[j].Provider })
 }
-

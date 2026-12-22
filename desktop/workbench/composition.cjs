@@ -1,0 +1,187 @@
+const {randomUUID}=require('node:crypto')
+const fs=require('node:fs/promises')
+const os=require('node:os')
+const path=require('node:path')
+const {createFiles}=require('./files.cjs')
+const {uuid}=require('./executor.cjs')
+
+const clamp=(v,a,b)=>Math.max(a,Math.min(v,b))
+const box=v=>v && [v.x,v.y,v.width,v.height].every(Number.isFinite) && v.width>0 && v.height>0 && v.x>=0 && v.y>=0 && v.x+v.width<=1.001 && v.y+v.height<=1.001
+function layout(slot,face,adjust){
+ const raw=slot.regions?.placements||slot.regions
+ const region=Array.isArray(raw)?raw.find(r=>r.side===face.side):null
+ const base=region?.placement||region
+ if(!box(base))return null
+ const from=adjust.original&&box(face.placement)?face.placement:base
+ const size=adjust.scale/100
+ const width=clamp(from.width*size,.01,1),height=clamp(from.height*size,.01,1)
+ return {x:clamp(from.x+from.width/2+adjust.x/100,width/2,1-width/2),
+ y:clamp(from.y+from.height/2+adjust.y/100,height/2,1-height/2),width,height,
+ angle:base.rotation_deg||0,side:face.side,original:from!==base,
+ adjustment:{original:!!adjust.original,x:adjust.x,y:adjust.y,scale:adjust.scale}}
+}
+function plan(template,design,colors,adjust){
+ if(!design.print_code||design.state!=='approved'||!/^\d+$/.test(design.print_code)||!design.faces.length)throw Error('approval')
+ const images=[]
+ for(const slot of template.slots){
+ if(slot.color_code&&!colors.includes(slot.color_code))continue
+ for(const face of design.faces){
+ const transform=layout(slot,face,adjust)
+ if(!transform)continue
+ const keys=slot.color_code?[slot.color_code]:slot.kind==='sku'?colors:['']
+ for(const color of keys)images.push({slot,face,transform,kind:slot.kind,color})
+ }
+ }
+ for(const color of colors)for(const face of design.faces){
+ if(images.some(i=>i.kind==='sku'&&i.color===color&&i.face.side===face.side))continue
+ const match=images.find(i=>i.color===color&&i.face.side===face.side)
+ if(!match)throw Error('coverage')
+ images.push({...match,kind:'sku',transform:{...match.transform,fallback:true}})
+ }
+ for(const kind of ['main','detail'])if(!images.some(i=>i.kind===kind)){
+ for(const face of design.faces){
+ const source=images.find(i=>i.kind==='sku'&&i.face.side===face.side)
+ images.push({...source,kind,transform:{...source.transform,fallback:true}})
+ }
+ }
+ if(images.length>300)throw Error('limit')
+ return images
+}
+async function render(base,art,t){
+ const sharp=require('sharp')
+ const settings={limitInputPixels:32000000}
+ const bg=await sharp(base,settings).rotate().resize(1000,1000,{fit:'contain',background:'#fff'}).flatten({background:'#fff'}).png().toBuffer()
+ const resized=await sharp(art,settings).resize(Math.round(t.width*1000),Math.round(t.height*1000),{fit:'inside'}).png().toBuffer()
+ const {data,info}=await sharp(resized).rotate(t.angle,{background:'#00000000'}).png().toBuffer({resolveWithObject:true})
+ if(info.width>1000||info.height>1000)throw Error('bounds')
+ const left=clamp(Math.round(1000*t.x-info.width/2),0,1000-info.width)
+ const top=clamp(Math.round(1000*t.y-info.height/2),0,1000-info.height)
+ const jpeg=await sharp(bg).composite([{input:data,left,top}]).jpeg({quality:91}).toBuffer()
+ // 统一写入 JFIF 英寸密度，保留 JPEG 像素和色彩。
+ const header=Buffer.from('ffe000104a46494600010101006000600000','hex')
+ const offset=jpeg.subarray(2,11).equals(header.subarray(0,9))?20:2
+ const result=Buffer.concat([jpeg.subarray(0,2),header,jpeg.subarray(offset)])
+ if(result.length>=2000000)throw Error('size')
+ return result
+}
+
+async function exportDraft(folder,draft,read){
+ const xlsx=require('xlsx')
+ const destination=await fs.mkdtemp(path.join(folder,'POD-'+draft.id.slice(0,8)+'-'))
+ try{
+ const rows=[]
+ for(const [i,item] of draft.images.entries()){
+ const file=item.kind+'-'+(i+1)+'.jpg'
+ await fs.writeFile(path.join(destination,file),await read(item.asset_id),{flag:'wx'})
+ rows.push({文件:file,类型:item.kind,颜色:item.color_code,面别:item.transform.side})
+ }
+ const book=xlsx.utils.book_new()
+ xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(draft.skus.map(v=>({稿号:draft.id,商品:draft.base.name,泰语标题:draft.title_th,描述:draft.description_th,颜色:v.color_code,尺码:v.size_code,SKU:v.sku,价格:draft.base.style.price,币种:draft.base.style.currency}))),'SKU')
+ xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(rows),'图片')
+ await fs.writeFile(path.join(destination,'product.xlsx'),xlsx.write(book,{type:'buffer',bookType:'xlsx'}))
+ await fs.writeFile(path.join(destination,'draft.json'),JSON.stringify({...draft,files:rows},null,2))
+ }catch(e){await fs.rm(destination,{recursive:true,force:true});throw e}
+}
+
+function createComposition(options,jobs,publish){
+ const {api,signal,dialogs,allowed,disk}=options
+ let running=false
+ async function read(id,abort){
+ if(!uuid.test(id))throw Error('invalid')
+ const meta=await api('/assets/'+id,'GET',undefined,{signal:abort})
+ if(meta.id!==id||meta.state!=='ready'||!['template','print_art','source','main','sku','detail'].includes(meta.kind))throw Error('invalid')
+ const receive=createFiles({...options,source:{preview:true,job:{id,meta}}})
+ return disk?disk.get(meta,'raw',()=>receive(abort),disk.revision):receive(abort)
+ }
+ async function save(data,kind,abort){
+ const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-compose-'))
+ try{
+ const file=path.join(tmp,'image.jpg')
+ await fs.writeFile(file,data)
+ const job={path:file,kind,key:'compose-'+randomUUID()}
+ await createFiles({...options,update:()=>{},source:{job,exists:async()=>false,complete:async()=>{}}})(abort)
+ if(!job.ready)throw Error('upload')
+ return job.id
+ }finally{await fs.rm(tmp,{recursive:true,force:true})}
+ }
+ async function drain(){
+ if(running)return
+ running=true
+ try{
+ while(!signal.aborted){
+ const task=jobs.find(j=>j.kind==='compose'&&j.state==='composing'&&!j.controller)
+ if(!task)break
+ task.controller=new AbortController()
+ const stop=AbortSignal.any([signal,task.controller.signal])
+ try{
+ const {draft,items}=task
+ for(let i=draft.images.length;i<items.length;i++){
+ stop.throwIfAborted()
+ const item=items[i]
+ const data=await render(await read(item.slot.base_asset_id,stop),await read(item.face.art_asset_id,stop),item.transform)
+ stop.throwIfAborted()
+ const asset_id=await save(data,item.kind,stop)
+ draft.images.push({slot_id:item.slot.id,asset_id,kind:item.kind,color_code:item.color,transform:item.transform})
+ task.progress=Math.floor(draft.images.length*95/items.length)
+ publish()
+ }
+ stop.throwIfAborted()
+ task.state='savingDraft';publish()
+ await api('/publication-drafts','POST',draft)
+ task.state='saved';task.progress=100
+ delete task.items;delete task.draft
+ }catch(e){
+ task.state=stop.aborted?'cancelled':'failed'
+ task.error=stop.aborted?'':e.message==='bounds'?'贴图超出画布，请缩小':e.message==='conflict'?'稿件版本或图片规格不一致':'合成、上传或保存失败，重试将复用已上传图片'
+ }finally{delete task.controller;publish()}
+ }
+ }finally{running=false}
+ }
+ return async input=>{
+ if(!allowed('listCatalog')||!allowed('assetRead')||!allowed('assetDownload'))throw Error('denied')
+ if(input.op==='list')return api('/publication-drafts')
+ if(input.op==='export'){
+ const draft=(await api('/publication-drafts')).find(d=>d.id===input.id)
+ if(!draft)throw Error('invalid')
+ const folder=await dialogs.draftDirectory()
+ if(!folder)return null
+ await exportDraft(folder,draft,id=>read(id,signal))
+ return true
+ }
+ if(!allowed('confirmSources')||!allowed('assetUpload')||!allowed('assetComplete'))throw Error('denied')
+ if(input.op==='retry'||input.op==='cancel'){
+ const task=jobs.find(j=>j.kind==='compose'&&j.key===input.id)
+ if(!task)return
+ if(input.op==='cancel'&&task.state==='composing'){
+ if(task.controller)task.controller.abort()
+ else task.state='cancelled'
+ }else if(input.op==='retry'&&['failed','cancelled'].includes(task.state)){
+ task.state='composing';task.error=''
+ }
+ publish();void drain();return
+ }
+ const {style,colors,pairs,adjust}=input
+ if(!uuid.test(style)||!colors?.length||!pairs?.length||pairs.length>100||![adjust.scale,adjust.x,adjust.y].every(Number.isFinite))throw Error('invalid')
+ const templates=await api('/styles/'+style+'/templates')
+ const designs=await api('/designs?state=approved')
+ const batch=[]
+ for(const pair of pairs){
+ const design=designs.find(d=>d.version_id===pair.design)
+ const template=templates.find(t=>t.template_version_id===pair.template)
+ if(!design||!template)throw Error('invalid')
+ let items
+ try{items=plan(template,design,colors,pair.adjust||adjust)}catch{return {error:'coverage'}}
+ if(input.op==='preview'){
+ const item=items.find(i=>i.color===input.color&&i.face.side===input.side)||items[0]
+ const data=await render(await read(item.slot.base_asset_id,signal),await read(item.face.art_asset_id,signal),item.transform)
+ return {url:'data:image/jpeg;base64,'+data.toString('base64'),count:items.length,original:item.transform.original,fallback:items.some(i=>i.transform.fallback)}
+ }
+ if(input.op!=='create')throw Error('invalid')
+ const draft={id:randomUUID(),style_version_id:input.version,template_version_id:pair.template,version_id:pair.design,print_code:design.print_code,title_th:pair.title,description_th:pair.description,colors,images:[]}
+ batch.push({key:draft.id,name:design.print_code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})
+ }
+ jobs.push(...batch);publish();void drain()
+ return {count:batch.length}
+ }
+}
+module.exports={createComposition,render,plan,exportDraft}

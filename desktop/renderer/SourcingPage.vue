@@ -24,7 +24,7 @@ const names={print:'印花素材',garment:'服装素材'}
 const tabs={'':'全部',...names}
 const states:Record<string,string>={queued:'排队中',uploading:'上传中',verifying:'核验中',classifying:'识别中',extracting:'提取中',ready:'已入库',duplicate:'重复，已跳过',cancelled:'已取消'}
 const routes={direct:'待终审',generate:'待裂变',extract:'待提取'}
-const jobs=computed(()=>(props.profile.runtime.imports||[]).filter(job=>job.kind!=='download'))
+const jobs=computed(()=>(props.profile.runtime.imports||[]).filter(job=>job.kind!=='download'&&job.kind!=='compose'))
 const pending=computed(()=>jobs.value.filter(j=>['queued','uploading','verifying','classifying','extracting'].includes(j.state)).length)
 const failures=computed(()=>jobs.value.filter(j=>['failed','invalid'].includes(j.state)).length)
 const enabled=computed(()=>props.profile.permissions.includes('createSource'))

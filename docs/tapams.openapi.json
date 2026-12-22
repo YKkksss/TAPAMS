@@ -2572,6 +2572,68 @@
         }
       }
     },
+    "/publication-drafts": {
+      "get": {
+        "operationId": "listPublicationDrafts",
+        "summary": "查询本组织保存的独立发布稿",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PublicationDraft"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Errordefault"
+          }
+        }
+      },
+      "post": {
+        "operationId": "savePublicationDraft",
+        "summary": "按稿号幂等保存已合成的发布稿，正文上限 256 KiB",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicationDraftInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Errordefault"
+          }
+        }
+      }
+    },
     "/generations": {
       "get": {
         "tags": [
@@ -2613,7 +2675,7 @@
         "tags": [
           "印花与二创"
         ],
-        "summary": "提交自由、试生或正式裂变任务（仅模拟）",
+        "summary": "异步提交自由、试生或正式裂变任务，非模拟模型需配置算舟密钥",
         "operationId": "createGeneration",
         "parameters": [],
         "requestBody": {
@@ -9319,6 +9381,171 @@
           }
         }
       },
+      "PublicationDraftInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "style_version_id",
+          "template_version_id",
+          "version_id",
+          "print_code",
+          "title_th",
+          "description_th",
+          "colors",
+          "images"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "style_version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "template_version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "print_code": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "title_th": {
+            "type": "string"
+          },
+          "description_th": {
+            "type": "string"
+          },
+          "colors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "slot_id",
+                "asset_id",
+                "kind",
+                "color_code",
+                "transform"
+              ],
+              "properties": {
+                "slot_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "asset_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "main",
+                    "sku",
+                    "detail"
+                  ]
+                },
+                "color_code": {
+                  "type": "string"
+                },
+                "transform": {
+                  "type": "object",
+                  "required": [
+                    "side",
+                    "x",
+                    "y",
+                    "width",
+                    "height"
+                  ],
+                  "properties": {
+                    "side": {
+                      "type": "string",
+                      "enum": [
+                        "front",
+                        "back"
+                      ]
+                    },
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "width": {
+                      "type": "number"
+                    },
+                    "height": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 300
+          }
+        }
+      },
+      "PublicationDraft": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PublicationDraftInput"
+          },
+          {
+            "type": "object",
+            "required": [
+              "base",
+              "skus",
+              "created_at"
+            ],
+            "properties": {
+              "base": {
+                "type": "object",
+                "description": "商品属性和模板名称、版本快照"
+              },
+              "skus": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "sku",
+                    "color_code",
+                    "size_code"
+                  ],
+                  "properties": {
+                    "sku": {
+                      "type": "string"
+                    },
+                    "color_code": {
+                      "type": "string"
+                    },
+                    "size_code": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        ]
+      },
       "StudioSettings": {
         "type": "object",
         "properties": {
@@ -9337,7 +9564,9 @@
           "model": {
             "type": "string",
             "enum": [
-              "simulation"
+              "simulation",
+              "gpt-image-2",
+              "gpt-image-2.5-sunburst"
             ]
           },
           "versions": {

@@ -113,11 +113,15 @@ func invokeAsset(ctx context.Context, c *gin.Context, identityService *identity.
 }
 
 func decodeAssetJSON(c *gin.Context, dst any) error {
+	return decodeLimitedJSON(c, dst, 16384)
+}
+
+func decodeLimitedJSON(c *gin.Context, dst interface{}, limit int64) error {
 	media, _, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
 	if err != nil || media != "application/json" {
 		return identity.ErrInput
 	}
-	d := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 16384))
+	d := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
 	d.DisallowUnknownFields()
 	if err := d.Decode(dst); err != nil {
 		return identity.ErrInput

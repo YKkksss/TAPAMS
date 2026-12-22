@@ -110,6 +110,7 @@ func routerWithServicesAndDesignsAndCompliance(ready func(context.Context) error
 		registerSources(r, service)
 		if designService != nil {
 			registerCreative(r, service)
+			registerDrafts(r, service)
 			registerDesigns(r, service, designService, complianceService)
 		}
 		if complianceService != nil {

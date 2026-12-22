@@ -1,5 +1,7 @@
 # 泰国服装 POD 系统：数据库设计文档
 
+**P09/P12 实施补充（迁移 00023，无新增表）：** 创作任务用 batches.selection.model 分流，steps 记录排队、结果或待核对状态。组合稿用同一 UUID 关联 compose 批次与 products，批次 selection 存提交快照，draft 步骤 input/result 存基础资料与 SKU 快照。product_images 关联私有资产、模板图位、变换与校验结果。production_skus 按组织、规格和印花编号复用，product_skus 关联各稿。独立稿不是已发布商品；发布回执属于 P13。
+
 **设计基线：** 一期采用 PostgreSQL 作为业务主库，Go API 和 Go Worker 通过 pgx、sqlc 访问，Goose 管理迁移。TypeScript Web 工作台只通过业务接口读取和提交记录；需要本机浏览器或目录能力时由受控本地执行器领取任务，不持有数据库凭据。浏览器自动化完全留在用户电脑。
 
 **账号模式（迁移 00020）：** `app.account_credentials` 以小写用户名为主键，保存 bcrypt 密码摘要和唯一的组织、成员组合，不存明文。强制行级安全，按事务内完整账号查询，仅 API 可插入和查询，Worker 不可读。迁移 00022 将唯一的 company_workspace 作为自助注册目标。无旧密码账号时建立公司，有且仅有一个旧账号组织时沿用，多个组织则中止待人工核实。成员、凭据、会话独立，业务记录以组织共享，组织间仍强制隔离。审计 actor_id 取自有效会话；操作记录通过成员关联显示名。

@@ -7,7 +7,9 @@ import {states} from './taskLabels'
 
 type Face={side:string;art_asset_id:string}
 type Step={id:string;state:string;error?:string;input:{slot:number;label:string;faces:Face[];face_mode:string};result?:{faces:Face[];version_id?:string;elapsed_ms:number;cost_micros:number}}
-type Settings={mode:'free'|'trial'|'variation';versions:string[]|null;reference:string[]|null;count:number;prompt:string;negative:string;style:string;strength:number;width:number;height:number;transparent:boolean;seed:number}
+type Settings={model:string;mode:'free'|'trial'|'variation';versions:string[]|null;reference:string[]|null;count:number;prompt:string;negative:string;style:string;strength:number;width:number;height:number;transparent:boolean;seed:number}
+const model=ref('simulation')
+const paid=computed(()=>model.value!=='simulation')
 type Job={id:string;created_at:string;settings:Settings;state:string;steps:Step[]}
 const props=defineProps<{initial:string[];batch:string}>()
 const emit=defineEmits<{consumed:[]}>()
@@ -29,7 +31,7 @@ const labels:Record<string,string>={...states,waiting_external:'排队中',creat
 let stopped=false,timer:ReturnType<typeof setTimeout>,serial=0,lastBody='',requestKey=''
 async function api<T>(op:string,data:object={}){
  const r=await window.pod.source<T>('studio',{op,...data})
- if(!r.ok)throw Error(r.error==='input'?'请检查数量、提示词和参考印花。':r.error==='conflict'?'任务状态已变化，请刷新。':'创作服务暂不可用，请检查服务器版本或连接。')
+ if(!r.ok)throw Error(r.error==='input'?(paid.value?'请核对设置中的算舟 API Key、生成参数和参考印花。':'请检查数量、提示词和参考印花。'):r.error==='conflict'?'任务状态已变化，请刷新。':'创作服务暂不可用，请检查服务器版本或连接。')
  return r.value
 }
 async function run(fn:()=>Promise<void>){
@@ -93,7 +95,8 @@ function local(){
 function submit(trial=false){
  void run(async()=>{
  const [width,height]=size.value.split('x').map(Number)
- const settings={mode:trial?'trial':tab.value==='free'?'free':'variation',model:'simulation',versions:[...selected.value],reference:[...files.value],prompt:prompt.value,negative:negative.value,style:style.value,count:trial?1:count.value,width,height,strength:strength.value,seed:seed.value,transparent:transparent.value}
+ if(paid.value&&!window.confirm('确认向算舟发送提示词和所选参考图？本次预计生成 '+(trial?total.value/count.value:total.value)+' 张，可能产生费用。'))return
+ const settings={mode:trial?'trial':tab.value==='free'?'free':'variation',model:model.value,versions:[...selected.value],reference:[...files.value],prompt:prompt.value,negative:negative.value,style:style.value,count:trial?1:count.value,width,height,strength:strength.value,seed:seed.value,transparent:transparent.value}
  const fingerprint=JSON.stringify(settings)
  if(lastBody!==fingerprint){requestKey=crypto.randomUUID();lastBody=fingerprint}
  const result=await api<{id:string}>('create',{body:{...settings,request_key:requestKey}})
@@ -104,11 +107,13 @@ function submit(trial=false){
 }
 function control(op:string,steps?:string[]){
  void run(async()=>{
+ if(op==='retry'&&current.value?.settings.model!=='simulation'&&!window.confirm('将重新提交失败项到算舟，可能产生费用。确认继续？'))return
  await api(op,{id:current.value?.id,body:steps?{steps:[...steps]}:undefined})
  await refresh()
  })
 }
 function reuse(s:Settings){
+ model.value=s.model||'simulation'
  const ids=s.versions||[]
  switchTab(s.mode==='free'?'free':ids.length>1?'batch':'single')
  selected.value=[...ids];files.value=[...(s.reference||[])]
@@ -138,7 +143,7 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer)})
 
 <template>
 <section class="studio">
- <nav><button v-for="(label,t) in tabs" :key="t" :aria-pressed="tab===t" :disabled="busy" @click="switchTab(t)"><History v-if="t==='history'" :size="15"/>{{label}}</button><small>模拟模式 · 不调用外部 AI</small></nav>
+ <nav><button v-for="(label,t) in tabs" :key="t" :aria-pressed="tab===t" :disabled="busy" @click="switchTab(t)"><History v-if="t==='history'" :size="15"/>{{label}}</button><small v-if="tab!=='history'">{{paid?'算舟 · 按实际用量计费':'模拟模式 · 不调用外部 AI'}}</small></nav>
  <p v-if="error" role="alert">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
  <div class="workspace">
   <aside v-if="tab==='history'">
@@ -151,6 +156,7 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer)})
    <button v-if="more" :disabled="busy" @click="run(()=>historyPage(true))">更多记录</button>
   </aside>
   <form v-else @submit.prevent="submit()">
+   <label>生成模型<select v-model="model" @change="size='1024x1024'"><option value="simulation">本地模拟（免费）</option><option value="gpt-image-2">算舟 · GPT Image 2</option><option value="gpt-image-2.5-sunburst">算舟 · GPT Image 2.5 Sunburst</option></select></label>
    <div class="line"><b>参考印花 {{selected.length||files.length||''}}</b><button type="button" @click="picker?.showModal()"><Images :size="16"/>印花中心</button>
     <button v-if="tab!=='batch'&&files.length<2" type="button" :disabled="busy" @click="local"><FolderOpen :size="16"/>{{files.length?'添加背面':'本地'}}</button>
    </div>
@@ -161,16 +167,16 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer)})
    <label>创作提示词<textarea v-model.trim="prompt" rows="4" maxlength="1500" :placeholder="tab==='free'?'描述图案、主题、配色和构图':'保留主题与关键元素，变化配色与构图'"/></label>
    <div class="line"><label>风格<select v-model="style"><option>保持原风格</option><option>复古印刷</option><option>街头涂鸦</option><option>极简线稿</option><option>手绘插画</option></select></label>
     <label>每组数量<input v-model.number="count" type="number" :min="tab==='free'?1:5" max="10" required></label></div>
-   <label>输出尺寸<select v-model="size"><option value="1024x1024">1:1 · 1024 × 1024</option><option value="1024x1280">4:5 · 1024 × 1280</option><option value="1280x1024">5:4 · 1280 × 1024</option></select></label>
+   <label>输出尺寸<select v-model="size"><option value="1024x1024">1:1 · 1024 × 1024</option><template v-if="paid"><option value="1024x1536">2:3 · 1024 × 1536</option><option value="1536x1024">3:2 · 1536 × 1024</option></template><template v-else><option value="1024x1280">4:5 · 1024 × 1280</option><option value="1280x1024">5:4 · 1280 × 1024</option></template></select></label>
    <label v-if="references.length||files.length">参考强度 {{strength}}%<input v-model.number="strength" type="range" min="0" max="100"></label>
    <label class="toggle"><input type="checkbox" v-model="transparent">透明背景 PNG</label>
    <details><summary>高级参数</summary>
     <label>反向提示词<textarea v-model="negative" maxlength="750" rows="2"/></label>
-    <label>随机种子<input type="number" min="0" max="2147483647" v-model.number="seed" required></label>
+    <label v-if="!paid">随机种子<input type="number" min="0" max="2147483647" v-model.number="seed" required></label>
    </details>
-   <small>模拟样图 · {{total}} 张 · 预计 ¥0.00</small>
+   <small>共 {{total}} 张 · {{paid?'以算舟账单为准':'模拟样图 ¥0.00'}}</small>
    <div class="line"><button v-if="tab==='single'" type="button" :disabled="!ready" @click="submit(true)">试生成 1 组</button>
-    <button class="primary" :disabled="!ready"><Sparkles :size="16"/>{{busy?'提交中':'开始模拟生成'}}</button></div>
+    <button class="primary" :disabled="!ready"><Sparkles :size="16"/>{{busy?'提交中':paid?'提交算舟生成':'开始模拟生成'}}</button></div>
   </form>
   <section class="results">
    <div v-if="!current" class="empty"><Images :size="42"/><strong>暂无生成结果</strong><button @click="switchTab('history')"><History :size="16"/>查看生成历史</button></div>
@@ -181,7 +187,7 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer)})
      <button v-if="current.steps.some(s=>s.state==='failed')" :disabled="busy" @click="control('retry')"><RotateCcw :size="14"/>重试失败项</button>
     </div>
     <progress :value="current.steps.filter(s=>['succeeded','failed','cancelled'].includes(s.state)).length" :max="current.steps.length"/>
-    <div class="line meta"><small>{{new Date(current.created_at).toLocaleString()}} · {{current.settings.style}} · {{current.settings.width}} × {{current.settings.height}} · ¥0.00</small><button @click="reuse(current.settings)">复用参数</button></div>
+    <div class="line meta"><small>{{new Date(current.created_at).toLocaleString()}} · {{current.settings.style}} · {{current.settings.width}} × {{current.settings.height}} · {{current.settings.model==='simulation'?'模拟 ¥0.00':current.settings.model}}</small><button @click="reuse(current.settings)">复用参数</button></div>
     <p v-if="current.settings.prompt">{{current.settings.prompt}}</p>
     <div v-if="available.length" class="line"><button @click="chosen=chosen.length?[]:available">{{chosen.length?'取消选择':'全选未入库'}}</button><button class="primary" :disabled="!chosen.length||busy" @click="control('adopt',chosen)"><Plus :size="16"/>加入印花中心（{{chosen.length}}）</button></div>
     <div class="gallery">

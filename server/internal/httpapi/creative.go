@@ -6,12 +6,33 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"os"
 	"strings"
 	"tapams/server/internal/creative"
+	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
 	"time"
 )
 
+func StudioCredential(ctx context.Context, q *db.Queries, org uuid.UUID) string {
+	vault, e := newCredentialVault(os.Getenv("TAPAMS_CREDENTIAL_KEY"))
+	if e != nil {
+		return ""
+	}
+	rows, e := q.ListIntegrationCredentials(ctx, pgUUID(org))
+	if e != nil {
+		return ""
+	}
+	for _, row := range rows {
+		if row.Provider == "image_generation" && row.State == "active" {
+			fields, e := vault.open(row.CredentialCiphertext)
+			if e == nil {
+				return strings.TrimSpace(fields["api_key"])
+			}
+		}
+	}
+	return ""
+}
 func registerCreative(r *gin.Engine, service *identity.Service) {
 	group := r.Group("/api/v1/generations")
 	handler := func(op string) gin.HandlerFunc {
@@ -39,6 +60,9 @@ func registerCreative(r *gin.Engine, service *identity.Service) {
 				case "create":
 					var in creative.Settings
 					if decodeAssetJSON(c, &in) != nil {
+						return creative.Invalid
+					}
+					if in.Model != "simulation" && StudioCredential(ctx, q, org) == "" {
 						return creative.Invalid
 					}
 					saved, err := creative.Create(ctx, sc, in)

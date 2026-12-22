@@ -11,9 +11,17 @@ function baseMetadata() {
     mime_type:'image/png',size_bytes:data.length,sha256:createHash('sha256').update(data).digest('hex')};
 }
 let previewAttempts = 0;
-dialog.showOpenDialog = async () => ({filePaths:[source]});
+dialog.showOpenDialog = async (_win,options) => ({filePaths:[options.properties.includes('openDirectory')?process.env.P04_TEST_ROOT:source]});
 dialog.showSaveDialog = async () => ({filePath:saved});
 let metadata, bytes;
+const prints=['100000','00009'].map((print_code,index)=>({
+  version_id:randomUUID(),print_code,review_decision:'approve',state:'approved',face_mode:index?'front':'pair',
+  created_at:'2026-12-20T08:00:00Z',faces:(index?['front']:['back','front']).map(side=>({
+    id:randomUUID(),side,art_asset_id:randomUUID()
+  }))
+}));
+const art=new Map(prints.flatMap(item=>item.faces.map(face=>[face.art_asset_id,face.side])));
+const artBytes=side=>require('node:fs').readFileSync(pathOf.join(process.env.P04_TEST_ROOT,side+'.png'));
 app.setPath('appData', process.env.P04_TEST_ROOT);
 const account = {organization_id:'org', member_id:'member', device_id:'device', display_name:'测试成员',
   role:'operator',permissions:['listBatches','devicePresence','assetUpload','assetComplete','assetRead','assetDownload','listSteps','listSources','createSource','listCatalog']};
@@ -21,6 +29,8 @@ global.fetch = async (url, options) => {
   if (process.env.P04_OFFLINE === '1') throw new Error('offline');
   if (new URL(url).origin === 'https://storage.invalid') {
     if (options.headers.Authorization || options.redirect !== 'error') throw Error('异常传输');
+    const side=art.get(new URL(url).pathname.slice(1));
+    if (side) return new Response(artBytes(side));
     if (new URL(url).pathname === '/preview') {
       if (!previewAttempts++) return new Response(null,{status:403});
       return new Response(require('node:fs').readFileSync(source));
@@ -57,6 +67,18 @@ global.fetch = async (url, options) => {
   if (!['Bearer access-test','Bearer access-next'].includes(options.headers.Authorization)) return new Response(null,{status:401});
   if (path === '/api/v1/sessions/current') return new Response(null,{status:204});
   if (path === '/api/v1/me') return Response.json(account);
+  if (path === '/api/v1/designs') {
+    for (const item of prints) for (const face of item.faces) {
+      const data=artBytes(face.side);
+      face.art_asset={id:face.art_asset_id,kind:'print_art',state:'ready',mime_type:'image/png',
+        width_px:32,height_px:32,size_bytes:data.length,sha256:createHash('sha256').update(data).digest('hex')};
+    }
+    return Response.json(prints);
+  }
+  const assetID=path.split('/')[4];
+  if (art.has(assetID) && path.endsWith('/download')) {
+    return Response.json({asset_id:assetID,download_url:'https://storage.invalid/'+assetID,expires_at});
+  }
   if (path === '/api/v1/styles') return Response.json([{id:style,style_code:'TEST01',name:'预览测试'}]);
   if (path === '/api/v1/styles/'+style+'/templates') return Response.json([{
     id:template,style_id:style,set_key:'test',name:'模板预览',template_version_id:randomUUID(),version_no:1,row_version:1,

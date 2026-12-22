@@ -13,7 +13,7 @@ const attention=computed(()=>props.rows.filter(row=>row.counts.uncertain||row.co
 const shownLocal=computed(()=>filter.value?localAttention.value:localTasks.value)
 const shownRemote=computed(()=>filter.value?attention.value:props.rows)
 const totalAttention=computed(()=>localAttention.value.length+attention.value.length)
-const localKind=(task:{kind?:string;category?:string})=>task.kind==='extract'?'印花提取':task.kind==='upload'?'文件上传':task.category==='garment'?'本地处理':'本机任务'
+const localKind=(task:{kind?:string;category?:string})=>task.kind==='download'?'印花下载':task.kind==='extract'?'印花提取':task.kind==='upload'?'文件上传':task.category==='garment'?'本地处理':'本机任务'
 const localStatus=(task:{state:string;error?:string})=>task.error||states[task.state]||task.state
 
 watch([expanded,()=>props.rows],async(_,__,onCleanup)=>{
@@ -24,6 +24,7 @@ watch([expanded,()=>props.rows],async(_,__,onCleanup)=>{
 })
 async function retry(task:{key:string}) {
   localError.value=''; const reply=await window.pod.source('retry',{id:task.key}); if(!reply.ok)localError.value='重试未提交，请稍后再试'
+  else if(reply.value==='busy')localError.value='有印花正在下载，请稍后再试'
 }
 async function cancel(task:{key:string}) {
   localError.value=''; const reply=await window.pod.source('cancel',{id:task.key}); if(!reply.ok)localError.value='取消未提交，请稍后再试'
@@ -39,11 +40,11 @@ async function cancel(task:{key:string}) {
   <p v-if="localError" role="alert">{{localError}}</p>
 
   <section class="task-section" aria-label="本机任务">
-    <div class="task-section-heading"><h2><UploadCloud :size="18"/>本机任务</h2><small>上传、分类、印花提取 · 实时更新</small></div>
+    <div class="task-section-heading"><h2><UploadCloud :size="18"/>本机任务</h2><small>上传、分类、印花提取与下载 · 实时更新</small></div>
     <div v-if="!shownLocal.length" class="task-empty"><Inbox :size="26"/>{{filter?'暂无失败或取消的本机任务':'暂无本机任务'}}</div>
     <div v-else class="task-table-wrap">
       <table class="task-table"><thead><tr><th>任务</th><th>类型</th><th>状态</th><th>进度</th><th>操作</th></tr></thead><tbody>
-        <tr v-for="task in shownLocal" :key="task.key"><td class="task-name" :title="task.name">{{task.name}}</td><td>{{localKind(task)}}</td><td :class="{danger:!!task.error}">{{localStatus(task)}}</td><td><progress :value="task.progress" max="100"/><small>{{task.progress}}%</small></td><td class="task-actions"><button v-if="['failed','cancelled'].includes(task.state)" title="重试" aria-label="重试" @click="retry(task)"><RotateCcw :size="15"/></button><button v-else-if="['queued','uploading','verifying','classifying','extracting'].includes(task.state)" title="取消" aria-label="取消" @click="cancel(task)"><X :size="15"/></button></td></tr>
+        <tr v-for="task in shownLocal" :key="task.key"><td class="task-name" :title="task.name">{{task.name}}</td><td>{{localKind(task)}}</td><td :class="{danger:!!task.error}">{{localStatus(task)}}</td><td><progress :value="task.progress" max="100"/><small>{{task.progress}}%</small></td><td class="task-actions"><button v-if="['failed','cancelled'].includes(task.state)" title="重试" aria-label="重试" @click="retry(task)"><RotateCcw :size="15"/></button><button v-else-if="['queued','uploading','verifying','classifying','extracting','downloading'].includes(task.state)" title="取消" aria-label="取消" @click="cancel(task)"><X :size="15"/></button></td></tr>
       </tbody></table>
     </div>
   </section>

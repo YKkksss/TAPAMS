@@ -53,8 +53,8 @@
 | P07 三渠道选品 / POD-26 | `feature/sourcing` | P02～P04、X01 趋势 | 本地完成 | 核心完成 | 待验证 | 待验证 | 混传、二分类、人工改类、预览、重复处理、失败重试和处理意图已通过本地核心验证；链接、EchoTik API、定时及真实样本验收待接入 |
 | P08 印花提取与版本 / POD-29 | `feature/print-extraction` | P07 直传和来源 | 本地完成 | 核心完成 | 待验证 | 待验证 | 确认并提取、本机 CPU 单/双面、透明 PNG、原位置与比例、印花库候选、人工终审和驳回重试已接入；甲方样本阶段验收及任务中心全链路待补证 |
 | P09 AI 印花裂变 / POD-32 | `feature/print-generation` | P08、P10；真实供应商待 X01.3 | 待开 | 待开 | 待开 | 待开 | 原稿可跳过裂变，选择裂变时单面按张、双面按完整套计数，部分成功可追溯，超时不重复扣费调用 |
-| P10 合规、终审与发号 S02 / POD-35 | `feature/compliance` | P08；真实检测与续号待 A01、B09、A05 | 待开 | 待开 | 待开 | 待开 | 直通与裂变均需人工终审，两开关独立，风险有证据，驳回不发号；并发通过仅一个编号，事务内预留格位 |
-| P11 Excel 归档 S05 / POD-38 | `feature/archive` | P10；真实样表待 A03、C08 | 待开 | 待开 | 待开 | 待开 | 按确认格位写图和文本编号，重试不换号、不换格；历史导出可下载 |
+| P10 合规、终审与发号 S02 / POD-35 | `feature/compliance` | P08；真实检测与续号待 A01、B09、A05 | 初版完成 | 初版完成 | 待验证 | 待验证 | 审核通过后按印花版本发号，驳回不发号；Excel 格位预留随 P11 自动归档暂缓 |
+| P11 印花编号与原图下载 S05 / POD-38 | `feature/print-extraction` | P10；历史续号待 A05 | 复用 P10、P02 | 核心完成 | 待验证 | 待验证 | 隔离 Electron 验证编号筛选、排序、复制、单面原图、双面重名回滚与失败重试；[Excel、顺时针格位与金山对接暂缓](./泰国服装POD系统-暂缓与待确认事项.md) |
 | P12 组合与生产 S03、S04 / POD-41 | `feature/composition` | P06、P10、P03 | 待开 | 待开 | 待开 | 待开 | 固定商品后按所选印花与模板版本配对成稿，不强制选店；按位置贴图、微调、严格体积及 DPI 校验、泰语标题、生产 SKU 反查 |
 | P13 多店发布 / POD-44（AC06） | `feature/listing` | P05、P12；真实发布待 X01 | 待开 | 待开 | 待开 | 待开 | 仅按勾选的发布稿与店铺配对提交；至少两家授权店逐店验证，受理与成功分离，不明核对，失败单条修正重试 |
 | P14 任务中心 / POD-47（AC06） | `feature/task-center` | P03、P04；随 P07～P13 补场景 | 待验证 | 核心完成 | 待验证 | 待验证 | 本机与服务端任务已统一展示；仍需随 P06～P13 接入全部业务步骤并补齐按稿/按店结果、失败原因和断线恢复验收 |
@@ -79,7 +79,7 @@
 | P08 | 4 | `extractDesign`、`listDesigns`、`getDesign`、`reviseDesign` |
 | P09 | 2 | `createGeneration`、`getGeneration` |
 | P10 | 8 | `getPolicy`、`savePolicy`、`getRiskTerms`、`saveRiskTerms`、`runInspection`、`listInspections`、`reviewDesign`、`getReview` |
-| P11 | 7 | `createBook`、`listBooks`、`listEntries`、`getEntry`、`exportBook`、`listExports`、`getExport` |
+| P11 | 7（暂缓） | 原 Excel 归档接口：`createBook`、`listBooks`、`listEntries`、`getEntry`、`exportBook`、`listExports`、`getExport`；当前下载复用印花库与私有文件接口 |
 | P12 | 10 | `listTitleRules`、`saveTitleRule`、`listReleaseDrafts`、`getReleaseDraft`、`previewBatch`、`createBatch`、`listProducts`、`getProduct`、`adjustProduct`、`lookupSku` |
 | P13 | 8 | `publishProduct`、`listPublications`、`getPublication`、`listPublicationAttempts`、`listReceipts`、`reconcilePublication`、`retryPublication`、`manualEvidence` |
 | 合计 | 91 | 不含健康检查、桌面 IPC、上游供应商接口 |

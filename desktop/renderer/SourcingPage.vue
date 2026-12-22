@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
-import {UploadCloud,Shirt,Image as Picture,RefreshCw,X,RotateCcw,ArrowLeftRight,Check,ChevronDown,FolderOpen,Link,ChartSpline} from '@lucide/vue'
+import {UploadCloud,Shirt,Image as Picture,RefreshCw,X,RotateCcw,ArrowLeftRight,Check,ChevronDown,FolderOpen,Link,ChartSpline,Copy,Download} from '@lucide/vue'
 import type {Category,Profile,Source,Result,Design} from './model'
 import AssetPreview from './AssetPreview.vue'
 
@@ -10,12 +10,51 @@ const names={print:'印花素材',garment:'服装素材'}
 const tabs={'':'全部',...names}
 const states:Record<string,string>={queued:'排队中',uploading:'上传中',verifying:'核验中',classifying:'识别中',extracting:'提取中',ready:'已入库',duplicate:'重复，已跳过',cancelled:'已取消'}
 const routes={direct:'待终审',generate:'待裂变',extract:'待提取'}
-const jobs=computed(()=>props.profile.runtime.imports||[])
+const jobs=computed(()=>(props.profile.runtime.imports||[]).filter(job=>job.kind!=='download'))
 const pending=computed(()=>jobs.value.filter(j=>['queued','uploading','verifying','classifying','extracting'].includes(j.state)).length)
 const failures=computed(()=>jobs.value.filter(j=>['failed','invalid'].includes(j.state)).length)
 const enabled=computed(()=>props.profile.permissions.includes('createSource'))
 const rows=ref<Source[]>([]), selected=ref<Source[]>([]), filter=ref<Category|''>('')
 const library=ref(false), designs=ref<Design[]>([]), designState=ref(''), designsLoading=ref(false)
+const query=ref(''), faceFilter=ref(''), order=ref('recent'), chosen=ref<string[]>([])
+const picking=ref(false)
+const download=computed(()=>{
+  const tasks=props.profile.runtime.imports?.filter(job=>job.kind==='download')||[]
+  return tasks.find(job=>job.state==='downloading') || tasks[tasks.length-1]
+})
+const canDownload=computed(()=>['assetRead','assetDownload'].every(p=>props.profile.permissions.includes(p)))
+const numbered=(item:Design)=>item.state==='approved' && item.review_decision==='approve' && /^\d+$/.test(item.print_code||'')
+const visibleDesigns=computed(()=>{
+  const code=query.value.trim()
+  const result=designs.value.filter(item=>(!faceFilter.value || item.face_mode===faceFilter.value)
+    && (!code || item.print_code?.includes(code)))
+  if(order.value==='recent') return result
+  return result.sort((a,b)=>{
+    if(!a.print_code || !b.print_code) return Number(!!b.print_code)-Number(!!a.print_code)
+    return a.print_code.localeCompare(b.print_code,'en',{numeric:true})*(order.value==='asc'?1:-1)
+  })
+})
+const eligible=computed(()=>visibleDesigns.value.filter(numbered))
+const nextSelection=computed(()=>eligible.value.filter(item=>!chosen.value.includes(item.version_id)).slice(0,100-chosen.value.length))
+watch([query,faceFilter,designState],()=>{chosen.value=[]})
+async function copyCode(code:string) {
+  error.value=message.value=''
+  const reply=await source('copyCode',{code})
+  if(reply.ok) message.value='已复制印花编号 '+code
+  else error.value='复制失败，请手动复制编号。'
+}
+async function savePrints() {
+  const items=eligible.value.filter(item=>chosen.value.includes(item.version_id)).map(item=>({id:item.version_id,code:item.print_code}))
+  if(!items.length || picking.value) return
+  picking.value=true
+  error.value=message.value=''
+  try {
+    const result=await source<string|null>('downloadPrints',{items})
+    if(!result.ok) error.value='无法开始下载，请刷新印花库后重试。'
+    else if(result.value==='busy') error.value='有印花正在下载，请稍后再试。'
+    else if(result.value) chosen.value=[]
+  } finally { picking.value=false }
+}
 const compliancePolicy=ref({check_enabled:true,ip_enabled:false,ip_configured:false}), policySaving=ref(false)
 const rejectReasons=ref<Record<string,string>>({})
 const day=ref(''),batch=ref('')
@@ -34,16 +73,21 @@ let serial=0,previewID=0,timer:ReturnType<typeof setTimeout>|undefined
 let disposed=false
 const describe=(e:string)=>({conflict:'素材已经变更，请刷新后重新选择。',input:'请检查素材分类、正背配对和数量。',denied:'当前服务尚未开放选品中心。',COMPLIANCE_BLOCKED:'合规检查未通过，不能批准印花。',COMPLIANCE_CONFLICT:'该印花版本已经审核，不能重复操作。',COMPLIANCE_INVALID:'审核参数无效，驳回必须填写理由。',DESIGN_CONFLICT:'印花资产未准备好，请稍后重试。'}[e]||'暂时无法读取或保存素材，请稍后重试。')
 const inspectionText=(value?:string)=>({clear:'通过',flagged:'需处理',error:'检测失败',skipped:'已跳过',pending:'处理中',running:'检测中'}[value||'']||'待确认')
+let designRequest=0
 async function loadDesigns() {
+  const seq=++designRequest
+  error.value=''
   designsLoading.value=true
   const reply=await window.pod.source<Design[]>('designs',{state:designState.value})
+  if(seq!==designRequest || disposed) return
   designsLoading.value=false
+  chosen.value=[]
+  designs.value=reply.ok?reply.value:[]
   if (!reply.ok) error.value=describe(reply.error)
-  else designs.value=reply.value
 }
 async function loadPolicy() {
   const reply=await window.pod.source<{check_enabled:boolean;ip_enabled:boolean;ip_configured:boolean}>('policy')
-  if (reply.ok) compliancePolicy.value=reply.value
+  if (reply.ok && reply.value) compliancePolicy.value=reply.value
 }
 async function savePolicy() {
   policySaving.value=true
@@ -312,19 +356,39 @@ async function save(items:Source[],category?:Category) {
         <label class="policy-toggle"><input v-model="compliancePolicy.ip_enabled" type="checkbox" :disabled="policySaving" @change="savePolicy">专业 IP 检测</label>
         <button class="tool" title="刷新印花库" aria-label="刷新印花库" :disabled="designsLoading" @click="loadDesigns"><RefreshCw/></button>
       </div>
+      <div class="row print-toolbar">
+        <input v-model="query" type="search" inputmode="numeric" placeholder="搜索印花编号" aria-label="搜索印花编号">
+        <select v-model="faceFilter" aria-label="印花面别">
+          <option value="">全部面别</option><option value="front">仅正面</option><option value="back">仅背面</option><option value="pair">正背双面</option>
+        </select>
+        <select v-model="order" aria-label="印花排序">
+          <option value="recent">最新入库</option><option value="asc">编号升序</option><option value="desc">编号降序</option>
+        </select>
+        <small>{{visibleDesigns.length}} 套</small>
+        <template v-if="canDownload">
+          <button :disabled="!eligible.length || designsLoading" @click="chosen=chosen.length?[]:nextSelection.map(item=>item.version_id)">{{chosen.length?'清空选择':eligible.length>100?'选前 100 套':'全选已编号'}}</button>
+          <button class="primary" :disabled="!chosen.length || picking || designsLoading || download?.state==='downloading'" @click="savePrints"><Download :size="16"/>下载原图（{{chosen.length}}）</button>
+        </template>
+      </div>
+      <p v-if="download" role="status" :class="{'policy-warning':download.error}">{{download.name}} · {{download.error || (download.state==='saved'?'已保存':download.state==='cancelled'?'已取消':'下载中 '+download.progress+'%')}}</p>
       <p v-if="compliancePolicy.ip_enabled&&!compliancePolicy.ip_configured" class="policy-warning" role="alert">已开启专业 IP 检测，但尚未配置服务；开启时不能批准印花。</p>
       <p v-if="message" role="status">{{message}}</p>
       <p v-if="error" role="alert">{{error}}</p>
-      <div v-if="!designs.length && !designsLoading" class="empty"><Picture :size="38"/>暂无印花候选<small>完成本机提取后，候选会自动保存到这里</small></div>
-      <div class="design-grid">
-        <article v-for="design in designs" :key="design.version_id" class="design-card">
+      <div v-if="designsLoading" class="empty">正在加载印花…</div>
+      <div v-else-if="!visibleDesigns.length && !error" class="empty"><Picture :size="38"/>{{query || faceFilter || designState?'没有匹配的印花':'暂无印花候选'}}</div>
+      <div v-else class="design-grid">
+        <article v-for="design in visibleDesigns" :key="design.version_id" class="design-card" :class="{chosen:chosen.includes(design.version_id)}">
           <div class="row design-heading"><strong>{{design.label || '未命名印花'}}</strong><span :class="['badge',design.state]">{{design.state==='candidate'?'待终审':design.state==='approved'?'已通过':design.state==='rejected'?'已驳回':design.state}}</span></div>
           <div class="design-faces">
             <figure v-for="face in design.faces" :key="face.id"><AssetPreview :key="[face.art_asset?.sha256,face.art_asset?.state,face.art_asset?.size_bytes].join(':')" :id="face.art_asset_id" :alt="face.side==='front'?'正面印花':'背面印花'"/><figcaption>{{face.side==='front'?'正面':'背面'}}</figcaption></figure>
           </div>
           <small>提取时间：{{new Date(design.created_at).toLocaleString()}}</small>
           <div v-if="design.inspection_state" class="inspection-summary" aria-label="合规检查结果"><span>质量：{{inspectionText(design.inspection_state.quality)}}</span><span>文字：{{inspectionText(design.inspection_state.text)}}</span><span>专业 IP：{{inspectionText(design.inspection_state.professional_ip)}}</span></div>
-          <small v-if="design.print_code" class="print-code">印花编号：{{design.print_code}}</small>
+          <div v-if="design.print_code && numbered(design)" class="row print-code">
+            <label><input v-if="canDownload" v-model="chosen" type="checkbox" :value="design.version_id" :disabled="chosen.length>=100 && !chosen.includes(design.version_id)">印花编号：{{design.print_code}}</label>
+            <button class="tool" title="复制印花编号" aria-label="复制印花编号" @click="copyCode(design.print_code)"><Copy :size="15"/></button>
+          </div>
+          <small v-else-if="design.state==='approved'" class="policy-warning">暂无有效编号，请刷新核对</small>
           <div v-if="design.state==='candidate'" class="design-actions"><button class="primary" @click="reviewDesign(design,'approve')"><Check :size="15"/>通过并发号</button><input v-model="rejectReasons[design.version_id]" placeholder="驳回理由（必填）" aria-label="驳回理由" /><button @click="reviewDesign(design,'reject')"><X :size="15"/>驳回</button></div>
           <div v-if="design.state==='rejected'" class="row design-actions"><button @click="retryDesign(design)"><RotateCcw :size="15"/>重新提取</button></div>
         </article>
@@ -337,9 +401,16 @@ async function save(items:Source[],category?:Category) {
 .sourcing {min-height:65vh}
 .view-switch {margin-bottom:18px;border-bottom:1px solid var(--line);padding-bottom:10px}
 .view-switch button[aria-pressed="true"] {color:var(--accent);border-bottom:2px solid var(--accent)}
-.library-toolbar {margin-bottom:18px}
+.library-toolbar,.print-toolbar {margin-bottom:14px;flex-wrap:wrap}
 .library-toolbar h2 {margin:0}
-.library-toolbar select {margin-left:auto;background:var(--cockpit-input);border:1px solid var(--line);color:inherit;border-radius:6px;padding:8px}
+.library-toolbar select {margin-left:auto}
+.library-toolbar select,.print-toolbar select,.print-toolbar input {background:var(--cockpit-input);border:1px solid var(--line);color:inherit;border-radius:6px;padding:8px}
+.print-toolbar input {width:165px}
+.print-toolbar small {margin-right:auto;color:var(--muted)}
+.sourcing .print-toolbar .primary {margin-left:0}
+.design-card.chosen {border-color:var(--accent)}
+.design-heading strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.design-heading .badge {flex-shrink:0}
 .policy-toggle {display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);white-space:nowrap}
 .policy-warning {color:var(--cockpit-danger);font-size:13px;margin:0 0 12px}
 .design-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
@@ -352,7 +423,9 @@ async function save(items:Source[],category?:Category) {
 .design-faces figcaption {font-size:11px;color:#444;padding:3px 6px}
 .design-actions {margin-top:12px;justify-content:flex-end}
 .design-actions input {flex:1;min-width:140px}
-.print-code {color:var(--accent);font-weight:650}
+.print-code {color:var(--accent);font-weight:650;margin-top:10px;justify-content:space-between;font-size:13px}
+.print-code label {display:flex;align-items:center;gap:6px;overflow-wrap:anywhere;min-width:0;user-select:text}
+.print-code input {accent-color:var(--accent)}
 .inspection-summary {display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:11px;color:var(--muted)}
 .inspection-summary span {padding:3px 6px;border:1px solid var(--line);border-radius:4px;background:var(--cockpit-input)}
 .dragging {outline:2px dashed var(--accent);outline-offset:5px}
@@ -375,7 +448,7 @@ progress {width:100px;height:7px;accent-color:var(--accent)}
 .grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(176px,100%),1fr));gap:16px}
 article {border:1px solid var(--line);border-radius:8px;background:var(--panel);position:relative;overflow:hidden;min-width:0}
 article.checked,article:hover {border-color:var(--accent)}
-article input {position:absolute;top:8px;left:8px;box-shadow:0 0 0 2px var(--panel);z-index:1}
+.grid article input {position:absolute;top:8px;left:8px;box-shadow:0 0 0 2px var(--panel);z-index:1}
 article .picture {width:100%;aspect-ratio:1;padding:0;border-radius:0;background:var(--cockpit-input);display:grid;place-items:center;overflow:hidden}
 .picture img {width:100%;height:100%;min-height:0;object-fit:contain}
 .caption {padding:10px 12px;font-size:13px}

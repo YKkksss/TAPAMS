@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs'
+import {mkdtempSync,rmSync,readFileSync,writeFileSync,existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -12,6 +12,49 @@ async function login(page) {
   await page.getByLabel('密码',{exact:true}).fill('password')
   await page.getByRole('button',{name:'登录',exact:true}).click()
 }
+
+test('P11 编号筛选、复制、单面下载、双面冲突回滚与仅重试失败项', async t => {
+  const dir=mkdtempSync(path.join(tmpdir(),'tapams-p11-'))
+  let app
+  t.after(async()=>{
+    try { await app?.close() }
+    finally { rmSync(dir,{recursive:true,force:true,maxRetries:6}) }
+  })
+  const file=name=>path.join(dir,name)
+  for(const side of ['front','back']) {
+    await sharp({create:{width:32,height:32,channels:4,background:side==='front'?'#eef':'#123'}}).png().toFile(file(side+'.png'))
+  }
+  writeFileSync(file('100000_back.png'),'原有文件')
+  app=await _electron.launch({
+    args:[fileURLToPath(new URL('./fixture.cjs',import.meta.url)),'--user-data-dir='+dir],
+    env:{...process.env,P04_TEST_ROOT:dir,TAPAMS_API_ORIGIN:'https://example.invalid',TAPAMS_STORAGE_ORIGIN:'https://storage.invalid'}
+  })
+  const page=await app.firstWindow()
+  page.setDefaultTimeout(6000)
+  await app.evaluate(({clipboard})=>{clipboard.writeText=async code=>{globalThis.copied=code}})
+  await login(page)
+  await page.getByRole('link',{name:'选品中心',exact:true}).click()
+  const click=name=>page.getByRole('button',{name,exact:true}).click()
+  await click('印花库')
+  await page.getByLabel('印花排序').selectOption('asc')
+  await page.locator('.print-code').first().waitFor()
+  assert.match(await page.locator('.print-code').first().innerText(),/00009/)
+  await page.getByLabel('搜索印花编号').fill('00009')
+  await click('复制印花编号')
+  assert.equal(await app.evaluate(()=>globalThis.copied),'00009')
+  await page.getByLabel('搜索印花编号').fill('')
+  await click('全选已编号')
+  await click('下载原图（2）')
+  await page.getByText(/文件已存在，未完成 1 套/).waitFor()
+  assert.deepEqual(readFileSync(file('00009.png')),readFileSync(file('front.png')))
+  assert.equal(readFileSync(file('100000_back.png'),'utf8'),'原有文件')
+  assert.equal(existsSync(file('100000_front.png')),false)
+  rmSync(file('100000_back.png'))
+  await page.locator('a[href="#/inbox"]').first().click()
+  await page.getByRole('row').filter({hasText:'印花下载'}).getByRole('button',{name:'重试'}).click()
+  await page.getByRole('row').filter({hasText:'印花下载'}).getByText('已保存').waitFor()
+  for(const side of ['front','back']) assert.deepEqual(readFileSync(file('100000_'+side+'.png')),readFileSync(file(side+'.png')))
+})
 
 test('登录进入首页、待办导航、批次、外观与窄屏导航', async t => {
   const dir = mkdtempSync(path.join(tmpdir(),'tapams-p04b-'))

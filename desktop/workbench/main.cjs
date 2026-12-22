@@ -1,4 +1,4 @@
-const {app, BrowserWindow, ipcMain, dialog, safeStorage} = require('electron');
+const {app, BrowserWindow, ipcMain, dialog, safeStorage, clipboard} = require('electron');
 const {sessionStore} = require('./session-store.cjs');
 const {randomUUID} = require('node:crypto');
 const fs = require('node:fs');
@@ -37,6 +37,11 @@ async function start() {
       }
     },
     dialogs:{
+      copyCode: code => clipboard.writeText(code),
+      async printDirectory() {
+        const result=await dialog.showOpenDialog(win,{title:'选择印花原图保存目录',properties:['openDirectory','createDirectory']});
+        return result.canceled ? null : result.filePaths[0];
+      },
       async multiple() {
         const result=await dialog.showOpenDialog(win,{title:'上传本地素材',properties:['openFile','multiSelections'],
           filters:[{name:'图片',extensions:['png','jpg','jpeg']}]});

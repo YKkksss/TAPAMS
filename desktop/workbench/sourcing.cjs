@@ -4,6 +4,7 @@ const {createFiles}=require('./files.cjs');
 const {uuid}=require('./executor.cjs');
 const {analyze,preview}=require('./classify.cjs');
 const {runLocalExtraction}=require('./local-extraction.cjs');
+const {createPrintDownload,validCode}=require('./print-download.cjs');
 
 function createSourcing(options) {
   const {api,signal,dialogs,update,allowed,storageOrigin,transport,disk,registerAsset}=options;
@@ -12,6 +13,7 @@ function createSourcing(options) {
   function publish() {
     update({imports:jobs.map(({key,name,state,progress,category,error,kind})=>({key,name,state,progress,category,error,kind})),sourceTick:tick});
   }
+  const downloadPrints=createPrintDownload(options,jobs,publish);
   function remember(id,thumbnail) {
     if (cache.size>=48) cache.delete(cache.keys().next().value);
     cache.set(id,thumbnail);
@@ -139,6 +141,19 @@ function createSourcing(options) {
   async function command(input) {
     const {action,id}=input;
     if (action==='picture') return picture(id,!!input.large);
+    if (action==='copyCode' && validCode(input.code)) {
+      await dialogs.copyCode(input.code);
+      return null;
+    }
+    if (action==='downloadPrints') return downloadPrints(input.items);
+    if (action==='retry' || action==='cancel') {
+      const job=jobs.find(item=>item.kind==='download' && item.key===id);
+      if (job) {
+        if (action==='cancel') job.controller?.abort();
+        else if (['failed','cancelled'].includes(job.state)) return downloadPrints(job.remaining,job);
+        return null;
+      }
+    }
     if (action==='list') {
       const params=new URLSearchParams({limit:'40'});
       if (input.category) params.set('category',input.category);
@@ -179,8 +194,9 @@ function createSourcing(options) {
     if (action==='choose' || action==='drop') {
       const files=action==='drop'?input.files:await dialogs.multiple();
       if (signal.aborted || !files?.length) return null;
-      if (files.length>100 || files.length+jobs.filter(j=>!['ready','duplicate'].includes(j.state)).length>200) return 'limit';
-      while (jobs.length+files.length>200) jobs.splice(jobs.findIndex(j=>['ready','duplicate'].includes(j.state)),1);
+      const imports=jobs.filter(j=>j.kind!=='download');
+      if (files.length>100 || files.length+imports.filter(j=>!['ready','duplicate'].includes(j.state)).length>200) return 'limit';
+      for (let n=imports.length+files.length;n>200;n--) jobs.splice(jobs.findIndex(j=>['ready','duplicate'].includes(j.state)),1);
       const group=randomUUID();
       for (const file of files) {
         const valid=path.isAbsolute(file)&&/\.(png|jpe?g)$/i.test(file);
@@ -188,7 +204,7 @@ function createSourcing(options) {
           state:valid?'queued':'invalid',progress:0,error:valid?'':'仅支持 PNG、JPEG'});
       }
     } else if (action==='clear') {
-      for (let i=jobs.length-1;i>=0;i--) if (!jobs[i].controller && jobs[i].state!=='queued') jobs.splice(i,1);
+      for (let i=jobs.length-1;i>=0;i--) if (jobs[i].kind!=='download' && !jobs[i].controller && jobs[i].state!=='queued') jobs.splice(i,1);
     } else {
       const job=jobs.find(j=>j.key===id);
       if (!job) return null;

@@ -10,6 +10,7 @@ ALTER TABLE app.integrations
     ADD CONSTRAINT integrations_credential_fingerprint_valid
     CHECK (credential_fingerprint IS NULL OR btrim(credential_fingerprint) <> '');
 
+-- +goose StatementBegin
 DO $$
 BEGIN
     IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'tapams_api') THEN
@@ -18,6 +19,7 @@ BEGIN
             ON app.integrations TO tapams_api;
     END IF;
 END $$;
+-- +goose StatementEnd
 
 -- +goose Down
 ALTER TABLE app.integrations

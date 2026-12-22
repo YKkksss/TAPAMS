@@ -31,6 +31,11 @@ export type Design={
   faces:{id:string;side:'front'|'back';art_asset_id:string;download_url?:string;quality?:Record<string,unknown>}[]
 }
 export type Appearance = {theme:'dark'|'light'; accent:'ocean'|'emerald'|'violet'; material:boolean; motion:boolean}
+export type IntegrationField = {key:string; configured:boolean; masked_value?:string; secret:boolean}
+export type IntegrationConfig = {
+  provider:string; label:string; auth_mode:string; base_url?:string; fields:string[]; required:string[]; note:string
+  configured:boolean; state:string; updated_at?:string; credential_fields:IntegrationField[]
+}
 
 declare global {
   interface Window {
@@ -45,6 +50,9 @@ declare global {
       steps(id:string):Promise<Result<Steps>>
       subscribe(callback:(message:{state?:Runtime;expired?:boolean;snapshot?:boolean})=>void):()=>void
       batches():Promise<Result<Batch[]>>
+      integrations():Promise<Result<IntegrationConfig[]>>
+      saveIntegration(provider:string,fields:Record<string,string>):Promise<Result<IntegrationConfig>>
+      deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
     }
     WorkspaceAppearance:{current:Appearance; update(data:Partial<Appearance>):void}
   }

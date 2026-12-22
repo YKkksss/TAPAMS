@@ -222,6 +222,24 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
         return {id,kind,state,created_at,counts};
       });
     }
+    if (action === 'integrations' && current.user.permissions.includes('getIntegrationSettings')) {
+      const items = await authorized('/integrations/config');
+      check(Array.isArray(items));
+      return items;
+    }
+    if (action === 'saveIntegration' && current.user.permissions.includes('saveIntegrationSettings')) {
+      check(valid(input?.provider) && input.provider.length <= 64 && input.fields && typeof input.fields === 'object' && !Array.isArray(input.fields));
+      const fields = {};
+      for (const [key, value] of Object.entries(input.fields)) {
+        check(valid(key) && typeof value === 'string' && value.length <= 4096);
+        fields[key] = value;
+      }
+      return await authorized('/integrations/config/' + encodeURIComponent(input.provider), 'PUT', {fields});
+    }
+    if (action === 'deleteIntegration' && current.user.permissions.includes('saveIntegrationSettings')) {
+      check(valid(input) && input.length <= 64);
+      return await authorized('/integrations/config/' + encodeURIComponent(input), 'DELETE');
+    }
     throw new Failure('denied');
   }
 

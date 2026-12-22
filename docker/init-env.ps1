@@ -10,7 +10,7 @@ if (-not $Remote -and (Test-Path -LiteralPath $file)) {
 
 $template = Get-Content -LiteralPath (Join-Path $PSScriptRoot '.env.example') -Encoding utf8
 $lines = foreach ($line in $template) {
-    if ($line -cmatch '^([A-Z_]+_PASSWORD|TAPAMS_AUTH_KEY)=$') {
+    if ($line -cmatch '^([A-Z_]+_PASSWORD|TAPAMS_AUTH_KEY|TAPAMS_CREDENTIAL_KEY)=$') {
         $line + [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
     } else {
         $line

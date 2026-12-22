@@ -142,6 +142,9 @@ sequenceDiagram
 | 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
 | --- | --- | --- | --- | --- | --- |
 | 查询连接状态<br>`listIntegrations` | `GET /integrations` | 管理员 · 分页 | `provider?` | 200 `IntegrationPage` | 查询已配置的服务与授权状态；不能读取账号密钥。 |
+| 查询组织共享 API 配置<br>`getIntegrationSettings` | `GET /integrations/config` | 登录成员 | 无 | 200 `IntegrationConfig[]` | 返回 EchoTik、生图、IP 检测、妙手的配置状态和脱敏字段，不返回明文。 |
+| 保存组织共享 API 凭据<br>`saveIntegrationSettings` | `PUT /integrations/config/{provider}` | 管理员或操作员 | `{ fields: { ... } }` | 200 `IntegrationConfig` | 只提交需要更新的字段；服务端 AES-256-GCM 加密，前端只填写用户名、密码或密钥。 |
+| 清除组织共享 API 凭据<br>`deleteIntegrationSettings` | `DELETE /integrations/config/{provider}` | 管理员或操作员 | 无 | 200 状态 | 只清除本系统共享凭据，不删除第三方账号。 |
 | 查询妙手授权候选店铺<br>`listShopOptions` | `GET /shop-options` | 管理员 · 分页 | `integration_id`、`platform`、`site` | 200 `ShopOptionPage` | 从已验证的授权范围读取，候选不等于已加入本系统。 |
 | 同步店铺授权与名称<br>`syncShops` | `POST /shops/sync` | 管理员 · K | Body `ShopSource` | 202 `Queued` | 只刷新授权资料，不恢复已移除店铺，也不自动把候选加入店铺库。 |
 | 查询店铺库<br>`listShops` | `GET /shops` | 登录成员 · 分页 | `integration_id?`、`platform?`、`site?`、`include_removed?` | 200 `ShopPage` | 默认只列可见且未移除的店铺。 |

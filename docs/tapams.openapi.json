@@ -707,6 +707,43 @@
         }
       }
     },
+    "/integrations/config": {
+      "get": {
+        "tags": ["第三方服务配置"],
+        "summary": "查询组织共享 API 配置（脱敏）",
+        "operationId": "getIntegrationSettings",
+        "x-actor": "已登录成员",
+        "responses": {
+          "200": {"description": "成功", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/IntegrationConfig"}}}}},
+          "401": {"$ref": "#/components/responses/Error401"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/integrations/config/{provider}": {
+      "parameters": [{"name": "provider", "in": "path", "required": true, "schema": {"type": "string", "enum": ["echotik", "image_generation", "ip_detection", "miaoshou"]}}],
+      "put": {
+        "tags": ["第三方服务配置"],
+        "summary": "保存组织共享 API 凭据",
+        "operationId": "saveIntegrationSettings",
+        "x-actor": "管理员或操作员",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntegrationCredentialPatch"}}}},
+        "responses": {
+          "200": {"description": "成功，仅返回脱敏配置", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntegrationConfig"}}}},
+          "400": {"$ref": "#/components/responses/Error400"},
+          "401": {"$ref": "#/components/responses/Error401"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      },
+      "delete": {
+        "tags": ["第三方服务配置"],
+        "summary": "清除组织共享 API 凭据",
+        "operationId": "deleteIntegrationSettings",
+        "x-actor": "管理员或操作员",
+        "responses": {"200": {"description": "成功，仅返回状态"}, "401": {"$ref": "#/components/responses/Error401"}, "403": {"$ref": "#/components/responses/Error403"}}
+      }
+    },
     "/shop-options": {
       "get": {
         "tags": [
@@ -8180,6 +8217,47 @@
             "minLength": 1,
             "description": "末页省略，翻页时不得改变筛选条件"
           }
+        }
+      },
+      "IntegrationCredentialPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fields"],
+        "properties": {
+          "fields": {
+            "type": "object",
+            "description": "只提交需要新增或更新的字段；空字段保持原值",
+            "additionalProperties": {"type": "string", "maxLength": 4096}
+          }
+        }
+      },
+      "IntegrationConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["provider", "label", "auth_mode", "fields", "required", "note", "configured", "state", "credential_fields"],
+        "properties": {
+          "provider": {"type": "string"},
+          "label": {"type": "string"},
+          "auth_mode": {"type": "string"},
+          "base_url": {"type": "string"},
+          "fields": {"type": "array", "items": {"type": "string"}},
+          "required": {"type": "array", "items": {"type": "string"}},
+          "note": {"type": "string"},
+          "configured": {"type": "boolean"},
+          "state": {"type": "string"},
+          "updated_at": {"type": "string", "format": "date-time"},
+          "credential_fields": {"type": "array", "items": {"$ref": "#/components/schemas/IntegrationCredentialField"}}
+        }
+      },
+      "IntegrationCredentialField": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "configured", "secret"],
+        "properties": {
+          "key": {"type": "string"},
+          "configured": {"type": "boolean"},
+          "masked_value": {"type": "string"},
+          "secret": {"type": "boolean"}
         }
       },
       "ShopOptionPage": {

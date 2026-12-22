@@ -128,7 +128,7 @@ erDiagram
 | `members` | `user_id→users`、`role text`、`state text` | `U(user_id)`；一期角色建议为管理员、运营、只读。禁用成员时撤销会话，保留历史操作人 |
 | `devices` | `device_key text`、`label text`、`registered_by→members`、`client_version text`、`capabilities text[]`、`last_seen_at timestamptz?`、`state text` | `U(registered_by,device_key)`；设备标识由注册流程分配，不是访问密钥。可用能力如本机浏览器、图片合成；在线由最后心跳推导 |
 | `sessions` | `member_id→members`、`device_id→devices`、`refresh_digest bytea`、`expires_at timestamptz`、`revoked_at timestamptz?` | `U(refresh_digest)`；仅保存高熵刷新凭证的验证摘要，校验组织、成员、设备和有效期；服务进程不借用用户会话 |
-| `integrations` | `provider text`、`account_key text`、`credential_ref text`、`state text`、`expires_at timestamptz?`、`last_checked_at timestamptz?` | `U(provider,account_key)`。妙手、趋势、生图、专业检测等授权连接；只存密钥管理系统中的引用 |
+| `integrations` | `provider text`、`account_key text`、`credential_ref text`、`credential_ciphertext bytea?`、`credential_fingerprint text?`、`state text`、`expires_at timestamptz?`、`last_checked_at timestamptz?` | `U(provider,account_key)`。妙手、趋势、生图、专业检测等授权连接；组织共享配置使用 `account_key='shared'`，凭据以服务端 AES-256-GCM 密文保存，前端只读脱敏状态；迁移 `00023` 新增密文列 |
 | `shops` | `integration_id→integrations`、`platform text`、`site text`、`external_shop_id text`、`name text`、`auth_state text`、`auth_expires_at timestamptz?`、`last_synced_at timestamptz?`、`removed_at timestamptz?`、`removed_by→members?` | `U(integration_id,platform,site,external_shop_id)`。授权状态 `active / expired / revoked / unknown` 与本系统选用状态分离，名称不是唯一键 |
 | `device_shops` | `device_id→devices`、`shop_id→shops`、`binding_key text`、`enabled boolean`、`verified_at timestamptz?` | `U(device_id,shop_id)`；限本地操作授权范围。绑定标识映射到本机配置，不存浏览器路径、Cookie、CDP 地址或密码 |
 

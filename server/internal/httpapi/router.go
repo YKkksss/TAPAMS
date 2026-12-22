@@ -92,6 +92,7 @@ func routerWithServicesAndDesigns(ready func(context.Context) error, service *id
 		c.JSON(http.StatusOK, gin.H{"status": "ready"})
 	})
 	registerIdentity(r, service)
+	registerIntegrationCredentials(r, service)
 	if assetService != nil {
 		registerAssets(r, service, assetService)
 		registerSources(r, service)

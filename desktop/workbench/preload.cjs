@@ -16,5 +16,8 @@ contextBridge.exposeInMainWorld('pod', {
     return () => ipcRenderer.removeListener('pod:update',receiver);
   },
   logout: () => ipcRenderer.invoke('pod:logout'),
-  batches: () => ipcRenderer.invoke('pod:batches')
+  batches: () => ipcRenderer.invoke('pod:batches'),
+  integrations: () => ipcRenderer.invoke('pod:integrations'),
+  saveIntegration: (provider, fields) => ipcRenderer.invoke('pod:saveIntegration',{provider,fields}),
+  deleteIntegration: provider => ipcRenderer.invoke('pod:deleteIntegration',provider)
 });

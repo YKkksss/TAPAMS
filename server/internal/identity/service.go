@@ -77,10 +77,11 @@ type Session struct {
 }
 
 func permissions(role string) []string {
-	p := []string{"getMe", "listBatches", "getBatch", "listSteps", "subscribeEvents", "logout", "assetRead", "assetDownload", "listSources", "getSource"}
+	p := []string{"getMe", "listBatches", "getBatch", "listSteps", "subscribeEvents", "logout", "assetRead", "assetDownload", "listSources", "getSource", "getIntegrationSettings"}
 	if role == "operator" || role == "admin" {
 		p = append(p, "devicePresence", "assetUpload", "assetComplete", "claimTask", "renewTask", "authorizeSubmission", "returnTask", "cancelBatch", "resumeStep", "retryStep")
 		p = append(p, "createSource", "correctSources", "confirmSources")
+		p = append(p, "saveIntegrationSettings")
 	}
 	if role == "admin" {
 		p = append(p, "listDevices", "listIntegrations", "listAudit", "listUsage")

@@ -99,6 +99,7 @@ services:
       TAPAMS_WORKSTATION_ORG: ${TAPAMS_WORKSTATION_ORG:-}
       TAPAMS_WORKSTATION_MEMBER: ${TAPAMS_WORKSTATION_MEMBER:-}
       TAPAMS_AUTH_KEY: ${TAPAMS_AUTH_KEY:?请先配置独立的身份签名密钥}
+      TAPAMS_CREDENTIAL_KEY: ${TAPAMS_CREDENTIAL_KEY:?请先配置第三方凭据加密密钥}
       DATABASE_URL: postgres://tapams_api:${API_DB_PASSWORD}@postgres:5432/tapams?sslmode=disable
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       OBJECT_STORAGE_ENDPOINT: ${OBJECT_STORAGE_ENDPOINT:-http://minio:9000}

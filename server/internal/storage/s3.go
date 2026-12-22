@@ -2,6 +2,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -187,6 +188,14 @@ func (s *Store) Open(ctx context.Context, key string) (*s3.GetObjectOutput, erro
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
 	})
+}
+
+func (s *Store) SavePNG(ctx context.Context, key string, data []byte) error {
+	if int64(len(data)) > s.MaxObjectBytes() {
+		return errors.New("生成图片超出容量限制")
+	}
+	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(key), Body: bytes.NewReader(data), ContentType: aws.String("image/png")})
+	return err
 }
 
 func (s *Store) Delete(ctx context.Context, key string) error {

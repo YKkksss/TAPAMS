@@ -54,7 +54,7 @@ async function launch(mode) {
   page.setDefaultTimeout(12000)
   if (mode==='packaged') {
     await page.getByRole('heading',{name:'首页'}).waitFor()
-    await page.getByRole('link',{name:'待办',exact:true}).click()
+    await page.getByRole('link',{name:'任务中心',exact:true}).click()
     return page
   }
   await page.getByRole('heading',{name:'登录工作台'}).waitFor()
@@ -64,7 +64,7 @@ async function launch(mode) {
   if (mode==='test') await page.getByLabel('确认密码').fill(password)
   await page.locator('button[type=submit]').click()
   await page.getByRole('heading',{name:'首页'}).waitFor()
-  await page.getByRole('link',{name:'待办',exact:true}).click()
+  await page.getByRole('link',{name:'任务中心',exact:true}).click()
   return page
 }
 const password=randomBytes(18).toString('hex')
@@ -116,7 +116,7 @@ try {
   await visible('印花提取')
   await page.getByRole('link',{name:'设置'}).click()
   await visible('执行中 42%',35000)
-  await page.getByRole('link',{name:'待办'}).click()
+  await page.getByRole('link',{name:'任务中心'}).click()
   await page.locator('summary').click()
   await page.getByText(/进行中 · 42%/).waitFor({timeout:26000})
   console.log('切页和任务续约通过')

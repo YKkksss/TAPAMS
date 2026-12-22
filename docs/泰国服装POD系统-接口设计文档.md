@@ -202,8 +202,12 @@ sequenceDiagram
 | 查印花与审核队列<br>`listDesigns` | `GET /design-versions` | 登录成员 · 分页 | `state?`、`source_id?`、`face_mode?`、`print_code?` | 200 `DesignVersionPage` | 按版本状态、来源、印面及编码筛选。 |
 | 查印花版本及正反面<br>`getDesign` | `GET /design-versions/{id}` | 登录成员 | 无 | 200 `DesignVersion` | 已冻结版本不随新编辑变化。 |
 | 从旧版本创建修订<br>`reviseDesign` | `POST /design-versions/{id}/revisions` | 运营 · K | Body `Revision` | 201 `DesignVersion` | 替换素材需新版本重新检查、审核，不把已有编号指向新文件。 |
-| 提交 AI 二次创作<br>`createGeneration` | `POST /design-versions/{id}/generations` | 运营 · K | Body `GenerationIn` | 202 `Queued` | 唯一外部生图入口（直传生成也进入此流程）。张数或套数按输入印面确定，resource_id 是生成任务 ID。 |
-| 查看裂变结果和候选配对<br>`getGeneration` | `GET /generations/{id}` | 登录成员 | 无 | 200 `GenerationJob` | 只计完整候选，不把人工采纳量作为生成总数。 |
+| 创建创作批次 `createGeneration` | `POST /generations` | confirmSources | StudioSettings | 200 {id} | 请求体 request_key 为 UUID，相同请求复用批次。simulation 仅演练；free 1～10 需提示词，trial 1 组，variation 每个版本 5～10 组；最多 20 个版本，或 1～2 张参考资产（正、背），不能混传。 |
+| 成套结果 `getGeneration` | `GET /generations/{id}` | listSources | 无 | 200 StudioJob | succeeded 按完整组计数；result.version_id 表示已入库。 |
+| 生成历史 `listGenerations` | `GET /generations` | listSources | before 可选，上页末条 created_at | 200 StudioJob[] | 组织共享，按批次倒序，每页最多 12 批。 |
+| 选择入库 `adoptGeneration` | `POST /generations/{id}/adopt` | confirmSources | steps：候选步骤 UUID 数组 | 200 {id} | 同一候选重复入库不新建版本；模拟图不得正式发号。 |
+| 重试 `retryGeneration` | `POST /generations/{id}/retry` | confirmSources | 无 | 200 {id} | 仅 failed 步骤，结果未知不重发。 |
+| 取消 `cancelGeneration` | `POST /generations/{id}/cancel` | confirmSources | 无 | 200 {id} | 仅取消排队项，已执行的结果保留。 |
 
 ### 3.6 合规与终审
 

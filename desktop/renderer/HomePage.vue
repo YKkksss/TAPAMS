@@ -6,9 +6,11 @@ import {kinds,states} from './taskLabels'
 
 const props=defineProps<{username:string;rows:Batch[];busy:boolean;error:boolean}>()
 const shortcuts=[
-  {href:'#/sources',icon:Images,label:'选品中心',detail:'本地素材与印花库'},
+  {href:'#/sources',icon:Images,label:'选品中心',detail:'本地素材与提取'},
+  {href:'#/prints',icon:Layers,label:'印花中心',detail:'审核与印花编号'},
+  {href:'#/studio',icon:Images,label:'AI 创作中心',detail:'自由生图与印花裂变'},
   {href:'#/catalog',icon:PackageOpen,label:'商品库',detail:'基础商品与服装模板'},
-  {href:'#/inbox',icon:Inbox,label:'待办',detail:'本机任务与服务端批次'}
+  {href:'#/inbox',icon:Inbox,label:'任务中心',detail:'本机任务与服务端批次'}
 ]
 const attention=(row:Batch)=>row.counts.failed>0 || row.counts.uncertain>0
 const metrics=computed(()=>[
@@ -40,7 +42,7 @@ const metrics=computed(()=>[
     </dl>
   </section>
   <section>
-    <div class="title"><h2>最近动态</h2><a href="#/inbox">查看全部待办<ArrowRight :size="15"/></a></div>
+    <div class="title"><h2>最近动态</h2><a href="#/inbox">查看全部任务<ArrowRight :size="15"/></a></div>
     <div v-if="error || !rows.length" class="placeholder"><Inbox :size="26"/>{{error?'批次暂不可用':busy?'正在同步批次…':'暂无服务端批次'}}</div>
     <table v-else>
       <thead><tr><th>任务类型</th><th>创建时间</th><th>成功步骤</th><th>状态</th></tr></thead>

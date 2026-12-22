@@ -22,9 +22,10 @@ const prints=['100000','00009'].map((print_code,index)=>({
 }));
 const art=new Map(prints.flatMap(item=>item.faces.map(face=>[face.art_asset_id,face.side])));
 const artBytes=side=>require('node:fs').readFileSync(pathOf.join(process.env.P04_TEST_ROOT,side+'.png'));
+let studioJob
 app.setPath('appData', process.env.P04_TEST_ROOT);
 const account = {organization_id:'org', member_id:'member', device_id:'device', display_name:'测试成员',
-  role:'operator',permissions:['listBatches','devicePresence','assetUpload','assetComplete','assetRead','assetDownload','listSteps','listSources','createSource','listCatalog']};
+  role:'operator',permissions:['listBatches','devicePresence','assetUpload','assetComplete','assetRead','assetDownload','listSteps','listSources','createSource','listCatalog','confirmSources']};
 global.fetch = async (url, options) => {
   if (process.env.P04_OFFLINE === '1') throw new Error('offline');
   if (new URL(url).origin === 'https://storage.invalid') {
@@ -67,6 +68,21 @@ global.fetch = async (url, options) => {
   if (!['Bearer access-test','Bearer access-next'].includes(options.headers.Authorization)) return new Response(null,{status:401});
   if (path === '/api/v1/sessions/current') return new Response(null,{status:204});
   if (path === '/api/v1/me') return Response.json(account);
+  if (path === '/api/v1/compliance/policy') return Response.json({check_enabled:true,ip_enabled:false,ip_configured:false});
+  if (path.startsWith('/api/v1/generations')) {
+    if (path.endsWith('/adopt')) {
+      if(!body.steps.includes(studioJob.steps[0].id))return new Response(null,{status:400})
+      studioJob.steps[0].result.version_id=prints[0].version_id
+      return Response.json({id:studioJob.id})
+    }
+    if(options.method==='POST'){
+      if(body.model!=='simulation'||body.mode!=='trial'||body.count!==1||body.versions[0]!==prints[0].version_id)return new Response(null,{status:400})
+      studioJob={id:randomUUID(),state:'succeeded',settings:body,created_at:new Date().toISOString(),
+        steps:[{id:randomUUID(),state:'succeeded',input:{label:'正背配对',slot:1,faces:prints[0].faces},result:{elapsed_ms:100,faces:prints[0].faces}}]}
+      return Response.json({id:studioJob.id})
+    }
+    return Response.json(path.endsWith('/generations')?[studioJob]:studioJob)
+  }
   if (path === '/api/v1/designs') {
     for (const item of prints) for (const face of item.faces) {
       const data=artBytes(face.side);

@@ -56,6 +56,7 @@ async function cancel(task:{key:string}) {
       <details v-for="row in shownRemote" :key="row.id" :open="expanded===row.id">
         <summary @click.prevent="expanded=expanded===row.id?'':row.id"><span><b>{{kinds[row.kind]||row.kind}}</b><small>{{new Date(row.created_at).toLocaleString('zh-CN')}}</small></span><span class="progress">{{row.counts.succeeded}} / {{row.counts.total}} 步</span><span :class="{danger:row.counts.failed||row.counts.uncertain}">{{row.counts.uncertain?'待核实':states[row.state]||row.state}}</span><ChevronDown/></summary>
         <p>批次编号：{{row.id}}</p><p>待处理 {{row.counts.pending}}　待核实 {{row.counts.uncertain}}　失败 {{row.counts.failed}}　已取消 {{row.counts.cancelled}}</p>
+        <button v-if="row.kind==='generate'" @click="$emit('batch',row.id)">查看生成结果</button>
         <template v-if="canRead&&expanded===row.id"><p v-if="!detail">{{failed?'步骤暂不可用':'正在读取步骤…'}}</p><p v-for="step in detail?.rows" :key="step.id">{{kinds[step.kind]||step.kind}} · {{phases[step.state]||states[step.state]||step.state}} · {{step.progress}}% <span v-if="step.error" class="danger">{{step.error}}</span></p><p v-if="detail?.more">仅显示最近 100 个步骤</p></template>
       </details>
     </div>

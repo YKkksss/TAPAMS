@@ -3,6 +3,8 @@ import {onMounted,onUnmounted,ref} from 'vue'
 import {Orbit, House, Inbox, Settings2, Menu, Monitor, LogOut, RefreshCw, Images, PackageOpen} from '@lucide/vue'
 import HomePage from './HomePage.vue'
 import SourcingPage from './SourcingPage.vue'
+import StudioPage from './StudioPage.vue'
+import {Sparkles,Palette} from '@lucide/vue'
 import type {Profile, Batch, Appearance} from './model'
 import AccountPage from './AccountPage.vue'
 import InboxPage from './InboxPage.vue'
@@ -14,7 +16,17 @@ const station = ref<Profile|null>(null)
 const initialized = ref(false)
 const leaving = ref(false)
 const reconnecting = ref(false)
-const titles = {home:'首页',sources:'选品中心',catalog:'商品库',inbox:'待办',settings:'设置'}
+const titles = {home:'首页',sources:'选品中心',prints:'印花中心',studio:'AI 创作中心',catalog:'商品库',inbox:'任务中心',settings:'设置'}
+const studioSelection=ref<string[]>([])
+const studioBatch=ref('')
+function openBatch(id:string){
+  studioBatch.value=id
+  location.hash='#/studio'
+}
+function createFrom(ids:string[]){
+  studioSelection.value=ids
+  location.hash='#/studio'
+}
 type Page = keyof typeof titles
 const page = ref<Page>('home')
 const open = ref(false)
@@ -41,6 +53,8 @@ function reconnect() {
   delay = Math.min(delay * 2, 30000)
 }
 function enterHome() {
+  studioSelection.value=[]
+  studioBatch.value=''
   page.value='home'
   open.value=false
   if (location.hash!=='#/home') location.replace('#/home')
@@ -148,8 +162,10 @@ onUnmounted(() => {
         <nav class="workbench-nav" @click="open=false">
           <a href="#/home" :aria-current="page==='home'?'page':undefined"><House/>首页<i v-if="page==='home'" class="ws-shell-active-dot"/></a>
           <a href="#/sources" :aria-current="page==='sources'?'page':undefined"><Images/>选品中心<i v-if="page==='sources'" class="ws-shell-active-dot"/></a>
+          <a href="#/prints" :aria-current="page==='prints'?'page':undefined"><Palette/>印花中心<i v-if="page==='prints'" class="ws-shell-active-dot"/></a>
+          <a href="#/studio" :aria-current="page==='studio'?'page':undefined"><Sparkles/>AI 创作中心<i v-if="page==='studio'" class="ws-shell-active-dot"/></a>
           <a href="#/catalog" :aria-current="page==='catalog'?'page':undefined"><PackageOpen/>商品库<i v-if="page==='catalog'" class="ws-shell-active-dot"/></a>
-          <a href="#/inbox" :aria-current="page==='inbox'?'page':undefined"><Inbox/>待办<i v-if="page==='inbox'" class="ws-shell-active-dot"/></a>
+          <a href="#/inbox" :aria-current="page==='inbox'?'page':undefined"><Inbox/>任务中心<i v-if="page==='inbox'" class="ws-shell-active-dot"/></a>
           <a href="#/settings" :aria-current="page==='settings'?'page':undefined"><Settings2/>设置<i v-if="page==='settings'" class="ws-shell-active-dot"/></a>
         </nav>
         <div class="ws-shell-bottom">
@@ -172,10 +188,11 @@ onUnmounted(() => {
       <p v-if="station.saveFailed" role="alert">本机无法安全保存会话，关闭工作台后需重新登录。</p>
       <TransferBar v-if="(page==='inbox' || page==='settings') && !warning" :profile="station"/>
       <HomePage v-if="page==='home'" :rows="batches" :busy="busy" :error="!!warning" :username="station.username"/>
-      <SourcingPage v-else-if="page==='sources'" :profile="station"/>
+      <SourcingPage v-else-if="page==='sources'||page==='prints'" :key="page" :library="page==='prints'" :profile="station" @create="createFrom" @batch="openBatch"/>
+      <StudioPage v-else-if="page==='studio'" :initial="studioSelection" :batch="studioBatch" @consumed="studioSelection=[];studioBatch=''"/>
       <CatalogPage v-else-if="page==='catalog'" :profile="station"/>
       <SettingsPage v-else-if="page==='settings'" :profile="station" :look="appearance" @change="setLook"/>
-      <InboxPage v-else :rows="batches" :runtime="station.runtime" :busy="busy" :error="!!warning" :can-read="!!station && !warning" @refresh="sync()"/>
+      <InboxPage v-else :rows="batches" :runtime="station.runtime" :busy="busy" :error="!!warning" :can-read="!!station && !warning" @refresh="sync()" @batch="openBatch"/>
     </main>
   </template>
 </template>

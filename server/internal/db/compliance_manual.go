@@ -24,7 +24,8 @@ type DesignFaceFacts struct {
 
 func (q *Queries) GetDesignFaceFacts(ctx context.Context, org, version pgtype.UUID) (DesignFaceFacts, error) {
 	var row DesignFaceFacts
-	err := q.db.QueryRow(ctx, `SELECT count(*)::int,COALESCE(bool_and(a.state='ready' AND a.kind='print_art'),false),
+	err := q.db.QueryRow(ctx, `SELECT count(*)::int,COALESCE(bool_and(a.state='ready' AND (a.kind='print_art' OR
+		(a.kind='source' AND EXISTS(SELECT 1 FROM app.source_images i WHERE i.org_id=f.org_id AND i.id=f.reference_image_id AND i.asset_id=a.id)))),false),
 		COALESCE(jsonb_agg(f.quality) FILTER (WHERE f.id IS NOT NULL),'[]'::jsonb),
 		COALESCE(jsonb_agg(jsonb_build_object(
 			'mime_type',a.mime_type,'size_bytes',a.size_bytes,'width_px',a.width_px,

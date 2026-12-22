@@ -9,6 +9,7 @@ import (
 
 	"github.com/hibiken/asynq"
 
+	"tapams/server/internal/creative"
 	"tapams/server/internal/platform"
 	"tapams/server/internal/queue"
 )
@@ -40,6 +41,7 @@ func run() error {
 		return err
 	}
 	publisher := queue.NewPublisher(services.Postgres, services.Redis, queue.PublisherConfig{})
+	go creative.Run(ctx, services.Postgres, services.Storage)
 	go func() {
 		if err := publisher.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("Outbox 发布器退出", "error", err)

@@ -145,6 +145,19 @@ func (s *Service) Review(ctx context.Context, sc *identity.Scope, versionID uuid
 	if err != nil {
 		return ReviewResult{}, err
 	}
+	if in.Decision == "approve" {
+		var flags []struct {
+			Simulation bool `json:"simulation"`
+		}
+		if json.Unmarshal(facts.Quality, &flags) != nil {
+			return ReviewResult{}, ErrBlocked
+		}
+		for _, flag := range flags {
+			if flag.Simulation {
+				return ReviewResult{}, ErrBlocked
+			}
+		}
+	}
 	batchID, stepID := uuid.New(), uuid.New()
 	input := json.RawMessage(fmt.Sprintf(`{"design_version_id":%q,"decision":%q}`, versionID.String(), in.Decision))
 	hash := sha256.Sum256([]byte(requestKey))

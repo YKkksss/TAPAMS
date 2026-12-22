@@ -26,6 +26,7 @@ function createSourcing(options) {
       async exists(hash,opts) {
         const page=await api('/sources?sha256='+hash,'GET',undefined,opts);
         if (!page.items.length) return false;
+        if(job.printOnly) await confirmUpload(page.items[0],opts);
         job.category=page.items[0].category;
         job.state='duplicate';
         return true;
@@ -40,6 +41,7 @@ function createSourcing(options) {
           group_id:job.group,asset_id:meta.id,name:job.name,...prediction
         },opts);
         job.category=result.item.category;
+        if(job.printOnly) await confirmUpload(result.item,opts);
         job.state=result.duplicate?'duplicate':'ready';
         const thumb=preview(image,300);
         remember([meta.id,meta.sha256,meta.size_bytes].join(':'),thumb);
@@ -57,11 +59,16 @@ function createSourcing(options) {
       tick++;
     } catch (e) {
       job.state=cancel.aborted?'cancelled':'failed';
-      job.error=e.message==='integrity'?'图片格式或尺寸不支持':'上传或登记失败';
+      job.error=e.message==='integrity'?'图片格式或尺寸不支持':e.message==='garment'?'已归为服装，请在选品中心确认':'上传或登记失败';
     } finally {
       delete job.controller;
       publish();
     }
+  }
+  async function confirmUpload(row,opts){
+    if(row.category!=='print')return;
+    await api('/sources/confirm','POST',{items:[{id:row.id,revision:row.revision}],face_mode:'front',generate:false,count:0},opts);
+    tick++;
   }
   // 只保留当前一份原始文件和有限的缩略图；切换工作台页面不打断队列。
   async function drain() {
@@ -140,6 +147,33 @@ function createSourcing(options) {
   }
   async function command(input) {
     const {action,id}=input;
+    if (action==='studio') {
+      const {op,body}=input;
+      if (op==='history') return api('/generations'+(input.before?'?before='+encodeURIComponent(input.before):''));
+      if (op==='get' && uuid.test(id)) return api('/generations/'+id);
+      if (!allowed('confirmSources')) throw Error('denied');
+      if (op==='create') return api('/generations','POST',body);
+      if (['adopt','retry','cancel'].includes(op) && uuid.test(id)) return api('/generations/'+id+'/'+op,'POST',body);
+      if (op==='reference' && allowed('assetUpload') && allowed('assetComplete')) {
+        const file=await dialogs.open();
+        if (!file) return null;
+        const job={path:file,kind:'print_art',key:'studio-'+randomUUID()};
+        const upload=createFiles({...options,update:()=>{},source:{job,exists:async()=>false,complete:async()=>{}}});
+        await upload(signal);
+        return job.id;
+      }
+      if (op==='download' && uuid.test(id) && allowed('assetRead') && allowed('assetDownload')) {
+        const meta=await api('/assets/'+id);
+        if(meta.state!=='ready'||meta.kind!=='print_art'||meta.mime_type!=='image/png') throw Error('invalid');
+        const save=await dialogs.save('studio-'+id+'.png');
+        if(!save)return null;
+        if(path.extname(save).toLowerCase()!=='.png')throw Error('invalid');
+        const bytes=await createFiles({...options,source:{preview:true,job:{id,meta}}})(signal);
+        await require('node:fs/promises').writeFile(save,bytes,{flag:'wx',signal});
+        return true;
+      }
+      throw Error('invalid');
+    }
     if (action==='picture') return picture(id,!!input.large);
     if (action==='copyCode' && validCode(input.code)) {
       await dialogs.copyCode(input.code);
@@ -192,6 +226,7 @@ function createSourcing(options) {
     if (action==='extract') return extract(input);
     if (!allowed('createSource')) throw Error('invalid');
     if (action==='choose' || action==='drop') {
+      if(input.printOnly && !allowed('confirmSources')) throw Error('denied');
       const files=action==='drop'?input.files:await dialogs.multiple();
       if (signal.aborted || !files?.length) return null;
       const imports=jobs.filter(j=>j.kind!=='download');
@@ -200,7 +235,7 @@ function createSourcing(options) {
       const group=randomUUID();
       for (const file of files) {
         const valid=path.isAbsolute(file)&&/\.(png|jpe?g)$/i.test(file);
-        jobs.push({key:randomUUID(),group,kind:'upload',name:path.basename(file),path:file,
+        jobs.push({key:randomUUID(),group,kind:'upload',printOnly:input.printOnly===true,name:path.basename(file),path:file,
           state:valid?'queued':'invalid',progress:0,error:valid?'':'仅支持 PNG、JPEG'});
       }
     } else if (action==='clear') {

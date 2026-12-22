@@ -13,7 +13,7 @@ async function login(page) {
   await page.getByRole('button',{name:'登录',exact:true}).click()
 }
 
-test('P11 编号筛选、复制、单面下载、双面冲突回滚与仅重试失败项', async t => {
+test('P11 编号下载与冲突回滚、P09 双面试生成入库与继续二创', async t => {
   const dir=mkdtempSync(path.join(tmpdir(),'tapams-p11-'))
   let app
   t.after(async()=>{
@@ -33,9 +33,8 @@ test('P11 编号筛选、复制、单面下载、双面冲突回滚与仅重试�
   page.setDefaultTimeout(6000)
   await app.evaluate(({clipboard})=>{clipboard.writeText=async code=>{globalThis.copied=code}})
   await login(page)
-  await page.getByRole('link',{name:'选品中心',exact:true}).click()
+  await page.getByRole('link',{name:'印花中心',exact:true}).click()
   const click=name=>page.getByRole('button',{name,exact:true}).click()
-  await click('印花库')
   await page.getByLabel('印花排序').selectOption('asc')
   await page.locator('.print-code').first().waitFor()
   assert.match(await page.locator('.print-code').first().innerText(),/00009/)
@@ -54,9 +53,20 @@ test('P11 编号筛选、复制、单面下载、双面冲突回滚与仅重试�
   await page.getByRole('row').filter({hasText:'印花下载'}).getByRole('button',{name:'重试'}).click()
   await page.getByRole('row').filter({hasText:'印花下载'}).getByText('已保存').waitFor()
   for(const side of ['front','back']) assert.deepEqual(readFileSync(file('100000_'+side+'.png')),readFileSync(file(side+'.png')))
+  await page.getByRole('link',{name:'印花中心',exact:true}).click()
+  await page.locator('.design-card').filter({hasText:'100000'}).getByRole('button',{name:'AI 裂变'}).click()
+  await click('试生成 1 组')
+  await page.locator('.studio .gallery article, .studio [role=alert]').first().waitFor()
+  assert.match(await page.locator('.studio').innerText(),/正背配对/)
+  await click('入库')
+  await page.getByText('已入库',{exact:true}).waitFor()
+  await click('生成历史')
+  await page.locator('.record').waitFor()
+  await click('继续二创')
+  assert.equal(await page.locator('.refs .asset-preview').count(),2)
 })
 
-test('登录进入首页、待办导航、批次、外观与窄屏导航', async t => {
+test('登录进入首页、任务中心导航、批次、外观与窄屏导航', async t => {
   const dir = mkdtempSync(path.join(tmpdir(),'tapams-p04b-'))
   let app
   t.after(async () => {
@@ -89,8 +99,8 @@ test('登录进入首页、待办导航、批次、外观与窄屏导航', async
   await page.setViewportSize({width:1200,height:800})
   await page.getByRole('cell',{name:'印花提取'}).waitFor()
   await shot('home')
-  await page.getByRole('link',{name:'查看全部待办'}).click()
-  await page.getByRole('heading',{name:'待办'}).waitFor()
+  await page.getByRole('link',{name:'查看全部任务'}).click()
+  await page.getByRole('heading',{name:'任务中心'}).waitFor()
   assert.equal(await page.locator('input[type=password]').count(),0)
   await page.getByText('印花提取',{exact:true}).waitFor()
   const foreign = await app.evaluate(async ({BrowserWindow},preload) => {
@@ -127,7 +137,7 @@ test('登录进入首页、待办导航、批次、外观与窄屏导航', async
   assert.equal(await page.locator('html').getAttribute('data-cockpit-accent'),'violet')
   assert.equal(await page.locator('html').getAttribute('data-cockpit-theme'),'light')
   await shot('settings')
-  await page.getByRole('link',{name:'选品中心'}).click()
+  await page.getByRole('link',{name:'选品中心',exact:true}).click()
   await page.getByText('暂无本地素材',{exact:false}).waitFor()
   for (const width of [2560,1920,1440,1280,1000]) {
     await page.setViewportSize({width,height:900})
@@ -150,7 +160,7 @@ test('登录进入首页、待办导航、批次、外观与窄屏导航', async
   assert.equal(await page.evaluate(() => typeof window.require),'undefined')
   assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)),/access-test|refresh-test|sample/)
   await click('菜单')
-  await page.getByRole('link',{name:'待办'}).click()
+  await page.getByRole('link',{name:'任务中心'}).click()
   await page.getByText('印花提取',{exact:true}).waitFor()
   assert.doesNotMatch(await page.locator('body').innerText(),/组织代码|运营/)
 })
@@ -182,8 +192,8 @@ test('进程重启恢复加密会话，主动退出和取消勾选均不保留',
   page=await open()
   await page.getByRole('heading',{name:'首页'}).waitFor()
   assert.notDeepEqual(readFileSync(file),encrypted)
-  await page.getByRole('link',{name:'待办',exact:true}).click()
-  await page.getByRole('heading',{name:'待办'}).waitFor()
+  await page.getByRole('link',{name:'任务中心',exact:true}).click()
+  await page.getByRole('heading',{name:'任务中心'}).waitFor()
   await page.getByRole('button',{name:'退出登录'}).click()
   await page.getByText('登录工作台').waitFor()
   assert.throws(()=>readFileSync(file),{code:'ENOENT'})

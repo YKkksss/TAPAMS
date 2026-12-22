@@ -5,7 +5,21 @@ import type {Category,Profile,Source,Result,Design} from './model'
 import AssetPreview from './AssetPreview.vue'
 
 const source=window.pod.source
-const props=defineProps<{profile:Profile}>()
+const props=defineProps<{profile:Profile;library:boolean}>()
+const emit=defineEmits<{create:[ids:string[]];batch:[id:string]}>()
+let lastQuick='',quickKey=''
+async function quick(){
+  const versions=[...variations.value]
+  if(!versions.length||saving.value)return
+  saving.value=true
+  error.value=''
+  if(lastQuick!==versions.join()){lastQuick=versions.join();quickKey=crypto.randomUUID()}
+  try{
+    const result=await source<{id:string}>('studio',{op:'create',body:{mode:'variation',request_key:quickKey,model:'simulation',versions,count:5,width:1024,height:1024,transparent:true,strength:60,style:'保持原风格'}})
+    if(result.ok)emit('batch',result.value.id)
+    else error.value='提交未确认，请先核对生成历史。'
+  }finally{saving.value=false}
+}
 const names={print:'印花素材',garment:'服装素材'}
 const tabs={'':'全部',...names}
 const states:Record<string,string>={queued:'排队中',uploading:'上传中',verifying:'核验中',classifying:'识别中',extracting:'提取中',ready:'已入库',duplicate:'重复，已跳过',cancelled:'已取消'}
@@ -15,7 +29,14 @@ const pending=computed(()=>jobs.value.filter(j=>['queued','uploading','verifying
 const failures=computed(()=>jobs.value.filter(j=>['failed','invalid'].includes(j.state)).length)
 const enabled=computed(()=>props.profile.permissions.includes('createSource'))
 const rows=ref<Source[]>([]), selected=ref<Source[]>([]), filter=ref<Category|''>('')
-const library=ref(false), designs=ref<Design[]>([]), designState=ref(''), designsLoading=ref(false)
+const designs=ref<Design[]>([]), designState=ref(''), designsLoading=ref(false)
+const origin=ref(''), lineage=ref(''), variations=ref<string[]>([])
+const parentOf=(d:Design)=>String(d.faces[0]?.quality?.parent_version_id||'')
+function relatives(id:string){
+  query.value=faceFilter.value=origin.value=''
+  lineage.value=id
+  if(designState.value){designState.value='';void loadDesigns()}
+}
 const query=ref(''), faceFilter=ref(''), order=ref('recent'), chosen=ref<string[]>([])
 const picking=ref(false)
 const download=computed(()=>{
@@ -26,7 +47,9 @@ const canDownload=computed(()=>['assetRead','assetDownload'].every(p=>props.prof
 const numbered=(item:Design)=>item.state==='approved' && item.review_decision==='approve' && /^\d+$/.test(item.print_code||'')
 const visibleDesigns=computed(()=>{
   const code=query.value.trim()
-  const result=designs.value.filter(item=>(!faceFilter.value || item.face_mode===faceFilter.value)
+  const result=designs.value.filter(item=>(!origin.value||item.origin===origin.value)
+    && (!lineage.value||item.version_id===lineage.value||parentOf(item)===lineage.value)
+    && (!faceFilter.value || item.face_mode===faceFilter.value)
     && (!code || item.print_code?.includes(code)))
   if(order.value==='recent') return result
   return result.sort((a,b)=>{
@@ -36,7 +59,7 @@ const visibleDesigns=computed(()=>{
 })
 const eligible=computed(()=>visibleDesigns.value.filter(numbered))
 const nextSelection=computed(()=>eligible.value.filter(item=>!chosen.value.includes(item.version_id)).slice(0,100-chosen.value.length))
-watch([query,faceFilter,designState],()=>{chosen.value=[]})
+watch([query,faceFilter,designState,origin,lineage],()=>{chosen.value=[];variations.value=[]})
 async function copyCode(code:string) {
   error.value=message.value=''
   const reply=await source('copyCode',{code})
@@ -82,6 +105,7 @@ async function loadDesigns() {
   if(seq!==designRequest || disposed) return
   designsLoading.value=false
   chosen.value=[]
+  variations.value=[]
   designs.value=reply.ok?reply.value:[]
   if (!reply.ok) error.value=describe(reply.error)
 }
@@ -110,11 +134,6 @@ async function retryDesign(item:Design) {
   const reply=await window.pod.source('retryDesign',{source_ids:item.source_ids||[item.source_id],face_mode:item.face_mode})
   if (!reply.ok) { error.value=describe(reply.error); return }
   message.value='已重新提交本机提取，请在上传记录中查看进度'
-}
-function switchView(value:boolean) {
-  library.value=value
-  error.value=''
-  if (value) { void loadPolicy(); void loadDesigns() }
 }
 async function load(more=false) {
   const seq=++serial
@@ -162,10 +181,17 @@ function reset(category:Category|''='') {
 }
 watch(()=>props.profile.runtime.sourceTick,()=>{
   clearTimeout(timer)
+  if(props.library){timer=setTimeout(()=>void loadDesigns(),350);return}
   timer=setTimeout(()=>void load(),250)
 })
-onMounted(()=>void load())
+onMounted(()=>{if(props.library){void loadPolicy();void loadDesigns()}else void load()})
 onUnmounted(()=>{disposed=true;clearTimeout(timer)})
+async function uploadPrint(){
+  const reply=await source<string|null>('choose',{printOnly:true})
+  if(!reply.ok)error.value=describe(reply.error)
+  else if(reply.value==='limit')error.value='请每次选择不超过 100 张。'
+  else message.value='已识别的单面印花自动入库，服装素材请在选品中心确认。'
+}
 async function upload(files?:File[]) {
   if (!enabled.value) return
   dragging.value=false
@@ -228,7 +254,7 @@ async function save(items:Source[],category?:Category) {
       }
     } else {
       extracted.value=null
-      message.value='已登记 '+reply.value.changed+' 组处理意图，未执行提取或生成'
+      message.value=generate.value?(reply.value.changed?'已提交模拟裂变，请在 AI 创作中心查看':'已登记过该请求，请查看生成历史'):'已确认印花，请到印花中心查看'
     }
   }
   selected.value=[]
@@ -237,11 +263,7 @@ async function save(items:Source[],category?:Category) {
 </script>
 
 <template>
-  <section class="sourcing" :class="{dragging}" @dragover.prevent="dragging=true" @dragleave.self="dragging=false" @drop.prevent="upload(Array.from($event.dataTransfer?.files||[]))">
-    <div class="row view-switch" role="tablist" aria-label="选品视图">
-      <button :aria-pressed="!library" @click="switchView(false)"><FolderOpen :size="16"/>本地素材</button>
-      <button :aria-pressed="library" @click="switchView(true)"><Picture :size="16"/>印花库</button>
-    </div>
+  <section class="sourcing" :class="{dragging}" @dragover.prevent="dragging=!library" @dragleave.self="dragging=false" @drop.prevent="!library && upload(Array.from($event.dataTransfer?.files||[]))">
     <template v-if="!library">
     <div class="row channels">
       <h2><FolderOpen/>本地素材</h2>
@@ -330,10 +352,9 @@ async function save(items:Source[],category?:Category) {
         </div>
         <p v-if="!onlyPrint">服装：待提取</p>
         <p v-if="selected.some(s=>s.category==='print') && !generate">印花：直通，待终审</p>
-        <label v-if="onlyPrint"><input type="checkbox" v-model="generate">登记 AI 裂变意图</label>
+        <label v-if="onlyPrint"><input type="checkbox" v-model="generate">模拟 AI 裂变（不收费）</label>
         <label v-if="generate">数量 <input type="number" min="5" max="10" v-model.number="count">{{mode==='pair'?'套':'张'}} / 组</label>
-        <p><small>{{selected.some(s=>s.category==='garment')&&!generate?'服装素材确认后会在本机调用 CPU 提取器；印花不会产生 AI 费用。':'本次仅登记，不执行提取或生成，不产生 AI 费用。'}}</small></p>
-        <button class="primary" :disabled="saving || (generate && (!Number.isInteger(count)||count<5||count>10))" @click="save(selected)">{{selected.some(s=>s.category==='garment')&&!generate?'确认并提取':'确认登记'}}</button>
+        <button class="primary" :disabled="saving || (generate && (!Number.isInteger(count)||count<5||count>10))" @click="save(selected)">{{!onlyPrint?'确认并提取':generate?'提交模拟裂变':'确认入库'}}</button>
       </template>
     </dialog>
     <section v-if="extracted?.images.length" class="extraction-result" aria-live="polite">
@@ -348,7 +369,10 @@ async function save(items:Source[],category?:Category) {
     </template>
     <template v-else>
       <div class="row library-toolbar">
-        <h2><Picture/>印花库</h2>
+        <button class="primary" style="margin-left:0" @click="uploadPrint"><UploadCloud :size="16"/>上传印花</button>
+        <button :disabled="!variations.length" @click="emit('create',variations)">批量裂变（{{variations.length}}）</button>
+        <button v-if="variations.length" :disabled="saving" @click="quick">快速模拟 · 每款 5 组</button>
+        <select v-model="origin" aria-label="印花来源"><option value="">全部来源</option><option value="uploaded">本地上传</option><option value="extracted">商品提取</option><option value="generated">AI 创作</option></select>
         <select v-model="designState" aria-label="印花状态" @change="loadDesigns">
           <option value="">全部状态</option><option value="candidate">待人工终审</option><option value="approved">已通过</option><option value="rejected">已驳回</option>
         </select>
@@ -357,6 +381,7 @@ async function save(items:Source[],category?:Category) {
         <button class="tool" title="刷新印花库" aria-label="刷新印花库" :disabled="designsLoading" @click="loadDesigns"><RefreshCw/></button>
       </div>
       <div class="row print-toolbar">
+        <button v-if="lineage" @click="lineage=''">来源与衍生 <X :size="14"/></button>
         <input v-model="query" type="search" inputmode="numeric" placeholder="搜索印花编号" aria-label="搜索印花编号">
         <select v-model="faceFilter" aria-label="印花面别">
           <option value="">全部面别</option><option value="front">仅正面</option><option value="back">仅背面</option><option value="pair">正背双面</option>
@@ -382,15 +407,22 @@ async function save(items:Source[],category?:Category) {
           <div class="design-faces">
             <figure v-for="face in design.faces" :key="face.id"><AssetPreview :key="[face.art_asset?.sha256,face.art_asset?.state,face.art_asset?.size_bytes].join(':')" :id="face.art_asset_id" :alt="face.side==='front'?'正面印花':'背面印花'"/><figcaption>{{face.side==='front'?'正面':'背面'}}</figcaption></figure>
           </div>
-          <small>提取时间：{{new Date(design.created_at).toLocaleString()}}</small>
+          <small>{{design.origin==='generated'?'AI 创作':design.origin==='uploaded'?'本地上传':'商品提取'}} · {{new Date(design.created_at).toLocaleString()}}</small>
+          <div class="row print-ops">
+            <label v-if="design.state!=='rejected'"><input type="checkbox" v-model="variations" :value="design.version_id" :disabled="variations.length>=20&&!variations.includes(design.version_id)">批选</label>
+            <button v-if="design.state!=='rejected'" @click="emit('create',[design.version_id])">AI 裂变</button>
+            <button v-if="parentOf(design)" @click="relatives(parentOf(design))">来源</button>
+            <button @click="relatives(design.version_id)">衍生</button>
+          </div>
           <div v-if="design.inspection_state" class="inspection-summary" aria-label="合规检查结果"><span>质量：{{inspectionText(design.inspection_state.quality)}}</span><span>文字：{{inspectionText(design.inspection_state.text)}}</span><span>专业 IP：{{inspectionText(design.inspection_state.professional_ip)}}</span></div>
           <div v-if="design.print_code && numbered(design)" class="row print-code">
             <label><input v-if="canDownload" v-model="chosen" type="checkbox" :value="design.version_id" :disabled="chosen.length>=100 && !chosen.includes(design.version_id)">印花编号：{{design.print_code}}</label>
             <button class="tool" title="复制印花编号" aria-label="复制印花编号" @click="copyCode(design.print_code)"><Copy :size="15"/></button>
           </div>
           <small v-else-if="design.state==='approved'" class="policy-warning">暂无有效编号，请刷新核对</small>
-          <div v-if="design.state==='candidate'" class="design-actions"><button class="primary" @click="reviewDesign(design,'approve')"><Check :size="15"/>通过并发号</button><input v-model="rejectReasons[design.version_id]" placeholder="驳回理由（必填）" aria-label="驳回理由" /><button @click="reviewDesign(design,'reject')"><X :size="15"/>驳回</button></div>
-          <div v-if="design.state==='rejected'" class="row design-actions"><button @click="retryDesign(design)"><RotateCcw :size="15"/>重新提取</button></div>
+          <small v-if="design.faces.some(f=>f.quality?.simulation)">模拟样图 · 不发生产编号</small>
+          <div v-else-if="design.state==='candidate'" class="design-actions"><button class="primary" @click="reviewDesign(design,'approve')"><Check :size="15"/>通过并发号</button><input v-model="rejectReasons[design.version_id]" placeholder="驳回理由（必填）" aria-label="驳回理由" /><button @click="reviewDesign(design,'reject')"><X :size="15"/>驳回</button></div>
+          <div v-if="design.state==='rejected' && design.origin==='extracted'" class="row design-actions"><button @click="retryDesign(design)"><RotateCcw :size="15"/>重新提取</button></div>
         </article>
       </div>
     </template>
@@ -435,6 +467,9 @@ async function save(items:Source[],category?:Category) {
 .channels small svg {width:15px}
 .row h2 {margin:0}
 .sourcing button {padding:8px 12px}
+.print-ops {margin-top:8px;font-size:12px}
+.print-ops button {padding:4px;color:var(--accent)}
+.design-actions {display:flex;flex-wrap:wrap;gap:6px}
 .sourcing .primary {background:var(--accent);color:var(--cockpit-bg);font-weight:650;margin-left:auto}
 .sourcing .primary:hover {filter:brightness(1.1)}
 summary {grid-template-columns:auto 1fr 20px}

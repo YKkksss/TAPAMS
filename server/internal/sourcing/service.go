@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"tapams/server/internal/creative"
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
 )
@@ -298,6 +299,18 @@ func Confirm(ctx context.Context, sc *identity.Scope, in Confirmation) (Result, 
 		n, err := sc.Queries().RecordIntent(ctx, intent)
 		if err != nil {
 			return out, err
+		}
+		if kinds[r.ID] == "print" {
+			version, e := sc.Queries().UploadedVersion(ctx, intent)
+			if e != nil {
+				return out, e
+			}
+			if in.Generate && n > 0 {
+				_, e = creative.Create(ctx, sc, creative.Settings{Key: uuid.UUID(intent.ID.Bytes), Mode: "variation", Model: "simulation", Versions: []uuid.UUID{version}, Count: int(in.Count), Width: 1024, Height: 1024, Strength: 60, Transparent: true})
+				if e != nil {
+					return out, e
+				}
+			}
 		}
 		if n > 0 {
 			changes, _ := json.Marshal(map[string]any{"intent_id": intent.ID, "route": intent.Route, "mode": in.Mode, "count": in.Count})

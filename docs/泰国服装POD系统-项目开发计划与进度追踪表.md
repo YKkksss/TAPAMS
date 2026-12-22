@@ -52,7 +52,7 @@
 | P06 商品与模板 / POD-23 | `feature/product` | P02、P04；真实店铺字段待 X01 | 待开 | 开发中 | 待开 | 待开 | 基础商品、颜色尺码、基础 SKU 已导入；仍需补齐真实字段状态、多套视觉模板、版本冻结和可复用资料 |
 | P07 三渠道选品 / POD-26 | `feature/sourcing` | P02～P04、X01 趋势 | 本地完成 | 核心完成 | 待验证 | 待验证 | 混传、二分类、人工改类、预览、重复处理、失败重试和处理意图已通过本地核心验证；链接、EchoTik API、定时及真实样本验收待接入 |
 | P08 印花提取与版本 / POD-29 | `feature/print-extraction` | P07 直传和来源 | 本地完成 | 核心完成 | 待验证 | 待验证 | 确认并提取、本机 CPU 单/双面、透明 PNG、原位置与比例、印花库候选、人工终审和驳回重试已接入；甲方样本阶段验收及任务中心全链路待补证 |
-| P09 AI 印花裂变 / POD-32 | `feature/print-generation` | P08、P10；真实供应商待 X01.3 | 待开 | 待开 | 待开 | 待开 | 原稿可跳过裂变，选择裂变时单面按张、双面按完整套计数，部分成功可追溯，超时不重复扣费调用 |
+| P09 AI 创作中心与印花裂变 / POD-32 | `feature/print-extraction` | P08、P10；真实供应商待 X01.3 | 模拟版 | 模拟版 | 待验证 | 待验证 | Go 模拟与 Electron 隔离验证通过；真实 5～10 张/套生成质量、扣费及未知结果核对仍待验证 |
 | P10 合规、终审与发号 S02 / POD-35 | `feature/compliance` | P08；真实检测与续号待 A01、B09、A05 | 初版完成 | 初版完成 | 待验证 | 待验证 | 审核通过后按印花版本发号，驳回不发号；Excel 格位预留随 P11 自动归档暂缓 |
 | P11 印花编号与原图下载 S05 / POD-38 | `feature/print-extraction` | P10；历史续号待 A05 | 复用 P10、P02 | 核心完成 | 待验证 | 待验证 | 隔离 Electron 验证编号筛选、排序、复制、单面原图、双面重名回滚与失败重试；[Excel、顺时针格位与金山对接暂缓](./泰国服装POD系统-暂缓与待确认事项.md) |
 | P12 组合与生产 S03、S04 / POD-41 | `feature/composition` | P06、P10、P03 | 待开 | 待开 | 待开 | 待开 | 固定商品后按所选印花与模板版本配对成稿，不强制选店；按位置贴图、微调、严格体积及 DPI 校验、泰语标题、生产 SKU 反查 |
@@ -77,7 +77,7 @@
 | P06 | 11 | `getFields`、`listStyles`、`createStyle`、`getStyle`、`updateStyle`、`archiveStyle`、`listTemplates`、`createTemplate`、`getTemplate`、`saveTemplate`、`archiveTemplate` |
 | P07 | 8 | `listCollectionRules`、`createCollectionRule`、`replaceCollectionRule`、`runCollection`、`collectLink`、`createSource`、`listSources`、`getSource` |
 | P08 | 4 | `extractDesign`、`listDesigns`、`getDesign`、`reviseDesign` |
-| P09 | 2 | `createGeneration`、`getGeneration` |
+| P09 | 6 | `createGeneration`、`getGeneration`、`listGenerations`、`adoptGeneration`、`retryGeneration`、`cancelGeneration` |
 | P10 | 8 | `getPolicy`、`savePolicy`、`getRiskTerms`、`saveRiskTerms`、`runInspection`、`listInspections`、`reviewDesign`、`getReview` |
 | P11 | 7（暂缓） | 原 Excel 归档接口：`createBook`、`listBooks`、`listEntries`、`getEntry`、`exportBook`、`listExports`、`getExport`；当前下载复用印花库与私有文件接口 |
 | P12 | 10 | `listTitleRules`、`saveTitleRule`、`listReleaseDrafts`、`getReleaseDraft`、`previewBatch`、`createBatch`、`listProducts`、`getProduct`、`adjustProduct`、`lookupSku` |

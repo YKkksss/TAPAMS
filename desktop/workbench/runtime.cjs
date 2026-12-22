@@ -37,7 +37,7 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
   async function loadPreview(meta,epoch) {
     signal.throwIfAborted();
     const {id}=meta;
-    if (meta.state !== 'ready' || !['template','print_art','main','sku','detail'].includes(meta.kind) ||
+    if (meta.state !== 'ready' || !['template','print_art','source','main','sku','detail'].includes(meta.kind) ||
         !/^[a-f0-9]{64}$/.test(meta.sha256) || !Number.isSafeInteger(meta.size_bytes) || meta.size_bytes<=0 ||
         !['image/png','image/jpeg'].includes(meta.mime_type) ||
         !(meta.width_px > 0 && meta.height_px > 0 && meta.width_px*meta.height_px <= 32000000)) {

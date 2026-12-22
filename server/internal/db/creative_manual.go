@@ -1,0 +1,240 @@
+package db
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"time"
+)
+
+// 现成印花直接关联已核验的来源资产，不再复制一份文件。调用方已锁定来源。
+func (q *Queries) UploadedVersion(ctx context.Context, p RecordIntentParams) (uuid.UUID, error) {
+	org := uuid.UUID(p.OrgID.Bytes)
+	sources := []uuid.UUID{uuid.UUID(p.PrimaryID.Bytes)}
+	if p.FaceMode == "pair" {
+		sources = append(sources, uuid.UUID(p.SecondaryID.Bytes))
+	}
+	version := uuid.NewSHA1(org, []byte("upload:"+p.FaceMode+sources[0].String()+uuid.UUID(p.SecondaryID.Bytes).String()))
+	design := uuid.New()
+	tag, err := q.db.Exec(ctx, `INSERT INTO app.designs(id,org_id,source_id,origin,label)
+ SELECT $1,$2,id,'uploaded',COALESCE(metadata->>'name','本地印花') FROM app.source_items WHERE org_id=$2 AND id=$3
+ AND NOT EXISTS(SELECT 1 FROM app.design_versions WHERE org_id=$2 AND id=$4)`, design, org, sources[0], version)
+	if err != nil || tag.RowsAffected() == 0 {
+		return version, err
+	}
+	_, err = q.db.Exec(ctx, `INSERT INTO app.design_versions(id,org_id,design_id,version_no,face_mode,state,created_by)
+ VALUES($1,$2,$3,1,$4,'draft',$5)`, version, org, design, p.FaceMode, p.CreatedBy)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	for i, source := range sources {
+		side := p.FaceMode
+		if side == "pair" {
+			side = []string{"front", "back"}[i]
+		}
+		tag, err = q.db.Exec(ctx, `INSERT INTO app.design_faces(id,org_id,design_version_id,side,art_asset_id,reference_image_id,quality)
+ SELECT $1,$2,$3,$4,si.asset_id,si.id,'{"origin":"uploaded"}' FROM app.source_images si
+ JOIN app.assets a ON a.org_id=si.org_id AND a.id=si.asset_id AND a.state='ready' AND a.kind='source'
+ WHERE si.org_id=$2 AND si.source_id=$5 AND si.sort_no=0`, uuid.New(), org, version, side, source)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if tag.RowsAffected() != 1 {
+			return uuid.Nil, pgx.ErrNoRows
+		}
+	}
+	return version, nil
+}
+
+// 创作中心以批次保存提交参数，一个步骤对应同一参考版本的一个完整候选。
+type CreativeFace struct {
+	Side      string          `json:"side"`
+	Asset     uuid.UUID       `json:"art_asset_id"`
+	Reference *uuid.UUID      `json:"reference_image_id,omitempty"`
+	Placement json.RawMessage `json:"placement,omitempty"`
+}
+type CreativeInput struct {
+	Version *uuid.UUID     `json:"version_id,omitempty"`
+	Source  *uuid.UUID     `json:"source_id,omitempty"`
+	Label   string         `json:"label"`
+	Mode    string         `json:"face_mode"`
+	Faces   []CreativeFace `json:"faces"`
+	Slot    int            `json:"slot"`
+}
+type CreativeResult struct {
+	Faces   []CreativeFace `json:"faces"`
+	Version *uuid.UUID     `json:"version_id,omitempty"`
+	Width   int            `json:"width"`
+	Height  int            `json:"height"`
+	Elapsed int64          `json:"elapsed_ms"`
+	Cost    int64          `json:"cost_micros"`
+}
+type CreativeStep struct {
+	ID     uuid.UUID       `json:"id"`
+	State  string          `json:"state"`
+	Input  CreativeInput   `json:"input"`
+	Result *CreativeResult `json:"result,omitempty"`
+	Error  string          `json:"error,omitempty"`
+}
+type CreativeJob struct {
+	ID       uuid.UUID       `json:"id"`
+	Member   uuid.UUID       `json:"created_by"`
+	Created  time.Time       `json:"created_at"`
+	Settings json.RawMessage `json:"settings"`
+	State    string          `json:"state"`
+	Steps    []CreativeStep  `json:"steps"`
+}
+
+func (q *Queries) CreativeReference(ctx context.Context, org, id uuid.UUID) (CreativeInput, error) {
+	var r CreativeInput
+	err := q.db.QueryRow(ctx, `SELECT v.id,d.source_id,coalesce(d.label,'印花'),v.face_mode,
+ jsonb_agg(jsonb_build_object('side',f.side,'art_asset_id',f.art_asset_id,'reference_image_id',f.reference_image_id,'placement',f.placement) ORDER BY f.side DESC)
+ FROM app.design_versions v JOIN app.designs d ON d.org_id=v.org_id AND d.id=v.design_id
+ JOIN app.design_faces f ON f.org_id=v.org_id AND f.design_version_id=v.id
+ JOIN app.assets a ON a.org_id=f.org_id AND a.id=f.art_asset_id AND a.state='ready'
+ WHERE v.org_id=$1 AND v.id=$2 AND v.state NOT IN ('rejected','retired') AND d.archived_at IS NULL
+ GROUP BY v.id,d.id`, org, id).Scan(&r.Version, &r.Source, &r.Label, &r.Mode, &r.Faces)
+	return r, err
+}
+func (q *Queries) CreateCreative(ctx context.Context, org, member, id uuid.UUID, key string, digest []byte, settings []byte, inputs []CreativeInput) (uuid.UUID, error) {
+	tag, err := q.db.Exec(ctx, `INSERT INTO app.batches(id,org_id,kind,request_key,request_hash,created_by,selection,state)
+ VALUES($1,$2,'generate',$3,$4,$5,$6,'running') ON CONFLICT(org_id,request_key) DO NOTHING`, id, org, key, digest, member, settings)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		err = q.db.QueryRow(ctx, `SELECT id FROM app.batches WHERE org_id=$1 AND request_key=$2 AND request_hash=$3 AND created_by=$4 AND kind='generate'`, org, key, digest, member).Scan(&id)
+		return id, err
+	}
+	for _, ref := range inputs {
+		step := uuid.New()
+		_, err = q.db.Exec(ctx, `INSERT INTO app.steps(id,org_id,batch_id,step_key,kind,executor,state,input)
+ VALUES($1,$2,$3,$4,'generate','cloud','waiting_external',$5)`, step, org, id, "studio:"+step.String(), ref)
+		if err != nil {
+			return uuid.Nil, err
+		}
+	}
+	return id, nil
+}
+func (q *Queries) CreativeHistory(ctx context.Context, org, id uuid.UUID, before time.Time) ([]CreativeJob, error) {
+	rows, err := q.db.Query(ctx, `SELECT b.id,b.created_by,b.created_at,b.selection,b.state,
+ jsonb_agg(jsonb_build_object('id',s.id,'state',s.state,'input',s.input,'result',s.result,'error',coalesce(s.last_error,'')) ORDER BY s.created_at,s.input->>'label',(s.input->>'slot')::int)
+ FROM (SELECT * FROM app.batches WHERE org_id=$1 AND kind='generate' AND request_key LIKE 'studio:%'
+ AND ($2::uuid IS NULL OR id=$2) AND created_at<$3 ORDER BY created_at DESC LIMIT 12) b
+ JOIN app.steps s ON s.org_id=b.org_id AND s.batch_id=b.id GROUP BY b.id,b.created_by,b.created_at,b.selection,b.state ORDER BY b.created_at DESC`, org, nullableID(id), before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	jobs := []CreativeJob{}
+	for rows.Next() {
+		var j CreativeJob
+		if err = rows.Scan(&j.ID, &j.Member, &j.Created, &j.Settings, &j.State, &j.Steps); err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, rows.Err()
+}
+func nullableID(id uuid.UUID) *uuid.UUID {
+	if id == uuid.Nil {
+		return nil
+	}
+	return &id
+}
+func (q *Queries) CreativeControl(ctx context.Context, org, batch uuid.UUID, retry bool) error {
+	from, to := "waiting_external", "cancelled"
+	if retry {
+		from, to = "failed", "waiting_external"
+	}
+	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET state=$3,last_error=NULL,updated_at=now(),row_version=row_version+1
+ WHERE org_id=$1 AND batch_id=$2 AND state=$4 AND kind='generate' AND step_key LIKE 'studio:%'`, org, batch, to, from)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+type CreativeWork struct {
+	Org, Member, Batch, Step uuid.UUID
+	Input                    CreativeInput
+	Settings                 json.RawMessage
+	Epoch                    int64
+}
+
+func (q *Queries) TakeCreative(ctx context.Context, org uuid.UUID) (CreativeWork, error) {
+	w := CreativeWork{Org: org}
+	// 只有零费用模拟任务允许超时回收。未知的付费结果必须人工核对。
+	err := q.db.QueryRow(ctx, `WITH next AS (
+ SELECT s.id,b.selection,b.created_by FROM app.steps s JOIN app.batches b ON b.org_id=s.org_id AND b.id=s.batch_id
+ WHERE s.org_id=$1 AND s.kind='generate' AND s.step_key LIKE 'studio:%' AND b.selection->>'model'='simulation'
+ AND (s.state='waiting_external' OR (s.state='running' AND s.updated_at<now()-interval '5 minutes'))
+ ORDER BY s.created_at,s.id FOR UPDATE OF s SKIP LOCKED LIMIT 1)
+ UPDATE app.steps s SET state='running',updated_at=now(),row_version=s.row_version+1,progress=5
+ FROM next WHERE s.id=next.id AND s.org_id=$1 RETURNING s.batch_id,s.id,s.input,s.row_version,next.selection,next.created_by`, org).Scan(&w.Batch, &w.Step, &w.Input, &w.Epoch, &w.Settings, &w.Member)
+	return w, err
+}
+func (q *Queries) FinishCreative(ctx context.Context, w CreativeWork, out *CreativeResult, state, reason string) error {
+	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET state=$4,result=$5,last_error=nullif($6,''),progress=CASE WHEN $4='succeeded' THEN 100 ELSE 0 END,
+ updated_at=now(),row_version=row_version+1 WHERE org_id=$1 AND id=$2 AND row_version=$3 AND state='running'`, w.Org, w.Step, w.Epoch, state, out, reason)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+func (q *Queries) SaveCreativeAsset(ctx context.Context, org, id uuid.UUID, bucket, key string, sha []byte, size, width, height int, alpha bool) error {
+	_, err := q.db.Exec(ctx, `INSERT INTO app.assets(id,org_id,kind,bucket,object_key,sha256,mime_type,size_bytes,width_px,height_px,has_alpha,state,verified_at)
+ VALUES($1,$2,'print_art',$3,$4,$5,'image/png',$6,$7,$8,$9,'ready',now())`, id, org, bucket, key, sha, size, width, height, alpha)
+	return err
+}
+
+// 锁住候选后再入库，重复点击或多人同时操作不会创建第二份版本。
+func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uuid.UUID) (uuid.UUID, error) {
+	var in CreativeInput
+	var out CreativeResult
+	err := q.db.QueryRow(ctx, `SELECT input,result FROM app.steps WHERE org_id=$1 AND batch_id=$2 AND id=$3 AND state='succeeded' AND kind='generate' AND step_key LIKE 'studio:%' FOR UPDATE`, org, batch, step).Scan(&in, &out)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if out.Version != nil {
+		return *out.Version, nil
+	}
+	if len(out.Faces) == 0 || (in.Mode == "pair" && len(out.Faces) != 2) {
+		return uuid.Nil, errors.New("候选不完整")
+	}
+	if in.Source == nil {
+		source := uuid.New()
+		_, err = q.db.Exec(ctx, `INSERT INTO app.source_items(id,org_id,channel,source_key,batch_id,route,captured_at,metadata,category) VALUES($1,$2,'upload',$3,$4,'generate',now(),'{"origin":"studio"}','print')`, source, org, "studio:"+step.String(), batch)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		in.Source = &source
+	}
+	version, design := uuid.New(), uuid.New()
+	_, err = q.db.Exec(ctx, `INSERT INTO app.designs(id,org_id,source_id,origin,label) VALUES($1,$2,$3,'generated',$4)`, design, org, *in.Source, "模拟创作 · "+in.Label)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	_, err = q.db.Exec(ctx, `INSERT INTO app.design_versions(id,org_id,design_id,version_no,face_mode,state,created_by) VALUES($1,$2,$3,1,$4,'draft',$5)`, version, org, design, in.Mode, member)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	for _, f := range out.Faces {
+		_, err = q.db.Exec(ctx, `INSERT INTO app.design_faces(id,org_id,design_version_id,side,art_asset_id,reference_image_id,placement,quality)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, uuid.New(), org, version, f.Side, f.Asset, f.Reference, f.Placement, map[string]interface{}{"batch_id": batch, "parent_version_id": in.Version, "slot": in.Slot, "simulation": true})
+		if err != nil {
+			return uuid.Nil, err
+		}
+	}
+	_, err = q.db.Exec(ctx, `UPDATE app.steps SET result=jsonb_set(result,'{version_id}',to_jsonb($3::uuid)),updated_at=now(),row_version=row_version+1 WHERE org_id=$1 AND id=$2`, org, step, version)
+	return version, err
+}

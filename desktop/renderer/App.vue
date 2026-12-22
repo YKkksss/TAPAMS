@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {onMounted,onUnmounted,ref} from 'vue'
-import {Orbit, Inbox, Settings2, Menu, Monitor, LogOut, RefreshCw, Images, PackageOpen} from '@lucide/vue'
+import {Orbit, House, Inbox, Settings2, Menu, Monitor, LogOut, RefreshCw, Images, PackageOpen} from '@lucide/vue'
+import HomePage from './HomePage.vue'
 import SourcingPage from './SourcingPage.vue'
 import type {Profile, Batch, Appearance} from './model'
 import AccountPage from './AccountPage.vue'
@@ -13,7 +14,9 @@ const station = ref<Profile|null>(null)
 const initialized = ref(false)
 const leaving = ref(false)
 const reconnecting = ref(false)
-const page = ref('inbox')
+const titles = {home:'首页',sources:'选品中心',catalog:'商品库',inbox:'待办',settings:'设置'}
+type Page = keyof typeof titles
+const page = ref<Page>('home')
 const open = ref(false)
 const busy = ref(false)
 const warning = ref('')
@@ -28,7 +31,8 @@ let generation = 0
 
 function route() {
   open.value = false
-  page.value = location.hash === '#/settings' ? 'settings' : location.hash==='#/sources'?'sources':location.hash==='#/catalog'?'catalog':'inbox'
+  const target = location.hash.slice(2)
+  page.value = location.hash.startsWith('#/') && Object.hasOwn(titles,target) ? target as Page : 'home'
   if (location.hash !== '#/' + page.value) location.replace('#/' + page.value)
 }
 function reconnect() {
@@ -36,10 +40,15 @@ function reconnect() {
   retry = setTimeout(() => sync(), delay)
   delay = Math.min(delay * 2, 30000)
 }
+function enterHome() {
+  page.value='home'
+  open.value=false
+  if (location.hash!=='#/home') location.replace('#/home')
+}
 function signed(user:Profile) {
+  enterHome()
   station.value=user
   warning.value=''
-  location.hash='#/inbox'
   void sync(true)
 }
 async function logout() {
@@ -73,6 +82,7 @@ async function sync(snapshot = false) {
       if (generation !== current) return
       if (!connection.ok) throw Error(connection.error)
       reconnecting.value=false
+      if (!station.value) enterHome()
       station.value = connection.value
     }
     const result = await window.pod.batches()
@@ -100,7 +110,6 @@ async function sync(snapshot = false) {
 function setLook(patch:Partial<Appearance>) { window.WorkspaceAppearance.update(patch) }
 function readLook() { appearance.value = window.WorkspaceAppearance.current }
 onMounted(() => {
-  route()
   document.addEventListener('cockpit:appearance-changed',readLook)
   window.addEventListener('hashchange',route)
   unsubscribe = window.pod.subscribe(({state,expired,snapshot}) => {
@@ -132,11 +141,12 @@ onUnmounted(() => {
   <AccountPage v-else-if="!station" :notice="warning" @signed="signed"/>
   <template v-else>
     <header class="workbench-header workspace-shell" :class="{'is-menu-open':open}">
-      <a class="workbench-brand" href="#/inbox"><span class="workbench-logo"><Orbit/></span><span class="ws-shell-brand-copy">服装 POD<span class="ws-shell-brand-subtitle">泰国工作台</span></span></a>
+      <a class="workbench-brand" href="#/home"><span class="workbench-logo"><Orbit/></span><span class="ws-shell-brand-copy">服装 POD<span class="ws-shell-brand-subtitle">泰国工作台</span></span></a>
       <button class="ws-shell-menu-toggle" aria-label="菜单" :aria-expanded="open" @click="open=!open"><Menu/></button>
       <div class="ws-shell-menu">
         <div class="ws-shell-nav-caption">工作空间</div>
         <nav class="workbench-nav" @click="open=false">
+          <a href="#/home" :aria-current="page==='home'?'page':undefined"><House/>首页<i v-if="page==='home'" class="ws-shell-active-dot"/></a>
           <a href="#/sources" :aria-current="page==='sources'?'page':undefined"><Images/>选品中心<i v-if="page==='sources'" class="ws-shell-active-dot"/></a>
           <a href="#/catalog" :aria-current="page==='catalog'?'page':undefined"><PackageOpen/>商品库<i v-if="page==='catalog'" class="ws-shell-active-dot"/></a>
           <a href="#/inbox" :aria-current="page==='inbox'?'page':undefined"><Inbox/>待办<i v-if="page==='inbox'" class="ws-shell-active-dot"/></a>
@@ -154,14 +164,15 @@ onUnmounted(() => {
     </header>
     <main class="content">
       <div class="heading">
-        <h1>{{page==='settings'?'设置':page==='sources'?'选品中心':page==='catalog'?'商品库':'待办'}}</h1>
+        <h1>{{titles[page]}}</h1>
         <small aria-live="polite">{{busy?'同步中…':warning?'同步失败':synced+' 已同步'}}</small>
         <button class="tool" title="重新同步" aria-label="重新同步" :disabled="busy" @click="sync()"><RefreshCw/></button>
       </div>
       <p v-if="warning" role="alert">{{warning}}</p>
       <p v-if="station.saveFailed" role="alert">本机无法安全保存会话，关闭工作台后需重新登录。</p>
-      <TransferBar v-if="page!=='sources' && page!=='catalog' && !warning" :profile="station"/>
-      <SourcingPage v-if="page==='sources'" :profile="station"/>
+      <TransferBar v-if="(page==='inbox' || page==='settings') && !warning" :profile="station"/>
+      <HomePage v-if="page==='home'" :rows="batches" :busy="busy" :error="!!warning" :username="station.username"/>
+      <SourcingPage v-else-if="page==='sources'" :profile="station"/>
       <CatalogPage v-else-if="page==='catalog'" :profile="station"/>
       <SettingsPage v-else-if="page==='settings'" :profile="station" :look="appearance" @change="setLook"/>
       <InboxPage v-else :rows="batches" :runtime="station.runtime" :busy="busy" :error="!!warning" :can-read="!!station && !warning" @refresh="sync()"/>

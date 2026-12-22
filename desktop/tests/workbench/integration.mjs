@@ -53,7 +53,8 @@ async function launch(mode) {
   const page=await app.firstWindow()
   page.setDefaultTimeout(12000)
   if (mode==='packaged') {
-    await page.getByRole('heading',{name:'待办'}).waitFor()
+    await page.getByRole('heading',{name:'首页'}).waitFor()
+    await page.getByRole('link',{name:'待办',exact:true}).click()
     return page
   }
   await page.getByRole('heading',{name:'登录工作台'}).waitFor()
@@ -62,7 +63,8 @@ async function launch(mode) {
   await page.getByLabel('密码',{exact:true}).fill(password)
   if (mode==='test') await page.getByLabel('确认密码').fill(password)
   await page.locator('button[type=submit]').click()
-  await page.getByRole('heading',{name:'待办'}).waitFor()
+  await page.getByRole('heading',{name:'首页'}).waitFor()
+  await page.getByRole('link',{name:'待办',exact:true}).click()
   return page
 }
 const password=randomBytes(18).toString('hex')

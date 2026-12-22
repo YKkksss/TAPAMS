@@ -13,7 +13,7 @@ async function login(page) {
   await page.getByRole('button',{name:'登录',exact:true}).click()
 }
 
-test('登录进入待办、批次、外观与窄屏导航', async t => {
+test('登录进入首页、待办导航、批次、外观与窄屏导航', async t => {
   const dir = mkdtempSync(path.join(tmpdir(),'tapams-p04b-'))
   let app
   t.after(async () => {
@@ -41,10 +41,15 @@ test('登录进入待办、批次、外观与窄屏导航', async t => {
   await shot('register')
   await click('已有账号，去登录')
   await login(page)
+  await page.getByRole('heading',{name:'首页'}).waitFor()
+  await shot('compact-home')
   await page.setViewportSize({width:1200,height:800})
+  await page.getByRole('cell',{name:'印花提取'}).waitFor()
+  await shot('home')
+  await page.getByRole('link',{name:'查看全部待办'}).click()
   await page.getByRole('heading',{name:'待办'}).waitFor()
   assert.equal(await page.locator('input[type=password]').count(),0)
-  await page.getByText('印花提取').waitFor()
+  await page.getByText('印花提取',{exact:true}).waitFor()
   const foreign = await app.evaluate(async ({BrowserWindow},preload) => {
     const win = new BrowserWindow({show:false,webPreferences:{preload,contextIsolation:true,sandbox:true,nodeIntegration:false}})
     try {
@@ -73,6 +78,8 @@ test('登录进入待办、批次、外观与窄屏导航', async t => {
   await click('翡翠绿')
   await click('星云紫')
   await page.reload()
+  await page.getByRole('heading',{name:'首页'}).waitFor()
+  await page.getByRole('link',{name:'设置'}).click()
   await page.getByText('设备与连接').waitFor()
   assert.equal(await page.locator('html').getAttribute('data-cockpit-accent'),'violet')
   assert.equal(await page.locator('html').getAttribute('data-cockpit-theme'),'light')
@@ -101,7 +108,7 @@ test('登录进入待办、批次、外观与窄屏导航', async t => {
   assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)),/access-test|refresh-test|sample/)
   await click('菜单')
   await page.getByRole('link',{name:'待办'}).click()
-  await page.getByText('印花提取').waitFor()
+  await page.getByText('印花提取',{exact:true}).waitFor()
   assert.doesNotMatch(await page.locator('body').innerText(),/组织代码|运营/)
 })
 
@@ -126,24 +133,26 @@ test('进程重启恢复加密会话，主动退出和取消勾选均不保留',
   let page=await open()
   assert.ok(await page.getByRole('checkbox').isChecked())
   await login(page)
-  await page.getByText('印花提取').waitFor()
+  await page.getByRole('heading',{name:'首页'}).waitFor()
   const encrypted=readFileSync(file)
   assert.doesNotMatch(encrypted.toString(),/refresh-test|password|access-test/)
   page=await open()
-  await page.getByText('印花提取').waitFor()
+  await page.getByRole('heading',{name:'首页'}).waitFor()
   assert.notDeepEqual(readFileSync(file),encrypted)
+  await page.getByRole('link',{name:'待办',exact:true}).click()
+  await page.getByRole('heading',{name:'待办'}).waitFor()
   await page.getByRole('button',{name:'退出登录'}).click()
   await page.getByText('登录工作台').waitFor()
   assert.throws(()=>readFileSync(file),{code:'ENOENT'})
   await page.getByRole('checkbox').uncheck()
   await login(page)
-  await page.getByText('印花提取').waitFor()
+  await page.getByRole('heading',{name:'首页'}).waitFor()
   page=await open()
   await page.getByText('登录工作台').waitFor()
   assert.throws(()=>readFileSync(file),{code:'ENOENT'})
 })
 
-test('离线启动不能进入待办', async () => {
+test('离线启动不能进入首页', async () => {
   const dir = mkdtempSync(path.join(tmpdir(),'tapams-offline-'))
   let app
   try {
@@ -155,6 +164,7 @@ test('离线启动不能进入待办', async () => {
     page.setDefaultTimeout(4000)
     await login(page)
     await page.getByText(/服务器暂不可用/).waitFor()
+    assert.equal(await page.getByRole('heading',{name:'首页'}).count(),0)
     assert.equal(await page.locator('details').count(),0)
     assert.equal(await page.locator('input[type=password]').count(),1)
   } finally {

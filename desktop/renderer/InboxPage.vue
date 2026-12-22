@@ -2,12 +2,11 @@
 import {computed,ref,watch} from 'vue'
 import {Inbox,ChevronDown,AlertCircle,Clock3,RotateCcw,X,RefreshCw,UploadCloud,Image as Picture} from '@lucide/vue'
 import type {Batch,Steps,Runtime} from './model'
+import {kinds,states} from './taskLabels'
 
 const props=defineProps<{rows:Batch[];runtime:Runtime;busy:boolean;error:boolean;canRead:boolean}>()
 const expanded=ref(''), detail=ref<Steps>(), failed=ref(false), filter=ref(false), localError=ref('')
 const phases:Record<string,string>={queued:'排队中',waiting_device:'等待设备',waiting_external:'等待外部结果',uncertain:'待核实',waiting_human:'等待人工处理',blocked:'等待前置步骤'}
-const kinds:Record<string,string>={trend:'趋势采集',link:'链接采集',upload:'文件上传',extract:'印花提取',generate:'印花裂变',inspect:'印花检查',archive:'编号归档',compose:'合图',publish:'逐店发布',reconcile:'发布核对',shop_sync:'店铺同步',production:'商品生产'}
-const states:Record<string,string>={created:'已创建',running:'进行中',succeeded:'已完成',failed:'失败',partial_failed:'部分失败',cancelled:'已取消',queued:'排队中',uploading:'上传中',verifying:'核验中',classifying:'识别中',extracting:'提取中',ready:'已完成',duplicate:'重复已跳过'}
 const localTasks=computed(()=>props.runtime.imports||[])
 const localAttention=computed(()=>localTasks.value.filter(task=>['failed','cancelled'].includes(task.state)))
 const attention=computed(()=>props.rows.filter(row=>row.counts.uncertain||row.counts.failed))

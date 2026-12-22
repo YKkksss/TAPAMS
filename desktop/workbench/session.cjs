@@ -210,8 +210,13 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       return {rows,more:!!page.next_cursor};
     }
     if (action === 'imageCache') {
-      check(['stats','clear','limit'].includes(input?.action));
-      return current.runtime.manageCache(input.action,input.limit);
+      check(['stats','clear','limit','choose','reset','resetUnavailable'].includes(input?.action));
+      try { return await current.runtime.manageCache(input.action,input.limit); }
+      catch (err) {
+        if (['occupied','nested','unsafe'].includes(err.message)) throw new Failure(err.message);
+        if (err.code==='ENOSPC') throw new Failure('ENOSPC');
+        throw err;
+      }
     }
     if (action === 'assetPreview' && current.user.permissions.includes('assetDownload') && current.user.permissions.includes('assetRead')) {
       const id=typeof input==='string'?input:input?.original;

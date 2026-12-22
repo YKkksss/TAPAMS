@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, reactive, ref} from 'vue'
-import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive} from '@lucide/vue'
-import type {Profile,Appearance,IntegrationConfig,ImageCacheStats} from './model'
+import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive,FolderOpen,RotateCcw} from '@lucide/vue'
+import type {Profile,Appearance,IntegrationConfig,ImageCacheStats,ImageCacheAction} from './model'
 
 const props = defineProps<{profile:Profile|null; look:Appearance}>()
 defineEmits<{change:[Partial<Appearance>]}>()
@@ -62,23 +62,41 @@ async function remove(item:IntegrationConfig) {
 }
 const cache=ref<ImageCacheStats>()
 const cacheBusy=ref(false),cacheError=ref('')
+const cacheNotice=ref('')
+const movingCache=ref(false)
 const usedSpace=computed(()=>{
   const bytes=cache.value?.used||0
   if (!bytes) return '0 B'
   const scale=Math.min(3,Math.floor(Math.log(bytes)/Math.log(1024)))
   return (bytes/1024**scale).toFixed(1)+' '+['B','KB','MB','GB'][scale]
 })
-async function manageCache(action:'stats'|'limit'|'clear',limit?:number) {
+async function manageCache(action:ImageCacheAction,limit?:number) {
   if (cacheBusy.value) return
   if (action==='clear' && !window.confirm('清除此电脑上当前公司的图片缓存？服务器原图和业务数据不会被删除。')) return
+  if (action==='reset' && !window.confirm('将当前公司的图片缓存迁回本机默认目录？')) return
+  if (action==='resetUnavailable' && !window.confirm('当前缓存不可用。恢复默认目录后，无法迁移的文件将保留在原磁盘，图片会按需重新下载。确认继续？')) return
   cacheBusy.value=true
   cacheError.value=''
+  movingCache.value=action==='choose'||action==='reset'
+  cacheNotice.value=''
   try {
     const result=await window.pod.imageCache(action,limit)
-    if (!result.ok) throw Error('cache')
+    if (!result.ok) {
+      const messages:Record<string,string>={
+        occupied:'目标位置已有同一公司的缓存，请选择其他目录。',
+        nested:'不能将缓存迁入原缓存的子目录。',
+        unsafe:'无法使用该目录，请选择普通文件夹。',
+        ENOSPC:'目标磁盘空间不足，请释放空间或更换磁盘。'
+      }
+      cacheError.value=messages[result.error]||'本机缓存操作失败，请检查磁盘空间和目录权限。'
+      return
+    }
     cache.value=result.value
+    if (result.value.moved) {
+      cacheNotice.value=result.value.leftovers?'已切换目录，部分旧缓存未能清除。':'已迁移 '+result.value.count+' 个缓存文件。'
+    }
   } catch { cacheError.value='本机缓存操作失败，请检查磁盘空间和目录权限。' }
-  finally { cacheBusy.value=false }
+  finally { movingCache.value=false; cacheBusy.value=false }
 }
 onMounted(() => { void loadIntegrations(); void manageCache('stats') })
 </script>
@@ -99,7 +117,7 @@ onMounted(() => { void loadIntegrations(); void manageCache('stats') })
   </section>
   <section class="image-cache">
     <h2><HardDrive/>本机图片缓存<button class="tool" aria-label="刷新缓存占用" title="刷新缓存占用" :disabled="cacheBusy" @click="manageCache('stats')"><RefreshCw/></button></h2>
-    <div v-if="cache" class="cache-controls">
+    <div v-if="cache && !cache.unreachable" class="cache-controls">
       <div class="cache-usage">
         <span>已用 {{usedSpace}} / {{cache.limit}} GB</span> <small>{{cache.count}} 个文件</small>
         <progress :value="cache.used" :max="cache.limit*1024**3" aria-label="磁盘缓存占用"/>
@@ -111,7 +129,18 @@ onMounted(() => { void loadIntegrations(); void manageCache('stats') })
       </label>
       <button :disabled="cacheBusy" @click="manageCache('clear')"><Trash2/>清理缓存</button>
     </div>
-    <small v-if="cache && !cache.available">本机安全存储不可用，仅使用内存缓存。</small>
+    <div v-if="cache" class="cache-controls cache-directory">
+      <div class="cache-path">
+        <small>{{cache.custom?'自定义缓存目录':'默认缓存目录'}}</small>
+        <span>{{cache.directory}}</span>
+      </div>
+      <button :disabled="cacheBusy||cache.unreachable" @click="manageCache('choose')"><FolderOpen/>更改目录</button>
+      <button v-if="cache.custom" :disabled="cacheBusy" @click="manageCache(cache.unreachable?'resetUnavailable':'reset')"><RotateCcw/>恢复默认</button>
+    </div>
+    <small v-if="cache?.unreachable" role="alert">缓存目录不可用，请重新连接磁盘后刷新。</small>
+    <small v-else-if="cache && !cache.available">本机安全存储不可用，仅使用内存缓存。</small>
+    <p v-if="movingCache" role="status">正在切换目录并校验缓存，请勿退出工作台。</p>
+    <p v-else-if="cacheNotice" role="status">{{cacheNotice}}</p>
     <p v-if="cacheError" role="alert">{{cacheError}}</p>
   </section>
   <section>
@@ -146,4 +175,10 @@ onMounted(() => { void loadIntegrations(); void manageCache('stats') })
 .cache-controls select,.cache-usage small {margin-left:8px}
 .cache-usage {flex:1 1 230px;max-width:420px}
 .cache-usage progress {display:block;width:100%;height:8px;accent-color:var(--accent);margin-top:6px}
+.cache-directory {margin-top:16px;border-top:1px solid var(--line);padding-top:16px;gap:12px}
+.cache-path {display:grid;gap:5px;min-width:0;flex:1 1 280px;overflow-wrap:anywhere;user-select:text}
+.cache-path small {color:var(--muted)}
+.cache-directory button {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.cache-directory button svg {width:16px;height:16px}
+.image-cache [role=status] {margin:10px 0 0;font-size:13px}
 </style>

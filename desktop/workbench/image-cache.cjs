@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const {cacheLocation} = require('./cache-location.cjs');
 const {createHash,randomBytes,createCipheriv,createDecipheriv} = require('node:crypto');
 
 const GiB = 1024 ** 3;
@@ -8,9 +9,9 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const validLimit = n => Number.isInteger(n) && n >= 1 && n <= 50;
 
 // 目录、文件名均由主进程生成，不接受页面路径、URL 或文件名。
-function createImageCache({directory,origin,organization,safeStorage,signal}) {
+function createImageCache({directory,origin,organization,safeStorage,signal,chooseDirectory}) {
   const scope = hash(JSON.stringify([origin,organization]));
-  const root = directory && path.join(directory,'image-cache-v1',scope);
+  const location = directory && cacheLocation(directory,scope,signal);
   const entries = new Map();
   let used=0, limit=5, revision=0, key, initialized=false, unreadableKey=false;
   let tail=Promise.resolve();
@@ -19,7 +20,7 @@ function createImageCache({directory,origin,organization,safeStorage,signal}) {
     tail=result.catch(()=>{});
     return result;
   }
-  const file=name=>path.join(root,name);
+  const file=name=>path.join(location.root(),name);
   async function write(name,data) {
     const tmp=file(name+'.tmp');
     try {
@@ -46,7 +47,9 @@ function createImageCache({directory,origin,organization,safeStorage,signal}) {
     }
   }
   async function init() {
-    if (initialized || !root) return;
+    if (initialized || !location) return;
+    await location.load();
+    const root=location.root();
     await fs.mkdir(root,{recursive:true,mode:0o700});
     const files=await fs.readdir(root,{withFileTypes:true});
     used=0;
@@ -131,11 +134,29 @@ function createImageCache({directory,origin,organization,safeStorage,signal}) {
     await serial(()=>save(name,fresh,epoch)).catch(()=>{ /* 磁盘不可写仍能在线预览。 */ });
     return fresh;
   }
-  function manage(action,value) {
+  async function manage(action,value) {
+    const selected=action==='choose'?await chooseDirectory():null;
     if (action==='clear') revision++;
     return serial(async()=>{
-      await init();
       signal.throwIfAborted();
+      try {
+        if (initialized && location.custom() && !(await fs.lstat(location.root())).isDirectory()) throw Error('missing');
+        await init();
+      }
+      catch (error) {
+        if (!location?.custom()) throw error;
+        if (action==='stats') return {available:false,unreachable:true,directory:location.path,custom:true,count:0,used:0,limit};
+        if (action!=='resetUnavailable') throw error;
+        await location.resetUnavailable();
+        initialized=false;
+        revision++;
+        key=undefined;
+        unreadableKey=false;
+        limit=5;
+        await init();
+      }
+      signal.throwIfAborted();
+      let changes={};
       if (action==='clear') {
         for (const name of entries.keys()) await remove(name);
         if (unreadableKey) {
@@ -148,9 +169,11 @@ function createImageCache({directory,origin,organization,safeStorage,signal}) {
         if (!validLimit(value)) throw Error('limit');
         await write('limit',String(value));
         limit=value;
+      } else if (action==='choose'||action==='reset'||action==='resetUnavailable') {
+        if (selected || (action!=='choose' && location.custom())) changes=await location.move(selected);
       } else if (action!=='stats') throw Error('action');
       await trim();
-      return {used,limit,count:entries.size,available:!!key};
+      return {used,limit,count:entries.size,available:!!key,directory:location?.path,custom:!!location?.custom(),...changes};
     });
   }
   return {get,manage,get revision(){return revision;}};

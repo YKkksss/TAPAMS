@@ -1,5 +1,6 @@
 export type FileAction = 'choose'|'retry'|'cancel'|'download'
-export type ImageCacheStats={used:number;limit:number;count:number;available:boolean}
+export type ImageCacheAction='stats'|'limit'|'clear'|'choose'|'reset'|'resetUnavailable'
+export type ImageCacheStats={used:number;limit:number;count:number;available:boolean;directory:string;custom:boolean;moved?:boolean;leftovers?:boolean;unreachable?:boolean}
 export type Runtime = {
   imports?:{key:string;name:string;progress:number;state:string;category?:Category;kind?:'upload'|'extract'|'download'|'compose';error?:string;printGroup?:string}[]
   sourceTick?:number
@@ -52,7 +53,7 @@ declare global {
       steps(id:string):Promise<Result<Steps>>
       assetPreview(id:string):Promise<Result<string>>
       assetOriginal(id:string):Promise<Result<string>>
-      imageCache(action:'stats'|'limit'|'clear',limit?:number):Promise<Result<ImageCacheStats>>
+      imageCache(action:ImageCacheAction,limit?:number):Promise<Result<ImageCacheStats>>
       subscribe(callback:(message:{state?:Runtime;expired?:boolean;snapshot?:boolean})=>void):()=>void
       batches():Promise<Result<Batch[]>>
       integrations():Promise<Result<IntegrationConfig[]>>

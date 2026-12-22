@@ -23,7 +23,7 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
   const executor = createExecutor({api,signal,update,
     handlers:['devicePresence','claimTask','renewTask','returnTask'].every(allowed) ? handlers : {}});
   const files = createFiles({api,signal,dialogs,storageOrigin,transport,update});
-  const disk=createImageCache({...cacheOptions,organization:user.organization_id,signal});
+  const disk=createImageCache({...cacheOptions,organization:user.organization_id,signal,chooseDirectory:dialogs?.cacheDirectory});
   const metadata=new Map();
   // 只接收主进程已鉴权的列表响应。旧服务器缺少指纹时重新查询资产详情。
   function registerAsset(id,meta) {

@@ -335,6 +335,9 @@ test('私有模板下载失败可重试，列表与编辑区显示已解码的�
   await page.getByText('2 个文件',{exact:true}).waitFor()
   await page.getByLabel('容量上限').selectOption('2')
   await page.getByText(/已用 .* \/ 2 GB/).waitFor()
+  await page.getByRole('button',{name:'更改目录'}).click()
+  await page.getByText('已迁移 2 个缓存文件。').waitFor()
+  assert.equal(await page.locator('.cache-path span').innerText(),path.join(dir,'TAPAMS-image-cache'))
   await app.close()
   app=await _electron.launch({
     args:[fileURLToPath(new URL('./fixture.cjs',import.meta.url)),'--user-data-dir='+dir],
@@ -348,6 +351,11 @@ test('私有模板下载失败可重试，列表与编辑区显示已解码的�
   await checkImage(reopened.locator('.template-thumbs'))
   await reopened.getByRole('link',{name:'设置'}).click()
   await reopened.getByText(/已用 .* \/ 2 GB/).waitFor()
+  assert.equal(await reopened.locator('.cache-path span').innerText(),path.join(dir,'TAPAMS-image-cache'))
+  reopened.once('dialog',dialog=>dialog.accept())
+  await reopened.getByRole('button',{name:'恢复默认'}).click()
+  await reopened.getByText('默认缓存目录',{exact:true}).waitFor()
+  await reopened.getByText('2 个文件',{exact:true}).waitFor()
   reopened.once('dialog',dialog=>dialog.accept())
   await reopened.getByRole('button',{name:'清理缓存'}).click()
   await reopened.getByText('0 个文件',{exact:true}).waitFor()

@@ -37,6 +37,10 @@ async function start() {
       }
     },
     dialogs:{
+      async cacheDirectory() {
+        const result=await dialog.showOpenDialog(win,{title:'选择图片缓存位置（将自动迁移已有缓存）',properties:['openDirectory','createDirectory']});
+        return result.canceled ? null : result.filePaths[0];
+      },
       async draftDirectory(){
         const result=await dialog.showOpenDialog(win,{title:'导出发布资料包',properties:['openDirectory','createDirectory']});
         return result.canceled?null:result.filePaths[0];

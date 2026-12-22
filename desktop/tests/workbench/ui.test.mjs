@@ -183,6 +183,26 @@ test('私有模板下载失败可重试，列表与编辑区显示已解码的�
   await page.getByRole('button',{name:'编辑模板'}).click()
   await checkImage(page.locator('.preview-canvas').first())
   await checkImage(page.locator('.preview-canvas').last())
+  await page.getByRole('link',{name:'设置'}).click()
+  await page.getByText('2 个文件',{exact:true}).waitFor()
+  await page.getByLabel('容量上限').selectOption('2')
+  await page.getByText(/已用 .* \/ 2 GB/).waitFor()
+  await app.close()
+  app=await _electron.launch({
+    args:[fileURLToPath(new URL('./fixture.cjs',import.meta.url)),'--user-data-dir='+dir],
+    env:{...process.env,P04_TEST_ROOT:dir,CACHE_ONLY:'1',TAPAMS_API_ORIGIN:'https://example.invalid',TAPAMS_STORAGE_ORIGIN:'https://storage.invalid'},timeout:12000
+  })
+  const reopened=await app.firstWindow()
+  reopened.setDefaultTimeout(5000)
+  await reopened.getByRole('link',{name:'商品库',exact:true}).click()
+  await reopened.getByText(/TEST01 · 预览测试/).first().waitFor()
+  await reopened.getByRole('button',{name:'模板与版本'}).click()
+  await checkImage(reopened.locator('.template-thumbs'))
+  await reopened.getByRole('link',{name:'设置'}).click()
+  await reopened.getByText(/已用 .* \/ 2 GB/).waitFor()
+  reopened.once('dialog',dialog=>dialog.accept())
+  await reopened.getByRole('button',{name:'清理缓存'}).click()
+  await reopened.getByText('0 个文件',{exact:true}).waitFor()
 })
 
 test('离线启动不能进入首页', async () => {

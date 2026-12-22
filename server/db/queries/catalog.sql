@@ -95,11 +95,13 @@ ORDER BY version_no DESC
 LIMIT 1;
 
 -- name: ListTemplateSlots :many
-SELECT id, org_id, template_version_id, slot_key, kind, color_code, sort_no,
-       base_asset_id, regions, created_at, updated_at, row_version
-FROM app.template_slots
-WHERE org_id = sqlc.arg(org_id) AND template_version_id = sqlc.arg(template_version_id)
-ORDER BY sort_no, id;
+SELECT s.id, s.org_id, s.template_version_id, s.slot_key, s.kind, s.color_code, s.sort_no,
+       s.base_asset_id, s.regions, s.created_at, s.updated_at, s.row_version,
+       jsonb_build_object('id',a.id,'kind',a.kind,'state',a.state,'sha256',encode(a.sha256,'hex'),
+          'size_bytes',a.size_bytes,'mime_type',a.mime_type,'width_px',a.width_px,'height_px',a.height_px) AS base_asset
+FROM app.template_slots s JOIN app.assets a ON a.org_id=s.org_id AND a.id=s.base_asset_id
+WHERE s.org_id = sqlc.arg(org_id) AND s.template_version_id = sqlc.arg(template_version_id)
+ORDER BY s.sort_no, s.id;
 
 -- name: CreateTemplateSet :one
 INSERT INTO app.template_sets(id, org_id, style_id, set_key, name)

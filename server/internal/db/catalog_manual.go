@@ -118,16 +118,25 @@ func (q *Queries) CatalogGetLatestTemplateVersion(ctx context.Context, org, setI
 	err := q.db.QueryRow(ctx, `SELECT id,org_id,set_id,version_no,layout_schema,frozen_at,created_at,updated_at,row_version FROM app.template_versions WHERE org_id=$1 AND set_id=$2 ORDER BY version_no DESC LIMIT 1`, org, setID).Scan(&v.ID, &v.OrgID, &v.SetID, &v.VersionNo, &v.LayoutSchema, &v.FrozenAt, &v.CreatedAt, &v.UpdatedAt, &v.RowVersion)
 	return v, err
 }
-func (q *Queries) CatalogListTemplateSlots(ctx context.Context, org, versionID pgtype.UUID) ([]AppTemplateSlot, error) {
-	rows, err := q.db.Query(ctx, `SELECT id,org_id,template_version_id,slot_key,kind,color_code,sort_no,base_asset_id,regions,created_at,updated_at,row_version FROM app.template_slots WHERE org_id=$1 AND template_version_id=$2 ORDER BY sort_no,id`, org, versionID)
+type CatalogSlotRow struct {
+	AppTemplateSlot
+	BaseAsset []byte
+}
+
+func (q *Queries) CatalogListTemplateSlots(ctx context.Context, org, versionID pgtype.UUID) ([]CatalogSlotRow, error) {
+	rows, err := q.db.Query(ctx, `SELECT s.id,s.org_id,s.template_version_id,s.slot_key,s.kind,s.color_code,s.sort_no,s.base_asset_id,s.regions,s.created_at,s.updated_at,s.row_version,
+		jsonb_build_object('id',a.id,'kind',a.kind,'state',a.state,'sha256',encode(a.sha256,'hex'),
+			'size_bytes',a.size_bytes,'mime_type',a.mime_type,'width_px',a.width_px,'height_px',a.height_px)
+		FROM app.template_slots s JOIN app.assets a ON a.org_id=s.org_id AND a.id=s.base_asset_id
+		WHERE s.org_id=$1 AND s.template_version_id=$2 ORDER BY s.sort_no,s.id`, org, versionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := make([]AppTemplateSlot, 0)
+	result := make([]CatalogSlotRow, 0)
 	for rows.Next() {
-		var v AppTemplateSlot
-		if err := rows.Scan(&v.ID, &v.OrgID, &v.TemplateVersionID, &v.SlotKey, &v.Kind, &v.ColorCode, &v.SortNo, &v.BaseAssetID, &v.Regions, &v.CreatedAt, &v.UpdatedAt, &v.RowVersion); err != nil {
+		var v CatalogSlotRow
+		if err := rows.Scan(&v.ID, &v.OrgID, &v.TemplateVersionID, &v.SlotKey, &v.Kind, &v.ColorCode, &v.SortNo, &v.BaseAssetID, &v.Regions, &v.CreatedAt, &v.UpdatedAt, &v.RowVersion, &v.BaseAsset); err != nil {
 			return nil, err
 		}
 		result = append(result, v)

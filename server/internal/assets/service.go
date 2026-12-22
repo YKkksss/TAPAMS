@@ -150,7 +150,7 @@ func (s *Service) Complete(ctx context.Context, sc *identity.Scope, id uuid.UUID
 		return Asset{}, err
 	}
 	if row.State == "ready" {
-		return assetFromObjectRow(row), nil
+		return FromObjectRow(row), nil
 	}
 	if row.State != "pending" {
 		return Asset{}, ErrConflict
@@ -254,7 +254,8 @@ func toPGUUID(v uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: v, Valid: v !
 func assetFromRow(v db.GetAssetRow) Asset {
 	return Asset{ID: uuid.UUID(v.ID.Bytes), Kind: v.Kind, State: v.State, MimeType: v.MimeType.String, SHA256: hex.EncodeToString(v.Sha256), SizeBytes: v.SizeBytes.Int64, WidthPx: v.WidthPx.Int32, HeightPx: v.HeightPx.Int32}
 }
-func assetFromObjectRow(v db.GetAssetObjectRow) Asset {
+// FromObjectRow 仅返回可公开给当前组织的资产元数据，不包含存储路径。
+func FromObjectRow(v db.GetAssetObjectRow) Asset {
 	return Asset{ID: uuid.UUID(v.ID.Bytes), Kind: v.Kind, State: v.State, MimeType: v.MimeType.String, SHA256: hex.EncodeToString(v.Sha256), SizeBytes: v.SizeBytes.Int64, WidthPx: v.WidthPx.Int32, HeightPx: v.HeightPx.Int32}
 }
 func assetFromCompleted(v db.CompleteAssetRow) Asset {

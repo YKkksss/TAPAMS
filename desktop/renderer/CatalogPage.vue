@@ -756,7 +756,7 @@ function variantDraftSummary(): string {
                 <div class="slot-summary">
                   <span v-for="slot in set.latest.slots" :key="slot.slot_key" class="slot-chip">{{ slot.kind }} · {{ slot.color_code || '通用' }} · {{ slot.regions.length }} 区</span>
                 </div>
-                <div class="template-thumbs">
+                <div v-if="!remoteSyncing && !remoteError" class="template-thumbs">
                   <template v-for="slot in set.latest.slots.slice(0, 6)" :key="`thumb-${slot.slot_key}`">
                     <AssetPreview v-if="slot.base_asset_id && !isLocalBaseAsset(slot.base_asset_id)" :id="slot.base_asset_id" :alt="`${set.latest.name} ${slot.color_code || ''}`" />
                   </template>
@@ -838,7 +838,7 @@ function variantDraftSummary(): string {
                     <div v-for="side in previewSides" :key="side" class="side-preview">
                       <small>{{ side==='front' ? '正面' : '背面' }}可印区</small>
                       <div class="preview-canvas" :style="{backgroundColor:shadowItem(slot.base_asset_id)?.color ?? '#31465a'}">
-                        <AssetPreview v-if="slot.base_asset_id && !isLocalBaseAsset(slot.base_asset_id)" class="slot-preview-image" :id="slot.base_asset_id" :alt="`${slot.color_code || '通用'} 底图`" />
+                        <AssetPreview v-if="!remoteSyncing && !remoteError && slot.base_asset_id && !isLocalBaseAsset(slot.base_asset_id)" class="slot-preview-image" :id="slot.base_asset_id" :alt="`${slot.color_code || '通用'} 底图`" />
                         <span
                           v-for="item in regionOnSide(activeDraft, slotIndex, side)"
                           :key="item.index"

@@ -209,6 +209,10 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       });
       return {rows,more:!!page.next_cursor};
     }
+    if (action === 'imageCache') {
+      check(['stats','clear','limit'].includes(input?.action));
+      return current.runtime.manageCache(input.action,input.limit);
+    }
     if (action === 'assetPreview' && current.user.permissions.includes('assetDownload') && current.user.permissions.includes('assetRead')) {
       check(typeof input === 'string' && uuid.test(input));
       const session = current;
@@ -262,7 +266,14 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       else throw new Failure('invalid');
       const method = ['createStyle','createTemplate'].includes(op) ? 'POST' : ['updateStyle','saveTemplate'].includes(op) ? 'PUT' : ['archiveStyle','archiveTemplate'].includes(op) ? 'DELETE' : 'GET';
       const body = method === 'POST' ? (op === 'createTemplate' ? {...params, style_id:undefined} : params) : undefined;
-      return await authorized(path,method,body);
+      const session=current;
+      const result=await authorized(path,method,body);
+      if (['listTemplates','getTemplate','createTemplate','saveTemplate'].includes(op)) {
+        for (const template of Array.isArray(result)?result:[result]) {
+          for (const slot of template?.slots||[]) session.runtime.registerAsset(slot.base_asset_id,slot.base_asset);
+        }
+      }
+      return result;
     }
     throw new Failure('denied');
   }

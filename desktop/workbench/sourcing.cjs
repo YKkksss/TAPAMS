@@ -6,16 +6,16 @@ const {analyze,preview}=require('./classify.cjs');
 const {runLocalExtraction}=require('./local-extraction.cjs');
 
 function createSourcing(options) {
-  const {api,signal,dialogs,update,allowed,storageOrigin,transport}=options;
-  const jobs=[], cache=new Map();
+  const {api,signal,dialogs,update,allowed,storageOrigin,transport,disk,registerAsset}=options;
+  const jobs=[], cache=new Map(), sources=new Map();
   let running=false, tick=0;
   function publish() {
     update({imports:jobs.map(({key,name,state,progress,category,error,kind})=>({key,name,state,progress,category,error,kind})),sourceTick:tick});
   }
-  function remember(id,image) {
+  function remember(id,thumbnail) {
     if (cache.size>=48) cache.delete(cache.keys().next().value);
-    cache.set(id,preview(image,300));
-    return cache.get(id);
+    cache.set(id,thumbnail);
+    return thumbnail;
   }
   async function upload(job) {
     job.controller=new AbortController();
@@ -39,7 +39,9 @@ function createSourcing(options) {
         },opts);
         job.category=result.item.category;
         job.state=result.duplicate?'duplicate':'ready';
-        remember(result.item.id,image);
+        const thumb=preview(image,300);
+        remember([meta.id,meta.sha256,meta.size_bytes].join(':'),thumb);
+        if (disk) await disk.get({...meta,kind:'source'},'thumb',()=>Buffer.from(thumb));
       }
     };
     const transfer=createFiles({...options,source,update:({file})=>{
@@ -73,13 +75,20 @@ function createSourcing(options) {
   }
   async function picture(id,large) {
     if (!uuid.test(id) || !allowed('assetDownload')) throw Error('invalid');
-    if (!large && cache.has(id)) return cache.get(id);
-    const row=await api('/sources/'+id);
-    const job={id:row.asset_id,meta:row};
+    const row=sources.get(id) || await api('/sources/'+id);
+    const key=[row.asset_id,row.sha256,row.size_bytes].join(':');
+    if (!large && cache.has(key)) return cache.get(key);
+    const meta={...row,id:row.asset_id,kind:'source'};
+    const job={id:row.asset_id,meta};
     const receive=createFiles({...options,source:{job,preview:true}});
-    const bytes=await receive(signal);
-    const {image}=analyze(bytes,{width_px:row.width,height_px:row.height});
-    return large?preview(image,1400):remember(id,image);
+    const epoch=disk?.revision;
+    const render=async()=>{
+      const bytes=disk ? await disk.get(meta,'raw',()=>receive(signal),epoch) : await receive(signal);
+      const {image}=analyze(bytes,{width_px:row.width,height_px:row.height});
+      return Buffer.from(preview(image,large?1400:300));
+    };
+    const result=(!large && disk ? await disk.get(meta,'thumb',render,epoch) : await render()).toString();
+    return large || epoch!==disk?.revision ? result : remember(key,result);
   }
   async function extract(input) {
     if (!allowed('confirmSources') || !Array.isArray(input.items) || !input.items.length) throw Error('denied');
@@ -96,7 +105,7 @@ function createSourcing(options) {
     publish();
     try {
       const faceMode=input.face_mode||'front';
-      const result=await runLocalExtraction({api,signal,storageOrigin,transport,sources:selected,faceMode});
+      const result=await runLocalExtraction({api,signal,storageOrigin,transport,disk,sources:selected,faceMode});
       const groups=new Map();
       for (const image of result.images||[]) {
         const key=image.group_key||'default';
@@ -127,7 +136,7 @@ function createSourcing(options) {
       throw error;
     } finally { publish(); }
   }
-  return async function command(input) {
+  async function command(input) {
     const {action,id}=input;
     if (action==='picture') return picture(id,!!input.large);
     if (action==='list') {
@@ -136,10 +145,23 @@ function createSourcing(options) {
       if (input.day) params.set('day',input.day);
       if (input.batch) params.set('batch_id',input.batch);
       if (input.cursor) params.set('cursor',input.cursor);
-      return api('/sources?'+params);
+      const page=await api('/sources?'+params);
+      if (!input.cursor) sources.clear();
+      for (const row of page.items) {
+        sources.set(row.id,row);
+        if (sources.size>400) sources.delete(sources.keys().next().value);
+      }
+      return page;
     }
     if (action==='detail' && uuid.test(id)) return api('/sources/'+id);
-    if (action==='designs') return api('/designs'+(input.state?'?state='+encodeURIComponent(input.state):''));
+    if (action==='designs') {
+      const designs=await api('/designs'+(input.state?'?state='+encodeURIComponent(input.state):''));
+      for (const design of designs) for (const face of design.faces) {
+        registerAsset?.(face.art_asset_id,face.art_asset);
+        delete face.download_url;
+      }
+      return designs;
+    }
     if (action==='reviewDesign' && uuid.test(id) && allowed('confirmSources')) return api('/designs/'+id+'/review','POST',input.body);
     if (action==='policy' && allowed('confirmSources')) return api('/compliance/policy');
     if (action==='savePolicy' && allowed('confirmSources')) return api('/compliance/policy','PUT',input.body);
@@ -185,6 +207,8 @@ function createSourcing(options) {
     publish();
     void drain();
     return null;
-  };
+  }
+  command.clearPreviews=()=>cache.clear();
+  return command;
 }
 module.exports={createSourcing};

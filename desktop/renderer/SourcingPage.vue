@@ -81,18 +81,23 @@ async function load(more=false) {
   loading.value=false
   if (!result.ok) {error.value=describe(result.error);return}
   const items=result.value.items
+  const previous=new Map(rows.value.map(row=>[row.id,row]))
   rows.value=more?[...rows.value,...items]:items
   cursor.value=result.value.next_cursor||''
   if (!more) {
-    const visible=new Set(rows.value.map(r=>r.id))
-    thumbs.value=Object.fromEntries(Object.entries(thumbs.value).filter(([id,p])=>visible.has(id) && p!=='failed'))
+    const retained:Record<string,string>={}
+    for (const row of items) {
+      const old=previous.get(row.id), url=thumbs.value[row.id]
+      if (url && url!=='failed' && old && old.asset_id===row.asset_id && old.sha256===row.sha256 && old.size_bytes===row.size_bytes) retained[row.id]=url
+    }
+    thumbs.value=retained
   }
   const missing=rows.value.filter(r=>!thumbs.value[r.id])
   async function thumbnail() {
     while (missing.length && !disposed && seq===serial) {
       const row=missing.shift()!
       const pic=await window.pod.source<string>('picture',{id:row.id})
-      thumbs.value[row.id]=pic.ok?pic.value:'failed'
+      if (!disposed && seq===serial) thumbs.value[row.id]=pic.ok?pic.value:'failed'
     }
   }
   void thumbnail()
@@ -315,7 +320,7 @@ async function save(items:Source[],category?:Category) {
         <article v-for="design in designs" :key="design.version_id" class="design-card">
           <div class="row design-heading"><strong>{{design.label || '未命名印花'}}</strong><span :class="['badge',design.state]">{{design.state==='candidate'?'待终审':design.state==='approved'?'已通过':design.state==='rejected'?'已驳回':design.state}}</span></div>
           <div class="design-faces">
-            <figure v-for="face in design.faces" :key="face.id"><AssetPreview :id="face.art_asset_id" :alt="face.side==='front'?'正面印花':'背面印花'"/><figcaption>{{face.side==='front'?'正面':'背面'}}</figcaption></figure>
+            <figure v-for="face in design.faces" :key="face.id"><AssetPreview :key="[face.art_asset?.sha256,face.art_asset?.state,face.art_asset?.size_bytes].join(':')" :id="face.art_asset_id" :alt="face.side==='front'?'正面印花':'背面印花'"/><figcaption>{{face.side==='front'?'正面':'背面'}}</figcaption></figure>
           </div>
           <small>提取时间：{{new Date(design.created_at).toLocaleString()}}</small>
           <div v-if="design.inspection_state" class="inspection-summary" aria-label="合规检查结果"><span>质量：{{inspectionText(design.inspection_state.quality)}}</span><span>文字：{{inspectionText(design.inspection_state.text)}}</span><span>专业 IP：{{inspectionText(design.inspection_state.professional_ip)}}</span></div>

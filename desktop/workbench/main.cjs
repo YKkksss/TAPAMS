@@ -27,6 +27,7 @@ async function start() {
   const entry = pathToFileURL(path.join(__dirname,'../renderer/dist/index.html')).href;
   const contents = win.webContents;
   const call = createSession({
+    cacheOptions:{directory:app.getPath('userData'),origin,safeStorage},
     origin, version:require('../package.json').version, deviceKey,
     store:sessionStore({directory:app.getPath('userData'),origin,deviceKey,safeStorage}),
     storageOrigin:process.env.TAPAMS_STORAGE_ORIGIN || 'http://192.168.110.86:19000',
@@ -56,7 +57,7 @@ async function start() {
   contents.setWindowOpenHandler(() => ({action:'deny'}));
   contents.on('will-navigate', event => event.preventDefault());
   contents.session.setPermissionRequestHandler((_wc,_permission,done) => done(false));
-  for (const name of ['connect','login','register','logout','batches','file','steps','assetPreview','source','integrations','saveIntegration','deleteIntegration','catalog']) {
+  for (const name of ['connect','login','register','logout','batches','file','steps','assetPreview','imageCache','source','integrations','saveIntegration','deleteIntegration','catalog']) {
     ipcMain.handle('pod:' + name, (event, input) => {
       if (event.sender !== contents || event.senderFrame !== contents.mainFrame ||
           event.senderFrame.url.split('#')[0] !== entry) return {ok:false,error:'denied'};

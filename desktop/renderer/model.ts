@@ -1,4 +1,5 @@
 export type FileAction = 'choose'|'retry'|'cancel'|'download'
+export type ImageCacheStats={used:number;limit:number;count:number;available:boolean}
 export type Runtime = {
   imports?:{key:string;name:string;progress:number;state:string;category?:Category;kind?:'upload'|'extract';error?:string}[]
   sourceTick?:number
@@ -20,7 +21,7 @@ export type Batch = {
 export type Result<T> = {ok:true; value:T} | {ok:false; error:string}
 export type Category='print'|'garment'
 export type Source={
-  id:string;name:string;revision:number;batch_id:string;captured_at:string
+  id:string;name:string;revision:number;batch_id:string;captured_at:string;asset_id:string;sha256:string
   width:number;height:number;size_bytes:number;auto_category:Category;category:Category;confidence:number
   uploaded_by?:string;corrected_by?:string
   intents:{id:string;route:'extract'|'generate'|'direct';count:number;side:'front'|'back';partner_id:string|null;confirmed_by?:string}[]
@@ -28,7 +29,7 @@ export type Source={
 export type Design={
   id:string; source_id:string; source_ids?:string[]; origin:string; label?:string; version_id:string; version_no:number
   face_mode:'front'|'back'|'pair'; state:'candidate'|'approved'|'rejected'|'draft'; created_at:string
-  faces:{id:string;side:'front'|'back';art_asset_id:string;download_url?:string;quality?:Record<string,unknown>}[]
+  faces:{id:string;side:'front'|'back';art_asset_id:string;art_asset?:{sha256:string;state:string;size_bytes:number};quality?:Record<string,unknown>}[]
   print_code?:string; review_decision?:string; review_reason?:string; inspection_state?:Record<string,string>
 }
 export type Appearance = {theme:'dark'|'light'; accent:'ocean'|'emerald'|'violet'; material:boolean; motion:boolean}
@@ -50,6 +51,7 @@ declare global {
       drop(files:File[]):Promise<Result<string|null>>
       steps(id:string):Promise<Result<Steps>>
       assetPreview(id:string):Promise<Result<string>>
+      imageCache(action:'stats'|'limit'|'clear',limit?:number):Promise<Result<ImageCacheStats>>
       subscribe(callback:(message:{state?:Runtime;expired?:boolean;snapshot?:boolean})=>void):()=>void
       batches():Promise<Result<Batch[]>>
       integrations():Promise<Result<IntegrationConfig[]>>

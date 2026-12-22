@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"tapams/server/internal/assets"
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
 	"tapams/server/internal/storage"
@@ -42,6 +43,7 @@ type CreateInput struct {
 }
 
 type Face struct {
+	ArtAsset         *assets.Asset   `json:"art_asset,omitempty"`
 	ID               uuid.UUID       `json:"id"`
 	Side             string          `json:"side"`
 	ArtAssetID       uuid.UUID       `json:"art_asset_id"`
@@ -189,12 +191,17 @@ func (s *Service) List(ctx context.Context, sc *identity.Scope, state string) ([
 			}
 		}
 		url := ""
+		var meta *assets.Asset
 		if s.store != nil {
 			if asset, e := sc.Queries().GetAssetObject(ctx, db.GetAssetObjectParams{OrgID: pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, ID: row.ArtAssetID}); e == nil {
-				url, _, _ = s.store.GetURL(ctx, asset.ObjectKey)
+				info := assets.FromObjectRow(asset)
+				meta = &info
+				if asset.State == "ready" {
+					url, _, _ = s.store.GetURL(ctx, asset.ObjectKey)
+				}
 			}
 		}
-		items[idx].Faces = append(items[idx].Faces, Face{ID: uuid.UUID(row.FaceID.Bytes), Side: row.Side, ArtAssetID: uuid.UUID(row.ArtAssetID.Bytes), ReferenceImageID: uuid.UUID(row.ReferenceImageID.Bytes), Placement: row.Placement, Quality: row.Quality, DownloadURL: url})
+		items[idx].Faces = append(items[idx].Faces, Face{ID: uuid.UUID(row.FaceID.Bytes), Side: row.Side, ArtAssetID: uuid.UUID(row.ArtAssetID.Bytes), ArtAsset: meta, ReferenceImageID: uuid.UUID(row.ReferenceImageID.Bytes), Placement: row.Placement, Quality: row.Quality, DownloadURL: url})
 	}
 	return items, nil
 }

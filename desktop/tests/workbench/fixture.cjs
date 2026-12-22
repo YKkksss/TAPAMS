@@ -4,7 +4,12 @@ const {randomUUID,createHash} = require('node:crypto');
 const source = pathOf.join(process.env.P04_TEST_ROOT,'fixture.png');
 const saved = pathOf.join(process.env.P04_TEST_ROOT,'download.png');
 const batch = randomUUID(), asset = randomUUID();
-const style = randomUUID(), template = randomUUID(), base = randomUUID();
+const style = randomUUID(), template = randomUUID(), base = 'a2eaf59e-7678-41b1-9d5e-1a05de172381';
+function baseMetadata() {
+  const data=require('node:fs').readFileSync(source);
+  return {id:base,kind:'template',state:'ready',width_px:640,height_px:480,
+    mime_type:'image/png',size_bytes:data.length,sha256:createHash('sha256').update(data).digest('hex')};
+}
 let previewAttempts = 0;
 dialog.showOpenDialog = async () => ({filePaths:[source]});
 dialog.showSaveDialog = async () => ({filePath:saved});
@@ -55,15 +60,12 @@ global.fetch = async (url, options) => {
   if (path === '/api/v1/styles') return Response.json([{id:style,style_code:'TEST01',name:'预览测试'}]);
   if (path === '/api/v1/styles/'+style+'/templates') return Response.json([{
     id:template,style_id:style,set_key:'test',name:'模板预览',template_version_id:randomUUID(),version_no:1,row_version:1,
-    slots:[{slot_key:'main',kind:'main',base_asset_id:base,sort_no:0,regions:[
+    slots:[{slot_key:'main',kind:'main',base_asset_id:base,base_asset:process.env.CACHE_ONLY ? baseMetadata() : undefined,sort_no:0,regions:[
       {side:'front',placement:{x:0.1,y:0.1,width:0.8,height:0.8,rotation_deg:0}}
     ]}]
   }]);
-  if (path === '/api/v1/assets/'+base) {
-    const data=require('node:fs').readFileSync(source);
-    return Response.json({id:base,kind:'template',state:'ready',width_px:640,height_px:480,
-      mime_type:'image/png',size_bytes:data.length,sha256:createHash('sha256').update(data).digest('hex')});
-  }
+  if (process.env.CACHE_ONLY && path.startsWith('/api/v1/assets/')) throw Error('本轮禁止逐图查询和下载');
+  if (path === '/api/v1/assets/'+base) return Response.json(baseMetadata());
   if (path === '/api/v1/assets/'+base+'/download') {
     return Response.json({asset_id:base,download_url:'https://storage.invalid/preview',expires_at});
   }

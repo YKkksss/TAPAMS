@@ -1,10 +1,11 @@
 const {createExecutor} = require('./executor.cjs');
 const {createFiles} = require('./files.cjs');
 const {preview} = require('./classify.cjs');
+const {createImageCache} = require('./image-cache.cjs');
 const {createSourcing} = require('./sourcing.cjs');
 const {subscribe} = require('./events.cjs');
 
-function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,transport,heartbeatMs=30000}) {
+function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,transport,cacheOptions,heartbeatMs=30000}) {
   const controller = new AbortController();
   const {signal} = controller;
   const state = {events:'connecting',task:'idle',progress:0};
@@ -22,30 +23,48 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
   const executor = createExecutor({api,signal,update,
     handlers:['devicePresence','claimTask','renewTask','returnTask'].every(allowed) ? handlers : {}});
   const files = createFiles({api,signal,dialogs,storageOrigin,transport,update});
+  const disk=createImageCache({...cacheOptions,organization:user.organization_id,signal});
+  const metadata=new Map();
+  // 只接收主进程已鉴权的列表响应。旧服务器缺少指纹时重新查询资产详情。
+  function registerAsset(id,meta) {
+    if (!meta || meta.id!==id) metadata.delete(id);
+    else metadata.set(id,meta);
+    if (metadata.size>2048) metadata.delete(metadata.keys().next().value);
+  }
   // 只在当前会话复用缩略图；大底图逐张下载和解码，不占用登录、退出队列。
   const thumbnails = new Map();
   let previewQueue = Promise.resolve();
-  async function loadPreview(id) {
+  async function loadPreview(meta,epoch) {
     signal.throwIfAborted();
-    const meta = await api('/assets/'+id);
-    if (meta?.id !== id || meta.state !== 'ready' || !['template','print_art'].includes(meta.kind) ||
+    const {id}=meta;
+    if (meta.state !== 'ready' || !['template','print_art','main','sku','detail'].includes(meta.kind) ||
+        !/^[a-f0-9]{64}$/.test(meta.sha256) || !Number.isSafeInteger(meta.size_bytes) || meta.size_bytes<=0 ||
         !['image/png','image/jpeg'].includes(meta.mime_type) ||
         !(meta.width_px > 0 && meta.height_px > 0 && meta.width_px*meta.height_px <= 32000000)) {
       throw Error('integrity');
     }
-    const receive = createFiles({api,signal,storageOrigin,transport,source:{preview:true,job:{id,meta}}});
-    const bytes = await receive(signal);
-    const image = require('electron').nativeImage.createFromBuffer(bytes);
-    if (image.isEmpty()) throw Error('integrity');
-    return preview(image,384);
+    const thumbnail=await disk.get(meta,'thumb',async()=>{
+      const receive=createFiles({api,signal,storageOrigin,transport,source:{preview:true,job:{id,meta}}});
+      const bytes=meta.kind==='template'
+        ? await disk.get(meta,'raw',()=>receive(signal),epoch)
+        : await receive(signal);
+      const image = require('electron').nativeImage.createFromBuffer(bytes);
+      if (image.isEmpty()) throw Error('integrity');
+      return Buffer.from(preview(image,384));
+    },epoch);
+    return thumbnail.toString();
   }
-  function assetPreview(id) {
-    if (thumbnails.has(id)) return thumbnails.get(id);
-    const result = previewQueue.then(()=>loadPreview(id));
-    thumbnails.set(id,result);
+  async function assetPreview(id) {
+    const epoch=disk.revision;
+    const meta=metadata.get(id) || await api('/assets/'+id);
+    if (meta?.id!==id || meta.state!=='ready' || epoch!==disk.revision) throw Error('invalid');
+    const key=[id,meta.sha256,meta.size_bytes].join(':');
+    if (thumbnails.has(key)) return thumbnails.get(key);
+    const result = previewQueue.then(()=>loadPreview(meta,epoch));
+    thumbnails.set(key,result);
     if (thumbnails.size > 48) thumbnails.delete(thumbnails.keys().next().value);
     previewQueue = result.then(()=>{},()=>{
-      if (thumbnails.get(id) === result) thumbnails.delete(id);
+      if (thumbnails.get(key) === result) thumbnails.delete(key);
     });
     return result;
   }
@@ -64,9 +83,16 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
     } catch { update({device:'offline'}); }
     if (!signal.aborted) timer = setTimeout(tick,heartbeatMs).unref();
   }
+  const source=createSourcing({api,signal,dialogs,storageOrigin,transport,update,allowed,disk,registerAsset});
   return {
-    state, presence, assetPreview,
-    source:createSourcing({api,signal,dialogs,storageOrigin,transport,update,allowed}),
+    state, presence, assetPreview, registerAsset, source,
+    manageCache(action,limit) {
+      if (action==='clear') {
+        thumbnails.clear();
+        source.clearPreviews();
+      }
+      return disk.manage(action,limit);
+    },
     start() {
       timer = setTimeout(tick,heartbeatMs).unref();
       if (allowed('subscribeEvents')) subscribe({api,signal,update,snapshot,wake:executor.wake});

@@ -10515,6 +10515,66 @@
           }
         }
       },
+      "TemplateSlot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "slot_key",
+          "kind",
+          "base_asset_id",
+          "sort_no",
+          "regions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slot_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ImageKind"
+          },
+          "base_asset_id": {
+            "type": "string",
+            "minLength": 1,
+            "format": "uuid"
+          },
+          "color_code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sort_no": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "regions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "side",
+                "placement"
+              ],
+              "properties": {
+                "side": {
+                  "$ref": "#/components/schemas/Side"
+                },
+                "placement": {
+                  "$ref": "#/components/schemas/Placement"
+                }
+              }
+            },
+            "minItems": 0
+          },
+          "base_asset": {
+            "$ref": "#/components/schemas/Asset"
+          }
+        }
+      },
       "TemplateWrite": {
         "type": "object",
         "additionalProperties": false,
@@ -10576,7 +10636,7 @@
           "slots": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/TemplateSlotIn"
+              "$ref": "#/components/schemas/TemplateSlot"
             },
             "minItems": 1
           },
@@ -12505,7 +12565,7 @@
           "face_mode": {"type":"string","enum":["front","back","pair"]},
           "state": {"type":"string","enum":["candidate","approved","rejected"]},
           "created_at": {"type":"string","format":"date-time"},
-          "faces": {"type":"array","items":{"type":"object","required":["id","side","art_asset_id"],"properties":{"id":{"type":"string","format":"uuid"},"side":{"type":"string","enum":["front","back"]},"art_asset_id":{"type":"string","format":"uuid"},"download_url":{"type":"string","format":"uri"},"quality":{"type":"object"}}}}
+          "faces": {"type":"array","items":{"type":"object","required":["id","side","art_asset_id"],"properties":{"id":{"type":"string","format":"uuid"},"side":{"type":"string","enum":["front","back"]},"art_asset_id":{"type":"string","format":"uuid"},"art_asset":{"$ref":"#/components/schemas/Asset"},"download_url":{"type":"string","format":"uri"},"quality":{"type":"object"}}}}
         }
       },
       "LocalDesignCreate": {

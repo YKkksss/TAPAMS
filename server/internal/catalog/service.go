@@ -88,6 +88,7 @@ type SlotInput struct {
 	Regions     json.RawMessage `json:"regions"`
 }
 type Slot struct {
+	BaseAsset   json.RawMessage `json:"base_asset,omitempty"`
 	ID          uuid.UUID       `json:"id"`
 	SlotKey     string          `json:"slot_key"`
 	Kind        string          `json:"kind"`
@@ -348,7 +349,7 @@ func templateOutput(ctx context.Context, q *db.Queries, set db.AppTemplateSet) (
 	}
 	out := Template{ID: uuidOf(set.ID), StyleID: uuidOf(set.StyleID), SetKey: set.SetKey, Name: set.Name, VersionID: uuidOf(v.ID), VersionNo: v.VersionNo, LayoutSchema: v.LayoutSchema, Frozen: v.FrozenAt.Valid, RowVersion: set.RowVersion, Slots: make([]Slot, 0, len(slots))}
 	for _, slot := range slots {
-		item := Slot{ID: uuidOf(slot.ID), SlotKey: slot.SlotKey, Kind: slot.Kind, SortNo: slot.SortNo, BaseAssetID: uuidOf(slot.BaseAssetID), Regions: slot.Regions}
+		item := Slot{ID: uuidOf(slot.ID), SlotKey: slot.SlotKey, Kind: slot.Kind, SortNo: slot.SortNo, BaseAssetID: uuidOf(slot.BaseAssetID), BaseAsset: slot.BaseAsset, Regions: slot.Regions}
 		if slot.ColorCode.Valid {
 			item.ColorCode = slot.ColorCode.String
 		}

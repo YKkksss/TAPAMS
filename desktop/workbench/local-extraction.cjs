@@ -107,7 +107,7 @@ async function uploadCandidate({api, signal, storageOrigin, transport, file, sha
 }
 
 /** 下载已授权资产、调用本机 P08 Python 提取器，并将透明候选纳入私有资产库。 */
-async function runLocalExtraction({api, signal, storageOrigin, transport, sources, faceMode = 'front', persist = true}) {
+async function runLocalExtraction({api, signal, storageOrigin, transport, disk, sources, faceMode = 'front', persist = true}) {
   const python = await runtimePath();
   const models = await modelPath();
   if (!Array.isArray(sources) || !sources.length || sources.length > 2) {
@@ -125,7 +125,7 @@ async function runLocalExtraction({api, signal, storageOrigin, transport, source
       const mimeType = imageMime(source.name);
       const job = {id: source.asset_id, meta: {size_bytes: source.size_bytes, sha256: source.sha256, mime_type: mimeType}};
       const receive = createFiles({api, signal, storageOrigin, transport, update: () => {}, source: {job, preview: true}});
-      const bytes = await receive(signal);
+      const bytes = disk ? await disk.get({...job.meta,id:job.id,kind:'source'},'raw',()=>receive(signal)) : await receive(signal);
       const inputPath = path.join(staging, 'source-' + index + (mimeType === 'image/png' ? '.png' : '.jpg'));
       await fs.writeFile(inputPath, bytes, {flag: 'wx', mode: 0o600});
       inputPaths.push(inputPath);

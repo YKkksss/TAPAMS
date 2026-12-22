@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, reactive, ref} from 'vue'
-import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw} from '@lucide/vue'
-import type {Profile,Appearance,IntegrationConfig} from './model'
+import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive} from '@lucide/vue'
+import type {Profile,Appearance,IntegrationConfig,ImageCacheStats} from './model'
 
 const props = defineProps<{profile:Profile|null; look:Appearance}>()
 defineEmits<{change:[Partial<Appearance>]}>()
@@ -60,7 +60,27 @@ async function remove(item:IntegrationConfig) {
   } else feedback[item.provider] = '清除失败，请稍后重试。'
   saving[item.provider] = false
 }
-onMounted(() => { void loadIntegrations() })
+const cache=ref<ImageCacheStats>()
+const cacheBusy=ref(false),cacheError=ref('')
+const usedSpace=computed(()=>{
+  const bytes=cache.value?.used||0
+  if (!bytes) return '0 B'
+  const scale=Math.min(3,Math.floor(Math.log(bytes)/Math.log(1024)))
+  return (bytes/1024**scale).toFixed(1)+' '+['B','KB','MB','GB'][scale]
+})
+async function manageCache(action:'stats'|'limit'|'clear',limit?:number) {
+  if (cacheBusy.value) return
+  if (action==='clear' && !window.confirm('清除此电脑上当前公司的图片缓存？服务器原图和业务数据不会被删除。')) return
+  cacheBusy.value=true
+  cacheError.value=''
+  try {
+    const result=await window.pod.imageCache(action,limit)
+    if (!result.ok) throw Error('cache')
+    cache.value=result.value
+  } catch { cacheError.value='本机缓存操作失败，请检查磁盘空间和目录权限。' }
+  finally { cacheBusy.value=false }
+}
+onMounted(() => { void loadIntegrations(); void manageCache('stats') })
 </script>
 
 <template>
@@ -76,6 +96,23 @@ onMounted(() => { void loadIntegrations() })
         <dt>客户端版本</dt><dd>{{profile.version}}</dd>
       </template>
     </dl>
+  </section>
+  <section class="image-cache">
+    <h2><HardDrive/>本机图片缓存<button class="tool" aria-label="刷新缓存占用" title="刷新缓存占用" :disabled="cacheBusy" @click="manageCache('stats')"><RefreshCw/></button></h2>
+    <div v-if="cache" class="cache-controls">
+      <div class="cache-usage">
+        <span>已用 {{usedSpace}} / {{cache.limit}} GB</span> <small>{{cache.count}} 个文件</small>
+        <progress :value="cache.used" :max="cache.limit*1024**3" aria-label="磁盘缓存占用"/>
+      </div>
+      <label>容量上限
+        <select :key="String(cacheBusy)" :value="cache.limit" :disabled="cacheBusy" @change="manageCache('limit',Number(($event.target as HTMLSelectElement).value))">
+          <option v-for="value in [1,2,5,10,20,50]" :key="value" :value="value">{{value}} GB</option>
+        </select>
+      </label>
+      <button :disabled="cacheBusy" @click="manageCache('clear')"><Trash2/>清理缓存</button>
+    </div>
+    <small v-if="cache && !cache.available">本机安全存储不可用，仅使用内存缓存。</small>
+    <p v-if="cacheError" role="alert">{{cacheError}}</p>
   </section>
   <section>
     <h2><KeyRound/>第三方 API 配置</h2>
@@ -102,3 +139,11 @@ onMounted(() => { void loadIntegrations() })
     <label class="option">界面动效<input type="checkbox" :checked="look.motion" @change="$emit('change',{motion:!look.motion})"></label>
   </section>
 </template>
+
+<style scoped>
+.cache-controls {display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+.cache-controls button,.cache-controls select {background:var(--cockpit-input);color:inherit;border:1px solid var(--line);border-radius:7px;padding:8px 12px;font:inherit}
+.cache-controls select,.cache-usage small {margin-left:8px}
+.cache-usage {flex:1 1 230px;max-width:420px}
+.cache-usage progress {display:block;width:100%;height:8px;accent-color:var(--accent);margin-top:6px}
+</style>

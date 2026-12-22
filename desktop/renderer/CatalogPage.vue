@@ -96,7 +96,7 @@ const previewVariant = computed(() => (draft.value.variants.length ? draft.value
 const importInput = ref<HTMLInputElement | null>(null)
 const importing = ref(false)
 const remoteSyncing = ref(false)
-const remoteNotice = ref('')
+const remoteError = ref('')
 
 if (state.products.length === 0) {
   const seed = createProductInfoSeed()
@@ -147,7 +147,7 @@ async function loadRemoteCatalog(): Promise<void> {
   remoteSyncing.value = true
   const reply = await window.pod.catalog('listStyles', {})
   if (!reply.ok || !Array.isArray(reply.value)) {
-    remoteNotice.value = '服务器商品库暂不可用，当前显示本地草稿。'
+    remoteError.value = '服务器商品库暂不可用，当前显示本地草稿。'
     remoteSyncing.value = false
     return
   }
@@ -164,10 +164,8 @@ async function loadRemoteCatalog(): Promise<void> {
     }
     state.selected_key = remote[0].id
     state.selected_tab = 'product'
-    remoteNotice.value = `已从服务器加载 ${remote.length} 个商品`
-  } else {
-    remoteNotice.value = '服务器商品库为空，可先保存或导入商品资料。'
   }
+  remoteError.value = ''
   remoteSyncing.value = false
 }
 
@@ -328,7 +326,7 @@ async function saveProduct(): Promise<void> {
   const remote = await saveRemoteProduct(result.product)
   remoteSyncing.value = false
   if (!remote) {
-    remoteNotice.value = '服务器保存失败，当前商品仍保留在本地草稿中。'
+    remoteError.value = '服务器保存失败，当前商品仍保留在本地草稿中。'
     return
   }
   if (remote.id !== result.product.id) {
@@ -498,7 +496,7 @@ function variantDraftSummary(): string {
     </div>
 
     <p v-if="notice" class="notice" role="alert"><X/>{{ notice }}</p>
-    <p v-if="remoteNotice" class="notice" role="status"><RefreshCw/>{{ remoteNotice }}</p>
+    <p v-if="remoteError" class="notice" role="alert"><X/>{{ remoteError }}</p>
 
     <div class="catalog-layout">
       <aside class="product-side" aria-label="商品列表">

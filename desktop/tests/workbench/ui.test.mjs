@@ -13,6 +13,34 @@ async function login(page) {
   await page.getByRole('button',{name:'登录',exact:true}).click()
 }
 
+test('印花中心上传：拒绝损坏图片并显示错误，合法素材确认后自动显示候选', async t => {
+  const dir=mkdtempSync(path.join(tmpdir(),'tapams-print-upload-'))
+  let app
+  t.after(async()=>{
+    try { await app?.close() }
+    finally { rmSync(dir,{recursive:true,force:true,maxRetries:6}) }
+  })
+  const file=path.join(dir,'fixture.png')
+  writeFileSync(file,'invalid')
+  app=await _electron.launch({
+    args:[fileURLToPath(new URL('./fixture.cjs',import.meta.url)),'--user-data-dir='+dir],
+    env:{...process.env,P04_TEST_ROOT:dir,TEST_PRINT_UPLOAD:'1',TAPAMS_API_ORIGIN:'https://example.invalid',TAPAMS_STORAGE_ORIGIN:'https://storage.invalid'}
+  })
+  const page=await app.firstWindow()
+  page.setDefaultTimeout(6000)
+  await login(page)
+  await page.getByRole('link',{name:'印花中心',exact:true}).click()
+  const upload=page.getByRole('button',{name:'上传印花'})
+  await upload.click()
+  await page.getByText(/失败 1 张：图片格式或尺寸不支持/).waitFor()
+  const image=await sharp({create:{width:32,height:32,channels:4,background:'#ff6688'}}).png().toBuffer()
+  writeFileSync(file,image)
+  writeFileSync(path.join(dir,'front.png'),image)
+  await upload.click()
+  await page.getByText('已加入印花中心 1 张').waitFor()
+  await page.locator('.design-card').filter({hasText:'新印花'}).getByRole('img').waitFor()
+})
+
 test('P11 编号下载与冲突回滚、P09 双面试生成入库与继续二创', async t => {
   const dir=mkdtempSync(path.join(tmpdir(),'tapams-p11-'))
   let app

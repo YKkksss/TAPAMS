@@ -95,7 +95,7 @@ async function readCandidates(output, report) {
 
 async function uploadCandidate({api, signal, storageOrigin, transport, file, sha256, index}) {
   let assetID;
-  const job = {path:file, name:'print-' + index + '.png', kind:'print_art', key:'print-art-' + crypto.randomUUID()};
+  const job = {path:file, name:'print-' + index + '.png', assetKind:'print_art', key:'print-art-' + crypto.randomUUID()};
   const source = {
     job,
     async exists() { return false; },

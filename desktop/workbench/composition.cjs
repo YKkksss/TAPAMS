@@ -98,7 +98,7 @@ function createComposition(options,jobs,publish){
  try{
  const file=path.join(tmp,'image.jpg')
  await fs.writeFile(file,data)
- const job={path:file,kind,key:'compose-'+randomUUID()}
+ const job={path:file,assetKind:kind,key:'compose-'+randomUUID()}
  await createFiles({...options,update:()=>{},source:{job,exists:async()=>false,complete:async()=>{}}})(abort)
  if(!job.ready)throw Error('upload')
  return job.id

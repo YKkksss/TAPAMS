@@ -59,6 +59,7 @@ test('两印花三套模板减一组，按原位置合成、独立上传保存�
  assert.equal(new Set(drafts.map(d=>d.id)).size,5)
  const d=drafts[0]
  assert.deepEqual(d.images.map(i=>i.kind),['sku','main','detail'])
+ assert.deepEqual(d.images.map(i=>assets.get(i.asset_id).kind),['sku','main','detail'])
  const img=files.get(d.images[0].asset_id)
  assert.ok(img.length<2000000)
  const {width,height,density}=await sharp(img).metadata()

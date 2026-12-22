@@ -44,7 +44,8 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
     } finally { await file.close(); }
     const digest = sha(data);
     verify(!job.meta || job.meta.sha256 === digest);
-    job.meta = {kind:job.kind || 'source',mime_type:mime(data),size_bytes:data.length,sha256:digest};
+    // 任务类型（如 upload）只用于任务中心，不能作为服务端资产类型。
+    job.meta = {kind:job.assetKind || 'source',mime_type:mime(data),size_bytes:data.length,sha256:digest};
     const opts = {signal:cancel};
     if (source && await source.exists(digest,opts)) return;
     let status;

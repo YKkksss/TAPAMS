@@ -11,7 +11,9 @@ function createSourcing(options) {
   const jobs=[], cache=new Map(), sources=new Map();
   let running=false, tick=0;
   function publish() {
-    update({imports:jobs.map(({key,name,state,progress,category,error,kind})=>({key,name,state,progress,category,error,kind})),sourceTick:tick});
+    update({imports:jobs.map(({key,name,state,progress,category,error,kind,printOnly,group})=>({
+      key,name,state,progress,category,error,kind,printGroup:printOnly?group:undefined
+    })),sourceTick:tick});
   }
   const composition=require('./composition.cjs').createComposition(options,jobs,publish);
   const downloadPrints=createPrintDownload(options,jobs,publish);
@@ -60,7 +62,11 @@ function createSourcing(options) {
       tick++;
     } catch (e) {
       job.state=cancel.aborted?'cancelled':'failed';
-      job.error=e.message==='integrity'?'图片格式或尺寸不支持':e.message==='garment'?'已归为服装，请在选品中心确认':'上传或登记失败';
+      job.error=({
+        integrity:'图片格式或尺寸不支持',input:'服务器拒绝上传参数',denied:'没有上传权限',
+        conflict:'素材状态已变更，请刷新后重试',limited:'上传过于频繁，请稍后重试',
+        offline:'无法连接服务，请稍后重试',transfer:'图片传输失败，请检查存储连接'
+      })[e.message] || '上传或登记失败';
     } finally {
       delete job.controller;
       publish();
@@ -229,6 +235,7 @@ function createSourcing(options) {
     }
     if (action==='extract') return extract(input);
     if (!allowed('createSource')) throw Error('invalid');
+    let printGroup=null;
     if (action==='choose' || action==='drop') {
       if(input.printOnly && !allowed('confirmSources')) throw Error('denied');
       const files=action==='drop'?input.files:await dialogs.multiple();
@@ -237,6 +244,7 @@ function createSourcing(options) {
       if (files.length>100 || files.length+imports.filter(j=>!['ready','duplicate'].includes(j.state)).length>200) return 'limit';
       for (let n=imports.length+files.length;n>200;n--) jobs.splice(jobs.findIndex(j=>['ready','duplicate'].includes(j.state)),1);
       const group=randomUUID();
+      if(input.printOnly)printGroup=group;
       for (const file of files) {
         const valid=path.isAbsolute(file)&&/\.(png|jpe?g)$/i.test(file);
         jobs.push({key:randomUUID(),group,kind:'upload',printOnly:input.printOnly===true,name:path.basename(file),path:file,
@@ -261,7 +269,7 @@ function createSourcing(options) {
     }
     publish();
     void drain();
-    return null;
+    return printGroup;
   }
   command.clearPreviews=()=>cache.clear();
   return command;

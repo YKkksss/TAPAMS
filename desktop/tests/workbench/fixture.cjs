@@ -22,6 +22,8 @@ const prints=['100000','00009'].map((print_code,index)=>({
 }));
 const art=new Map(prints.flatMap(item=>item.faces.map(face=>[face.art_asset_id,face.side])));
 const artBytes=side=>require('node:fs').readFileSync(pathOf.join(process.env.P04_TEST_ROOT,side+'.png'));
+const uploadedSource={id:randomUUID(),revision:1,category:'print'}
+if (process.env.TEST_PRINT_UPLOAD) prints.length=0
 let studioJob
 app.setPath('appData', process.env.P04_TEST_ROOT);
 const account = {organization_id:'org', member_id:'member', device_id:'device', display_name:'测试成员',
@@ -47,11 +49,12 @@ global.fetch = async (url, options) => {
   const body = JSON.parse(options.body || 'null');
   const expires_at = new Date(Date.now()+60000).toISOString();
   if (path === '/api/v1/assets/uploads') {
+    if (body.kind!=='source') return new Response(null,{status:400});
     metadata = body;
     return Response.json({method:'PUT',asset_id:asset,upload_url:'https://storage.invalid/data',expires_at});
   }
   if (path === '/api/v1/assets/' + asset + '/complete') {
-    return Response.json({...metadata,id:asset,state:'ready'});
+    return Response.json({...metadata,id:asset,state:'ready',width_px:32,height_px:32});
   }
   if (path === '/api/v1/assets/' + asset + '/download') {
     return Response.json({asset_id:asset,download_url:'https://storage.invalid/data',expires_at});
@@ -108,6 +111,14 @@ global.fetch = async (url, options) => {
     return Response.json({asset_id:base,download_url:'https://storage.invalid/preview',expires_at});
   }
   if (path === '/api/v1/sources') return Response.json({items:[]});
+  if (path === '/api/v1/sources/upload' && body.asset_id===asset && body.auto_category==='print') {
+    return Response.json({item:uploadedSource,duplicate:false});
+  }
+  if (path === '/api/v1/sources/confirm' && body.items[0].id===uploadedSource.id && !body.generate) {
+    prints.push({version_id:randomUUID(),label:'新印花',origin:'uploaded',state:'candidate',face_mode:'front',
+      created_at:new Date().toISOString(),faces:[{id:randomUUID(),side:'front',art_asset_id:asset}]});
+    return Response.json({changed:1});
+  }
   if (path === '/api/v1/devices/current/heartbeat') return Response.json({id:'device', state:'online', last_seen_at:'2026-12-20T08:00:00Z'});
   if (path === '/api/v1/batches') return Response.json({items:['extract','compose'].map((kind,i) => ({
     id:i ? batch : 'sample-0', kind, state:i ? 'failed' : 'succeeded', created_at:'2026-12-20T08:01:00Z',

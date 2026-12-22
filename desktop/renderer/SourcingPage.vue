@@ -28,6 +28,27 @@ const jobs=computed(()=>(props.profile.runtime.imports||[]).filter(job=>job.kind
 const pending=computed(()=>jobs.value.filter(j=>['queued','uploading','verifying','classifying','extracting'].includes(j.state)).length)
 const failures=computed(()=>jobs.value.filter(j=>['failed','invalid'].includes(j.state)).length)
 const enabled=computed(()=>props.profile.permissions.includes('createSource'))
+const printGroup=ref('')
+const uploadStatus=computed(()=>{
+  const group=jobs.value.filter(j=>j.printGroup===printGroup.value)
+  if(!group.length)return
+  const failed=group.filter(j=>j.error)
+  const finished=group.filter(j=>['ready','duplicate'].includes(j.state))
+  const garments=finished.filter(j=>j.category==='garment').length
+  const duplicates=finished.filter(j=>j.category==='print'&&j.state==='duplicate').length
+  const added=finished.length-garments-duplicates
+  const cancelled=group.filter(j=>j.state==='cancelled').length
+  const active=group.length-finished.length-failed.length-cancelled
+  const text=[
+    active && ('处理中 '+active+' 张'),
+    added && ('已加入印花中心 '+added+' 张'),
+    duplicates && ('重复素材 '+duplicates+' 张，已复用'),
+    garments && ('已归为服装 '+garments+' 张，请在选品中心确认'),
+    cancelled && ('已取消 '+cancelled+' 张'),
+    failed.length && ('失败 '+failed.length+' 张：'+failed[0].error)
+  ].filter(Boolean).join(' · ')
+  return {text,failed:failed.length,garments,active}
+})
 const rows=ref<Source[]>([]), selected=ref<Source[]>([]), filter=ref<Category|''>('')
 const designs=ref<Design[]>([]), designState=ref(''), designsLoading=ref(false)
 const origin=ref(''), lineage=ref(''), variations=ref<string[]>([])
@@ -189,8 +210,12 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer)})
 async function uploadPrint(){
   const reply=await source<string|null>('choose',{printOnly:true})
   if(!reply.ok)error.value=describe(reply.error)
-  else if(reply.value==='limit')error.value='请每次选择不超过 100 张。'
-  else message.value='已识别的单面印花自动入库，服装素材请在选品中心确认。'
+  else if(reply.value==='limit')error.value='每次最多 100 张，请分批上传或清理已结束的记录。'
+  else if(reply.value){
+    error.value=message.value=''
+    printGroup.value=reply.value
+    origin.value=lineage.value=query.value=faceFilter.value=designState.value=''
+  }
 }
 async function upload(files?:File[]) {
   if (!enabled.value) return
@@ -396,6 +421,12 @@ async function save(items:Source[],category?:Category) {
         </template>
       </div>
       <p v-if="download" role="status" :class="{'policy-warning':download.error}">{{download.name}} · {{download.error || (download.state==='saved'?'已保存':download.state==='cancelled'?'已取消':'下载中 '+download.progress+'%')}}</p>
+      <div v-if="uploadStatus" class="row" role="status">
+        <span :class="{danger:uploadStatus.failed}">{{uploadStatus.text}}</span>
+        <a v-if="uploadStatus.garments" href="#/sources">前往选品中心</a>
+        <a v-if="uploadStatus.failed || uploadStatus.active" href="#/inbox">查看任务</a>
+        <button v-if="!uploadStatus.active" title="关闭上传结果" aria-label="关闭上传结果" @click="printGroup=''"><X :size="14"/></button>
+      </div>
       <p v-if="compliancePolicy.ip_enabled&&!compliancePolicy.ip_configured" class="policy-warning" role="alert">已开启专业 IP 检测，但尚未配置服务；开启时不能批准印花。</p>
       <p v-if="message" role="status">{{message}}</p>
       <p v-if="error" role="alert">{{error}}</p>

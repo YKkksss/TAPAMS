@@ -6,7 +6,7 @@ import AssetPreview from './AssetPreview.vue'
 import {states} from './taskLabels'
 
 type Face={side:string;art_asset_id:string}
-type Step={id:string;state:string;error?:string;input:{slot:number;label:string;faces:Face[];face_mode:string};result?:{faces:Face[];version_id?:string;elapsed_ms:number;cost_micros:number}}
+type Step={id:string;state:string;error?:string;checking?:boolean;can_recheck?:boolean;provider_request_id?:string;input:{slot:number;label:string;faces:Face[];face_mode:string};result?:{faces:Face[];version_id?:string;elapsed_ms:number;cost_micros:number}}
 type Settings={model:string;mode:'free'|'trial'|'variation';versions:string[]|null;reference:string[]|null;count:number;prompt:string;negative:string;style:string;strength:number;width:number;height:number;transparent:boolean;seed:number}
 const model=ref('simulation')
 const paid=computed(()=>model.value!=='simulation')
@@ -28,6 +28,19 @@ const ready=computed(()=>!busy.value && selected.value.length===references.value
 const completed=(j:Job)=>j.steps.filter(s=>s.state==='succeeded').length
 const available=computed(()=>current.value?.steps.filter(s=>s.result&&!s.result.version_id).map(s=>s.id)||[])
 const labels:Record<string,string>={...states,waiting_external:'排队中',created:'排队中',running:'生成中'}
+const active=(j:Job)=>j.steps.some(s=>s.checking||['waiting_external','running','created','queued'].includes(s.state))
+function status(j:Job){
+ if(j.steps.some(s=>s.checking))return '回查中'
+ if(!active(j)&&j.steps.some(s=>s.state==='uncertain'))return '待核对'
+ return labels[j.state]
+}
+function stepText(s:Step){
+ if(s.checking)return '正在回查算舟结果，不会重新生成'
+ if(s.state==='uncertain'&&!s.can_recheck&&(!s.error||s.error.startsWith('已向算舟提交')||s.error.startsWith('执行中断'))){
+  return '无法确认生成结果，缺少可回查的回执。请核对算舟使用记录和扣费，勿重复提交。'
+ }
+ return s.error||labels[s.state]
+}
 let stopped=false,timer:ReturnType<typeof setTimeout>,serial=0,lastBody='',requestKey=''
 async function api<T>(op:string,data:object={}){
  const r=await window.pod.source<T>('studio',{op,...data})
@@ -46,7 +59,7 @@ function selectJob(j:Job){
 }
 function schedule(){
  clearTimeout(timer)
- if(!stopped && current.value?.state==='running')timer=setTimeout(()=>void refresh(),2200)
+ if(!stopped && current.value && active(current.value))timer=setTimeout(()=>void refresh(),2200)
 }
 async function refresh(){
  const id=current.value?.id
@@ -58,7 +71,8 @@ async function refresh(){
  current.value=j
  jobs.value=jobs.value.map(item=>item.id===id?j:item)
  chosen.value=chosen.value.filter(id=>available.value.includes(id))
- if(j.state!=='running')await loadDesigns()
+ if(error.value.startsWith('进度查询失败'))error.value=''
+ if(!active(j))await loadDesigns()
  }catch{error.value='进度查询失败，可刷新或在历史中查看。'}
  finally{if(seq===serial)schedule()}
 }
@@ -151,7 +165,7 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer)})
    <p v-if="!jobs.length&&!busy">暂无生成历史</p>
    <button v-for="j in jobs" :key="j.id" class="record" :aria-pressed="current?.id===j.id" @click="selectJob(j)">
     <strong>{{j.settings.prompt||j.steps[0]?.input.label}}</strong>
-    <small>{{new Date(j.created_at).toLocaleString()}} · {{labels[j.state]}} {{completed(j)}}/{{j.steps.length}}</small>
+    <small>{{new Date(j.created_at).toLocaleString()}} · {{status(j)}} {{completed(j)}}/{{j.steps.length}}</small>
    </button>
    <button v-if="more" :disabled="busy" @click="run(()=>historyPage(true))">更多记录</button>
   </aside>
@@ -181,9 +195,10 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer)})
   <section class="results">
    <div v-if="!current" class="empty"><Images :size="42"/><strong>暂无生成结果</strong><button @click="switchTab('history')"><History :size="16"/>查看生成历史</button></div>
    <template v-else>
-    <div class="line"><b>{{labels[current.state]}}</b><small>完整 {{completed(current)}} / {{current.steps.length}} 组 · 已入库 {{current.steps.filter(s=>s.result?.version_id).length}}</small>
-     <button title="刷新结果" @click="refresh"><RefreshCw :size="16"/></button>
-     <button v-if="current.state==='running'" :disabled="busy" @click="control('cancel')">取消排队</button>
+    <div class="line"><b>{{status(current)}}</b><small>完整 {{completed(current)}} / {{current.steps.length}} 组 · 已入库 {{current.steps.filter(s=>s.result?.version_id).length}}</small>
+     <button title="刷新工作台进度" @click="refresh"><RefreshCw :size="16"/></button>
+     <button v-if="current.steps.some(s=>s.can_recheck)" :disabled="busy" title="只查询已有结果，不重新生成" @click="control('recheck')"><RefreshCw :size="14"/>回查算舟结果</button>
+     <button v-if="current.steps.some(s=>s.state==='waiting_external')" :disabled="busy" @click="control('cancel')">取消排队</button>
      <button v-if="current.steps.some(s=>s.state==='failed')" :disabled="busy" @click="control('retry')"><RotateCcw :size="14"/>重试失败项</button>
     </div>
     <progress :value="current.steps.filter(s=>['succeeded','failed','cancelled'].includes(s.state)).length" :max="current.steps.length"/>
@@ -202,7 +217,10 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer)})
        <div class="line"><small>{{(s.result.elapsed_ms/1000).toFixed(2)}} 秒</small><button @click="again(s)">继续二创</button>
         <small v-if="s.result.version_id">已入库</small><button v-else :disabled="busy" @click="control('adopt',[s.id])">入库</button></div>
       </template>
-      <p v-else>{{s.error||labels[s.state]}}</p>
+      <template v-else>
+       <p>{{stepText(s)}}</p>
+       <small v-if="s.provider_request_id" style="overflow-wrap:anywhere">算舟回执号：{{s.provider_request_id}}</small>
+      </template>
      </article>
     </div>
    </template>

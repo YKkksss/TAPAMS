@@ -5,7 +5,7 @@ import type {Batch,Design,Profile} from './model'
 import MediaCard from './MediaCard.vue'
 
 const props=defineProps<{profile:Profile;batches:Batch[]}>()
-const generating=computed(()=>props.batches.filter(b=>b.kind==='generate'&&b.state==='running'))
+const generating=computed(()=>props.batches.filter(b=>b.kind==='generate'&&b.state==='running'&&b.counts.pending>0))
 const emit=defineEmits<{create:[ids:string[]];batch:[id:string];compose:[ids:string[]]}>()
 const source=window.pod.source
 const message=ref(''),error=ref(''),saving=ref(false)

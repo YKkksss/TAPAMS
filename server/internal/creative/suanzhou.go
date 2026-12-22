@@ -3,16 +3,17 @@ package creative
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
 	"image/png"
-	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
-	"strings"
+	"net/http/httptrace"
+	"sync/atomic"
 	"time"
 
 	"tapams/server/internal/db"
@@ -21,14 +22,21 @@ import (
 type Suanzhou struct {
 	Key       string
 	Submitted bool
+	reason    string
+	requestID string
+	receipts  []receipt
+	save      func([]receipt)
+	Seal      func(map[string]string) ([]byte, string, error)
+	Open      func([]byte) (map[string]string, error)
+	again     bool
 }
 
 var noRedirect = &http.Client{Timeout: 8 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 var errProvider = errors.New("算舟响应未通过校验")
 
-// 只提交一次；用户不能覆盖服务地址。要求内联返回，避免按供应商返回的任意地址发请求。
+// 只提交一次。仅在没有取得连接时，才能断定请求未送达。
 func (p *Suanzhou) generate(ctx context.Context, s Settings, prompt string, refs []image.Image) (image.Image, error) {
-	fields := map[string]string{"model": s.Model, "quality": "auto", "size": fmt.Sprintf("%dx%d", s.Width, s.Height), "prompt": prompt, "response_format": "b64_json"}
+	fields := map[string]string{"model": s.Model, "quality": "auto", "size": fmt.Sprintf("%dx%d", s.Width, s.Height), "prompt": prompt}
 	var body bytes.Buffer
 	endpoint, ctype := "/images/generations", "application/json"
 	if len(refs) == 0 {
@@ -62,34 +70,35 @@ func (p *Suanzhou) generate(ctx context.Context, s Settings, prompt string, refs
 	}
 	req.Header.Set("Content-Type", ctype)
 	req.Header.Set("Authorization", "Bearer "+p.Key)
-	p.Submitted = true
-	resp, err := noRedirect.Do(req)
+	var connected, handshakeFailed atomic.Bool
+	trace := &httptrace.ClientTrace{
+		GotConn:          func(httptrace.GotConnInfo) { connected.Store(true) },
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) { handshakeFailed.Store(err != nil) },
+	}
+	resp, err := noRedirect.Do(req.WithContext(httptrace.WithClientTrace(ctx, trace)))
 	if err != nil {
+		var dns *net.DNSError
+		switch {
+		case connected.Load():
+			p.Submitted = true
+			p.reason = "发送后连接中断或等待算舟响应超时，无法确认是否受理"
+		case handshakeFailed.Load():
+			p.reason = "算舟 TLS 握手失败，本次请求未发送"
+		case errors.As(err, &dns):
+			p.reason = "算舟域名解析失败，本次请求未发送"
+		default:
+			p.reason = "无法连接算舟，本次请求未发送"
+		}
 		return nil, errProvider
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
+	p.requestID = safeID(resp.Header.Get("X-Request-Id"), p.Key)
+	if msg := rejected[resp.StatusCode]; msg != "" {
+		p.reason = fmt.Sprintf("算舟拒绝请求（HTTP %d）：%s", resp.StatusCode, msg)
 		return nil, errProvider
 	}
-	var data struct {
-		Model string
-		Data  []struct {
-			Image string `json:"b64_json"`
-		}
-	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 48<<20)).Decode(&data) != nil || len(data.Data) != 1 || data.Model != "" && data.Model != s.Model && !strings.HasPrefix(data.Model, s.Model+"-") {
-		return nil, errProvider
-	}
-	b, err := base64.StdEncoding.DecodeString(data.Data[0].Image)
-	if err != nil {
-		return nil, errProvider
-	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
-	if err != nil || cfg.Width != s.Width || cfg.Height != s.Height {
-		return nil, errProvider
-	}
-	img, _, err := image.Decode(bytes.NewReader(b))
-	return img, err
+	p.Submitted = true
+	return p.response(ctx, s, resp, &p.receipts[len(p.receipts)-1], true)
 }
 func (p *Suanzhou) Render(ctx context.Context, s Settings, in db.CreativeInput, refs []image.Image) ([]image.Image, error) {
 	if p.Key == "" || s.Model == "simulation" || !s.valid() {
@@ -112,10 +121,17 @@ func (p *Suanzhou) Render(ctx context.Context, s Settings, in db.CreativeInput, 
 		} else if len(refs) == 1 {
 			prompt += "根据参考图的核心元素重新创作，变化构图和细节。"
 		}
+		p.receipts = append(p.receipts, receipt{})
 		img, err := p.generate(ctx, s, prompt, inputs)
+		// 双面先拿到正面再构造背面。不能在回查路径中补发背面。
+		if len(refs) == 2 && i == 0 && err != nil && p.again {
+			img, err = p.waitFront(ctx, s)
+		}
 		if err != nil {
 			return nil, err
 		}
+		p.reason = ""
+		p.again = false
 		out = append(out, img)
 	}
 	return out, nil

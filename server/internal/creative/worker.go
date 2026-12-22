@@ -92,7 +92,7 @@ func within(ctx context.Context, pool *pgxpool.Pool, org uuid.UUID, fn func(*db.
 func Run(ctx context.Context, pool *pgxpool.Pool, store *storage.Store) {
 	RunQueue(ctx, pool, store, nil)
 }
-func RunQueue(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, credential func(context.Context, *db.Queries, uuid.UUID) string) {
+func RunQueue(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, credential func(context.Context, *db.Queries, uuid.UUID) *Suanzhou) {
 	for ctx.Err() == nil {
 		orgs, err := db.New(pool).RuntimeOrganizations(ctx)
 		worked := false
@@ -114,7 +114,7 @@ func RunQueue(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, cre
 					var e error
 					w, e = q.TakeCreative(ctx, org, credential != nil)
 					if e == nil && credential != nil {
-						provider = &Suanzhou{Key: credential(ctx, q, org)}
+						provider = credential(ctx, q, org)
 					}
 					return e
 				})
@@ -190,24 +190,53 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 	var s Settings
 	var files []outputFile
 	out := &db.CreativeResult{}
+	remote, paid := provider.(*Suanzhou)
+	checking := w.Probe != nil
+	faces := max(1, len(w.Input.Faces))
+	if paid {
+		if checking {
+			remote.Submitted = true
+			remote.requestID = w.Probe.RequestID
+			w.Probe.Attempts++
+		} else {
+			w.Probe = &db.CreativeProbe{}
+		}
+		remote.save = func(items []receipt) {
+			if !remote.freeze(w, items) {
+				return
+			}
+			if err := within(ctx, pool, w.Org, func(q *db.Queries) error { return q.CheckpointCreative(ctx, w, *w.Probe) }); err != nil {
+				slog.Warn("创作回执暂存失败", "step", w.Step)
+			}
+		}
+	}
 	produce := func() error {
 		if json.Unmarshal(w.Settings, &s) != nil || !s.valid() {
 			return Invalid
 		}
 		out.Width, out.Height = s.Width, s.Height
-		refs := []image.Image{}
-		for _, f := range w.Input.Faces {
-			img, err := readRef(ctx, pool, store, w.Org, f.Asset)
-			if err != nil {
-				return err
+		var images []image.Image
+		var err error
+		if checking {
+			if !paid || !remote.restore(w) {
+				return Invalid
 			}
-			refs = append(refs, img)
+			images, err = remote.recheck(ctx, s, faces)
+		} else {
+			refs := []image.Image{}
+			for _, f := range w.Input.Faces {
+				img, err := readRef(ctx, pool, store, w.Org, f.Asset)
+				if err != nil {
+					return err
+				}
+				refs = append(refs, img)
+			}
+			images, err = provider.Render(ctx, s, w.Input, refs)
 		}
-		images, err := provider.Render(ctx, s, w.Input, refs)
 		if err != nil {
 			return err
 		}
-		if len(images) != max(1, len(refs)) {
+		if len(images) != faces {
 			return Invalid
 		}
 		for i, img := range images {
@@ -219,7 +248,7 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 				return err
 			}
 			f := db.CreativeFace{Side: "front"}
-			if len(refs) > 0 {
+			if len(w.Input.Faces) > 0 {
 				f = w.Input.Faces[i]
 			}
 			f.Asset = uuid.New()
@@ -262,8 +291,19 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 		state, reason := "succeeded", ""
 		if failed {
 			state, reason = "failed", "参考图读取、生成或保存失败"
-			if remote, ok := provider.(*Suanzhou); ok && remote.Submitted {
-				state, reason = "uncertain", "已向算舟提交，生成结果或扣费待核对，禁止自动重发"
+			if paid {
+				w.Probe.RequestID = remote.requestID
+				if remote.reason != "" {
+					reason = remote.reason
+				}
+				if remote.Submitted {
+					state = "uncertain"
+					remote.freeze(w, remote.receipts)
+					w.Probe.Scheduled = remote.again && len(w.Probe.Cipher) > 0 && w.Probe.Attempts < 6
+					if len(w.Probe.Cipher) == 0 {
+						reason += "。无完整回执，请核对算舟使用记录，勿重复提交"
+					}
+				}
 			}
 		}
 		for _, f := range files {

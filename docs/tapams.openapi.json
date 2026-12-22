@@ -2714,6 +2714,30 @@
         }
       }
     },
+    "/generations/{id}/recheck": {
+      "post": {
+        "tags": ["印花与二创"],
+        "summary": "回查有完整回执的待核对候选，不重新提交生成",
+        "operationId": "recheckGeneration",
+        "parameters": [{"$ref": "#/components/parameters/Id"}],
+        "responses": {
+          "200": {
+            "description": "回查已排队，结果通过批次详情查询",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {"id": {"type": "string", "format": "uuid"}},
+                  "required": ["id"]
+                }
+              }
+            }
+          },
+          "409": {"$ref": "#/components/responses/Errordefault"},
+          "default": {"$ref": "#/components/responses/Errordefault"}
+        }
+      }
+    },
     "/generations/{id}/retry": {
       "post": {
         "tags": [
@@ -9667,6 +9691,9 @@
       "StudioStep": {
         "type": "object",
         "properties": {
+          "can_recheck": {"type": "boolean", "description": "有完整回执，可手动回查"},
+          "checking": {"type": "boolean", "description": "回查已排队或正在执行"},
+          "provider_request_id": {"type": "string", "description": "供应商请求号或任务号，仅供核对，不是结果地址"},
           "id": {
             "type": "string",
             "format": "uuid"

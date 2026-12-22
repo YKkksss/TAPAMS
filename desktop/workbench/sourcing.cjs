@@ -163,7 +163,7 @@ function createSourcing(options) {
       if (op==='get' && uuid.test(id)) return api('/generations/'+id);
       if (!allowed('confirmSources')) throw Error('denied');
       if (op==='create') return api('/generations','POST',body);
-      if (['adopt','retry','cancel'].includes(op) && uuid.test(id)) return api('/generations/'+id+'/'+op,'POST',body);
+      if (['adopt','retry','cancel','recheck'].includes(op) && uuid.test(id)) return api('/generations/'+id+'/'+op,'POST',body);
       if (op==='reference' && allowed('assetUpload') && allowed('assetComplete')) {
         const file=await dialogs.open();
         if (!file) return null;

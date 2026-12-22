@@ -50,7 +50,7 @@ func run() error {
 	gin.SetMode(gin.ReleaseMode)
 	auth := identity.New(services.Postgres, key)
 	// 只有 API 进程持有凭据解密权限，付费队列与 HTTP 请求生命周期分离。
-	go creative.RunQueue(ctx, services.Postgres, services.Storage, httpapi.StudioCredential)
+	go creative.RunQueue(ctx, services.Postgres, services.Storage, httpapi.StudioProvider)
 	server := &http.Server{
 		BaseContext: func(net.Listener) context.Context { return ctx },
 		Addr:        addr, Handler: httpapi.RouterWithTasksAndEventsAndDesignsAndCompliance(services.Ready, auth, assets.New(services.Storage), tasks.New(), events.New(auth), designs.New(services.Storage), compliance.New()),

@@ -72,11 +72,14 @@ type CreativeResult struct {
 	Cost    int64          `json:"cost_micros"`
 }
 type CreativeStep struct {
-	ID     uuid.UUID       `json:"id"`
-	State  string          `json:"state"`
-	Input  CreativeInput   `json:"input"`
-	Result *CreativeResult `json:"result,omitempty"`
-	Error  string          `json:"error,omitempty"`
+	CanRecheck bool            `json:"can_recheck"`
+	Checking   bool            `json:"checking"`
+	RequestID  string          `json:"provider_request_id,omitempty"`
+	ID         uuid.UUID       `json:"id"`
+	State      string          `json:"state"`
+	Input      CreativeInput   `json:"input"`
+	Result     *CreativeResult `json:"result,omitempty"`
+	Error      string          `json:"error,omitempty"`
 }
 type CreativeJob struct {
 	ID       uuid.UUID       `json:"id"`
@@ -120,7 +123,12 @@ func (q *Queries) CreateCreative(ctx context.Context, org, member, id uuid.UUID,
 }
 func (q *Queries) CreativeHistory(ctx context.Context, org, id uuid.UUID, before time.Time) ([]CreativeJob, error) {
 	rows, err := q.db.Query(ctx, `SELECT b.id,b.created_by,b.created_at,b.selection,b.state,
- jsonb_agg(jsonb_build_object('id',s.id,'state',s.state,'input',s.input,'result',s.result,'error',coalesce(s.last_error,'')) ORDER BY s.created_at,s.input->>'label',(s.input->>'slot')::int)
+ jsonb_agg(jsonb_build_object('id',s.id,'state',s.state,'input',s.input,
+ 'result',CASE WHEN s.state='succeeded' THEN s.result END,'error',coalesce(s.last_error,''),
+ 'provider_request_id',s.result->>'request_id',
+ 'can_recheck',s.state='uncertain' AND s.result ? 'cipher' AND NOT (s.result @> '{"scheduled":true}'),
+ 'checking',s.result ? 'cipher' AND (s.state='running' OR (s.state='uncertain' AND s.result @> '{"scheduled":true}')))
+ ORDER BY s.created_at,s.input->>'label',(s.input->>'slot')::int)
  FROM (SELECT * FROM app.batches WHERE org_id=$1 AND kind='generate' AND request_key LIKE 'studio:%'
  AND ($2::uuid IS NULL OR id=$2) AND created_at<$3 ORDER BY created_at DESC LIMIT 12) b
  JOIN app.steps s ON s.org_id=b.org_id AND s.batch_id=b.id GROUP BY b.id,b.created_by,b.created_at,b.selection,b.state ORDER BY b.created_at DESC`, org, nullableID(id), before)
@@ -149,7 +157,7 @@ func (q *Queries) CreativeControl(ctx context.Context, org, batch uuid.UUID, ret
 	if retry {
 		from, to = "failed", "waiting_external"
 	}
-	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET state=$3,last_error=NULL,updated_at=now(),row_version=row_version+1
+	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET state=$3,last_error=NULL,result=NULL,run_after=now(),updated_at=now(),row_version=row_version+1
  WHERE org_id=$1 AND batch_id=$2 AND state=$4 AND kind='generate' AND step_key LIKE 'studio:%'`, org, batch, to, from)
 	if err != nil {
 		return err
@@ -160,7 +168,30 @@ func (q *Queries) CreativeControl(ctx context.Context, org, batch uuid.UUID, ret
 	return nil
 }
 
+// 回查始终保留 uncertain，绝不重新进入付费的 waiting_external。
+func (q *Queries) RecheckCreative(ctx context.Context, org, batch uuid.UUID) error {
+	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET result=result||'{"scheduled":true,"attempts":6}'::jsonb,
+ run_after=now(),updated_at=now(),row_version=row_version+1
+ WHERE org_id=$1 AND batch_id=$2 AND state='uncertain' AND kind='generate' AND step_key LIKE 'studio:%'
+ AND result ? 'cipher' AND NOT (result @> '{"scheduled":true}')`, org, batch)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+type CreativeProbe struct {
+	Cipher    []byte `json:"cipher,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
+	Scheduled bool   `json:"scheduled"`
+	Attempts  int    `json:"attempts"`
+}
+
 type CreativeWork struct {
+	Probe                    *CreativeProbe
 	Org, Member, Batch, Step uuid.UUID
 	Input                    CreativeInput
 	Settings                 json.RawMessage
@@ -186,15 +217,35 @@ func (q *Queries) TakeCreative(ctx context.Context, org uuid.UUID, paid bool) (C
 	err := q.db.QueryRow(ctx, `WITH next AS (
  SELECT s.id,b.selection,b.created_by FROM app.steps s JOIN app.batches b ON b.org_id=s.org_id AND b.id=s.batch_id
  WHERE s.org_id=$1 AND s.kind='generate' AND s.step_key LIKE 'studio:%' AND (b.selection->>'model'<>'simulation')=$2
- AND (s.state='waiting_external' OR (NOT $2 AND s.state='running' AND s.updated_at<now()-interval '5 minutes'))
- ORDER BY s.created_at,s.id FOR UPDATE OF s SKIP LOCKED LIMIT 1)
- UPDATE app.steps s SET state='running',updated_at=now(),row_version=s.row_version+1,progress=5
- FROM next WHERE s.id=next.id AND s.org_id=$1 RETURNING s.batch_id,s.id,s.input,s.row_version,next.selection,next.created_by`, org, paid).Scan(&w.Batch, &w.Step, &w.Input, &w.Epoch, &w.Settings, &w.Member)
+ AND ((s.state='waiting_external' AND s.result IS NULL) OR (NOT $2 AND s.state='running' AND s.updated_at<now()-interval '5 minutes')
+ OR ($2 AND s.state='uncertain' AND s.result ? 'cipher' AND s.result @> '{"scheduled":true}' AND s.run_after<=now()))
+ ORDER BY (s.state='uncertain') DESC,s.created_at,s.id FOR UPDATE OF s SKIP LOCKED LIMIT 1)
+ UPDATE app.steps s SET state='running',updated_at=now(),row_version=s.row_version+1,progress=5,
+ result=s.result-'scheduled'::text
+ FROM next WHERE s.id=next.id AND s.org_id=$1 RETURNING s.batch_id,s.id,s.input,s.row_version,next.selection,next.created_by,s.result`, org, paid).Scan(&w.Batch, &w.Step, &w.Input, &w.Epoch, &w.Settings, &w.Member, &w.Probe)
 	return w, err
 }
+func (q *Queries) CheckpointCreative(ctx context.Context, w CreativeWork, probe CreativeProbe) error {
+	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET result=$4 WHERE org_id=$1 AND id=$2 AND row_version=$3 AND state='running'`, w.Org, w.Step, w.Epoch, probe)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
 func (q *Queries) FinishCreative(ctx context.Context, w CreativeWork, out *CreativeResult, state, reason string) error {
+	var result interface{} = out
+	delay := 0
+	if out == nil && w.Probe != nil {
+		result = w.Probe
+		if w.Probe.Scheduled {
+			delay = min(60, 5<<min(w.Probe.Attempts, 4))
+		}
+	}
 	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET state=$4,result=$5,last_error=nullif($6,''),progress=CASE WHEN $4='succeeded' THEN 100 ELSE 0 END,
- updated_at=now(),row_version=row_version+1 WHERE org_id=$1 AND id=$2 AND row_version=$3 AND state='running'`, w.Org, w.Step, w.Epoch, state, out, reason)
+ run_after=now()+make_interval(secs=>$7::int),updated_at=now(),row_version=row_version+1 WHERE org_id=$1 AND id=$2 AND row_version=$3 AND state='running'`, w.Org, w.Step, w.Epoch, state, result, reason, delay)
 	if err != nil {
 		return err
 	}

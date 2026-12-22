@@ -33,6 +33,13 @@ func StudioCredential(ctx context.Context, q *db.Queries, org uuid.UUID) string 
 	}
 	return ""
 }
+func StudioProvider(ctx context.Context, q *db.Queries, org uuid.UUID) *creative.Suanzhou {
+	p := &creative.Suanzhou{Key: StudioCredential(ctx, q, org)}
+	if vault, err := newCredentialVault(os.Getenv("TAPAMS_CREDENTIAL_KEY")); err == nil {
+		p.Seal, p.Open = vault.seal, vault.open
+	}
+	return p
+}
 func registerCreative(r *gin.Engine, service *identity.Service) {
 	group := r.Group("/api/v1/generations")
 	handler := func(op string) gin.HandlerFunc {
@@ -90,6 +97,10 @@ func registerCreative(r *gin.Engine, service *identity.Service) {
 						result = rows
 					}
 					return nil
+				case "recheck":
+					if err := q.RecheckCreative(ctx, org, id); err != nil {
+						return err
+					}
 				case "adopt":
 					var in struct {
 						Steps []uuid.UUID `json:"steps"`
@@ -132,7 +143,7 @@ func registerCreative(r *gin.Engine, service *identity.Service) {
 	group.GET("", handler("read"))
 	group.GET("/:id", handler("read"))
 	group.POST("", handler("create"))
-	for _, op := range []string{"adopt", "retry", "cancel"} {
+	for _, op := range []string{"adopt", "retry", "cancel", "recheck"} {
 		group.POST("/:id/"+op, handler(op))
 	}
 }

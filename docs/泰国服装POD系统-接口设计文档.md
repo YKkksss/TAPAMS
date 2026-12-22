@@ -207,6 +207,7 @@ sequenceDiagram
 | 生成历史 `listGenerations` | `GET /generations` | listSources | before 可选，上页末条 created_at | 200 StudioJob[] | 组织共享，按批次倒序，每页最多 12 批。 |
 | 选择入库 `adoptGeneration` | `POST /generations/{id}/adopt` | confirmSources | steps：候选步骤 UUID 数组 | 200 {id} | 同一候选重复入库不新建版本；模拟图不得正式发号。 |
 | 重试 `retryGeneration` | `POST /generations/{id}/retry` | confirmSources | 无 | 200 {id} | 仅 failed 步骤，结果未知不重发。 |
+| 回查 `recheckGeneration` | `POST /generations/{id}/recheck` | confirmSources | 无 | 200 {id} | 仅将本批次有完整加密回执、未在回查的 uncertain 候选排队只读查询一次。无符合项返回 409，不触发生成。 |
 | 取消 `cancelGeneration` | `POST /generations/{id}/cancel` | confirmSources | 无 | 200 {id} | 仅取消排队项，已执行的结果保留。 |
 
 ### 3.6 合规与终审
@@ -271,6 +272,8 @@ sequenceDiagram
 - `POST /publication-drafts`：confirmSources，正文 PublicationDraftInput（最多 256 KiB）。桌面端合成、上传后提交稿号、款式/模板/印花版本、编号、标题、描述、颜色与图片变换。每稿 1～100 色、最多 300 张；校验审批、面别、资产及规格。成功 200 返回 id；同稿同内容复用，冲突或图片不合格 409。不能用 SKU 代替稿号。
 - `GET /publication-drafts`：listCatalog，返回组织内的 PublicationDraft 数组，含商品与模板快照、颜色尺码 SKU 和创建时间。桌面端按完整 SKU 过滤、微调另存和导出。
 - P09 的 `POST /generations` 还支持算舟 gpt-image-2、gpt-image-2.5-sunburst（1024×1024、1024×1536、1536×1024）。从组织 image_generation 读取 api_key，缺少密钥时拒绝受理。真实请求走 API 进程后台队列，已提交但结果未知的步骤标为 uncertain，不自动重试；只重试 failed。模拟仍由 Worker 消费。
+- 生图兼容内联图片及 HTTPS 下载地址。仅按响应给出的同源 /v1/ 查询地址（202 Location 或 status_url）或图片地址发 GET，下载不携带密钥。可恢复的暂时错误按 5、10、20、40、60、60 秒间隔排队，最多自动回查 6 次；双面必须有完整的两面回执才可整组回查。没有地址时不能凭请求号推测接口。
+- 详情与历史按步骤区分 checking（回查中）、can_recheck（可手动查）及可选 provider_request_id（对账参考）。仅 succeeded 返回 result。待核对步骤不代表已受理或已扣费；若无活动步骤但仍有 uncertain，页面显示待核对并停止轮询。
 
 | 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
 | --- | --- | --- | --- | --- | --- |

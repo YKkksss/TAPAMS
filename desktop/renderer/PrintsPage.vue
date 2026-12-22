@@ -1,0 +1,490 @@
+<script setup lang="ts">
+import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
+import {UploadCloud,Image as Picture,RefreshCw,X,RotateCcw,Check,Copy,Download,Search,LayoutGrid,List,Layers,Sparkles,Ellipsis,GitBranch,ArrowUpLeft,Info,ZoomIn,ZoomOut,ShieldCheck,CheckCheck} from '@lucide/vue'
+import type {Batch,Design,Profile} from './model'
+import MediaCard from './MediaCard.vue'
+
+const props=defineProps<{profile:Profile;batches:Batch[]}>()
+const generating=computed(()=>props.batches.filter(b=>b.kind==='generate'&&b.state==='running'))
+const emit=defineEmits<{create:[ids:string[]];batch:[id:string];compose:[ids:string[]]}>()
+const source=window.pod.source
+const message=ref(''),error=ref(''),saving=ref(false)
+const jobs=computed(()=>props.profile.runtime.imports||[])
+const layout=ref<'grid'|'list'>('grid'),size=ref(238)
+const labels:Record<string,string>={candidate:'待终审',draft:'待终审',approved:'已通过',rejected:'已驳回'}
+const origins:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取'}
+const tabs=[['','全部'],['candidate','待终审'],['approved','已通过'],['rejected','已驳回']]
+const title=(d:Design)=>d.label||'未命名印花'
+const simulated=(d:Design)=>d.faces.some(f=>f.quality?.simulation)
+const formatTime=(v:string)=>new Date(v).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
+const faces=(d:Design)=>d.faces.map(f=>({id:f.art_asset_id,label:f.side==='front'?'正面':'背面'}))
+const printGroup=ref('')
+const uploadStatus=computed(()=>{
+  const group=jobs.value.filter(j=>j.printGroup===printGroup.value)
+  if(!group.length)return
+  const failed=group.filter(j=>j.error)
+  const finished=group.filter(j=>['ready','duplicate'].includes(j.state))
+  const garments=finished.filter(j=>j.category==='garment').length
+  const duplicates=finished.filter(j=>j.category==='print'&&j.state==='duplicate').length
+  const added=finished.length-garments-duplicates
+  const cancelled=group.filter(j=>j.state==='cancelled').length
+  const active=group.length-finished.length-failed.length-cancelled
+  const text=[
+    active && ('处理中 '+active+' 张'),
+    added && ('已加入印花中心 '+added+' 张'),
+    duplicates && ('重复素材 '+duplicates+' 张，已复用'),
+    garments && ('已归为服装 '+garments+' 张，请在选品中心确认'),
+    cancelled && ('已取消 '+cancelled+' 张'),
+    failed.length && ('失败 '+failed.length+' 张：'+failed[0].error)
+  ].filter(Boolean).join(' · ')
+  return {text,failed:failed.length,garments,active}
+})
+const designs=ref<Design[]>([]), designState=ref(''), designsLoading=ref(false)
+const origin=ref(''),lineage=ref(''),menu=ref('')
+const parentOf=(d:Design)=>String(d.faces[0]?.quality?.parent_version_id||'')
+const query=ref(''), faceFilter=ref(''), order=ref('recent'), chosen=ref<string[]>([])
+const picking=ref(false)
+const download=computed(()=>{
+  const tasks=props.profile.runtime.imports?.filter(job=>job.kind==='download')||[]
+  return tasks.find(job=>job.state==='downloading') || tasks[tasks.length-1]
+})
+const canDownload=computed(()=>['assetRead','assetDownload'].every(p=>props.profile.permissions.includes(p)))
+const numbered=(item:Design)=>item.state==='approved' && item.review_decision==='approve' && /^\d+$/.test(item.print_code||'')
+const filtered=computed(()=>{
+  const text=query.value.trim().toLowerCase()
+  return designs.value.filter(d=>(!origin.value||d.origin===origin.value)
+    && (!lineage.value||d.version_id===lineage.value||parentOf(d)===lineage.value)
+    && (!faceFilter.value||d.face_mode===faceFilter.value)
+    && (!text||d.print_code?.includes(text)||title(d).toLowerCase().includes(text)))
+})
+const counts=computed(()=>Object.fromEntries(tabs.map(([key])=>[key,key?filtered.value.filter(d=>d.state===key).length:filtered.value.length])))
+const visibleDesigns=computed(()=>{
+  const result=filtered.value.filter(d=>!designState.value||d.state===designState.value)
+  if(order.value==='recent') return result
+  return result.sort((a,b)=>{
+    if(!a.print_code || !b.print_code) return Number(!!b.print_code)-Number(!!a.print_code)
+    return a.print_code.localeCompare(b.print_code,'en',{numeric:true})*(order.value==='asc'?1:-1)
+  })
+})
+const eligible=computed(()=>visibleDesigns.value.filter(numbered))
+const selected=computed(()=>visibleDesigns.value.filter(d=>chosen.value.includes(d.version_id)))
+const variations=computed(()=>selected.value.map(d=>d.version_id))
+const numberedSelection=computed(()=>selected.value.filter(numbered).map(d=>d.version_id))
+const canVary=computed(()=>variations.value.length>0&&variations.value.length<=20)
+const available=computed(()=>visibleDesigns.value.filter(d=>d.state!=='rejected'))
+const selectionLimit=100
+function chooseAll(items:Design[]){
+  chosen.value=items.slice(0,selectionLimit).map(d=>d.version_id)
+}
+function toggle(d:Design){
+  const id=d.version_id
+  if(chosen.value.includes(id))chosen.value=chosen.value.filter(v=>v!==id)
+  else if(chosen.value.length<selectionLimit)chosen.value.push(id)
+  else error.value='单批最多选择 100 套。'
+}
+function resetFilters(){
+  query.value=faceFilter.value=origin.value=lineage.value=designState.value=''
+}
+function relatives(id:string){
+  detail.value?.close()
+  resetFilters()
+  lineage.value=id
+}
+watch([query,faceFilter,designState,origin,lineage],()=>{chosen.value=[];menu.value=''})
+async function copyCode(code:string) {
+  error.value=message.value=''
+  const reply=await source('copyCode',{code})
+  if(reply.ok) message.value='已复制印花编号 '+code
+  else error.value='复制失败，请手动复制编号。'
+}
+async function savePrints(ids:string[]){
+  const items=eligible.value.filter(item=>ids.includes(item.version_id)).map(item=>({id:item.version_id,code:item.print_code}))
+  if(!items.length || picking.value) return
+  picking.value=true
+  error.value=message.value=''
+  try {
+    const result=await source<string|null>('downloadPrints',{items})
+    if(!result.ok) error.value='无法开始下载，请刷新印花库后重试。'
+    else if(result.value==='busy') error.value='有印花正在下载，请稍后再试。'
+    else if(result.value) chosen.value=[]
+  } finally { picking.value=false }
+}
+const compliancePolicy=ref({check_enabled:true,ip_enabled:false,ip_configured:false}), policySaving=ref(false)
+const rejectDialog=ref<HTMLDialogElement>(), rejectTarget=ref<Design>()
+const rejectReason=ref(''), rejectError=ref(''), reviewing=ref(false)
+let lastQuick='',quickKey=''
+async function quick(){
+  const versions=[...variations.value]
+  if(!canVary.value||saving.value)return
+  saving.value=true
+  error.value=''
+  if(lastQuick!==versions.join()){lastQuick=versions.join();quickKey=crypto.randomUUID()}
+  try{
+    const result=await source<{id:string}>('studio',{op:'create',body:{mode:'variation',request_key:quickKey,model:'simulation',versions,count:5,width:1024,height:1024,transparent:true,strength:60,style:'保持原风格'}})
+    if(result.ok)emit('batch',result.value.id)
+    else error.value='提交未确认，请先核对生成历史。'
+  }finally{saving.value=false}
+}
+let timer:ReturnType<typeof setTimeout>|undefined
+let disposed=false
+const describe=(e:string)=>({conflict:'素材已经变更，请刷新后重新选择。',input:'请检查素材分类、正背配对和数量。',denied:'当前服务尚未开放选品中心。',COMPLIANCE_BLOCKED:'合规检查未通过，不能批准印花。',COMPLIANCE_CONFLICT:'该印花版本已经审核，不能重复操作。',COMPLIANCE_INVALID:'审核参数无效，驳回必须填写理由。',DESIGN_CONFLICT:'印花资产未准备好，请稍后重试。'}[e]||'暂时无法读取或保存素材，请稍后重试。')
+const inspectionText=(value?:string)=>({clear:'通过',flagged:'需处理',error:'检测失败',skipped:'已跳过',pending:'处理中',running:'检测中'}[value||'']||'待确认')
+let designRequest=0
+async function loadDesigns() {
+  const seq=++designRequest
+  error.value=''
+  designsLoading.value=true
+  const reply=await window.pod.source<Design[]>('designs',{})
+  if(seq!==designRequest || disposed) return
+  designsLoading.value=false
+  if (!reply.ok) {error.value=describe(reply.error);return}
+  designs.value=reply.value.map(d=>({...d,faces:[...d.faces].sort((a,b)=>b.side.localeCompare(a.side))}))
+  chosen.value=chosen.value.filter(id=>available.value.some(d=>d.version_id===id))
+}
+async function loadPolicy() {
+  const reply=await window.pod.source<{check_enabled:boolean;ip_enabled:boolean;ip_configured:boolean}>('policy')
+  if (reply.ok && reply.value) compliancePolicy.value=reply.value
+}
+async function savePolicy() {
+  policySaving.value=true
+  const reply=await window.pod.source('savePolicy',{body:{check_enabled:compliancePolicy.value.check_enabled,ip_enabled:compliancePolicy.value.ip_enabled}})
+  policySaving.value=false
+  if (!reply.ok) { error.value=describe(reply.error); await loadPolicy(); return }
+  message.value='合规检查策略已保存'
+  await loadPolicy()
+}
+function openReject(item:Design) {
+  rejectTarget.value=item
+  rejectReason.value=rejectError.value=''
+  rejectDialog.value?.showModal()
+}
+async function reviewDesign(item:Design, decision:'approve'|'reject') {
+  const reason=decision==='reject'?rejectReason.value.trim():''
+  if (reviewing.value || (decision==='reject'&&!reason)) return
+  reviewing.value=true
+  message.value=error.value=rejectError.value=''
+  try {
+    const reply=await window.pod.source<{print_code?:string}>('reviewDesign',{id:item.version_id,body:{decision,reason,request_key:`desktop-${item.version_id}-${decision}`}})
+    if (!reply.ok) {
+      if (decision==='reject') rejectError.value=describe(reply.error)
+      else error.value=describe(reply.error)
+      return
+    }
+    if (decision==='reject') rejectDialog.value?.close()
+    const code=reply.value?.print_code
+    message.value=decision==='approve'?`印花已通过人工终审${code?`，印花编号 ${code}`:''}`:'印花已驳回'
+    await loadDesigns()
+  } finally { reviewing.value=false }
+}
+async function retryDesign(item:Design) {
+  const reply=await window.pod.source('retryDesign',{source_ids:item.source_ids||[item.source_id],face_mode:item.face_mode})
+  if (!reply.ok) { error.value=describe(reply.error); return }
+  message.value='已重新提交本机提取，请在任务中心查看进度'
+}
+async function uploadPrint(){
+  const reply=await source<string|null>('choose',{printOnly:true})
+  if(!reply.ok)error.value=describe(reply.error)
+  else if(reply.value==='limit')error.value='每次最多 100 张，请分批上传或清理已结束的记录。'
+  else if(reply.value){
+    error.value=message.value=''
+    printGroup.value=reply.value
+    origin.value=lineage.value=query.value=faceFilter.value=designState.value=''
+  }
+}
+const detail=ref<HTMLDialogElement>(),inspected=ref<Design>()
+const side=ref(0),zoom=ref(false),original=ref(''),imageError=ref(false)
+const currentFace=computed(()=>inspected.value?.faces[side.value])
+const children=computed(()=>designs.value.filter(d=>parentOf(d)===inspected.value?.version_id))
+const parent=computed(()=>inspected.value&&designs.value.find(d=>d.version_id===parentOf(inspected.value!)))
+let request=0
+function open(d:Design,index=0){
+  inspected.value=d
+  side.value=index
+  menu.value=''
+  if(!detail.value?.open)detail.value?.showModal()
+  void loadOriginal()
+}
+async function loadOriginal(){
+  const seq=++request
+  original.value=''
+  zoom.value=imageError.value=false
+  const id=currentFace.value?.art_asset_id
+  if(!id){imageError.value=true;return}
+  const result=await window.pod.assetOriginal(id)
+  if(seq!==request||disposed)return
+  if(result.ok)original.value=result.value
+  else imageError.value=true
+}
+function closeDetail(){
+  request++
+  inspected.value=undefined
+  original.value=''
+}
+function dismiss(event:Event){
+  if(!(event.target instanceof Element&&event.target.closest('.more')))menu.value=''
+}
+watch([()=>props.profile.runtime.sourceTick,()=>generating.value.map(b=>b.id+':'+b.counts.succeeded).join(',')],()=>{
+  clearTimeout(timer)
+  timer=setTimeout(()=>void loadDesigns(),350)
+})
+onMounted(()=>{
+  document.addEventListener('pointerdown',dismiss)
+  void loadPolicy()
+  void loadDesigns()
+})
+onUnmounted(()=>{
+  disposed=true
+  clearTimeout(timer)
+  document.removeEventListener('pointerdown',dismiss)
+})
+</script>
+
+<template>
+  <section class="library" @keydown.esc="menu=''">
+    <div class="row top">
+      <button class="primary" @click="uploadPrint"><UploadCloud/>上传印花</button>
+      <button class="outline" :disabled="!available.length" @click="chooseAll(available)"><CheckCheck/>{{available.length>100?'选前 100 套':'全选'}}</button>
+      <button v-if="canDownload" :disabled="!eligible.length" @click="chooseAll(eligible)">全选已编号</button>
+      <a v-if="generating.length" href="#/inbox">AI 生成中 · {{generating.length}} 批</a>
+      <div class="row policy">
+        <label><input type="checkbox" v-model="compliancePolicy.check_enabled" :disabled="policySaving" @change="savePolicy">印花检查</label>
+        <label><input type="checkbox" v-model="compliancePolicy.ip_enabled" :disabled="policySaving" @change="savePolicy">专业 IP 检测</label>
+        <button class="tool" title="刷新印花库" aria-label="刷新印花库" :disabled="designsLoading" @click="loadDesigns"><RefreshCw/></button>
+      </div>
+    </div>
+    <div class="row filters">
+      <label class="search"><Search :size="16"/><input v-model="query" type="search" placeholder="搜索印花名称或编号" aria-label="搜索印花编号或名称"></label>
+      <select v-model="origin" aria-label="印花来源"><option value="">全部来源</option><option v-for="(label,key) in origins" :key="key" :value="key">{{label}}</option></select>
+      <select v-model="faceFilter" aria-label="印花面别">
+        <option value="">全部面别</option><option value="front">仅正面</option><option value="back">仅背面</option><option value="pair">正背双面</option>
+      </select>
+      <select v-model="order" aria-label="印花排序">
+        <option value="recent">最新入库</option><option value="asc">编号升序</option><option value="desc">编号降序</option>
+      </select>
+      <div class="row view">
+        <input v-if="layout==='grid'" v-model.number="size" type="range" min="214" max="354" step="4" aria-label="缩略图大小" title="缩略图大小">
+        <div class="segment">
+          <button title="网格视图" aria-label="网格视图" :aria-pressed="layout==='grid'" @click="layout='grid'"><LayoutGrid/></button>
+          <button title="列表视图" aria-label="列表视图" :aria-pressed="layout==='list'" @click="layout='list'"><List/></button>
+        </div>
+      </div>
+    </div>
+    <nav class="row statuses" aria-label="印花状态">
+      <button v-for="[key,label] in tabs" :key="key" :aria-pressed="designState===key" @click="designState=key">{{label}}<span>{{counts[key]}}</span></button>
+      <button v-if="lineage" @click="lineage=''"><GitBranch/>来源与衍生<X/></button>
+    </nav>
+    <div v-if="chosen.length" class="row batch">
+      <strong>已选 {{chosen.length}} 套</strong>
+      <button :disabled="!canVary" @click="emit('create',variations)"><Sparkles/>批量裂变{{canVary?'':'（最多 20 套）'}}</button>
+      <button v-if="canVary" :disabled="saving" @click="quick">快速模拟 · 每款 5 组</button>
+      <button :disabled="!numberedSelection.length" @click="emit('compose',numberedSelection)"><Layers/>组合贴图（{{numberedSelection.length}}）</button>
+      <button v-if="canDownload" :disabled="!numberedSelection.length||picking||download?.state==='downloading'" @click="savePrints(numberedSelection)"><Download/>下载原图（{{numberedSelection.length}}）</button>
+      <button title="清空选择" aria-label="清空选择" @click="chosen=[]"><X/></button>
+    </div>
+      <p v-if="download" role="status" :class="{'policy-warning':download.error}">{{download.name}} · {{download.error || (download.state==='saved'?'已保存':download.state==='cancelled'?'已取消':'下载中 '+download.progress+'%')}}</p>
+      <div v-if="uploadStatus" class="row" role="status">
+        <span :class="{danger:uploadStatus.failed}">{{uploadStatus.text}}</span>
+        <a v-if="uploadStatus.garments" href="#/sources">前往选品中心</a>
+        <a v-if="uploadStatus.failed || uploadStatus.active" href="#/inbox">查看任务</a>
+        <button v-if="!uploadStatus.active" title="关闭上传结果" aria-label="关闭上传结果" @click="printGroup=''"><X :size="14"/></button>
+      </div>
+      <p v-if="compliancePolicy.ip_enabled&&!compliancePolicy.ip_configured" class="policy-warning" role="alert">已开启专业 IP 检测，但尚未配置服务；开启时不能批准印花。</p>
+      <p v-if="message" role="status">{{message}}</p>
+      <p v-if="error" role="alert">{{error}}</p>
+    <div v-if="designsLoading&&!designs.length" class="empty">正在加载印花…</div>
+    <div v-else-if="!visibleDesigns.length&&!error" class="empty">
+      <Picture :size="38"/>{{designs.length?'没有匹配的印花':'暂无印花候选'}}
+      <button v-if="designs.length" @click="resetFilters">清空筛选</button>
+    </div>
+    <div v-else class="collection" :class="layout" :style="{'--size':size+'px'}">
+      <MediaCard v-for="d in visibleDesigns" :key="d.version_id" class="design-card"
+        :title="title(d)" :images="faces(d)" :list="layout==='list'" :selectable="d.state!=='rejected'"
+        :selected="chosen.includes(d.version_id)" @select="toggle(d)" @open="open(d,$event)">
+        <template #status><span class="badge" :class="d.state">{{simulated(d)?'模拟样图':labels[d.state]}}</span></template>
+        <template v-if="d.state!=='rejected'" #tools>
+          <button title="AI 裂变" aria-label="AI 裂变" @click="emit('create',[d.version_id])"><Sparkles/></button>
+        </template>
+        <template #menu>
+          <div class="more" @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (menu='')">
+            <button title="更多操作" aria-label="更多操作" :aria-expanded="menu===d.version_id" @click="menu=menu===d.version_id?'':d.version_id"><Ellipsis/></button>
+            <div v-if="menu===d.version_id" class="menu" @click="menu=''">
+              <button @click="open(d)"><Info/>查看详情</button>
+              <button v-if="d.state!=='rejected'" @click="emit('create',[d.version_id])"><Sparkles/>AI 裂变</button>
+              <button v-if="parentOf(d)" @click="relatives(parentOf(d))"><ArrowUpLeft/>查看来源</button>
+              <button @click="relatives(d.version_id)"><GitBranch/>查看衍生</button>
+            </div>
+          </div>
+        </template>
+        <div class="metadata">
+          <span>{{origins[d.origin]||'其他来源'}}</span>
+          <time :title="new Date(d.created_at).toLocaleString()">{{formatTime(d.created_at)}}</time>
+        </div>
+        <button v-if="numbered(d)" class="print-code" title="复制印花编号" aria-label="复制印花编号" @click="copyCode(d.print_code!)">
+          <span>#{{d.print_code}}</span><Copy/>
+        </button>
+        <p v-else-if="d.state==='rejected'&&d.review_reason" class="reason" :title="d.review_reason">驳回理由：{{d.review_reason}}</p>
+        <template #actions>
+          <template v-if="d.state==='candidate'&&!simulated(d)">
+            <button class="primary" :disabled="reviewing" @click="reviewDesign(d,'approve')"><Check/>通过并发号</button>
+            <button class="outline" :disabled="reviewing" @click="openReject(d)"><X/>驳回</button>
+          </template>
+          <template v-else-if="numbered(d)">
+            <button class="primary" @click="emit('compose',[d.version_id])"><Layers/>组合贴图</button>
+            <button v-if="canDownload" class="outline" title="下载原图" aria-label="下载原图" :disabled="picking||download?.state==='downloading'" @click="savePrints([d.version_id])"><Download/></button>
+          </template>
+          <template v-else>
+            <button class="outline" @click="open(d)"><Info/>{{d.state==='rejected'?'查看原因':'查看详情'}}</button>
+            <button v-if="d.state==='rejected'&&d.origin==='extracted'" title="重新提取" @click="retryDesign(d)"><RotateCcw/>重新提取</button>
+            <a v-else-if="d.state==='rejected'&&d.origin==='generated'" href="#/studio">重新创作</a>
+            <button v-else-if="d.state==='rejected'" @click="uploadPrint">重新上传</button>
+            <button v-else @click="emit('create',[d.version_id])"><Sparkles/>AI 裂变</button>
+          </template>
+        </template>
+      </MediaCard>
+    </div>
+      <dialog ref="rejectDialog" class="reject-dialog" aria-labelledby="reject-title" @cancel="reviewing && $event.preventDefault()" @close="rejectTarget=undefined">
+        <form @submit.prevent="rejectTarget && reviewDesign(rejectTarget,'reject')">
+          <div class="row title">
+            <h2 id="reject-title">驳回印花</h2>
+            <button type="button" aria-label="关闭" :disabled="reviewing" @click="rejectDialog?.close()"><X :size="16"/></button>
+          </div>
+          <strong>{{rejectTarget?.label || '未命名印花'}}</strong>
+          <label for="reject-reason">驳回理由（必填）</label>
+          <textarea id="reject-reason" v-model="rejectReason" rows="4" autofocus required :disabled="reviewing" placeholder="例如：印花边缘不完整，需重新提取"></textarea>
+          <p v-if="rejectError" class="review" role="alert">{{rejectError}}</p>
+          <div class="design-actions">
+            <button type="button" :disabled="reviewing" @click="rejectDialog?.close()">取消</button>
+            <button type="submit" class="review" :disabled="reviewing || !rejectReason.trim()">{{reviewing?'提交中…':'确认驳回'}}</button>
+          </div>
+        </form>
+      </dialog>
+    <dialog ref="detail" class="detail" aria-label="印花详情" @close="closeDetail">
+      <template v-if="inspected">
+        <div class="row title"><h2>印花详情</h2><button aria-label="关闭详情" @click="detail?.close()"><X/></button></div>
+        <div class="detail-body">
+          <div class="canvas" :class="{zoom}">
+            <img v-if="original&&!imageError" :src="original" alt="印花原图" @error="imageError=true" @click="zoom=!zoom">
+            <button v-else-if="imageError" @click="loadOriginal"><RotateCcw/>重新加载原图</button>
+            <span v-else>正在读取原图…</span>
+          </div>
+          <div class="facts">
+            <h3>{{title(inspected)}}</h3>
+            <div class="row">
+              <div class="segment">
+                <button v-for="(face,i) in faces(inspected)" :key="face.id" :aria-pressed="side===i" @click="side=i;loadOriginal()">{{face.label}}</button>
+              </div>
+              <button class="tool" :title="zoom?'适应窗口':'原始大小'" :disabled="!original" @click="zoom=!zoom"><ZoomOut v-if="zoom"/><ZoomIn v-else/></button>
+            </div>
+            <dl>
+              <dt>编号</dt><dd>{{inspected.print_code||'未发号'}}</dd>
+              <dt>来源</dt><dd>{{origins[inspected.origin]}}</dd>
+              <dt>入库时间</dt><dd>{{new Date(inspected.created_at).toLocaleString()}}</dd>
+              <dt>版本</dt><dd>v{{inspected.version_no||1}}</dd>
+            </dl>
+            <h4><ShieldCheck/>审核记录</h4>
+            <dl>
+              <dt>人工终审</dt><dd>{{labels[inspected.state]}}</dd>
+              <template v-if="inspected.review_reason"><dt>驳回理由</dt><dd>{{inspected.review_reason}}</dd></template>
+              <dt>图片质量</dt><dd>{{inspectionText(inspected.inspection_state?.quality)}}</dd>
+              <dt>文字检测</dt><dd>{{inspectionText(inspected.inspection_state?.text)}}</dd>
+              <dt>专业 IP</dt><dd>{{inspectionText(inspected.inspection_state?.professional_ip)}}</dd>
+            </dl>
+            <h4><GitBranch/>关联印花</h4>
+            <button v-if="parent" @click="open(parent)">来源 · {{title(parent)}}</button>
+            <button v-if="children.length" @click="relatives(inspected.version_id)">查看 {{children.length}} 套衍生印花</button>
+            <small v-if="!parent&&!children.length">暂无关联印花</small>
+          </div>
+        </div>
+      </template>
+    </dialog>
+  </section>
+</template>
+
+<style scoped>
+.library {container:library / inline-size;font-size:13px;padding-top:20px}
+.row,.policy label,.segment,.search,.badge,h4 {display:flex;align-items:center;gap:8px}
+.row {flex-wrap:wrap}
+button,select,.search {border-radius:6px;height:35px;padding:0 12px}
+.library button {font-weight:500;gap:6px;white-space:nowrap}
+.library button :deep(svg) {width:16px;height:16px}
+.library .primary {background:var(--accent);color:var(--cockpit-bg);font-weight:650}
+.primary:not(:disabled):hover {filter:brightness(1.08)}
+.outline,.segment,select,.search {border:1px solid var(--line);background:var(--cockpit-input)}
+select,.search {color:inherit;font:inherit}
+.search {color:var(--muted);flex:1;max-width:330px;min-width:190px}
+.search input {width:100%;min-width:0;outline:none;border:none;color:var(--cockpit-text,inherit);background:none}
+.policy,.view {margin-left:auto;gap:18px}
+.policy label {cursor:pointer;white-space:nowrap}
+.policy input {appearance:none;width:28px;height:16px;border-radius:12px;background:var(--muted);margin:0;position:relative}
+.policy input:checked {background:var(--accent)}
+.policy input:before {content:'';position:absolute;top:3px;left:3px;width:10px;height:10px;background:var(--cockpit-bg);border-radius:50%}
+.policy input:checked:before {left:15px}
+.filters {margin:18px 0 8px;gap:10px}
+.view input {width:88px;accent-color:var(--accent);cursor:pointer}
+.segment {gap:1px;padding:2px;border-radius:7px}
+.segment button {padding:0 9px;color:var(--muted);height:29px;border-radius:4px}
+.segment button[aria-pressed=true] {background:var(--soft);color:var(--accent)}
+.statuses {border-bottom:1px solid var(--line);gap:24px;margin-bottom:18px}
+.statuses button {padding:0 2px;height:44px;border-radius:0;color:var(--muted);border-bottom:2px solid transparent}
+.statuses button[aria-pressed=true] {border-color:var(--accent);color:var(--accent)}
+.statuses span {font-size:12px;font-variant-numeric:tabular-nums}
+.batch {position:sticky;top:6px;z-index:5;padding:6px 10px 6px 15px;background:var(--panel);border:1px solid var(--accent);border-radius:8px;margin-bottom:14px;box-shadow:0 4px 18px #0002}
+.batch strong,a,.print-code,.facts button {color:var(--accent)}
+.batch button:last-child {margin-left:auto}
+.collection {display:grid;gap:16px;align-items:stretch}
+.collection.grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--size)),1fr))}
+.collection.list {gap:8px;grid-template-columns:minmax(0,1fr)}
+.badge {color:#ffcf79;background:#201c14eb;padding:4px 8px;border-radius:5px;font-size:12px;font-weight:550;gap:5px}
+.badge::before {content:'';height:6px;width:6px;border-radius:50%;background:currentColor}
+.badge.approved {color:#8ee5b1;background:#0e281bed}
+.badge.rejected {color:#ffaba6;background:#33181aed}
+.metadata {display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:4px 0}
+time:before {content:'·';margin-right:8px}
+.more {position:relative}
+.more>button {width:26px;height:26px;padding:0;color:var(--muted)}
+.menu {position:absolute;right:0;bottom:100%;z-index:3;display:grid;padding:5px;min-width:134px;background:var(--cockpit-bg);border:1px solid var(--line);border-radius:7px;box-shadow:0 6px 20px #0004}
+.menu button {justify-content:flex-start}
+.print-code {max-width:100%;height:22px;padding:0;font-variant-numeric:tabular-nums}
+.print-code span,.reason {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reason {color:var(--cockpit-danger);margin:0;font-size:12px;line-height:22px}
+.design-card :deep(.card-actions) {flex-wrap:wrap}
+.design-card :deep(.card-actions button) {font-size:13px;height:33px;padding:0 10px}
+.design-card :deep(.card-actions button:first-child) {flex:1}
+.design-card :deep(.card-actions a) {padding:0 6px}
+.empty {border:0;color:var(--muted)}
+[role=status],[role=alert],.policy-warning {margin:0 0 14px}
+[role=alert],.policy-warning,.review,.danger {color:var(--cockpit-danger);overflow-wrap:anywhere}
+dialog {background:var(--cockpit-bg);color:inherit;border:1px solid var(--line);border-radius:8px;padding:22px;max-height:90vh}
+dialog::backdrop {background:#0009;backdrop-filter:blur(5px)}
+.title {justify-content:space-between;margin-bottom:16px}
+.title h2 {font-size:17px;margin:0}
+.title button {width:32px;padding:0}
+.design-actions {display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+.reject-dialog {width:min(440px,95%);overflow-wrap:anywhere}
+.reject-dialog label {display:block;margin:16px 0 8px}
+.reject-dialog textarea {box-sizing:border-box;width:100%;resize:vertical;padding:10px;font:inherit;color:inherit;background:var(--cockpit-input);border:1px solid var(--line);border-radius:6px}
+.reject-dialog textarea:focus {outline:1px solid var(--accent)}
+.detail {width:min(1060px,94%)}
+.detail-body {display:grid;grid-template-columns:minmax(0,1fr) 275px;gap:24px}
+.canvas {display:grid;place-items:center;height:min(66vh,700px);overflow:auto;background-color:var(--panel);background-image:repeating-conic-gradient(#8595a115 0 25%,transparent 0 50%);background-size:28px 28px;border-radius:6px}
+.canvas:not(.zoom) {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.canvas img {width:100%;height:100%;object-fit:contain;cursor:zoom-in}
+.zoom img {width:auto;height:auto;max-width:none;max-height:none;cursor:zoom-out}
+.facts {min-width:0;overflow-wrap:anywhere}
+.facts h3 {margin:0 0 12px;font-size:16px}
+.facts dl {margin-top:14px;grid-template-columns:76px 1fr;gap:10px}
+.facts dt,.facts small {color:var(--muted)}
+.facts h4 {border-top:1px solid var(--line);margin:16px 0 8px;padding-top:14px}
+.facts svg {width:16px;height:16px}
+.facts>button {white-space:normal;max-width:100%;height:auto;padding:6px 0}
+@container library (max-width:740px) {
+ .policy,.view {margin-left:0;gap:10px}
+ .statuses {gap:12px}
+ .filters {gap:6px}
+ .filters select {padding:0 5px}
+ .search {max-width:none}
+ .detail-body {grid-template-columns:minmax(0,1fr)}
+ .canvas {height:40vh}
+ .canvas:not(.zoom) img {max-height:40vh}
+}
+</style>

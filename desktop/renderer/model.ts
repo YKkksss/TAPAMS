@@ -51,6 +51,7 @@ declare global {
       drop(files:File[]):Promise<Result<string|null>>
       steps(id:string):Promise<Result<Steps>>
       assetPreview(id:string):Promise<Result<string>>
+      assetOriginal(id:string):Promise<Result<string>>
       imageCache(action:'stats'|'limit'|'clear',limit?:number):Promise<Result<ImageCacheStats>>
       subscribe(callback:(message:{state?:Runtime;expired?:boolean;snapshot?:boolean})=>void):()=>void
       batches():Promise<Result<Batch[]>>

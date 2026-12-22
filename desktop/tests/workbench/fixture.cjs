@@ -24,6 +24,13 @@ const art=new Map(prints.flatMap(item=>item.faces.map(face=>[face.art_asset_id,f
 const artBytes=side=>require('node:fs').readFileSync(pathOf.join(process.env.P04_TEST_ROOT,side+'.png'));
 const uploadedSource={id:randomUUID(),revision:1,category:'print'}
 if (process.env.TEST_PRINT_UPLOAD) prints.length=0
+if (process.env.TEST_PRINT_LAYOUT) {
+  Object.assign(prints[0],{label:'山脉 · 正背双面',origin:'extracted'})
+  Object.assign(prints[1],{label:'落日.png',origin:'uploaded'})
+  const single={origin:'uploaded',created_at:prints[0].created_at,face_mode:'front',faces:prints[1].faces}
+  prints.unshift({...single,version_id:randomUUID(),state:'candidate',label:'待审图案.png'})
+  prints.push({...single,version_id:randomUUID(),state:'rejected',review_reason:'图案边缘裁切',label:'几何图案.png'})
+}
 let studioJob
 app.setPath('appData', process.env.P04_TEST_ROOT);
 const account = {organization_id:'org', member_id:'member', device_id:'device', display_name:'测试成员',

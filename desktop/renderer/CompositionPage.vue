@@ -9,7 +9,8 @@ type Template={name:string;template_version_id:string;version_no:number;slots:{b
 type Draft={id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;base:{name:string;template_name:string;template_version:number;style:{price:number;currency:string;weight_g:number}};images:{asset_id:string;kind:string;color_code:string;transform:{side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:{sku:string}[]}
 type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number}}
 type Pair=Edit&{template:string;design:string;key:string;name:string;code:string}
-const props=defineProps<{profile:Profile}>()
+const props=defineProps<{profile:Profile;initial:string[]}>()
+const emit=defineEmits<{consumed:[]}>()
 const history=ref(false),busy=ref(false),notice=ref(''),error=ref('')
 const products=ref<Style[]>([]),styleID=ref(''),templates=ref<Template[]>([]),prints=ref<Design[]>([]),drafts=ref<Draft[]>([])
 const search=ref('')
@@ -17,7 +18,7 @@ const matches=computed(()=>drafts.value.filter(d=>{
  const term=search.value.trim()
  return !term||d.id.startsWith(term)||d.print_code===term||d.base.name.includes(term)||d.skus.some(s=>s.sku===term)
 }))
-const colors=ref<string[]>([]),art=ref<string[]>([]),sets=ref<string[]>([]),omit=ref<string[]>([])
+const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([]),omit=ref<string[]>([])
 const focus=ref(''),edits=ref<Record<string,Edit>>({}),color=ref(''),side=ref<'front'|'back'>('front')
 const preview=ref<{url:string;original:boolean;count:number;fallback:boolean}>()
 const product=computed(()=>products.value.find(p=>p.id===styleID.value))
@@ -73,10 +74,13 @@ async function load(){
  const a=await window.pod.source<Design[]>('designs',{state:'approved'})
  if(!a.ok)throw Error('无法读取印花')
  prints.value=a.value.filter(p=>p.state==='approved'&&p.print_code&&p.review_decision==='approve')
+ const valid=art.value.filter(id=>prints.value.some(p=>p.version_id===id))
+ if(valid.length!==art.value.length)notice.value='部分印花已不可用，已从选择中移除。'
+ art.value=valid
  if(!product.value)styleID.value=products.value[0]?.id||''
  await choose()
 }
-onMounted(()=>run(load))
+onMounted(()=>{emit('consumed');void run(load)})
 function switchTab(value:boolean){
  history.value=value
  if(value)void run(load)

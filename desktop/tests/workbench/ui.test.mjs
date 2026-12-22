@@ -6,6 +6,7 @@ import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {_electron} from 'playwright'
 import sharp from 'sharp'
+import {samples} from './sourcing.mjs'
 
 async function login(page) {
   await page.getByLabel('账号',{exact:true}).fill('tester')
@@ -59,6 +60,52 @@ test('印花中心上传：拒绝损坏图片并显示错误，合法素材确�
   await page.getByText('驳回理由：图案边缘不完整').waitFor()
 })
 
+test('印花中心视图：双面、原图、筛选、批选与组合贴图', async t => {
+  const dir=mkdtempSync(path.join(tmpdir(),'tapams-print-layout-'))
+  let app
+  t.after(async()=>{
+    try { await app?.close() }
+    finally { rmSync(dir,{recursive:true,force:true,maxRetries:6}) }
+  })
+  const [front,back]=await samples()
+  writeFileSync(path.join(dir,'front.png'),front)
+  writeFileSync(path.join(dir,'back.png'),back)
+  app=await _electron.launch({
+    args:[fileURLToPath(new URL('./fixture.cjs',import.meta.url)),'--user-data-dir='+dir],
+    env:{...process.env,P04_TEST_ROOT:dir,TEST_PRINT_LAYOUT:'1',TAPAMS_API_ORIGIN:'https://example.invalid',TAPAMS_STORAGE_ORIGIN:'https://storage.invalid'}
+  })
+  const page=await app.firstWindow()
+  page.setDefaultTimeout(6000)
+  const click=name=>page.getByRole('button',{name,exact:true}).click()
+  const shot=async name=>{
+    if(process.env.TAPAMS_CAPTURE)await page.screenshot({path:path.join(process.env.TAPAMS_CAPTURE,name+'.png')})
+  }
+  await page.setViewportSize({width:1424,height:850})
+  await login(page)
+  await page.getByRole('link',{name:'印花中心',exact:true}).click()
+  await page.locator('.design-card img').nth(3).waitFor()
+  await shot('grid')
+  await click('背面')
+  await page.getByRole('img',{name:/背面 山脉/}).waitFor()
+  await click('查看详情 山脉 · 正背双面')
+  await page.getByRole('img',{name:'印花原图'}).waitFor()
+  await shot('detail')
+  await click('关闭详情')
+  await click('列表视图')
+  await page.setViewportSize({width:960,height:800})
+  await click('全选')
+  await page.getByText('已选 3 套').waitFor()
+  const columns=await page.locator('.design-card .stage').evaluateAll(previews=>previews.map(p=>[p.offsetLeft,p.clientWidth]))
+  assert.equal(columns.length,4)
+  assert.ok(columns.every(([left,width])=>left===columns[0][0] && width===columns[0][1] && width>=80))
+  await shot('list')
+  await page.getByLabel('搜索印花编号').fill('山脉')
+  assert.equal(await page.locator('.design-card').count(),1)
+  assert.equal(await page.locator('.batch').count(),0)
+  await click('组合贴图')
+  await page.locator('.compose .tiles input:checked').first().waitFor()
+})
+
 test('P11 编号下载与冲突回滚、P09 双面试生成入库与继续二创', async t => {
   const dir=mkdtempSync(path.join(tmpdir(),'tapams-p11-'))
   let app
@@ -100,7 +147,9 @@ test('P11 编号下载与冲突回滚、P09 双面试生成入库与继续二创
   await page.getByRole('row').filter({hasText:'印花下载'}).getByText('已保存').waitFor()
   for(const side of ['front','back']) assert.deepEqual(readFileSync(file('100000_'+side+'.png')),readFileSync(file(side+'.png')))
   await page.getByRole('link',{name:'印花中心',exact:true}).click()
-  await page.locator('.design-card').filter({hasText:'100000'}).getByRole('button',{name:'AI 裂变'}).click()
+  const pair=page.locator('.design-card').filter({hasText:'100000'})
+  await pair.hover()
+  await pair.getByRole('button',{name:'AI 裂变'}).click()
   await click('试生成 1 组')
   await page.locator('.studio .gallery article, .studio [role=alert]').first().waitFor()
   assert.match(await page.locator('.studio').innerText(),/正背配对/)

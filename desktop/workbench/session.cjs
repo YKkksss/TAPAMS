@@ -214,9 +214,10 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       return current.runtime.manageCache(input.action,input.limit);
     }
     if (action === 'assetPreview' && current.user.permissions.includes('assetDownload') && current.user.permissions.includes('assetRead')) {
-      check(typeof input === 'string' && uuid.test(input));
+      const id=typeof input==='string'?input:input?.original;
+      check(typeof id === 'string' && uuid.test(id));
       const session = current;
-      const image = await session.runtime.assetPreview(input);
+      const image = await session.runtime.assetPreview(id,typeof input!=='string');
       if (session !== current || session.runtime.signal.aborted) throw new Failure('expired');
       return image;
     }

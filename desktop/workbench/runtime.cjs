@@ -54,10 +54,17 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
     },epoch);
     return thumbnail.toString();
   }
-  async function assetPreview(id) {
+  async function assetPreview(id,original=false) {
     const epoch=disk.revision;
     const meta=metadata.get(id) || await api('/assets/'+id);
     if (meta?.id!==id || meta.state!=='ready' || epoch!==disk.revision) throw Error('invalid');
+    if (original) {
+      if (!['print_art','source'].includes(meta.kind) || !['image/png','image/jpeg'].includes(meta.mime_type)
+        || !(meta.width_px>0 && meta.height_px>0 && meta.width_px*meta.height_px<=32000000)) throw Error('invalid');
+      const receive=createFiles({api,signal,storageOrigin,transport,source:{preview:true,job:{id,meta}}});
+      const bytes=await disk.get(meta,'raw',()=>receive(signal),epoch);
+      return 'data:'+meta.mime_type+';base64,'+bytes.toString('base64');
+    }
     const key=[id,meta.sha256,meta.size_bytes].join(':');
     if (thumbnails.has(key)) return thumbnails.get(key);
     const result = previewQueue.then(()=>loadPreview(meta,epoch));

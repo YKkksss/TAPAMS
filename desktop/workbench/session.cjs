@@ -22,7 +22,8 @@ const sameAccess = (a,b) => same(a,b) && a.role === b.role &&
 function createSession({origin, version, store, accountStore, deviceKey = randomUUID, transport = fetch, notify = () => {}, ...runtimeOptions}) {
   const url = new URL(origin);
   const local = url.protocol === 'http:' && ['127.0.0.1','localhost'].includes(url.hostname);
-  if (url.origin !== origin || (!local && url.protocol !== 'https:' && origin !== 'http://191.40.41.139:18080')) {
+  const allowedRemoteOrigins = ['http://107.151.245.182:18080', 'http://191.40.41.139:18080'];
+  if (url.origin !== origin || (!local && url.protocol !== 'https:' && !allowedRemoteOrigins.includes(origin))) {
     throw new Error('无效的服务地址');
   }
   let current;

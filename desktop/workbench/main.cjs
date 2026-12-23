@@ -19,7 +19,7 @@ function deviceKey() {
 }
 
 async function start() {
-  const origin = process.env.TAPAMS_API_ORIGIN || 'http://192.168.110.86:18080';
+  const origin = process.env.TAPAMS_API_ORIGIN || 'http://107.151.245.182:18080';
   const options = windowOptions('泰国服装 POD 工作台');
   options.webPreferences.preload = path.join(__dirname,'preload.cjs');
   options.backgroundColor = '#080e12';
@@ -30,7 +30,7 @@ async function start() {
     cacheOptions:{directory:app.getPath('userData'),origin,safeStorage},
     origin, version:require('../package.json').version, deviceKey,
     store:sessionStore({directory:app.getPath('userData'),origin,deviceKey,safeStorage}),
-    storageOrigin:process.env.TAPAMS_STORAGE_ORIGIN || 'http://192.168.110.86:19000',
+    storageOrigin:process.env.TAPAMS_STORAGE_ORIGIN || 'http://107.151.245.182:19000',
     notify(message) {
       if (!contents.isDestroyed() && contents.getURL().split('#')[0] === entry) {
         contents.send('pod:update',message);

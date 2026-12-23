@@ -22,7 +22,7 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
   async function direct(ticket, method, cancel, body) {
     const addr = new URL(body ? ticket.upload_url : ticket.download_url);
     verify(addr.origin === storageOrigin && !addr.username && !addr.password &&
-      (addr.protocol === 'https:' || storageOrigin === 'http://192.168.110.86:19000' || addr.hostname === '127.0.0.1'));
+      (addr.protocol === 'https:' || ['http://107.151.245.182:19000', 'http://191.40.41.139:19000'].includes(storageOrigin) || addr.hostname === '127.0.0.1'));
     verify(Date.parse(ticket.expires_at) > Date.now());
     const response = await transport(addr, {
       method, body, signal:AbortSignal.any([cancel, AbortSignal.timeout(90000)]),

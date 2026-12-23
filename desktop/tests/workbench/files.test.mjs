@@ -7,16 +7,16 @@ import {randomUUID} from 'node:crypto'
 import sharp from 'sharp'
 import {createFiles} from '../../workbench/files.cjs'
 
-async function setup(t) {
+async function setup(t, options={}) {
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-transfer-'))
   t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:4}))
   const source=path.join(dir,'a.png'), dest=path.join(dir,'b.png')
   const bytes=await sharp({create:{width:8,height:8,channels:3,background:'#abc'}}).png().toBuffer()
   await fs.writeFile(source,bytes)
   const asset=randomUUID()
-  const storageOrigin='https://storage.invalid'
+  const storageOrigin=options.storageOrigin || 'https://storage.invalid'
   const states=[],keys=[]
-  const model={origin:storageOrigin,calls:0}
+  const model={origin:options.remoteOrigin || storageOrigin,calls:0}
   const transfer=createFiles({
     signal:new AbortController().signal,storageOrigin,
     dialogs:{open:async()=>source,save:async()=>dest},update:({file})=>states.push(file),
@@ -62,6 +62,12 @@ test('非配置的存储地址不发送图片',async t=>{
   await transfer('choose')
   assert.equal(model.calls,0)
   assert.equal(states.at(-1).error,'integrity')
+})
+test('服务器签发兼容地址时仍可下载图片',async t=>{
+  const {transfer,model,states}=await setup(t,{storageOrigin:'http://107.151.245.182:19000',remoteOrigin:'http://191.40.41.139:19000'})
+  await transfer('choose')
+  assert.equal(model.calls,1)
+  assert.equal(states.at(-1).state,'ready')
 })
 test('下载内容大小相同但校验失败，不生成文件',async t=>{
   const {transfer,states,dest}=await setup(t)

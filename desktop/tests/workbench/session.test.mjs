@@ -41,6 +41,39 @@ test('加密存储不可用时仅本次登录，不降级为明文',async()=>{
   assert.ok(clears>0)
   call.close()
 })
+test('勾选记住我会保存刷新令牌，未勾选会清除旧会话', async () => {
+  let stored = {refresh:'old', identity:user}
+  let saves = 0
+  let clears = 0
+  const store = {
+    read: () => stored,
+    save: (refresh, identity) => { saves++; stored = {refresh, identity} },
+    clear: () => { clears++; stored = null }
+  }
+  const transport = async (url) => {
+    if (url.endsWith('/sessions')) return Response.json(session(user))
+    if (url.endsWith('/sessions/refresh')) return Response.json({...session(user), access_token:'second'})
+    if (url.endsWith('/me')) return Response.json(user)
+    throw Error('unexpected request')
+  }
+  const remembered = createSession({...options,store,transport})
+  assert.ok((await remembered('login',{username:'demo',password:'password',remember:true})).ok)
+  assert.equal(stored.refresh,'refresh')
+  assert.equal(saves,1)
+  remembered.close()
+
+  const restored = createSession({...options,store,transport})
+  assert.ok((await restored('connect')).ok)
+  assert.equal(stored.refresh,'refresh')
+  assert.equal(saves,2)
+  restored.close()
+
+  const notRemembered = createSession({...options,store,transport})
+  assert.ok((await notRemembered('login',{username:'demo',password:'password',remember:false})).ok)
+  assert.equal(stored,null)
+  assert.equal(clears,1)
+  assert.equal(saves,2)
+})
 test('页面重载时断网不会阻止下一次连接', async () => {
   let online = true
   const call = createSession({...options,transport:async url => {

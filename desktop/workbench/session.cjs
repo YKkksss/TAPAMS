@@ -29,12 +29,12 @@ function createSession({origin, version, store, accountStore, deviceKey = random
   let current;
   const rejected = error => ['unauthorized','invalid','input','denied'].includes(error.message);
   async function persist(session) {
-    if (!session.remember || session !== current) return;
+    if (!session.remember || session !== current || !store?.save) return;
     try { await store.save(session.refresh, session.user); }
     catch {
       session.remember=false;
       session.saveFailed=true;
-      store.clear();
+      try { store.clear?.(); } catch {}
     }
   }
   async function restore() {
@@ -48,7 +48,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       await persist(session);
     } catch (error) {
       if (!rejected(error)) throw error;
-      store.clear();
+      try { store.clear?.(); } catch {}
       throw new Failure('expired');
     }
   }
@@ -184,19 +184,19 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       current = tokens(await request(action === 'login' ? '/sessions' : '/accounts','POST',{
         username:input.username.trim(),password:input.password,device_key:deviceKey(),client_version:version
       }));
-      // “记住我”只由渲染层保存用户名，不持久化刷新令牌；重启后仍需输入密码。
-      current.remember=false;
+      current.remember = input?.remember === true;
       try {
-        store?.clear();
+        if (current.remember) await persist(current);
+        else {
+          try { store?.clear?.(); } catch {}
+        }
         return await profile();
       }
       catch (error) { clear(current); throw error; }
     }
     if (action === 'connect') {
-      // 工作台重启后不自动恢复会话；“记住我”只预填用户名，密码仍由用户输入。
       if (!current) {
-        store?.clear();
-        throw new Failure('signedOut');
+        await restore();
       }
       try { return await profile(); }
       catch (error) {

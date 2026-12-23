@@ -39,7 +39,7 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
     const {id}=meta;
     if (meta.state !== 'ready' || !['template','print_art','source','main','sku','detail'].includes(meta.kind) ||
         !/^[a-f0-9]{64}$/.test(meta.sha256) || !Number.isSafeInteger(meta.size_bytes) || meta.size_bytes<=0 ||
-        !['image/png','image/jpeg'].includes(meta.mime_type) ||
+        !['image/png','image/jpeg','image/webp'].includes(meta.mime_type) ||
         !(meta.width_px > 0 && meta.height_px > 0 && meta.width_px*meta.height_px <= 32000000)) {
       throw Error('integrity');
     }
@@ -59,7 +59,7 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
     const meta=metadata.get(id) || await api('/assets/'+id);
     if (meta?.id!==id || meta.state!=='ready' || epoch!==disk.revision) throw Error('invalid');
     if (original) {
-      if (!['print_art','source'].includes(meta.kind) || !['image/png','image/jpeg'].includes(meta.mime_type)
+      if (!['print_art','source'].includes(meta.kind) || !['image/png','image/jpeg','image/webp'].includes(meta.mime_type)
         || !(meta.width_px>0 && meta.height_px>0 && meta.width_px*meta.height_px<=32000000)) throw Error('invalid');
       const receive=createFiles({api,signal,storageOrigin,transport,source:{preview:true,job:{id,meta}}});
       const bytes=await disk.get(meta,'raw',()=>receive(signal),epoch);

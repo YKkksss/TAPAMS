@@ -63,10 +63,20 @@ function createSourcing(options) {
     } catch (e) {
       job.state=cancel.aborted?'cancelled':'failed';
       job.error=({
-        integrity:'图片格式或尺寸不支持',input:'服务器拒绝上传参数',denied:'没有上传权限',
+        unsupported_format:'图片格式不支持，目前支持 PNG、JPEG、WebP',
+        UNSUPPORTED_IMAGE_FORMAT:'图片格式不支持，目前支持 PNG、JPEG、WebP',
+        invalid_file:'文件为空或无法读取',
+        invalid_image:'图片文件损坏或无法解码',
+        INVALID_IMAGE:'图片文件损坏或无法解码',
+        dimension_limit:'图片尺寸无效或像素数超过 3200 万',
+        IMAGE_DIMENSIONS_INVALID:'图片尺寸无效或像素数超过 3200 万',
+        size_limit:'图片文件超过 64 MiB',
+        integrity:'图片完整性校验失败，请重新选择原图',
+        ASSET_INTEGRITY_FAILED:'图片完整性校验失败，请重新选择原图',
+        input:'服务器拒绝上传参数',denied:'没有上传权限',
         conflict:'素材状态已变更，请刷新后重试',limited:'上传过于频繁，请稍后重试',
         offline:'无法连接服务，请稍后重试',transfer:'图片传输失败，请检查存储连接'
-      })[e.message] || '上传或登记失败';
+      })[e.code || e.message] || e.detail || e.message || '上传或登记失败';
     } finally {
       delete job.controller;
       publish();

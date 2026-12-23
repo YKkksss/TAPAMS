@@ -51,3 +51,16 @@ func TestValidateUploadAllowsDeclaredKinds(t *testing.T) {
 		})
 	}
 }
+
+func TestWebpDimensions(t *testing.T) {
+	data := make([]byte, 30)
+	copy(data[0:4], "RIFF")
+	copy(data[8:12], "WEBP")
+	copy(data[12:16], "VP8X")
+	data[24], data[25], data[26] = 0x1f, 0x03, 0x00 // 800 - 1
+	data[27], data[28], data[29] = 0x57, 0x02, 0x00 // 600 - 1
+	width, height, ok := webpDimensions(data)
+	if !ok || width != 800 || height != 600 {
+		t.Fatalf("WebP 尺寸解析错误: %d x %d, ok=%v", width, height, ok)
+	}
+}

@@ -34,6 +34,9 @@ var (
 	ErrConflict    = errors.New("文件请求幂等键冲突")
 	ErrNotReady    = errors.New("文件尚未完成核验")
 	ErrIntegrity   = errors.New("文件完整性核验失败")
+	ErrUnsupportedFormat = errors.New("图片格式不支持")
+	ErrInvalidImage = errors.New("图片文件损坏或无法解码")
+	ErrImageDimensions = errors.New("图片尺寸无效或像素数超限")
 	ErrUnavailable = errors.New("对象存储不可用")
 )
 
@@ -159,8 +162,11 @@ func (s *Service) Complete(ctx context.Context, sc *identity.Scope, id uuid.UUID
 	if err != nil {
 		return Asset{}, ErrIntegrity
 	}
-	if object.Size != row.SizeBytes.Int64 || object.Size <= 0 || object.Size > s.store.MaxObjectBytes() {
+	if object.Size != row.SizeBytes.Int64 || object.Size <= 0 {
 		return Asset{}, ErrIntegrity
+	}
+	if object.Size > s.store.MaxObjectBytes() {
+		return Asset{}, ErrImageDimensions
 	}
 	out, err := s.store.Open(ctx, row.ObjectKey)
 	if err != nil {
@@ -177,13 +183,23 @@ func (s *Service) Complete(ctx context.Context, sc *identity.Scope, id uuid.UUID
 	}
 	actual := http.DetectContentType(data)
 	if row.MimeType.Valid && row.MimeType.String != "application/octet-stream" && actual != row.MimeType.String {
-		return Asset{}, ErrIntegrity
+		return Asset{}, ErrUnsupportedFormat
 	}
 	var width, height pgtype.Int4
 	if strings.HasPrefix(actual, "image/") {
 		cfg, format, decodeErr := image.DecodeConfig(bytes.NewReader(data))
-		if decodeErr != nil || format == "" || cfg.Width <= 0 || cfg.Height <= 0 {
-			return Asset{}, ErrIntegrity
+		if actual == "image/webp" && decodeErr != nil {
+			webpWidth, webpHeight, ok := webpDimensions(data)
+			if !ok {
+				return Asset{}, ErrInvalidImage
+			}
+			cfg.Width, cfg.Height, format, decodeErr = webpWidth, webpHeight, "webp", nil
+		}
+		if decodeErr != nil || format == "" {
+			return Asset{}, ErrInvalidImage
+		}
+		if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 32000000/cfg.Height {
+			return Asset{}, ErrImageDimensions
 		}
 		width = pgtype.Int4{Int32: int32(cfg.Width), Valid: true}
 		height = pgtype.Int4{Int32: int32(cfg.Height), Valid: true}
@@ -208,6 +224,39 @@ func (s *Service) Complete(ctx context.Context, sc *identity.Scope, id uuid.UUID
 		return Asset{}, err
 	}
 	return assetFromCompleted(completed), nil
+}
+
+// webpDimensions 读取 WebP 三种常见编码的宽高，不解码像素，避免服务端为上传校验引入额外运行时依赖。
+func webpDimensions(data []byte) (int, int, bool) {
+	if len(data) < 30 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return 0, 0, false
+	}
+	chunk := string(data[12:16])
+	switch chunk {
+	case "VP8X":
+		if len(data) < 30 {
+			return 0, 0, false
+		}
+		width := 1 + (int(data[24]) | int(data[25])<<8 | int(data[26])<<16)
+		height := 1 + (int(data[27]) | int(data[28])<<8 | int(data[29])<<16)
+		return width, height, width > 0 && height > 0
+	case "VP8L":
+		if len(data) < 25 || data[20] != 0x2f {
+			return 0, 0, false
+		}
+		width := 1 + (int(data[21]) | int(data[22]&0x3f)<<8)
+		height := 1 + (int(data[22]>>6) | int(data[23])<<2 | int(data[24]&0x03)<<10)
+		return width, height, width > 0 && height > 0
+	case "VP8 ":
+		if len(data) < 30 || data[23] != 0x9d || data[24] != 0x01 || data[25] != 0x2a {
+			return 0, 0, false
+		}
+		width := int(data[26]) | int(data[27])<<8
+		height := int(data[28]) | int(data[29])<<8
+		return width & 0x3fff, height & 0x3fff, width > 0 && height > 0
+	default:
+		return 0, 0, false
+	}
 }
 
 func (s *Service) Get(ctx context.Context, sc *identity.Scope, id uuid.UUID) (Asset, error) {

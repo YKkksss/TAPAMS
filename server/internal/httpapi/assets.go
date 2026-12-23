@@ -57,6 +57,12 @@ func assetHandler(identityService *identity.Service, assetService *assets.Servic
 			fail(c, 409, "IDEMPOTENCY_CONFLICT", "请求键与原操作内容不符", "correct")
 		case errors.Is(err, assets.ErrIntegrity):
 			fail(c, 422, "ASSET_INTEGRITY_FAILED", "文件完整性核验失败", "reupload")
+		case errors.Is(err, assets.ErrUnsupportedFormat):
+			fail(c, 422, "UNSUPPORTED_IMAGE_FORMAT", "图片格式不支持，目前支持 PNG、JPEG、WebP", "reupload")
+		case errors.Is(err, assets.ErrInvalidImage):
+			fail(c, 422, "INVALID_IMAGE", "图片文件损坏或无法解码", "reupload")
+		case errors.Is(err, assets.ErrImageDimensions):
+			fail(c, 422, "IMAGE_DIMENSIONS_INVALID", "图片尺寸无效或像素数超过 3200 万", "reupload")
 		case errors.Is(err, identity.ErrCredential):
 			fail(c, 401, "SESSION_EXPIRED", "会话无效或已过期", "refresh")
 		default:

@@ -11,7 +11,10 @@ function verify(ok) {
 function mime(data) {
   if (data.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))) return 'image/png';
   if (data[0] === 255 && data[1] === 216 && data[2] === 255) return 'image/jpeg';
-  throw Error('integrity');
+  if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  const error = Error('unsupported_format');
+  error.code = 'unsupported_format';
+  throw error;
 }
 
 function createFiles({api, signal, dialogs, update, storageOrigin, transport = fetch, source}) {
@@ -40,7 +43,16 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
     let data;
     try {
       const stat = await file.stat();
-      verify(stat.isFile() && stat.size > 0 && stat.size <= limit);
+      if (!stat.isFile() || stat.size <= 0) {
+        const error = Error('invalid_file');
+        error.code = 'invalid_file';
+        throw error;
+      }
+      if (stat.size > limit) {
+        const error = Error('size_limit');
+        error.code = 'size_limit';
+        throw error;
+      }
       data = Buffer.alloc(stat.size);
       verify((await file.read(data)).bytesRead === data.length);
     } finally { await file.close(); }
@@ -91,7 +103,7 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
   }
 
   async function download(cancel) {
-    const ext = job.meta.mime_type === 'image/png' ? '.png' : '.jpg';
+    const ext = job.meta.mime_type === 'image/png' ? '.png' : job.meta.mime_type === 'image/webp' ? '.webp' : '.jpg';
     const save = await dialogs.save(job.id + ext);
     if (!save) return;
     cancel.throwIfAborted();

@@ -9,8 +9,11 @@ const MAX_BYTES = 32 * 1024 * 1024;
 const ROOT = path.resolve(__dirname, '..');
 const PROJECT_ROOT = path.resolve(ROOT, '..');
 
-function imageMime(name) {
-  return /\.png$/i.test(name || '') ? 'image/png' : 'image/jpeg';
+function imageMime(name, declared) {
+  if (['image/png', 'image/jpeg', 'image/webp'].includes(declared)) return declared;
+  if (/\.png$/i.test(name || '')) return 'image/png';
+  if (/\.webp$/i.test(name || '')) return 'image/webp';
+  return 'image/jpeg';
 }
 
 async function existingFile(candidate) {
@@ -124,11 +127,12 @@ async function runLocalExtraction({api, signal, storageOrigin, transport, disk, 
       if (!source?.asset_id || !Number.isSafeInteger(source.size_bytes) || source.size_bytes < 1 || source.size_bytes > MAX_BYTES) {
         throw new Error('素材资产信息无效，无法开始本机提取');
       }
-      const mimeType = imageMime(source.name);
+      const mimeType = imageMime(source.name, source.mime_type);
       const job = {id: source.asset_id, meta: {size_bytes: source.size_bytes, sha256: source.sha256, mime_type: mimeType}};
       const receive = createFiles({api, signal, storageOrigin, transport, update: () => {}, source: {job, preview: true}});
       const bytes = disk ? await disk.get({...job.meta,id:job.id,kind:'source'},'raw',()=>receive(signal)) : await receive(signal);
-      const inputPath = path.join(staging, 'source-' + index + (mimeType === 'image/png' ? '.png' : '.jpg'));
+      const extension = mimeType === 'image/png' ? '.png' : mimeType === 'image/webp' ? '.webp' : '.jpg';
+      const inputPath = path.join(staging, 'source-' + index + extension);
       await fs.writeFile(inputPath, bytes, {flag: 'wx', mode: 0o600});
       inputPaths.push(inputPath);
       items.push({asset_id: source.asset_id, side: faceMode === 'pair' ? (index === 0 ? 'front' : 'back') : faceMode === 'back' ? 'back' : 'front', kind: 'photo'});

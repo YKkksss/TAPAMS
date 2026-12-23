@@ -77,7 +77,13 @@ function createSession({origin, version, store, accountStore, deviceKey = random
     const response = await transport(origin + '/api/v1' + path, {
       method, headers, body: JSON.stringify(body), redirect:'error', signal:AbortSignal.any(signals)
     });
-    if (!response.ok) throw new Failure(({400:'input',401:'unauthorized',403:'denied',409:'conflict',410:'conflict',422:'integrity',429:'limited'})[response.status] || 'offline');
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      const failure = new Failure(({400:'input',401:'unauthorized',403:'denied',409:'conflict',410:'conflict',422:'integrity',429:'limited'})[response.status] || 'offline');
+      failure.code = typeof payload?.code === 'string' ? payload.code : failure.message;
+      failure.detail = typeof payload?.message === 'string' ? payload.message : '';
+      throw failure;
+    }
     if (options.stream) return response;
     if (response.status === 204) return;
     const value = await response.json();

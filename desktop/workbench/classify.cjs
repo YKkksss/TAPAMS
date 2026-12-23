@@ -61,9 +61,17 @@ function classify(pixels, aspect = 1) {
 }
 
 function analyze(data,meta) {
-  if (!(meta.width_px>0 && meta.height_px>0 && meta.width_px*meta.height_px<=32000000)) throw Error('integrity');
+  if (!(meta.width_px>0 && meta.height_px>0 && meta.width_px*meta.height_px<=32000000)) {
+    const error = Error('dimension_limit');
+    error.code = 'dimension_limit';
+    throw error;
+  }
   const image=require('electron').nativeImage.createFromBuffer(data);
-  if (image.isEmpty()) throw Error('integrity');
+  if (image.isEmpty()) {
+    const error = Error('invalid_image');
+    error.code = 'invalid_image';
+    throw error;
+  }
   const small=image.resize({width:96,height:96,quality:'good'});
   return {prediction:classify(small.toBitmap(),meta.width_px/meta.height_px),image};
 }

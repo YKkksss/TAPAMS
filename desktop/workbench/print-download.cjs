@@ -18,8 +18,8 @@ async function saveDesign(options,folder,design,code,signal) {
       const face=design.faces.find(item=>item.side===side);
       const meta=face?.art_asset;
       if (!['front','back'].includes(side) || !meta || meta.id!==face.art_asset_id ||
-          meta.state!=='ready' || !(meta.kind==='print_art'||(design.origin==='uploaded'&&meta.kind==='source')) || !['image/png','image/jpeg'].includes(meta.mime_type)) throw Error('changed');
-      const ext=meta.mime_type==='image/png'?'.png':'.jpg';
+          meta.state!=='ready' || !(meta.kind==='print_art'||(design.origin==='uploaded'&&meta.kind==='source')) || !['image/png','image/jpeg','image/webp'].includes(meta.mime_type)) throw Error('changed');
+      const ext=meta.mime_type==='image/png'?'.png':meta.mime_type==='image/webp'?'.webp':'.jpg';
       const name=code+(sides.length===2?'_'+side:'')+ext;
       const receive=createFiles({...options,source:{preview:true,job:{id:meta.id,meta}}});
       const data=await receive(signal);

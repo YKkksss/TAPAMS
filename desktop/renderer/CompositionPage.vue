@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {computed,onMounted,ref,watch} from 'vue'
-import {Layers,Download,RefreshCw,Image,RotateCcw} from '@lucide/vue'
+import {Layers,Download,RefreshCw,Image,RotateCcw,Send,Search,Store,CheckSquare} from '@lucide/vue'
 import AssetPreview from './AssetPreview.vue'
-import type {Design,Profile} from './model'
+import type {Design,Profile,Shop} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
 type Style={id:string;style_version_id:string;name:string;style_code:string;variants:Variant[]}
 type Template={name:string;template_version_id:string;version_no:number;slots:{base_asset_id:string;color_code?:string}[]}
@@ -13,11 +13,19 @@ const props=defineProps<{profile:Profile;initial:string[]}>()
 const emit=defineEmits<{consumed:[]}>()
 const history=ref(false),busy=ref(false),notice=ref(''),error=ref('')
 const products=ref<Style[]>([]),styleID=ref(''),templates=ref<Template[]>([]),prints=ref<Design[]>([]),drafts=ref<Draft[]>([])
+const shops=ref<Shop[]>([]),publishDraft=ref<Draft>(),shopSearch=ref(''),selectedShops=ref<string[]>([]),publishing=ref(false)
 const search=ref('')
 const matches=computed(()=>drafts.value.filter(d=>{
  const term=search.value.trim()
  return !term||d.id.startsWith(term)||d.print_code===term||d.base.name.includes(term)||d.skus.some(s=>s.sku===term)
 }))
+const shopGroups=computed(()=>{
+ const keyword=shopSearch.value.trim().toLowerCase()
+ const visible=shops.value.filter(shop=>shop.enabled&&!shop.removed&&(!keyword||[shop.name,shop.platform,shop.site,shop.external_shop_id].some(v=>v.toLowerCase().includes(keyword))))
+ const groups=new Map<string,Shop[]>()
+ for(const shop of visible){const key=platformLabel(shop.platform);(groups.get(key)||groups.set(key,[]).get(key)!).push(shop)}
+ return [...groups.entries()]
+})
 const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([]),omit=ref<string[]>([])
 const focus=ref(''),edits=ref<Record<string,Edit>>({}),color=ref(''),side=ref<'front'|'back'>('front')
 const preview=ref<{url:string;original:boolean;count:number;fallback:boolean}>()
@@ -25,6 +33,7 @@ const product=computed(()=>products.value.find(p=>p.id===styleID.value))
 const shades=computed(()=>Array.from(new Map(product.value?.variants.map(v=>[v.color_code,v.color_label])).entries()))
 const variants=computed(()=>product.value?.variants.filter(v=>colors.value.includes(v.color_code))||[])
 const active=computed(()=>props.profile.runtime.imports?.filter(j=>j.kind==='compose')||[])
+function platformLabel(platform:string){if(/^tiktok/i.test(platform))return 'TikTok';if(/^shopee/i.test(platform))return '虾皮';if(/^pddkj/i.test(platform))return 'Temu';if(platform==='mercadolibre')return '美客多';if(platform==='ozon')return 'Ozon';if(/^shein/i.test(platform))return 'SHEIN';return platform}
 const pairs=computed<Pair[]>(()=>prints.value.filter(d=>art.value.includes(d.version_id)).flatMap(d=>templates.value.filter(t=>sets.value.includes(t.template_version_id)).map(t=>{
  const key=d.version_id+':'+t.template_version_id
  const garment=product.value?.name||''
@@ -67,7 +76,13 @@ async function choose(){
  sets.value=templates.value.slice(0,1).map(t=>t.template_version_id)
 }
 async function load(){
- if(history.value){drafts.value=await api<Draft[]>('list');return}
+ if(history.value){
+  drafts.value=await api<Draft[]>('list')
+  const shopReply=await window.pod.shops('list',{})
+  if(!shopReply.ok||!Array.isArray(shopReply.value))throw Error('无法读取店铺库')
+  shops.value=shopReply.value as Shop[]
+  return
+ }
  const r=await window.pod.catalog('listStyles',{})
  if(!r.ok||!Array.isArray(r.value))throw Error('无法读取基础商品')
  products.value=r.value as Style[]
@@ -79,6 +94,23 @@ async function load(){
  art.value=valid
  if(!product.value)styleID.value=products.value[0]?.id||''
  await choose()
+}
+function openPublish(d:Draft){publishDraft.value=d;selectedShops.value=[];shopSearch.value=''}
+function toggleGroup(rows:Shop[]){
+ const ids=rows.map(row=>row.id), all=ids.every(id=>selectedShops.value.includes(id))
+ selectedShops.value=all?selectedShops.value.filter(id=>!ids.includes(id)):[...new Set([...selectedShops.value,...ids])]
+}
+async function createPublicationMatrix(){
+ const draft=publishDraft.value
+ if(!draft||!selectedShops.value.length){error.value='请至少选择一家可用店铺。';return}
+ publishing.value=true;error.value=''
+ try{
+  const reply=await window.pod.publications('matrix',{draft_id:draft.id,shop_ids:selectedShops.value})
+  if(!reply.ok)throw Error('投店任务创建失败，请刷新店铺状态后重试。')
+  const value=reply.value as {count:number;reused:boolean}
+  notice.value=value.reused?`已存在相同投店任务（${value.count} 家店铺）。`:`已创建 ${value.count} 个投店任务，可在任务中心查看进度。`
+  publishDraft.value=undefined;selectedShops.value=[]
+ }catch(e){error.value=e instanceof Error?e.message:'投店任务创建失败'}finally{publishing.value=false}
 }
 onMounted(()=>{emit('consumed');void run(load)})
 function switchTab(value:boolean){
@@ -147,14 +179,25 @@ async function revise(d:Draft){
  </div><div v-else class="preview">尚未选择组合</div></div>
  </template>
  <template v-else>
- <div class="bar"><input type="search" v-model="search" placeholder="完整 SKU、印花编号、商品或稿号" aria-label="查找发布稿" size="34"><small>{{matches.length}} 份</small></div>
+ <div class="bar"><input type="search" v-model="search" placeholder="完整 SKU、印花编号、商品或稿号" aria-label="查找发布稿" size="34"><small>{{matches.length}} 份</small><a href="#/inbox">打开任务中心</a></div>
  <p v-if="!matches.length&&!busy">{{search?'没有匹配的发布稿':'暂无发布稿'}}</p>
  <details v-for="d in matches" :key="d.id" class="draft">
  <summary>{{d.base.name}} · {{d.print_code}} · {{d.base.template_name}} v{{d.base.template_version}} · 稿号 {{d.id.slice(0,8)}} · {{d.skus.length}} SKU</summary>
- <div class="bar"><b>{{d.title_th}}</b><button :disabled="busy" @click="run(()=>revise(d))"><Layers :size="16"/>微调另存</button><button :disabled="busy" @click="run(()=>download(d.id))"><Download :size="16"/>导出资料包</button></div>
+ <div class="bar"><b>{{d.title_th}}</b><button :disabled="busy" @click="run(()=>revise(d))"><Layers :size="16"/>微调另存</button><button :disabled="busy" @click="run(()=>download(d.id))"><Download :size="16"/>导出资料包</button><button class="primary" :disabled="busy||publishing" @click="openPublish(d)"><Send :size="16"/>选择店铺并投递</button></div>
  <p>{{d.description_th}}</p><small>{{d.base.style.price}} {{d.base.style.currency}} · {{d.base.style.weight_g}} g</small>
  <div class="tiles"><div v-for="img in d.images" :key="img.asset_id"><AssetPreview :id="img.asset_id" alt="发布图片"/>{{img.kind==='main'?'主图':img.kind==='detail'?'详情':'SKU'}} {{img.color_code}} {{img.transform.side==='front'?'正面':'背面'}}{{img.transform.fallback?' · 复用':''}}</div></div>
  <p>{{d.skus.map(s=>s.sku).join(' · ')}}</p></details>
+ <div v-if="publishDraft" class="publish-panel">
+  <div class="bar"><div><b><Store :size="16"/>投店矩阵</b><small>{{publishDraft.base.name}} · 稿号 {{publishDraft.id.slice(0,8)}}</small></div><button title="关闭" aria-label="关闭投店面板" @click="publishDraft=undefined">×</button></div>
+  <p class="muted">只创建内部投店任务，不会自动调用妙手上架。确认后可在任务中心继续处理。</p>
+  <div class="bar"><label class="search"><Search :size="16"/><input v-model="shopSearch" type="search" placeholder="搜索店铺、平台或站点" aria-label="搜索店铺"/></label><button @click="selectedShops=shops.filter(s=>s.enabled&&!s.removed).map(s=>s.id)"><CheckSquare :size="16"/>全选可用店铺</button><small>已选 {{selectedShops.length}} 家</small></div>
+  <div v-if="!shopGroups.length" class="empty-shops">暂无可投递店铺，请先在店铺库同步或启用店铺。</div>
+  <div v-for="[platform,rows] in shopGroups" :key="platform" class="shop-group">
+   <div class="bar"><b>{{platform}}</b><small>{{rows.length}} 家</small><button @click="toggleGroup(rows)">{{rows.every(s=>selectedShops.includes(s.id))?'取消全选':'全选本平台'}}</button></div>
+   <label v-for="shop in rows" :key="shop.id" class="shop-choice"><input v-model="selectedShops" type="checkbox" :value="shop.id"/><span>{{shop.name}}</span><small>{{platform}} · {{shop.site}}</small></label>
+  </div>
+  <div class="publish-footer"><b>将创建 {{selectedShops.length}} 个店铺任务</b><button class="primary" :disabled="publishing||!selectedShops.length" @click="createPublicationMatrix"><Send :size="16"/>确认创建任务</button></div>
+ </div>
  </template>
 </section>
 </template>
@@ -179,6 +222,14 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
 .preview{display:grid;place-items:center;background:var(--cockpit-input);color:var(--muted);min-height:230px;border-radius:6px}
 .preview img{width:100%;max-height:360px;object-fit:contain}
 summary{cursor:pointer;display:block;padding:12px 0}
+.publish-panel{margin:18px 0;padding:18px;border:1px solid var(--line);background:var(--cockpit-input);border-radius:8px}
+.publish-panel .bar>div{display:grid;gap:4px}.publish-panel .bar>div b{display:flex;align-items:center;gap:8px}.publish-panel .bar>button:last-child{margin-left:auto}
+.publish-panel .muted,.publish-panel small,.empty-shops{color:var(--muted)}
+.search{display:flex;align-items:center;gap:6px;flex:1;min-width:220px}.search input{flex:1}
+.shop-group{border-top:1px solid var(--line);padding:10px 0}.shop-group .bar{padding:4px 0}.shop-group .bar button{margin-left:auto}
+.shop-choice{display:grid;grid-template-columns:20px minmax(120px,1fr) auto;gap:8px;padding:9px 8px;border-radius:5px}.shop-choice:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}.shop-choice small{justify-self:end}
+.publish-footer{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:14px;margin-top:12px}.empty-shops{padding:24px;text-align:center}
+@media(max-width:760px){.shop-choice{grid-template-columns:20px 1fr}.shop-choice small{grid-column:2}.publish-footer{align-items:flex-start;gap:12px;flex-direction:column}}
 small{color:var(--muted)}
 @media(max-width:850px){.layout{grid-template-columns:1fr}.editor{border:0;padding:0}}
 </style>

@@ -6763,6 +6763,57 @@
         }
       }
     },
+    "/publications/matrix": {
+      "post": {
+        "tags": [
+          "逐店发布"
+        ],
+        "summary": "按发布稿与店铺矩阵创建内部投店任务",
+        "description": "只创建逐店发布记录和任务步骤，不调用妙手或其他平台的真实发布接口。相同发布稿与相同店铺集合重复提交时复用原批次。操作身份：confirmSources。",
+        "operationId": "createPublicationMatrix",
+        "x-actor": "confirmSources",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["draft_id", "shop_ids"],
+                "properties": {
+                  "draft_id": {"type": "string", "format": "uuid"},
+                  "shop_ids": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "string", "format": "uuid"}}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "已创建或复用内部投店任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["batch_id", "publication_ids", "count", "reused"],
+                  "properties": {
+                    "batch_id": {"type": "string", "format": "uuid"},
+                    "publication_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}},
+                    "count": {"type": "integer", "minimum": 1},
+                    "reused": {"type": "boolean"}
+                  }
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/Error400"},
+          "401": {"$ref": "#/components/responses/Error401"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "409": {"$ref": "#/components/responses/Error409"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
     "/publications/{id}": {
       "get": {
         "tags": [

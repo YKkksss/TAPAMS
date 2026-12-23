@@ -17,9 +17,15 @@ export type Profile = {
 }
 export type Batch = {
   id:string; kind:string; state:string; created_at:string
+  row_version:number
   counts:Record<'total'|'succeeded'|'pending'|'cancelled'|'failed'|'uncertain',number>
 }
 export type Shop = {id:string;platform:string;site:string;external_shop_id:string;name:string;enabled:boolean;removed:boolean;auth_state:string;provider?:string;row_version:number;created_at?:string;updated_at?:string}
+export type Publication = {
+  id:string; batch_id:string; product_id:string; shop_id:string; step_id:string
+  shop_name:string; platform:string; site:string; product_title:string; print_code:string; state:string; step_state:string
+  progress:number; step_row_version:number; last_error:string; created_at:string; updated_at:string; row_version:number
+}
 export type Result<T> = {ok:true; value:T} | {ok:false; error:string}
 export type Category='print'|'garment'
 export type Source={
@@ -62,6 +68,8 @@ declare global {
       deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
       shops(action:'list'|'create'|'update'|'delete'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|{id:string;removed:boolean;count?:number;platform?:string;site?:string}>>
+      publications(action:'list'|'get'|'matrix',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[]}):Promise<Result<Publication[]|Publication|{batch_id:string;publication_ids:string[];count:number;reused:boolean}>>
+      taskControl(op:'cancelBatch'|'retryStep'|'resumeStep',params:{id:string;version:number;reason?:string}):Promise<Result<unknown>>
     }
     WorkspaceAppearance:{current:Appearance; update(data:Partial<Appearance>):void}
   }

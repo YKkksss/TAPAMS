@@ -67,6 +67,7 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
     if (body) headers['Content-Type'] = 'application/json';
     if (token) headers.Authorization = 'Bearer ' + token;
     if (options.key) headers['Idempotency-Key'] = options.key;
+    if (options.ifMatch) headers['If-Match'] = options.ifMatch;
     const signals = options.signal ? [options.signal] : [];
     if (!options.stream) signals.push(AbortSignal.timeout(path.startsWith('/assets/') ? 35000 : 8000));
     const started = performance.now();
@@ -229,15 +230,23 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
     if (action === 'batches' && current.user.permissions.includes('listBatches')) {
       const page = await authorized('/batches?limit=20');
       check(Array.isArray(page?.items));
-      return page.items.map(({id,kind,state,created_at,step_counts}) => {
+      return page.items.map(({id,kind,state,created_at,row_version,step_counts}) => {
         check([id,kind,state].every(valid) && Number.isFinite(Date.parse(created_at)));
         const counts = {};
         for (const key of ['total','succeeded','failed','uncertain','cancelled','pending']) {
           check(Number.isSafeInteger(step_counts?.[key]) && step_counts[key] >= 0);
           counts[key] = step_counts[key];
         }
-        return {id,kind,state,created_at,counts};
+        check(Number.isSafeInteger(row_version) && row_version > 0);
+        return {id,kind,state,created_at,row_version,counts};
       });
+    }
+    if (action === 'taskControl') {
+      check(['cancelBatch','retryStep','resumeStep'].includes(input?.op) && uuid.test(input.id) && Number.isSafeInteger(input.version) && input.version > 0);
+      if (input.op === 'cancelBatch' && !current.user.permissions.includes('cancelBatch')) throw new Failure('denied');
+      if (input.op !== 'cancelBatch' && !current.user.permissions.includes(input.op === 'retryStep' ? 'retryStep' : 'resumeStep')) throw new Failure('denied');
+      const path = (input.op === 'cancelBatch' ? '/batches/' : '/steps/') + encodeURIComponent(input.id) + (input.op === 'cancelBatch' ? '/cancel' : '/' + (input.op === 'retryStep' ? 'retry' : 'resume'));
+      return await authorized(path,'POST',{reason:typeof input.reason==='string'?input.reason:''},{key:randomUUID(),ifMatch:JSON.stringify(String(input.version))});
     }
     if (action === 'integrations' && current.user.permissions.includes('getIntegrationSettings')) {
       const items = await authorized('/integrations/config');
@@ -296,6 +305,26 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       else if(op==='update'){check(valid(params.id));path+='/'+encodeURIComponent(params.id);method='PUT';body=params.body;}
       else if(op==='delete'){check(valid(params.id));path+='/'+encodeURIComponent(params.id);method='DELETE';body=undefined;}
       return await authorized(path,method,body);
+    }
+    if (action === 'publications') {
+      check(['list','get','matrix'].includes(input?.action));
+      const op = input.action;
+      if (op === 'list') {
+        if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
+        const state = typeof input.state === 'string' ? input.state : '';
+        check(state.length <= 32 && !/[\r\n]/.test(state));
+        const page = await authorized('/publications' + (state ? '?state=' + encodeURIComponent(state) : ''));
+        check(Array.isArray(page?.items));
+        return page.items;
+      }
+      if (op === 'get') {
+        if (!current.user.permissions.includes('listCatalog') || !uuid.test(input.id)) throw new Failure('denied');
+        return await authorized('/publications/' + encodeURIComponent(input.id));
+      }
+      if (!current.user.permissions.includes('confirmSources')) throw new Failure('denied');
+      check(uuid.test(input.draft_id) && Array.isArray(input.shop_ids) && input.shop_ids.length > 0 && input.shop_ids.length <= 100);
+      const ids = input.shop_ids.map(id => { check(uuid.test(id)); return id; });
+      return await authorized('/publications/matrix','POST',{draft_id:input.draft_id,shop_ids:ids});
     }
     throw new Failure('denied');
   }

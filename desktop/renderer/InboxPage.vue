@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
-import {Inbox,ChevronDown,AlertCircle,Clock3,RotateCcw,X,RefreshCw,UploadCloud,Image as Picture} from '@lucide/vue'
-import type {Batch,Steps,Runtime} from './model'
+import {computed,onMounted,ref,watch} from 'vue'
+import {Inbox,ChevronDown,AlertCircle,Clock3,RotateCcw,X,RefreshCw,UploadCloud,Image as Picture,Send as SendIcon} from '@lucide/vue'
+import type {Batch,Steps,Runtime,Publication} from './model'
 import {kinds,states} from './taskLabels'
 
 const props=defineProps<{rows:Batch[];runtime:Runtime;busy:boolean;error:boolean;canRead:boolean}>()
+const emit=defineEmits<{refresh:[];batch:[id:string]}>()
 const expanded=ref(''), detail=ref<Steps>(), failed=ref(false), filter=ref(false), localError=ref('')
+const publications=ref<Publication[]>([]), publicationBusy=ref(false), publicationFilter=ref(''), publicationKeyword=ref('')
 const phases:Record<string,string>={queued:'排队中',waiting_device:'等待设备',waiting_external:'等待外部结果',uncertain:'待核实',waiting_human:'等待人工处理',blocked:'等待前置步骤'}
 const localTasks=computed(()=>props.runtime.imports||[])
 const localAttention=computed(()=>localTasks.value.filter(task=>['failed','cancelled'].includes(task.state)))
@@ -15,6 +17,31 @@ const shownRemote=computed(()=>filter.value?attention.value:props.rows)
 const totalAttention=computed(()=>localAttention.value.length+attention.value.length)
 const localKind=(task:{kind?:string;category?:string})=>task.kind==='compose'?'组合贴图':task.kind==='download'?'印花下载':task.kind==='extract'?'印花提取':task.kind==='upload'?'文件上传':task.category==='garment'?'本地处理':'本机任务'
 const localStatus=(task:{state:string;error?:string})=>task.error||(task.state==='composing'?'合成中':task.state==='savingDraft'?'保存发布稿':states[task.state]||task.state)
+const publicationStates:Record<string,string>={queued:'待处理',submitting:'提交中',accepted:'已受理',reviewing:'核对中',published:'已发布',failed:'失败',uncertain:'待核实',cancelled:'已取消'}
+const visiblePublications=computed(()=>publications.value.filter(row=>{
+ const matchState=!publicationFilter.value||(publicationFilter.value==='active'?['queued','submitting','accepted','reviewing'].includes(row.state):row.state===publicationFilter.value)
+ const term=publicationKeyword.value.trim().toLowerCase()
+ const matchTerm=!term||[row.product_title,row.print_code,row.shop_name,row.platform,row.site].some(value=>value.toLowerCase().includes(term))
+ return matchState&&matchTerm
+}))
+const publicationStats=computed(()=>({all:publications.value.length,active:publications.value.filter(v=>['queued','submitting','accepted','reviewing'].includes(v.state)).length,failed:publications.value.filter(v=>v.state==='failed').length,uncertain:publications.value.filter(v=>v.state==='uncertain').length,done:publications.value.filter(v=>v.state==='published').length}))
+const publicationLabel=(state:string)=>publicationStates[state]||state
+const platformLabel=(platform:string)=>/^tiktok/i.test(platform)?'TikTok':/^shopee/i.test(platform)?'虾皮':/^pddkj/i.test(platform)?'Temu':platform
+async function loadPublications(){
+ publicationBusy.value=true
+ try{const reply=await window.pod.publications('list',{});if(!reply.ok||!Array.isArray(reply.value))throw Error();publications.value=reply.value as Publication[]}
+ catch{localError.value='发布任务暂不可用，请稍后刷新'}finally{publicationBusy.value=false}
+}
+async function cancelPublication(row:Publication){
+ const batch=props.rows.find(item=>item.id===row.batch_id)
+ if(!batch){localError.value='批次版本未同步，请先刷新任务中心';return}
+ const reply=await window.pod.taskControl('cancelBatch',{id:row.batch_id,version:batch.row_version,reason:'用户在任务中心取消投店任务'})
+ if(!reply.ok)localError.value='取消未提交，任务状态可能已经变化';else{await loadPublications();emit('refresh')}
+}
+async function retryPublication(row:Publication){
+ const reply=await window.pod.taskControl('retryStep',{id:row.step_id,version:row.step_row_version,reason:'用户在任务中心重试投店步骤'})
+ if(!reply.ok)localError.value='重试未提交，任务状态可能已经变化';else{await loadPublications();emit('refresh')}
+}
 
 watch([expanded,()=>props.rows],async(_,__,onCleanup)=>{
   let stale=false; onCleanup(()=>{stale=true}); detail.value=undefined; failed.value=false
@@ -29,6 +56,8 @@ async function retry(task:{key:string}) {
 async function cancel(task:{key:string}) {
   localError.value=''; const reply=await window.pod.source('cancel',{id:task.key}); if(!reply.ok)localError.value='取消未提交，请稍后再试'
 }
+onMounted(()=>{void loadPublications()})
+watch(()=>props.rows,()=>{if(props.rows.some(row=>row.kind==='publish'))void loadPublications()},{deep:true})
 </script>
 
 <template>
@@ -38,6 +67,16 @@ async function cancel(task:{key:string}) {
     <button class="tool" title="刷新服务端任务" aria-label="刷新服务端任务" :disabled="busy" @click="$emit('refresh')"><RefreshCw/></button>
   </div>
   <p v-if="localError" role="alert">{{localError}}</p>
+
+  <section class="task-section publication-section" aria-label="投店任务">
+    <div class="task-section-heading"><h2><SendIcon :size="18"/>投店任务</h2><small>{{publicationBusy?'同步中…':'发布稿 × 店铺 · 不会自动重发'}}</small></div>
+    <div class="publication-stats"><button :aria-pressed="publicationFilter===''" @click="publicationFilter=''">全部 <b>{{publicationStats.all}}</b></button><button :aria-pressed="publicationFilter==='active'" @click="publicationFilter='active'">处理中 <b>{{publicationStats.active}}</b></button><button :aria-pressed="publicationFilter==='published'" @click="publicationFilter='published'">已发布 <b>{{publicationStats.done}}</b></button><button :aria-pressed="publicationFilter==='failed'" @click="publicationFilter='failed'">失败 <b>{{publicationStats.failed}}</b></button><button :aria-pressed="publicationFilter==='uncertain'" @click="publicationFilter='uncertain'">待核实 <b>{{publicationStats.uncertain}}</b></button></div>
+    <div class="bar publication-toolbar"><input v-model="publicationKeyword" type="search" placeholder="搜索发布稿、印花编号、店铺或平台" aria-label="搜索投店任务"/><button class="tool" title="刷新投店任务" aria-label="刷新投店任务" :disabled="publicationBusy" @click="loadPublications"><RefreshCw/></button></div>
+    <div v-if="!visiblePublications.length" class="task-empty"><Inbox :size="26"/>暂无匹配的投店任务</div>
+    <div v-else class="task-table-wrap"><table class="task-table publication-table"><thead><tr><th>发布稿</th><th>店铺</th><th>当前步骤</th><th>进度</th><th>状态</th><th>更新时间</th><th>操作</th></tr></thead><tbody>
+      <tr v-for="row in visiblePublications" :key="row.id"><td class="task-name"><b>{{row.product_title||'未命名发布稿'}}</b><small>{{row.print_code}} · {{row.id.slice(0,8)}}</small></td><td><b>{{row.shop_name}}</b><small>{{platformLabel(row.platform)}} · {{row.site}}</small></td><td>{{row.step_state==='waiting_human'?'等待人工确认':row.step_state==='queued'?'排队中':row.step_state}}</td><td><progress :value="row.progress" max="100"/><small>{{row.progress}}%</small></td><td :class="{danger:['failed','uncertain'].includes(row.state)}">{{publicationLabel(row.state)}}</td><td>{{new Date(row.updated_at).toLocaleString('zh-CN')}}</td><td class="task-actions"><button v-if="row.state==='failed'" title="重试该店铺步骤" aria-label="重试该店铺步骤" @click="retryPublication(row)"><RotateCcw :size="15"/></button><button v-if="['queued','submitting','accepted','reviewing'].includes(row.state)" title="取消整个投店批次" aria-label="取消整个投店批次" @click="cancelPublication(row)"><X :size="15"/></button><span v-if="row.last_error" class="danger" :title="row.last_error">!</span></td></tr>
+    </tbody></table></div>
+  </section>
 
   <section class="task-section" aria-label="本机任务">
     <div class="task-section-heading"><h2><UploadCloud :size="18"/>本机任务</h2><small>上传、分类、印花提取与下载 · 实时更新</small></div>
@@ -65,6 +104,9 @@ async function cancel(task:{key:string}) {
 
 <style scoped>
 .task-section {padding:20px 0}
+.publication-section{padding-top:8px}
+.publication-stats{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.publication-stats button{border:1px solid var(--line);background:var(--cockpit-input);color:inherit;border-radius:6px;padding:8px 12px}.publication-stats button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.publication-stats b{margin-left:4px}
+.publication-toolbar input{flex:1;min-width:240px}
 .task-section-heading {display:flex;align-items:center;gap:12px;margin-bottom:12px}
 .task-section-heading h2 {margin:0}
 .task-section-heading small {margin-left:auto}
@@ -74,6 +116,7 @@ async function cancel(task:{key:string}) {
 .task-table th,.task-table td {text-align:left;padding:12px 10px;border-bottom:1px solid var(--line);font-size:13px;white-space:nowrap}
 .task-table th {font-weight:600;color:var(--muted)}
 .task-name {max-width:300px;overflow:hidden;text-overflow:ellipsis}
+.task-name small,.publication-table td small{display:block;color:var(--muted);font-weight:400;margin-top:3px}
 .task-table progress {width:110px;height:7px;accent-color:var(--accent);vertical-align:middle;margin-right:8px}
 .task-actions button {width:32px;height:32px;color:var(--muted)}
 .task-actions button:hover {color:var(--accent)}

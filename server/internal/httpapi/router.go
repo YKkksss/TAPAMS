@@ -106,6 +106,7 @@ func routerWithServicesAndDesignsAndCompliance(ready func(context.Context) error
 	registerIntegrationCredentials(r, service)
 	registerCatalog(r, service, catalog.New())
 	registerShops(r, service)
+	registerPublications(r, service)
 	if assetService != nil {
 		registerAssets(r, service, assetService)
 		registerSources(r, service)

@@ -81,9 +81,7 @@ const templateSets = computed(() => {
   return product ? listTemplateSets(product, rules) : []
 })
 const activeDraft = computed(() => {
-  const draft = activeTemplateDraft(state)
-  normalizeTemplateDraft(draft)
-  return draft
+  return activeTemplateDraft(state)
 })
 const allowedColors = computed(() => {
   const product = productRecord.value
@@ -172,7 +170,8 @@ function normalizeTemplateRegions(raw: any): Array<{side: 'front' | 'back'; plac
 function normalizeTemplateDraft(draft: TemplateDraft | null | undefined): void {
   if (!draft) return
   for (const slot of draft.slots) {
-    slot.regions = normalizeTemplateRegions(slot.regions)
+    const normalized = normalizeTemplateRegions(slot.regions)
+    if (JSON.stringify(slot.regions) !== JSON.stringify(normalized)) slot.regions = normalized
   }
 }
 
@@ -343,7 +342,10 @@ async function saveRemoteProduct(product: ProductRecord): Promise<ProductRecord 
   return remoteStyleToProduct(reply.value)
 }
 
-onMounted(() => { void loadRemoteCatalog() })
+onMounted(() => {
+  normalizeTemplateDraft(activeTemplateDraft(state))
+  void loadRemoteCatalog()
+})
 function eventChecked(event: Event): boolean {
   return (event.target as HTMLInputElement).checked
 }

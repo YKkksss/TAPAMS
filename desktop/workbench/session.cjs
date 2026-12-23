@@ -307,7 +307,7 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       return await authorized(path,method,body);
     }
     if (action === 'publications') {
-      check(['list','get','matrix'].includes(input?.action));
+      check(['list','get','matrix','retry'].includes(input?.action));
       const op = input.action;
       if (op === 'list') {
         if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
@@ -320,6 +320,10 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       if (op === 'get') {
         if (!current.user.permissions.includes('listCatalog') || !uuid.test(input.id)) throw new Failure('denied');
         return await authorized('/publications/' + encodeURIComponent(input.id));
+      }
+      if (op === 'retry') {
+        if (!current.user.permissions.includes('retryStep') || !uuid.test(input.id) || !Number.isSafeInteger(input.version) || input.version < 1) throw new Failure('denied');
+        return await authorized('/publications/' + encodeURIComponent(input.id) + '/retry','POST',{version:input.version,reason:typeof input.reason==='string'?input.reason:''});
       }
       if (!current.user.permissions.includes('confirmSources')) throw new Failure('denied');
       check(uuid.test(input.draft_id) && Array.isArray(input.shop_ids) && input.shop_ids.length > 0 && input.shop_ids.length <= 100);

@@ -187,3 +187,24 @@ func (q *Queries) GetPublication(ctx context.Context, org, id uuid.UUID) (Public
 	}
 	return PublicationRow{}, pgx.ErrNoRows
 }
+
+// RetryPreparedPublication 只重置尚未接入第三方发布的内部准备任务。
+// real_publish=true 或已进入外部调用链的记录不会被此方法触碰。
+func (q *Queries) RetryPreparedPublication(ctx context.Context, org, id uuid.UUID, stepVersion int64) error {
+	var publicationID uuid.UUID
+	err := q.db.QueryRow(ctx, `
+		WITH reset_step AS (
+			UPDATE app.steps st SET state='waiting_human',progress=0,last_error=NULL,result=NULL,updated_at=clock_timestamp(),row_version=st.row_version+1
+			WHERE st.org_id=$1 AND st.row_version=$3 AND st.state='failed'
+			  AND st.input->>'real_publish'='false'
+			  AND st.id=(SELECT p.step_id FROM app.publications p WHERE p.org_id=$1 AND p.id=$2 AND p.state='failed')
+			RETURNING st.id
+		)
+		UPDATE app.publications p SET state='queued',updated_at=clock_timestamp(),row_version=p.row_version+1
+		FROM reset_step s WHERE p.org_id=$1 AND p.id=$2 AND p.step_id=s.id
+		RETURNING p.id`, org, id, stepVersion).Scan(&publicationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return pgx.ErrNoRows
+	}
+	return err
+}

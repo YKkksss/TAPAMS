@@ -39,7 +39,7 @@ async function cancelPublication(row:Publication){
  if(!reply.ok)localError.value='取消未提交，任务状态可能已经变化';else{await loadPublications();emit('refresh')}
 }
 async function retryPublication(row:Publication){
- const reply=await window.pod.taskControl('retryStep',{id:row.step_id,version:row.step_row_version,reason:'用户在任务中心重试投店步骤'})
+ const reply=await window.pod.publications('retry',{id:row.id,version:row.step_row_version,reason:'用户在任务中心重试内部准备步骤'})
  if(!reply.ok)localError.value='重试未提交，任务状态可能已经变化';else{await loadPublications();emit('refresh')}
 }
 

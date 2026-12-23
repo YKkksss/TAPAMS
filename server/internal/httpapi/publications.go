@@ -20,6 +20,11 @@ type publicationMatrixInput struct {
 	ShopIDs []string `json:"shop_ids"`
 }
 
+type publicationRetryInput struct {
+	Version int64  `json:"version"`
+	Reason  string `json:"reason"`
+}
+
 func registerPublications(r *gin.Engine, service *identity.Service) {
 	r.GET("/api/v1/publications", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
@@ -61,6 +66,42 @@ func registerPublications(r *gin.Engine, service *identity.Service) {
 			return nil
 		})
 		writePublicationError(c, err, result)
+	})
+
+	r.POST("/api/v1/publications/:id/retry", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+		defer cancel()
+		id, err := uuid.Parse(c.Param("id"))
+		if err != nil || id == uuid.Nil {
+			fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "发布任务编号无效", "correct")
+			return
+		}
+		var input publicationRetryInput
+		if decodeLimitedJSON(c, &input, 16<<10) != nil || input.Version < 1 || len(input.Reason) > 500 {
+			fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "重试参数无效", "correct")
+			return
+		}
+		_, token, _ := strings.Cut(c.GetHeader("Authorization"), " ")
+		err = service.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "retryStep", func(sc *identity.Scope) error {
+			if err := sc.Queries().RetryPreparedPublication(ctx, sc.OrganizationID(), id, input.Version); err != nil {
+				return err
+			}
+			return sc.Audit(ctx, "retryPreparedPublication", "publication", id, []byte(`{"reason":"internal_prepared"}`))
+		})
+		if err == nil {
+			c.JSON(http.StatusAccepted, gin.H{"id": id, "state": "queued"})
+			return
+		}
+		switch {
+		case errors.Is(err, identity.ErrCredential):
+			fail(c, http.StatusUnauthorized, "SESSION_EXPIRED", "会话失效", "refresh")
+		case errors.Is(err, identity.ErrDenied):
+			fail(c, http.StatusForbidden, "FORBIDDEN", "当前账号不能重试发布任务", "contact_admin")
+		case errors.Is(err, pgx.ErrNoRows):
+			fail(c, http.StatusConflict, "PUBLICATION_CONFLICT", "任务已变化或不允许自动重发", "refresh")
+		default:
+			fail(c, http.StatusServiceUnavailable, "UPSTREAM_UNAVAILABLE", "发布任务服务暂不可用", "wait")
+		}
 	})
 
 	r.POST("/api/v1/publications/matrix", func(c *gin.Context) {

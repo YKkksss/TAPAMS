@@ -68,7 +68,7 @@ declare global {
       deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
       shops(action:'list'|'create'|'update'|'delete'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|{id:string;removed:boolean;count?:number;platform?:string;site?:string}>>
-      publications(action:'list'|'get'|'matrix',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[]}):Promise<Result<Publication[]|Publication|{batch_id:string;publication_ids:string[];count:number;reused:boolean}>>
+      publications(action:'list'|'get'|'matrix'|'retry',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[];version?:number;reason?:string}):Promise<Result<Publication[]|Publication|{batch_id:string;publication_ids:string[];count:number;reused:boolean}|{id:string;state:string}>>
       taskControl(op:'cancelBatch'|'retryStep'|'resumeStep',params:{id:string;version:number;reason?:string}):Promise<Result<unknown>>
     }
     WorkspaceAppearance:{current:Appearance; update(data:Partial<Appearance>):void}

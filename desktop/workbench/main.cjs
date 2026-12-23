@@ -55,6 +55,13 @@ async function start() {
           filters:[{name:'图片',extensions:['png','jpg','jpeg']}]});
         return result.canceled ? [] : result.filePaths;
       },
+      async templateDirectory() {
+        const result = await dialog.showOpenDialog(win, {
+          title: '选择服装模板目录',
+          properties: ['openDirectory']
+        });
+        return result.canceled ? null : result.filePaths[0];
+      },
       async open() {
         const result = await dialog.showOpenDialog(win,{title:'上传素材',properties:['openFile'],
           filters:[{name:'图片',extensions:['png','jpg','jpeg']}]});

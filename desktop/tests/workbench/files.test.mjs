@@ -39,7 +39,7 @@ async function setup(t) {
       return new Response(options.method==='PUT' ? null:Buffer.alloc(bytes.length))
     }
   })
-  return {transfer,model,states,keys,dest}
+  return {transfer,model,states,keys,dest,source}
 }
 test('取消传输后重试使用同一幂等键，页面消息不包含路径或签名',async t=>{
   const {transfer,model,states,keys}=await setup(t)
@@ -69,4 +69,11 @@ test('下载内容大小相同但校验失败，不生成文件',async t=>{
   await transfer('download')
   assert.equal(states.at(-1).error,'integrity')
   await assert.rejects(fs.stat(dest),{code:'ENOENT'})
+})
+test('模板目录导入复用同一套私有资产完整上传流程',async t=>{
+  const {transfer,source,states}=await setup(t)
+  const result=await transfer.uploadPath(source,'template')
+  assert.equal(result.state,'ready')
+  assert.equal(result.id,states.at(-1).id)
+  assert.equal(states.at(-1).state,'ready')
 })

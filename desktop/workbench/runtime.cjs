@@ -93,6 +93,14 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
   const source=createSourcing({api,signal,dialogs,storageOrigin,transport,update,allowed,disk,registerAsset});
   return {
     state, presence, assetPreview, registerAsset, source,
+    uploadAssetPath(filePath, kind = 'template') {
+      if (!allowed('assetUpload') || !allowed('assetComplete') || !allowed('assetRead')) throw Error('denied');
+      return files.uploadPath(filePath, kind);
+    },
+    chooseTemplateDirectory() {
+      if (!dialogs?.templateDirectory) return null;
+      return dialogs.templateDirectory();
+    },
     manageCache(action,limit) {
       if (action==='clear') {
         thumbnails.clear();

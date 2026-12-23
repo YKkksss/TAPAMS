@@ -66,6 +66,7 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
     if (source) await source.complete(data,status,opts);
     job.ready = true;
     send('ready',100);
+    return status;
   }
 
   async function receive(cancel) {
@@ -111,7 +112,7 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
     job=source.job;
     return source.preview ? receive : upload;
   }
-  return async function transfer(action) {
+  const transfer = async function transfer(action) {
     if (action === 'cancel') { active?.abort(); return; }
     if (active || signal.aborted) return;
     active = new AbortController();
@@ -130,5 +131,18 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
         error.code === 'EEXIST' ? 'exists' : error.message === 'integrity' ? 'integrity':'transfer');
     } finally { active = undefined; }
   };
+  transfer.uploadPath = async function uploadPath(filePath, assetKind = 'template') {
+    if (active || signal.aborted) throw Error('busy');
+    active = new AbortController();
+    const cancel = AbortSignal.any([signal, active.signal]);
+    try {
+      job = {path:filePath,name:path.basename(filePath),key:randomUUID(),assetKind};
+      return await upload(cancel);
+    } finally {
+      active = undefined;
+      job = undefined;
+    }
+  };
+  return transfer;
 }
 module.exports = {createFiles};

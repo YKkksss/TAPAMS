@@ -98,6 +98,9 @@ const importInput = ref<HTMLInputElement | null>(null)
 const importing = ref(false)
 const remoteSyncing = ref(false)
 const remoteError = ref('')
+const templateImporting = ref(false)
+const templateImportMessage = ref('')
+const templateImportWarnings = ref<string[]>([])
 
 if (state.products.length === 0) {
   const seed = createProductInfoSeed()
@@ -144,7 +147,7 @@ function remoteTemplateToTemplate(raw: any): CatalogTemplate | null {
   }
 }
 
-async function loadRemoteCatalog(): Promise<void> {
+async function loadRemoteCatalog(preferredId = ''): Promise<void> {
   remoteSyncing.value = true
   const reply = await window.pod.catalog('listStyles', {})
   if (!reply.ok || !Array.isArray(reply.value)) {
@@ -163,11 +166,107 @@ async function loadRemoteCatalog(): Promise<void> {
         product.frozen_templates = Object.fromEntries(product.templates.map(item => [item.template_version_id, false]))
       }
     }
-    state.selected_key = remote[0].id
+    state.selected_key = remote.some(item => item.id === preferredId) ? preferredId : remote[0].id
     state.selected_tab = 'product'
   }
   remoteError.value = ''
   remoteSyncing.value = false
+}
+
+function templateKeyPart(value: string): string {
+  return value.trim().toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'template'
+}
+
+function normalizedColor(value: string): string {
+  return value.trim().toLowerCase().replace(/[色\s_-]/g, '')
+}
+
+function colorForTemplateFile(fileName: string, product: ProductRecord): string {
+  const name = normalizedColor(fileName.replace(/\.[^.]+$/, ''))
+  const aliases: Record<string, string[]> = {
+    '浅灰': ['灰', '浅灰', 'lightgrey', 'lightgray'],
+    '灰': ['灰', '浅灰', 'lightgrey', 'lightgray'],
+    '宝蓝': ['宝蓝', '深蓝', '蓝', 'darkblue'],
+    '蓝': ['宝蓝', '深蓝', '蓝', 'darkblue'],
+    '咖啡': ['咖啡', '棕', 'brown', 'darkbrown'],
+  }
+  const variants = product.variants.filter((item, index, list) =>
+    list.findIndex(candidate => candidate.color_code === item.color_code) === index)
+  const match = variants.find(item => {
+    const label = normalizedColor(item.color_label)
+    const candidates = [label, normalizedColor(item.color_code), ...(aliases[item.color_label] || aliases[label] || []).map(normalizedColor)]
+    return candidates.some(candidate => candidate && (name.includes(candidate) || candidate.includes(name)))
+  })
+  return match?.color_code || ''
+}
+
+function defaultTemplateRegion() {
+  return [{side: 'front', placement: {x: 0.25, y: 0.2, width: 0.5, height: 0.5, rotation_deg: 0}}]
+}
+
+async function importClothingTemplates(): Promise<void> {
+  const product = productRecord.value
+  if (!product || templateImporting.value) return
+  templateImporting.value = true
+  templateImportMessage.value = ''
+  templateImportWarnings.value = []
+  try {
+    const reply = await window.pod.catalog('importTemplateAssets', {style_id: product.id})
+    if (!reply.ok || !reply.value || typeof reply.value !== 'object') {
+      templateImportMessage.value = '模板导入失败，请检查目录、登录状态和对象存储。'
+      return
+    }
+    const result = reply.value as {cancelled?: boolean; items?: any[]}
+    if (result.cancelled) return
+    const items = Array.isArray(result.items) ? result.items : []
+    if (!items.length) {
+      templateImportMessage.value = '所选目录没有 PNG/JPG 图片。'
+      return
+    }
+    const groups = new Map<string, any[]>()
+    for (const item of items) {
+      const directory = String(item.directory || '服装模板')
+      const list = groups.get(directory) || []
+      list.push(item)
+      groups.set(directory, list)
+    }
+    let created = 0
+    for (const [directory, assets] of groups) {
+      const slots = assets.map((asset, index) => {
+        const colorCode = colorForTemplateFile(String(asset.file_name || ''), product)
+        if (!colorCode) templateImportWarnings.value.push(`${directory}/${asset.file_name} 未识别颜色，已作为通用槽位，需人工确认`)
+        return {
+          slot_key: `${colorCode ? 'sku-' + templateKeyPart(colorCode) : 'main-' + index}`,
+          kind: colorCode ? 'sku' : 'main',
+          ...(colorCode ? {color_code: colorCode} : {}),
+          base_asset_id: String(asset.asset_id),
+          sort_no: index,
+          regions: defaultTemplateRegion(),
+        }
+      })
+      const setKey = `${templateKeyPart(product.style_code)}-${templateKeyPart(directory)}`
+      const createdReply = await window.pod.catalog('createTemplate', {
+        style_id: product.id,
+        set_key: setKey,
+        name: directory,
+        layout_schema: 1,
+        slots,
+      })
+      if (!createdReply.ok) {
+        templateImportWarnings.value.push(`${directory} 创建模板失败，可能已存在同名套系`)
+        continue
+      }
+      created += 1
+    }
+    await loadRemoteCatalog(product.id)
+    state.selected_tab = 'template'
+    templateImportMessage.value = `已导入 ${items.length} 张模板图片，创建 ${created} 套模板；可在模板编辑器继续校准可印区域。`
+  } finally {
+    templateImporting.value = false
+  }
 }
 
 async function saveRemoteProduct(product: ProductRecord): Promise<ProductRecord | null> {
@@ -721,8 +820,13 @@ function variantDraftSummary(): string {
           <template v-else>
             <div class="template-toolbar">
               <button type="button" class="primary" @click="openTemplate(null)"><Plus/>新增模板套系</button>
+               <button type="button" :disabled="templateImporting" @click="importClothingTemplates"><Upload/>{{ templateImporting ? '导入中…' : '导入服装模板目录' }}</button>
               <small>底图已关联服务器素材；模板保存前会校验槽位、可印区与版本冻结状态。</small>
             </div>
+             <p v-if="templateImportMessage" role="status" class="success"><Check/>{{ templateImportMessage }}</p>
+             <div v-if="templateImportWarnings.length" class="warning-summary">
+               <span v-for="(warning, index) in templateImportWarnings" :key="`template-warning-${index}`">{{ warning }}</span>
+             </div>
 
             <div v-if="!templateSets.length && !activeDraft" class="empty small-empty">
               <Layers :size="34"/>

@@ -1,6 +1,8 @@
 const {randomUUID} = require('node:crypto');
 const {startRuntime} = require('./runtime.cjs');
 const {uuid} = require('./executor.cjs');
+const fs = require('node:fs/promises');
+const path = require('node:path');
 
 class Failure extends Error {}
 const valid = value => typeof value === 'string' && value.trim() && !/[\r\n\0]/.test(value);
@@ -271,18 +273,53 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       const params = input?.params && typeof input.params === 'object' && !Array.isArray(input.params) ? input.params : {};
       const op = input.action;
       if (['listStyles','getStyle','listTemplates','getTemplate'].includes(op) && !current.user.permissions.includes('listCatalog')) throw new Failure('denied');
-      if (['createStyle','updateStyle','createTemplate','saveTemplate','archiveStyle','archiveTemplate'].includes(op) && !current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
-      let path;
-      if (op === 'listStyles') path = '/styles?keyword=' + encodeURIComponent(typeof params.keyword === 'string' ? params.keyword : '') + '&include_archived=' + (params.include_archived === true ? 'true' : 'false');
-      else if (op === 'createStyle') path = '/styles';
-      else if (op === 'getStyle' || op === 'updateStyle' || op === 'archiveStyle' || op === 'listTemplates') { check(valid(params.id)); path = '/styles/' + encodeURIComponent(params.id) + (op === 'listTemplates' ? '/templates' : ''); }
-      else if (op === 'createTemplate') { check(valid(params.style_id)); path = '/styles/' + encodeURIComponent(params.style_id) + '/templates'; }
-      else if (op === 'getTemplate' || op === 'saveTemplate' || op === 'archiveTemplate') { check(valid(params.id)); path = '/templates/' + encodeURIComponent(params.id); }
+      if (['createStyle','updateStyle','createTemplate','saveTemplate','archiveStyle','archiveTemplate','importTemplateAssets'].includes(op) && !current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
+      if (op === 'importTemplateAssets') {
+        check(valid(params.style_id));
+        const directory = await current.runtime.chooseTemplateDirectory();
+        if (!directory) return {cancelled:true, items:[]};
+        const root = path.resolve(directory);
+        const files = [];
+        async function walk(currentPath) {
+          const entries = await fs.readdir(currentPath, {withFileTypes:true});
+          for (const entry of entries) {
+            const full = path.join(currentPath, entry.name);
+            if (entry.isDirectory()) await walk(full);
+            else if (entry.isFile() && /\.(png|jpe?g)$/i.test(entry.name)) files.push(full);
+          }
+        }
+        await walk(root);
+        files.sort((a,b) => a.localeCompare(b, 'zh-CN'));
+        if (files.length === 0) throw new Failure('input');
+        const items = [];
+        for (const filePath of files) {
+          const asset = await current.runtime.uploadAssetPath(filePath, 'template');
+          if (!asset?.id || asset.state !== 'ready') throw new Failure('offline');
+          const relative = path.relative(root, filePath).replaceAll(path.sep, '/');
+          items.push({
+            asset_id: asset.id,
+            file_name: path.basename(filePath),
+            relative_path: relative,
+            directory: path.dirname(relative) === '.' ? path.basename(root) : path.dirname(relative),
+            mime_type: asset.mime_type,
+            size_bytes: asset.size_bytes,
+            width_px: asset.width_px,
+            height_px: asset.height_px,
+          });
+        }
+        return {cancelled:false, root_name:path.basename(root), items};
+      }
+      let requestPath;
+      if (op === 'listStyles') requestPath = '/styles?keyword=' + encodeURIComponent(typeof params.keyword === 'string' ? params.keyword : '') + '&include_archived=' + (params.include_archived === true ? 'true' : 'false');
+      else if (op === 'createStyle') requestPath = '/styles';
+      else if (op === 'getStyle' || op === 'updateStyle' || op === 'archiveStyle' || op === 'listTemplates') { check(valid(params.id)); requestPath = '/styles/' + encodeURIComponent(params.id) + (op === 'listTemplates' ? '/templates' : ''); }
+      else if (op === 'createTemplate') { check(valid(params.style_id)); requestPath = '/styles/' + encodeURIComponent(params.style_id) + '/templates'; }
+      else if (op === 'getTemplate' || op === 'saveTemplate' || op === 'archiveTemplate') { check(valid(params.id)); requestPath = '/templates/' + encodeURIComponent(params.id); }
       else throw new Failure('invalid');
       const method = ['createStyle','createTemplate'].includes(op) ? 'POST' : ['updateStyle','saveTemplate'].includes(op) ? 'PUT' : ['archiveStyle','archiveTemplate'].includes(op) ? 'DELETE' : 'GET';
       const body = method === 'POST' ? (op === 'createTemplate' ? {...params, style_id:undefined} : params) : undefined;
       const session=current;
-      const result=await authorized(path,method,body);
+      const result=await authorized(requestPath,method,body);
       if (['listTemplates','getTemplate','createTemplate','saveTemplate'].includes(op)) {
         for (const template of Array.isArray(result)?result:[result]) {
           for (const slot of template?.slots||[]) session.runtime.registerAsset(slot.base_asset_id,slot.base_asset);

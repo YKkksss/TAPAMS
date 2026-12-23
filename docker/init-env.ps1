@@ -19,15 +19,17 @@ $lines = foreach ($line in $template) {
 if ($Remote) {
     # 通过 SSH 标准输入传递新密码，不读取本机 .env，不覆盖已有服务器配置。
     $lines += @(
-        'HTTP_BIND=192.168.110.86'
+        'HTTP_BIND=0.0.0.0'
+        'S3_BIND=0.0.0.0'
+        'OBJECT_STORAGE_PUBLIC_ENDPOINT=http://191.40.41.139:19000'
         'PGDATA_SOURCE=../data/postgres'
         'REDIS_SOURCE=../data/redis'
         'OBJECTS_SOURCE=../data/objects'
     )
-    $sshArgs = @('-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', 'yks@192.168.110.86')
-    $lines | ssh @sshArgs 'dd of=/home/yks/workspace/projects/tapams/docker/.env conv=excl status=none'
+    $sshArgs = @('-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'KexAlgorithms=curve25519-sha256,ecdh-sha2-nistp256', 'root@191.40.41.139')
+    $lines | ssh @sshArgs 'mkdir -p /opt/tapams/docker; dd of=/opt/tapams/docker/.env conv=excl status=none'
     if ($LASTEXITCODE) { throw '服务器环境初始化失败，已有文件不会被覆盖。' }
-    ssh @sshArgs 'chmod 600 /home/yks/workspace/projects/tapams/docker/.env'
+    ssh @sshArgs 'chmod 600 /opt/tapams/docker/.env'
     if ($LASTEXITCODE) { throw '未能限制服务器环境文件权限。' }
     return
 }

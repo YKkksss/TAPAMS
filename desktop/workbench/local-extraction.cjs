@@ -108,7 +108,7 @@ async function uploadCandidate({api, signal, storageOrigin, transport, file, sha
 }
 
 /** 下载已授权资产、调用本机 P08 Python 提取器，并将透明候选纳入私有资产库。 */
-async function runLocalExtraction({api, signal, storageOrigin, transport, disk, sources, faceMode = 'front', persist = true}) {
+async function runLocalExtraction({api, signal, storageOrigin, transport, disk, sources, faceMode = 'front', persist = true, onProgress = () => {}}) {
   const python = await runtimePath();
   const models = await modelPath();
   if (!Array.isArray(sources) || !sources.length || sources.length > 2) {
@@ -119,6 +119,7 @@ async function runLocalExtraction({api, signal, storageOrigin, transport, disk, 
   try {
     const inputPaths = [];
     const items = [];
+    onProgress(5);
     for (const [index, source] of sources.entries()) {
       if (!source?.asset_id || !Number.isSafeInteger(source.size_bytes) || source.size_bytes < 1 || source.size_bytes > MAX_BYTES) {
         throw new Error('素材资产信息无效，无法开始本机提取');
@@ -131,14 +132,18 @@ async function runLocalExtraction({api, signal, storageOrigin, transport, disk, 
       await fs.writeFile(inputPath, bytes, {flag: 'wx', mode: 0o600});
       inputPaths.push(inputPath);
       items.push({asset_id: source.asset_id, side: faceMode === 'pair' ? (index === 0 ? 'front' : 'back') : faceMode === 'back' ? 'back' : 'front', kind: 'photo'});
+      onProgress(10 + Math.round(((index + 1) / sources.length) * 20));
     }
     const manifest = JSON.stringify({
       face_mode: faceMode,
       items,
     });
+    onProgress(35);
     await spawnExtractor({python, models, output, inputPaths, manifest, signal});
+    onProgress(75);
     const report = JSON.parse(await fs.readFile(path.join(output, 'report.json'), 'utf8'));
     const images = await readCandidates(output, report);
+    onProgress(82);
     // 双面任务必须同时得到正、背面，缺面时只返回诊断预览，不上传不完整候选。
     if (faceMode === 'pair') {
       const sides = new Set(images.map(image => image.side));
@@ -150,6 +155,7 @@ async function runLocalExtraction({api, signal, storageOrigin, transport, disk, 
     for (const [index, image] of images.entries()) {
       if (persist) image.asset_id = await uploadCandidate({api, signal, storageOrigin, transport, file:image.file, sha256:image.sha256, index});
       delete image.file;
+      onProgress(82 + Math.round(((index + 1) / Math.max(images.length, 1)) * 15));
     }
     return {
       status: images.length ? (report.groups?.[0]?.status || 'candidate') : 'failed',

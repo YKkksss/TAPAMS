@@ -164,7 +164,7 @@ async function save(items:Source[],category?:Category) {
         <small :class="{danger:!!job.error}">{{job.error||states[job.state]}} {{job.category?names[job.category]:''}}</small>
         <progress v-if="!job.error" :value="job.progress" max="100"/>
         <button v-if="['failed','cancelled'].includes(job.state)" title="重试" @click="source('retry',{id:job.key})"><RotateCcw/></button>
-        <button v-else-if="['queued','uploading','verifying'].includes(job.state)" title="取消上传" @click="source('cancel',{id:job.key})"><X/></button>
+        <button v-else-if="['queued','uploading','verifying','classifying','extracting'].includes(job.state)" title="取消处理" @click="source('cancel',{id:job.key})"><X/></button>
       </div>
     </div>
     <button @click="source('clear')">清理已结束的记录</button>

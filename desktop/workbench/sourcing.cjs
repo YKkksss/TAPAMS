@@ -117,11 +117,16 @@ function createSourcing(options) {
     if (!selected.length) return {status:'skipped',complete:false,images:[]};
     const key='extract-'+randomUUID();
     const task={key,name:selected.length===1?'本机提取 · '+selected[0].name:'本机提取 · '+selected.length+' 张服装素材',state:'extracting',progress:1,category:'garment',kind:'extract',extractInput:{items:input.items.map(item=>({id:item.id,revision:item.revision})),face_mode:input.face_mode||'front'}};
+    task.controller=new AbortController();
+    const taskSignal=AbortSignal.any([signal,task.controller.signal]);
     jobs.push(task);
     publish();
     try {
       const faceMode=input.face_mode||'front';
-      const result=await runLocalExtraction({api,signal,storageOrigin,transport,disk,sources:selected,faceMode});
+      const result=await runLocalExtraction({api,signal:taskSignal,storageOrigin,transport,disk,sources:selected,faceMode,onProgress(progress){
+        task.progress=Math.max(1,Math.min(99,progress));
+        publish();
+      }});
       const groups=new Map();
       for (const image of result.images||[]) {
         const key=image.group_key||'default';
@@ -148,10 +153,10 @@ function createSourcing(options) {
       return result;
     } catch (error) {
       task.progress=100;
-      task.state='failed';
-      task.error=error?.message||'本机提取失败';
+      task.state=taskSignal.aborted?'cancelled':'failed';
+      task.error=taskSignal.aborted?'用户取消提取':(error?.message||'本机提取失败');
       throw error;
-    } finally { publish(); }
+    } finally { delete task.controller; publish(); }
   }
   async function command(input) {
     const {action,id}=input;

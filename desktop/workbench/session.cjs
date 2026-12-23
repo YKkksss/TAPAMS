@@ -19,10 +19,10 @@ const same = (a, b) => ['organization_id','member_id','device_id'].every(k => a[
 const sameAccess = (a,b) => same(a,b) && a.role === b.role &&
   a.permissions.length === b.permissions.length && a.permissions.every(p => b.permissions.includes(p));
 
-function createSession({origin, version, store, deviceKey = randomUUID, transport = fetch, notify = () => {}, ...runtimeOptions}) {
+function createSession({origin, version, store, accountStore, deviceKey = randomUUID, transport = fetch, notify = () => {}, ...runtimeOptions}) {
   const url = new URL(origin);
   const local = url.protocol === 'http:' && ['127.0.0.1','localhost'].includes(url.hostname);
-  if (url.origin !== origin || (!local && url.protocol !== 'https:' && origin !== 'http://192.168.110.86:18080')) {
+  if (url.origin !== origin || (!local && url.protocol !== 'https:' && origin !== 'http://191.40.41.139:18080')) {
     throw new Error('无效的服务地址');
   }
   let current;
@@ -157,6 +157,14 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
   }
 
   async function run(action, input) {
+    if (action === 'rememberedUsername') {
+      return accountStore?.read() || null;
+    }
+    if (action === 'saveRememberedUsername') {
+      if (input?.remember === true) accountStore?.save(input.username);
+      else accountStore?.clear();
+      return null;
+    }
     if (action === 'logout') {
       const session = current;
       if (session) session.remember=false;
@@ -175,16 +183,20 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       current = tokens(await request(action === 'login' ? '/sessions' : '/accounts','POST',{
         username:input.username.trim(),password:input.password,device_key:deviceKey(),client_version:version
       }));
-      current.remember=!!store && input.remember===true;
+      // “记住我”只由渲染层保存用户名，不持久化刷新令牌；重启后仍需输入密码。
+      current.remember=false;
       try {
         store?.clear();
-        await persist(current);
         return await profile();
       }
       catch (error) { clear(current); throw error; }
     }
     if (action === 'connect') {
-      if (!current) await restore();
+      // 工作台重启后不自动恢复会话；“记住我”只预填用户名，密码仍由用户输入。
+      if (!current) {
+        store?.clear();
+        throw new Failure('signedOut');
+      }
       try { return await profile(); }
       catch (error) {
         if (rejected(error)) expire(current);
@@ -274,7 +286,7 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       const params = input?.params && typeof input.params === 'object' && !Array.isArray(input.params) ? input.params : {};
       const op = input.action;
       if (['listStyles','getStyle','listTemplates','getTemplate'].includes(op) && !current.user.permissions.includes('listCatalog')) throw new Failure('denied');
-      if (['createStyle','updateStyle','createTemplate','saveTemplate','archiveStyle','archiveTemplate','importTemplateAssets'].includes(op) && !current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
+      if (['createStyle','updateStyle','createTemplate','saveTemplate','freezeTemplate','archiveStyle','archiveTemplate','importTemplateAssets'].includes(op) && !current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
       if (op === 'importTemplateAssets') {
         check(valid(params.style_id));
         const directory = await current.runtime.chooseTemplateDirectory();
@@ -315,13 +327,13 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       else if (op === 'createStyle') requestPath = '/styles';
       else if (op === 'getStyle' || op === 'updateStyle' || op === 'archiveStyle' || op === 'listTemplates') { check(valid(params.id)); requestPath = '/styles/' + encodeURIComponent(params.id) + (op === 'listTemplates' ? '/templates' : ''); }
       else if (op === 'createTemplate') { check(valid(params.style_id)); requestPath = '/styles/' + encodeURIComponent(params.style_id) + '/templates'; }
-      else if (op === 'getTemplate' || op === 'saveTemplate' || op === 'archiveTemplate') { check(valid(params.id)); requestPath = '/templates/' + encodeURIComponent(params.id); }
+      else if (op === 'getTemplate' || op === 'saveTemplate' || op === 'freezeTemplate' || op === 'archiveTemplate') { check(valid(params.id)); requestPath = '/templates/' + encodeURIComponent(params.id) + (op === 'freezeTemplate' ? '/freeze' : ''); }
       else throw new Failure('invalid');
-      const method = ['createStyle','createTemplate'].includes(op) ? 'POST' : ['updateStyle','saveTemplate'].includes(op) ? 'PUT' : ['archiveStyle','archiveTemplate'].includes(op) ? 'DELETE' : 'GET';
+      const method = ['createStyle','createTemplate','freezeTemplate'].includes(op) ? 'POST' : ['updateStyle','saveTemplate'].includes(op) ? 'PUT' : ['archiveStyle','archiveTemplate'].includes(op) ? 'DELETE' : 'GET';
       const body = method === 'POST' ? (op === 'createTemplate' ? {...params, style_id:undefined} : params) : undefined;
       const session=current;
       const result=await authorized(requestPath,method,body);
-      if (['listTemplates','getTemplate','createTemplate','saveTemplate'].includes(op)) {
+      if (['listTemplates','getTemplate','createTemplate','saveTemplate','freezeTemplate'].includes(op)) {
         for (const template of Array.isArray(result)?result:[result]) {
           for (const slot of template?.slots||[]) session.runtime.registerAsset(slot.base_asset_id,slot.base_asset);
         }

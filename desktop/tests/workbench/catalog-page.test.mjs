@@ -481,6 +481,8 @@ test('AC01/AC04 页面接线与边界：App 导航、CatalogPage 复用规则并
   }
   assert.ok(pageVue.includes('window.localStorage'))
   assert.match(pageVue, /window\.pod\.catalog/)
+  assert.match(pageVue, /catalog\('saveTemplate'/)
+  assert.match(pageVue, /catalog\('freezeTemplate'/)
   assert.doesNotMatch(pageVue, /fetch\(|XMLHttpRequest|axios|WebSocket/)
   assert.doesNotMatch(pageModule, /window\.pod|fetch\(|XMLHttpRequest|axios|WebSocket|node:fs|process\.env/)
   assert.equal(LOCAL_FIELD_SPEC.schema_version, 'catalog-v1')

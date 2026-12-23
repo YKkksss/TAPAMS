@@ -118,6 +118,23 @@ func (q *Queries) CatalogGetLatestTemplateVersion(ctx context.Context, org, setI
 	err := q.db.QueryRow(ctx, `SELECT id,org_id,set_id,version_no,layout_schema,frozen_at,created_at,updated_at,row_version FROM app.template_versions WHERE org_id=$1 AND set_id=$2 ORDER BY version_no DESC LIMIT 1`, org, setID).Scan(&v.ID, &v.OrgID, &v.SetID, &v.VersionNo, &v.LayoutSchema, &v.FrozenAt, &v.CreatedAt, &v.UpdatedAt, &v.RowVersion)
 	return v, err
 }
+
+func (q *Queries) CatalogListTemplateVersions(ctx context.Context, org, setID pgtype.UUID) ([]AppTemplateVersion, error) {
+	rows, err := q.db.Query(ctx, `SELECT id,org_id,set_id,version_no,layout_schema,frozen_at,created_at,updated_at,row_version FROM app.template_versions WHERE org_id=$1 AND set_id=$2 ORDER BY version_no`, org, setID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]AppTemplateVersion, 0)
+	for rows.Next() {
+		var v AppTemplateVersion
+		if err := rows.Scan(&v.ID, &v.OrgID, &v.SetID, &v.VersionNo, &v.LayoutSchema, &v.FrozenAt, &v.CreatedAt, &v.UpdatedAt, &v.RowVersion); err != nil {
+			return nil, err
+		}
+		result = append(result, v)
+	}
+	return result, rows.Err()
+}
 type CatalogSlotRow struct {
 	AppTemplateSlot
 	BaseAsset []byte
@@ -160,5 +177,18 @@ func (q *Queries) CatalogCreateTemplateSlot(ctx context.Context, v AppTemplateSl
 }
 func (q *Queries) CatalogArchiveTemplateSet(ctx context.Context, org, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, `UPDATE app.template_sets SET archived_at=clock_timestamp(),updated_at=clock_timestamp(),row_version=row_version+1 WHERE org_id=$1 AND id=$2 AND archived_at IS NULL`, org, id)
+	return err
+}
+
+// CatalogFreezeTemplateVersion 冻结模板套系当前版本；重复冻结保持幂等。
+func (q *Queries) CatalogFreezeTemplateVersion(ctx context.Context, org, setID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, `
+		UPDATE app.template_versions
+		SET frozen_at=coalesce(frozen_at,clock_timestamp()),updated_at=clock_timestamp(),row_version=row_version+1
+		WHERE org_id=$1 AND id=(
+			SELECT id FROM app.template_versions
+			WHERE org_id=$1 AND set_id=$2
+			ORDER BY version_no DESC LIMIT 1
+		)`, org, setID)
 	return err
 }

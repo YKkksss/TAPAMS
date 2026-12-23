@@ -343,6 +343,10 @@ func templateOutput(ctx context.Context, q *db.Queries, set db.AppTemplateSet) (
 	if e != nil {
 		return Template{}, e
 	}
+	return templateOutputVersion(ctx, q, set, v)
+}
+
+func templateOutputVersion(ctx context.Context, q *db.Queries, set db.AppTemplateSet, v db.AppTemplateVersion) (Template, error) {
 	slots, e := q.CatalogListTemplateSlots(ctx, set.OrgID, v.ID)
 	if e != nil {
 		return Template{}, e
@@ -364,11 +368,20 @@ func (s *Service) ListTemplates(ctx context.Context, sc *identity.Scope, styleID
 	}
 	out := make([]Template, 0, len(sets))
 	for _, set := range sets {
-		v, e := templateOutput(ctx, sc.Queries(), set)
+		versions, e := sc.Queries().CatalogListTemplateVersions(ctx, set.OrgID, set.ID)
+		if errors.Is(e, pgx.ErrNoRows) {
+			continue
+		}
 		if e != nil {
 			return nil, e
 		}
-		out = append(out, v)
+		for _, version := range versions {
+			item, e := templateOutputVersion(ctx, sc.Queries(), set, version)
+			if e != nil {
+				return nil, e
+			}
+			out = append(out, item)
+		}
 	}
 	return out, nil
 }
@@ -453,6 +466,31 @@ func (s *Service) ArchiveTemplate(ctx context.Context, sc *identity.Scope, id uu
 		return err
 	}
 	return sc.Audit(ctx, "catalog.template.archive", "template_set", id, nil)
+}
+
+// FreezeTemplate 冻结模板套系当前版本，后续编辑必须另存新版本。
+func (s *Service) FreezeTemplate(ctx context.Context, sc *identity.Scope, id uuid.UUID) (Template, error) {
+	if id == uuid.Nil {
+		return Template{}, ErrInvalid
+	}
+	org := pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}
+	set, err := sc.Queries().CatalogGetTemplateSet(ctx, org, pgtype.UUID{Bytes: id, Valid: true})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Template{}, ErrMissing
+	}
+	if err != nil {
+		return Template{}, err
+	}
+	if set.ArchivedAt.Valid {
+		return Template{}, ErrConflict
+	}
+	if err := sc.Queries().CatalogFreezeTemplateVersion(ctx, org, set.ID); err != nil {
+		return Template{}, err
+	}
+	if err := sc.Audit(ctx, "catalog.template.freeze", "template_set", id, nil); err != nil {
+		return Template{}, err
+	}
+	return templateOutput(ctx, sc.Queries(), set)
 }
 func (s *Service) SaveTemplate(ctx context.Context, sc *identity.Scope, id uuid.UUID, in TemplateWrite) (Template, error) {
 	if id == uuid.Nil || validateTemplate(in) != nil {

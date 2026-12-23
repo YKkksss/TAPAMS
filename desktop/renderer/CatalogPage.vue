@@ -147,6 +147,27 @@ function remoteTemplateToTemplate(raw: any): CatalogTemplate | null {
   }
 }
 
+function applyRemoteTemplates(product: ProductRecord, rawTemplates: unknown[]): void {
+  const mapped = rawTemplates.map(remoteTemplateToTemplate).filter((item): item is CatalogTemplate => !!item)
+  product.templates = mapped
+  const source = rawTemplates.filter((item): item is {id: string; template_version_id?: string; frozen?: boolean} => !!item && typeof item === 'object' && typeof (item as any).id === 'string')
+  product.frozen_templates = Object.fromEntries(mapped.map(template => {
+    const raw = source.find(item => item.id === template.id && item.template_version_id === template.template_version_id)
+    return [template.template_version_id, raw?.frozen === true]
+  }))
+}
+
+async function loadRemoteTemplates(product: ProductRecord): Promise<boolean> {
+  const templates = await window.pod.catalog('listTemplates', {id: product.id})
+  if (!templates.ok || !Array.isArray(templates.value)) {
+    remoteError.value = '服务器模板暂不可用，当前保留本地内容。'
+    return false
+  }
+  applyRemoteTemplates(product, templates.value)
+  remoteError.value = ''
+  return true
+}
+
 async function loadRemoteCatalog(preferredId = ''): Promise<void> {
   remoteSyncing.value = true
   const reply = await window.pod.catalog('listStyles', {})
@@ -160,11 +181,7 @@ async function loadRemoteCatalog(preferredId = ''): Promise<void> {
     state.products = remote
     for (const product of remote) {
       state.product_drafts[product.id] = draftFromProduct(product)
-      const templates = await window.pod.catalog('listTemplates', {id: product.id})
-      if (templates.ok && Array.isArray(templates.value)) {
-        product.templates = templates.value.map(remoteTemplateToTemplate).filter((item): item is CatalogTemplate => !!item)
-        product.frozen_templates = Object.fromEntries(product.templates.map(item => [item.template_version_id, false]))
-      }
+      await loadRemoteTemplates(product)
     }
     state.selected_key = remote.some(item => item.id === preferredId) ? preferredId : remote[0].id
     state.selected_tab = 'product'
@@ -476,7 +493,26 @@ function openTemplate(setKey: string | null): void {
   templateMessage.value = ''
   canReloadTemplate.value = false
 }
-function saveTemplate(mode: 'save' | 'save_as_new'): void {
+function templatePayload(template: CatalogTemplate) {
+  return {
+    set_key: template.set_key,
+    name: template.name,
+    layout_schema: 1,
+    slots: template.slots.map(slot => ({
+      slot_key: slot.slot_key,
+      kind: slot.kind,
+      ...(slot.color_code ? {color_code: slot.color_code} : {}),
+      base_asset_id: slot.base_asset_id,
+      sort_no: slot.sort_no,
+      regions: slot.regions,
+    })),
+  }
+}
+
+async function saveTemplate(mode: 'save' | 'save_as_new'): Promise<void> {
+  const product = productRecord.value
+  const beforeTemplates = product ? structuredClone(product.templates) : []
+  const beforeFrozen = product ? structuredClone(product.frozen_templates) : {}
   const result = saveTemplateDraft(state, rules, {mode})
   if (!result.ok) {
     templateErrors.value = result.errors
@@ -484,6 +520,24 @@ function saveTemplate(mode: 'save' | 'save_as_new'): void {
     canReloadTemplate.value = result.action === 'reload'
     return
   }
+  if (!product) return
+  const remoteReply = result.action === 'created'
+    ? await window.pod.catalog('createTemplate', {style_id: product.id, ...templatePayload(result.template)})
+    : await window.pod.catalog('saveTemplate', {id: result.template.id, ...templatePayload(result.template)})
+  if (!remoteReply.ok) {
+    product.templates = beforeTemplates
+    product.frozen_templates = beforeFrozen
+    closeTemplateEditor(state, true)
+    templateErrors.value = [{field: 'template', code: 'REMOTE_SAVE_FAILED', message: '模板已通过本地校验，但服务器保存失败，请重试。'}]
+    return
+  }
+  const setKey = result.template.set_key
+  if (!await loadRemoteTemplates(product)) {
+    templateErrors.value = [{field: 'template', code: 'REMOTE_RELOAD_FAILED', message: '模板已提交，但服务器最新版本暂时无法回读。'}]
+    return
+  }
+  closeTemplateEditor(state, true)
+  openTemplate(setKey)
   templateErrors.value = []
   canReloadTemplate.value = false
   templateMessage.value = result.action === 'created'
@@ -510,14 +564,22 @@ function reloadTemplate(): void {
   templateMessage.value = '已重新加载最新模板版本，请确认后再保存。'
   canReloadTemplate.value = false
 }
-function freezeTemplate(setKey: string): void {
+async function freezeTemplate(setKey: string): Promise<void> {
   const product = productRecord.value
   if (!product) return
+  const latest = rules.pickLatestTemplateVersion(product.templates, product.id, setKey)
+  if (!latest) return
+  const remoteReply = await window.pod.catalog('freezeTemplate', {id: latest.id})
+  if (!remoteReply.ok) {
+    templateErrors.value = [{field: 'template', code: 'REMOTE_FREEZE_FAILED', message: '服务器冻结失败，请重试。'}]
+    return
+  }
   const result = freezeTemplateVersion(state, rules, product.id, setKey)
   if (!result.ok) {
     templateErrors.value = result.errors
     return
   }
+  await loadRemoteTemplates(product)
   templateErrors.value = []
   templateMessage.value = `已冻结模板套系 ${setKey} 的当前版本 v${result.template.version_no}`
 }

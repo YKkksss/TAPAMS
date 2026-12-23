@@ -269,6 +269,7 @@ sequenceDiagram
 | 新增模板套系<br>`createTemplate` | `POST /styles/{id}/templates` | 运营 · K | Body `TemplateWrite` | 201 `Template` | 按正背面和颜色声明区域，slot_key 在本版内唯一。 |
 | 查模板版本<br>`getTemplate` | `GET /templates/{id}` | 登录成员 | `template_version_id?` | 200 `Template` | 路径为套系 ID，历史记录通过 template_version_id 查看。 |
 | 修订模板<br>`saveTemplate` | `PUT /templates/{id}` | 运营 · K · V | Body `TemplateWrite` | 200 `Template` | 全量提交；创建新模板版本，不覆盖既有套图。 |
+| 冻结模板当前版本<br>`freezeTemplate` | `POST /templates/{id}/freeze` | 运营 · K · V | 无 | 200 `Template` | 幂等冻结当前版本；冻结后编辑必须另存新版本。 |
 | 归档模板<br>`archiveTemplate` | `DELETE /templates/{id}` | 运营 · K · V | 无 | 204 | 不影响历史成图及发布记录。 |
 | 查询发布稿<br>`listReleaseDrafts` | `GET /release-drafts` | 登录成员 · 分页 | `style_id?`、`state?`、`draft_no?` | 200 `ReleaseDraftPage` | V1.6 的发布稿由商品、已审核印花和一套模板组成；每个“印花 × 模板”组合独立列出。契约已登记，服务端路由仍待实现。 |
 | 读取发布稿<br>`getReleaseDraft` | `GET /release-drafts/{id}` | 登录成员 | 无 | 200 `ReleaseDraft` | 返回内部稿号、商品/印花/模板版本、图片、泰语标题、生产 SKU 和可选店铺矩阵状态；不能用 SKU 代替稿号。契约已登记，服务端路由仍待实现。 |

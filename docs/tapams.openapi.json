@@ -4820,6 +4820,61 @@
         }
       }
     },
+    "/templates/{id}/freeze": {
+      "post": {
+        "tags": [
+          "商品库与视觉模板"
+        ],
+        "summary": "冻结模板当前版本",
+        "description": "幂等冻结模板套系当前版本，后续编辑必须另存新版本。 操作身份：运营。",
+        "operationId": "freezeTemplate",
+        "x-actor": "运营",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "headers": {
+              "X-Request-ID": {
+                "description": "当前请求的追踪标识",
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Template"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "$ref": "#/components/responses/Errordefault"
+          }
+        }
+      }
+    },
     "/title-rules": {
       "get": {
         "tags": [

@@ -23,7 +23,7 @@
 
 **P04 共用布局补充：** `feature/workspace-layout` 调整登录后右侧内容宽度为 90%，最小宽度 960px，窄窗不超出可用区。选品中心 2560、1920、1440、1280、1000px 居中与宽度断言及 390px 窄窗回归通过。
 
-**下一步（2026-12-23）：** 用甲方最终光版图执行一次 P06 真实导入，逐套确认颜色、正背面槽位和可印区域后冻结版本；之后补 P06 核心验收证据，再继续 P07/P08 阶段验收和本地可做模块的收口。不因缺外部 API 停掉可本地完成的流程，示例或替身不代替真实验收。
+**下一步（2026-12-23）：** 使用工作目录 `clothingtemplate/` 中现有的服装模板底图执行一次 P06 真实导入，逐套确认颜色、正背面槽位和可印区域后冻结版本；之后补 P06 核心验收证据，再继续 P07/P08 阶段验收和本地可做模块的收口。不因缺外部 API 停掉可本地完成的流程，示例或替身不代替真实验收。
 
 **流程依据：** [系统模块架构图 V1.6](./系统模块架构图.png)及[需求中的两次交叉勾选](./泰国服装POD自动化商品生产与多店铺上架系统-项目需求文档.md#架构图中的两次交叉勾选)。三个业务入口不是开发顺序，架构图不代表外部接口已验证。
 
@@ -49,7 +49,7 @@
 | P03 异步任务与设备协议 / POD-14 | `feature/task-runtime` | P01 | 通过 | 不涉及 | 通过 | 通过 | 11 个接口、任务控制、租约与提交防重、SSE 补查、投递消费及恢复通过隔离测试；真实设备归 P04，店铺授权和实际发布归 P05、P13 |
 | P04 Web 工作台与本地执行器基础 / POD-17 | `feature/desktop-core` | P01，接入 P02、P03 | 不涉及 | 通过 | 通过 | 通过 | Windows 工作台登录、文件往返、受控任务续约回传、切页、断线补查、打包和退出重启通过；未启用正式业务处理器 |
 | P05 店铺库 S01 / POD-20（AC05） | `feature/shop` | P01、P04；真实店铺授权待 X01 | 待开 | 待开 | 待开 | 待开 | 至少两家授权测试店；候选、同步、增删、恢复、设备绑定；不销店、不误恢复、不丢历史 |
-| P06 商品与模板 / POD-23 | `feature/product` | P02、P04；真实店铺字段待 X01 | 待开 | 开发中 | 待开 | 待开 | 基础商品、颜色尺码、基础 SKU 已导入；仍需补齐真实字段状态、多套视觉模板、版本冻结和可复用资料 |
+| P06 商品与模板 / POD-23 | `feature/product` | P02、P04；真实店铺字段待 X01 | 待开 | 核心完成 | 待验证 | 待验证 | 商品、颜色尺码、基础 SKU、模板套系/槽位、服务器保存回读和版本冻结已接入；`clothingtemplate/` 服装模板底图逐套确认与联调证据待补 |
 | P07 三渠道选品 / POD-26 | `feature/sourcing` | P02～P04、X01 趋势 | 本地完成 | 核心完成 | 通过 | 待验证 | `examples/4f162180-7fa7-42e0-bb26-02e89ae4ad25.jpg` 已完成上传、自动分类、重复处理和任务记录核心验收；链接、EchoTik API、定时及甲方最终样本仍待外部条件 |
 | P08 印花提取与版本 / POD-29 | `feature/print-extraction` | P07 直传和来源 | 本地完成 | 核心完成 | 通过 | 待验证 | 同一真实样本已完成确认并提取，本机 CPU 任务在任务中心达到 100% 已完成，印花中心出现可预览的待终审候选；甲方最终样本、专业检测和全量回归仍待外部条件 |
 | P09 AI 创作中心与印花裂变 / POD-32 | `feature/print-extraction` | P08、P10；算舟密钥待填 | 已编码 | 已编码 | 待验证 | 待验证 | 算舟服务端异步队列已接入，默认模拟；未调用真实生图，质量及扣费待联验 |
@@ -74,7 +74,7 @@
 | P02 | 4 | `startUpload`、`completeUpload`、`getAsset`、`requestDownload` |
 | P03 | 11 | `listBatches`、`getBatch`、`listSteps`、`cancelBatch`、`resumeStep`、`retryStep`、`subscribeEvents`、`claimTask`、`renewTask`、`authorizeSubmission`、`returnTask` |
 | P05 | 8 | `listBindings`、`saveBindings`、`listShopOptions`、`syncShops`、`listShops`、`addShop`、`getShop`、`removeShop` |
-| P06 | 11 | `getFields`、`listStyles`、`createStyle`、`getStyle`、`updateStyle`、`archiveStyle`、`listTemplates`、`createTemplate`、`getTemplate`、`saveTemplate`、`archiveTemplate` |
+| P06 | 12 | `getFields`、`listStyles`、`createStyle`、`getStyle`、`updateStyle`、`archiveStyle`、`listTemplates`、`createTemplate`、`getTemplate`、`saveTemplate`、`freezeTemplate`、`archiveTemplate` |
 | P07 | 8 | `listCollectionRules`、`createCollectionRule`、`replaceCollectionRule`、`runCollection`、`collectLink`、`createSource`、`listSources`、`getSource` |
 | P08 | 4 | `extractDesign`、`listDesigns`、`getDesign`、`reviseDesign` |
 | P09 | 6 | `createGeneration`、`getGeneration`、`listGenerations`、`adoptGeneration`、`retryGeneration`、`cancelGeneration` |

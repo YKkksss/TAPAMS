@@ -74,3 +74,21 @@ test('两印花三套模板减一组，按原位置合成、独立上传保存�
  assert.equal(xlsx.utils.sheet_to_json(book.Sheets['图片']).length,3)
  assert.deepEqual(await fs.readFile(path.join(folder,'sku-1.jpg')),img)
 })
+
+test('资料包导出作为任务进入共享任务列表并完成', {timeout:10000}, async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-p14-export-'))
+ t.after(()=>fs.rm(root,{recursive:true,force:true}))
+ const draft={id:randomUUID(),base:{name:'任务中心验收',style:{price:1,currency:'THB'}},title_th:'标题',description_th:'描述',skus:[],images:[]}
+ const jobs=[],snapshots=[]
+ const api=async route=>route==='/publication-drafts'?[draft]:null
+ const options={api,signal:new AbortController().signal,dialogs:{draftDirectory:async()=>root},allowed:()=>true}
+ const run=createComposition(options,jobs,()=>snapshots.push(jobs.map(({state,progress,kind})=>({state,progress,kind}))))
+ assert.equal(await run({op:'export',id:draft.id}),true)
+ for(let i=0;i<50&&jobs[0]?.state==='exporting';i++)await new Promise(resolve=>setTimeout(resolve,10))
+ assert.equal(jobs.length,1)
+ assert.equal(jobs[0].kind,'export')
+ assert.equal(jobs[0].state,'saved')
+ assert.equal(jobs[0].progress,100)
+ assert.ok(snapshots.some(rows=>rows[0]?.state==='exporting'))
+ assert.ok(snapshots.some(rows=>rows[0]?.state==='saved'&&rows[0].progress===100))
+})

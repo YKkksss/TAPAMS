@@ -206,9 +206,10 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       check(typeof input === 'string' && uuid.test(input));
       const page = await authorized('/batches/' + input + '/steps?limit=100');
       check(Array.isArray(page?.items));
-      const rows = page.items.map(({id,batch_id,kind,state,progress,last_error}) => {
+      const rows = page.items.map(({id,batch_id,kind,state,progress,last_error,row_version,allowed_actions}) => {
         check(batch_id === input && [id,kind,state].every(valid) && Number.isInteger(progress));
-        return {id,kind,state,progress,error:valid(last_error) ? last_error : ''};
+        check(Number.isSafeInteger(row_version) && row_version > 0 && Array.isArray(allowed_actions));
+        return {id,kind,state,progress,error:valid(last_error) ? last_error : '',row_version,allowed_actions:allowed_actions.filter(valid)};
       });
       return {rows,more:!!page.next_cursor};
     }

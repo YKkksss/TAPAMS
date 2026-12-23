@@ -2,13 +2,13 @@ export type FileAction = 'choose'|'retry'|'cancel'|'download'
 export type ImageCacheAction='stats'|'limit'|'clear'|'choose'|'reset'|'resetUnavailable'
 export type ImageCacheStats={used:number;limit:number;count:number;available:boolean;directory:string;custom:boolean;moved?:boolean;leftovers?:boolean;unreachable?:boolean}
 export type Runtime = {
-  imports?:{key:string;name:string;progress:number;state:string;category?:Category;kind?:'upload'|'extract'|'download'|'compose';error?:string;printGroup?:string}[]
+  imports?:{key:string;name:string;progress:number;state:string;category?:Category;kind?:'upload'|'extract'|'download'|'compose'|'export';error?:string;printGroup?:string}[]
   sourceTick?:number
   events:'connecting'|'online'|'offline'|'disabled'
   task:'idle'|'running'|'interrupted'; progress:number; device?:string; lastSeen?:string
   file?:{name:string;state:string;id?:string;progress:number;error?:string}
 }
-export type Steps = {rows:{id:string;kind:string;state:string;progress:number;error:string}[];more:boolean}
+export type Steps = {rows:{id:string;kind:string;state:string;progress:number;error:string;row_version:number;allowed_actions:string[]}[];more:boolean}
 export type Profile = {
   saveFailed?:boolean
   username:string

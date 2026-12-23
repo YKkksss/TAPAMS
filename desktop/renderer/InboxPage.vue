@@ -15,7 +15,7 @@ const attention=computed(()=>props.rows.filter(row=>row.counts.uncertain||row.co
 const shownLocal=computed(()=>filter.value?localAttention.value:localTasks.value)
 const shownRemote=computed(()=>filter.value?attention.value:props.rows)
 const totalAttention=computed(()=>localAttention.value.length+attention.value.length)
-const localKind=(task:{kind?:string;category?:string})=>task.kind==='compose'?'组合贴图':task.kind==='download'?'印花下载':task.kind==='extract'?'印花提取':task.kind==='upload'?'文件上传':task.category==='garment'?'本地处理':'本机任务'
+const localKind=(task:{kind?:string;category?:string})=>task.kind==='compose'?'组合贴图':task.kind==='export'?'资料导出':task.kind==='download'?'印花下载':task.kind==='extract'?'印花提取':task.kind==='upload'?'文件上传':task.category==='garment'?'本地处理':'本机任务'
 const localStatus=(task:{state:string;error?:string})=>task.error||(task.state==='composing'?'合成中':task.state==='savingDraft'?'保存发布稿':states[task.state]||task.state)
 const publicationStates:Record<string,string>={queued:'待处理',submitting:'提交中',accepted:'已受理',reviewing:'核对中',published:'已发布',failed:'失败',uncertain:'待核实',cancelled:'已取消'}
 const visiblePublications=computed(()=>publications.value.filter(row=>{
@@ -49,12 +49,31 @@ watch([expanded,()=>props.rows],async(_,__,onCleanup)=>{
   try { const reply=await window.pod.steps(expanded.value); if(stale)return; if(reply.ok) detail.value=reply.value; else failed.value=true }
   catch { if(!stale)failed.value=true }
 })
-async function retry(task:{key:string}) {
-  localError.value=''; const reply=await window.pod.source('retry',{id:task.key}); if(!reply.ok)localError.value='重试未提交，请稍后再试'
+type LocalTask={key:string;kind?:string;state:string}
+async function retry(task:LocalTask) {
+  localError.value=''; const reply=task.kind==='compose'||task.kind==='export'
+    ? await window.pod.source('composition',{op:'retry',id:task.key})
+    : await window.pod.source('retry',{id:task.key})
+  if(!reply.ok)localError.value='重试未提交，请稍后再试'
   else if(reply.value==='busy')localError.value='有印花正在下载，请稍后再试'
 }
-async function cancel(task:{key:string}) {
-  localError.value=''; const reply=await window.pod.source('cancel',{id:task.key}); if(!reply.ok)localError.value='取消未提交，请稍后再试'
+async function cancel(task:LocalTask) {
+  localError.value=''; const reply=task.kind==='compose'||task.kind==='export'
+    ? await window.pod.source('composition',{op:'cancel',id:task.key})
+    : await window.pod.source('cancel',{id:task.key})
+  if(!reply.ok)localError.value='取消未提交，请稍后再试'
+}
+async function cancelBatch(row:Batch) {
+  localError.value=''
+  const reply=await window.pod.taskControl('cancelBatch',{id:row.id,version:row.row_version,reason:'用户在任务中心取消任务批次'})
+  if(!reply.ok)localError.value='批次取消未提交，任务状态可能已经变化'
+  else emit('refresh')
+}
+async function controlStep(step:Steps['rows'][number],op:'retryStep'|'resumeStep') {
+  localError.value=''
+  const reply=await window.pod.taskControl(op,{id:step.id,version:step.row_version,reason:op==='retryStep'?'用户在任务中心重试步骤':'用户在任务中心恢复步骤'})
+  if(!reply.ok)localError.value='步骤操作未提交，任务状态可能已经变化'
+  else emit('refresh')
 }
 onMounted(()=>{void loadPublications()})
 watch(()=>props.rows,()=>{if(props.rows.some(row=>row.kind==='publish'))void loadPublications()},{deep:true})
@@ -83,7 +102,7 @@ watch(()=>props.rows,()=>{if(props.rows.some(row=>row.kind==='publish'))void loa
     <div v-if="!shownLocal.length" class="task-empty"><Inbox :size="26"/>{{filter?'暂无失败或取消的本机任务':'暂无本机任务'}}</div>
     <div v-else class="task-table-wrap">
       <table class="task-table"><thead><tr><th>任务</th><th>类型</th><th>状态</th><th>进度</th><th>操作</th></tr></thead><tbody>
-        <tr v-for="task in shownLocal" :key="task.key"><td class="task-name" :title="task.name">{{task.name}}</td><td>{{localKind(task)}}</td><td :class="{danger:!!task.error}">{{localStatus(task)}}</td><td><progress :value="task.progress" max="100"/><small>{{task.progress}}%</small></td><td class="task-actions"><button v-if="['failed','cancelled'].includes(task.state)" title="重试" aria-label="重试" @click="retry(task)"><RotateCcw :size="15"/></button><button v-else-if="['queued','uploading','verifying','classifying','extracting','downloading','composing'].includes(task.state)" title="取消" aria-label="取消" @click="cancel(task)"><X :size="15"/></button></td></tr>
+        <tr v-for="task in shownLocal" :key="task.key"><td class="task-name" :title="task.name">{{task.name}}</td><td>{{localKind(task)}}</td><td :class="{danger:!!task.error}">{{localStatus(task)}}</td><td><progress :value="task.progress" max="100"/><small>{{task.progress}}%</small></td><td class="task-actions"><button v-if="['failed','cancelled'].includes(task.state)" title="重试" aria-label="重试" @click="retry(task)"><RotateCcw :size="15"/></button><button v-else-if="['queued','uploading','verifying','classifying','extracting','downloading','composing','exporting'].includes(task.state)" title="取消" aria-label="取消" @click="cancel(task)"><X :size="15"/></button></td></tr>
       </tbody></table>
     </div>
   </section>
@@ -94,9 +113,10 @@ watch(()=>props.rows,()=>{if(props.rows.some(row=>row.kind==='publish'))void loa
     <div v-else class="remote-list">
       <details v-for="row in shownRemote" :key="row.id" :open="expanded===row.id">
         <summary @click.prevent="expanded=expanded===row.id?'':row.id"><span><b>{{kinds[row.kind]||row.kind}}</b><small>{{new Date(row.created_at).toLocaleString('zh-CN')}}</small></span><span class="progress">{{row.counts.succeeded}} / {{row.counts.total}} 步</span><span :class="{danger:row.counts.failed||row.counts.uncertain}">{{row.counts.uncertain?'待核实':states[row.state]||row.state}}</span><ChevronDown/></summary>
-        <p>批次编号：{{row.id}}</p><p>待处理 {{row.counts.pending}}　待核实 {{row.counts.uncertain}}　失败 {{row.counts.failed}}　已取消 {{row.counts.cancelled}}</p>
+         <p>批次编号：{{row.id}}</p><p>待处理 {{row.counts.pending}}　待核实 {{row.counts.uncertain}}　失败 {{row.counts.failed}}　已取消 {{row.counts.cancelled}}</p>
+         <button v-if="['created','running'].includes(row.state)" class="task-control" title="取消整个批次" @click="cancelBatch(row)"><X :size="15"/>取消批次</button>
         <button v-if="row.kind==='generate'" @click="$emit('batch',row.id)">查看生成结果</button>
-        <template v-if="canRead&&expanded===row.id"><p v-if="!detail">{{failed?'步骤暂不可用':'正在读取步骤…'}}</p><p v-for="step in detail?.rows" :key="step.id">{{kinds[step.kind]||step.kind}} · {{phases[step.state]||states[step.state]||step.state}} · {{step.progress}}% <span v-if="step.error" class="danger">{{step.error}}</span></p><p v-if="detail?.more">仅显示最近 100 个步骤</p></template>
+         <template v-if="canRead&&expanded===row.id"><p v-if="!detail">{{failed?'步骤暂不可用':'正在读取步骤…'}}</p><div v-for="step in detail?.rows" :key="step.id" class="step-row"><p>{{kinds[step.kind]||step.kind}} · {{phases[step.state]||states[step.state]||step.state}} · {{step.progress}}%</p><p v-if="step.error" class="danger step-error">失败原因：{{step.error}}</p><div class="step-actions"><button v-if="step.allowed_actions?.includes('retry')" title="重试步骤" @click="controlStep(step,'retryStep')"><RotateCcw :size="15"/>重试</button><button v-if="step.allowed_actions?.includes('resume')" title="恢复步骤" @click="controlStep(step,'resumeStep')"><RefreshCw :size="15"/>恢复</button></div></div><p v-if="detail?.more">仅显示最近 100 个步骤</p></template>
       </details>
     </div>
   </section>
@@ -120,6 +140,9 @@ watch(()=>props.rows,()=>{if(props.rows.some(row=>row.kind==='publish'))void loa
 .task-table progress {width:110px;height:7px;accent-color:var(--accent);vertical-align:middle;margin-right:8px}
 .task-actions button {width:32px;height:32px;color:var(--muted)}
 .task-actions button:hover {color:var(--accent)}
+.task-control,.step-actions button {display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--cockpit-input);color:inherit;border-radius:6px;padding:6px 9px;margin:0 10px 10px 10px}
+.task-control:hover,.step-actions button:hover {border-color:var(--accent);color:var(--accent)}
+.step-row {border-top:1px solid var(--line);padding:4px 0}.step-row p {margin:8px 0}.step-error {font-size:12px}.step-actions {display:flex;gap:4px}.step-actions button {margin:0 0 8px 10px;font-size:12px}
 .remote-list details {border-bottom:1px solid var(--line)}
 summary {display:grid;grid-template-columns:1fr 120px 100px 20px;align-items:center;cursor:pointer;padding:14px 10px;gap:12px}
 summary small {display:block}

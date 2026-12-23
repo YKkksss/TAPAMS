@@ -65,21 +65,28 @@ async function render(base,art,t){
  return result
 }
 
-async function exportDraft(folder,draft,read){
+async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
  const xlsx=require('xlsx')
  const destination=await fs.mkdtemp(path.join(folder,'POD-'+draft.id.slice(0,8)+'-'))
  try{
  const rows=[]
+ onProgress(5)
  for(const [i,item] of draft.images.entries()){
+  signal?.throwIfAborted()
  const file=item.kind+'-'+(i+1)+'.jpg'
  await fs.writeFile(path.join(destination,file),await read(item.asset_id),{flag:'wx'})
  rows.push({文件:file,类型:item.kind,颜色:item.color_code,面别:item.transform.side})
+  onProgress(5+Math.round(((i+1)/Math.max(draft.images.length,1))*70))
  }
+ signal?.throwIfAborted()
  const book=xlsx.utils.book_new()
  xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(draft.skus.map(v=>({稿号:draft.id,商品:draft.base.name,泰语标题:draft.title_th,描述:draft.description_th,颜色:v.color_code,尺码:v.size_code,SKU:v.sku,价格:draft.base.style.price,币种:draft.base.style.currency}))),'SKU')
  xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(rows),'图片')
  await fs.writeFile(path.join(destination,'product.xlsx'),xlsx.write(book,{type:'buffer',bookType:'xlsx'}))
+ onProgress(92)
+ signal?.throwIfAborted()
  await fs.writeFile(path.join(destination,'draft.json'),JSON.stringify({...draft,files:rows},null,2))
+ onProgress(100)
  }catch(e){await fs.rm(destination,{recursive:true,force:true});throw e}
 }
 
@@ -137,6 +144,19 @@ function createComposition(options,jobs,publish){
  }
  }finally{running=false}
  }
+ async function runExport(task){
+  if(task.controller)return
+  task.controller=new AbortController()
+  const stop=AbortSignal.any([signal,task.controller.signal])
+  try{
+   await exportDraft(task.folder,task.draft,id=>read(id,stop),{signal:stop,onProgress:progress=>{task.progress=progress;publish()}})
+   task.state='saved';task.progress=100
+   delete task.folder;delete task.draft
+  }catch(e){
+   task.state=stop.aborted?'cancelled':'failed'
+   task.error=stop.aborted?'用户取消导出':(e?.message||'导出资料包失败')
+  }finally{delete task.controller;publish()}
+ }
  return async input=>{
  if(!allowed('listCatalog')||!allowed('assetRead')||!allowed('assetDownload'))throw Error('denied')
  if(input.op==='list')return api('/publication-drafts')
@@ -145,13 +165,22 @@ function createComposition(options,jobs,publish){
  if(!draft)throw Error('invalid')
  const folder=await dialogs.draftDirectory()
  if(!folder)return null
- await exportDraft(folder,draft,id=>read(id,signal))
+  const task={key:'export-'+randomUUID(),name:'导出资料包 · '+(draft.base?.name||draft.id.slice(0,8)),state:'exporting',progress:1,kind:'export',folder,draft}
+  jobs.push(task);publish();void runExport(task)
  return true
  }
- if(!allowed('confirmSources')||!allowed('assetUpload')||!allowed('assetComplete'))throw Error('denied')
  if(input.op==='retry'||input.op==='cancel'){
- const task=jobs.find(j=>j.kind==='compose'&&j.key===input.id)
+ const task=jobs.find(j=>['compose','export'].includes(j.kind)&&j.key===input.id)
  if(!task)return
+ if(task.kind==='export'){
+  if(input.op==='cancel'&&['exporting'].includes(task.state)){
+   if(task.controller)task.controller.abort();else task.state='cancelled'
+  }else if(input.op==='retry'&&['failed','cancelled'].includes(task.state)){
+   task.state='exporting';task.progress=0;task.error='';void runExport(task)
+  }
+  publish();return
+ }
+   if(!allowed('confirmSources')||!allowed('assetUpload')||!allowed('assetComplete'))throw Error('denied')
  if(input.op==='cancel'&&task.state==='composing'){
  if(task.controller)task.controller.abort()
  else task.state='cancelled'

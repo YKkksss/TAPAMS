@@ -105,7 +105,7 @@ async function createPublicationMatrix(){
  if(!draft||!selectedShops.value.length){error.value='请至少选择一家可用店铺。';return}
  publishing.value=true;error.value=''
  try{
-  const reply=await window.pod.publications('matrix',{draft_id:draft.id,shop_ids:selectedShops.value})
+  const reply=await window.pod.publications('matrix',{draft_id:draft.id,shop_ids:selectedShops.value,simulation:true})
   if(!reply.ok)throw Error('投店任务创建失败，请刷新店铺状态后重试。')
   const value=reply.value as {count:number;reused:boolean}
   notice.value=value.reused?`已存在相同投店任务（${value.count} 家店铺）。`:`已创建 ${value.count} 个投店任务，可在任务中心查看进度。`
@@ -189,14 +189,14 @@ async function revise(d:Draft){
  <p>{{d.skus.map(s=>s.sku).join(' · ')}}</p></details>
  <div v-if="publishDraft" class="publish-panel">
   <div class="bar"><div><b><Store :size="16"/>投店矩阵</b><small>{{publishDraft.base.name}} · 稿号 {{publishDraft.id.slice(0,8)}}</small></div><button title="关闭" aria-label="关闭投店面板" @click="publishDraft=undefined">×</button></div>
-  <p class="muted">只创建内部投店任务，不会自动调用妙手上架。确认后可在任务中心继续处理。</p>
+  <p class="muted">仅在工作台内模拟逐店发布，不调用妙手或真实平台；结果会直接写入任务中心。</p>
   <div class="bar"><label class="search"><Search :size="16"/><input v-model="shopSearch" type="search" placeholder="搜索店铺、平台或站点" aria-label="搜索店铺"/></label><button @click="selectedShops=shops.filter(s=>s.enabled&&!s.removed).map(s=>s.id)"><CheckSquare :size="16"/>全选可用店铺</button><small>已选 {{selectedShops.length}} 家</small></div>
   <div v-if="!shopGroups.length" class="empty-shops">暂无可投递店铺，请先在店铺库同步或启用店铺。</div>
   <div v-for="[platform,rows] in shopGroups" :key="platform" class="shop-group">
    <div class="bar"><b>{{platform}}</b><small>{{rows.length}} 家</small><button @click="toggleGroup(rows)">{{rows.every(s=>selectedShops.includes(s.id))?'取消全选':'全选本平台'}}</button></div>
    <label v-for="shop in rows" :key="shop.id" class="shop-choice"><input v-model="selectedShops" type="checkbox" :value="shop.id"/><span>{{shop.name}}</span><small>{{platform}} · {{shop.site}}</small></label>
   </div>
-  <div class="publish-footer"><b>将创建 {{selectedShops.length}} 个店铺任务</b><button class="primary" :disabled="publishing||!selectedShops.length" @click="createPublicationMatrix"><Send :size="16"/>确认创建任务</button></div>
+  <div class="publish-footer"><b>将模拟 {{selectedShops.length}} 个店铺任务</b><button class="primary" :disabled="publishing||!selectedShops.length" @click="createPublicationMatrix"><Send :size="16"/>开始模拟发布</button></div>
  </div>
  </template>
 </section>

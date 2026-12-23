@@ -51,6 +51,8 @@ declare global {
   interface Window {
     pod: {
       connect():Promise<Result<Profile>>
+      rememberedUsername():Promise<Result<string|null>>
+      saveRememberedUsername(remember:boolean,username:string):Promise<Result<null>>
       login(data:{username:string;password:string;remember:boolean}):Promise<Result<Profile>>
       register(data:{username:string;password:string;remember:boolean}):Promise<Result<Profile>>
       logout():Promise<Result<null>>
@@ -68,7 +70,7 @@ declare global {
       deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
       shops(action:'list'|'create'|'update'|'delete'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|{id:string;removed:boolean;count?:number;platform?:string;site?:string}>>
-      publications(action:'list'|'get'|'matrix'|'retry',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[];version?:number;reason?:string}):Promise<Result<Publication[]|Publication|{batch_id:string;publication_ids:string[];count:number;reused:boolean}|{id:string;state:string}>>
+      publications(action:'list'|'get'|'matrix'|'retry',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[];simulation?:boolean;version?:number;reason?:string}):Promise<Result<Publication[]|Publication|{batch_id:string;publication_ids:string[];count:number;reused:boolean}|{id:string;state:string}>>
       taskControl(op:'cancelBatch'|'retryStep'|'resumeStep',params:{id:string;version:number;reason?:string}):Promise<Result<unknown>>
     }
     WorkspaceAppearance:{current:Appearance; update(data:Partial<Appearance>):void}

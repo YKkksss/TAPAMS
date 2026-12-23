@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/png"
@@ -43,6 +44,47 @@ func TestSuanzhouConnection(t *testing.T) {
 		if err == nil || calls != 1 || p.Submitted != connected || strings.Contains(p.reason, "private") || !connected && !strings.Contains(p.reason, "TLS") {
 			t.Fatal(p.reason, calls)
 		}
+	}
+}
+func TestSuanzhouRequestMatchesProviderContract(t *testing.T) {
+	defer func() { noRedirect.Transport = nil }()
+	var imageBytes bytes.Buffer
+	if err := png.Encode(&imageBytes, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	requests := 0
+	noRedirect.Transport = studioTransport(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.URL.String() != "https://relay.example/v1/images/generations" && r.URL.String() != "https://relay.example/v1/images/edits" {
+			t.Fatalf("错误算舟接口地址：%s", r.URL)
+		}
+		if r.Header.Get("Authorization") != "Bearer dummy" {
+			t.Fatal("缺少算舟 Bearer 凭据")
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.URL.Path == "/v1/images/generations" {
+			var payload map[string]string
+			if json.Unmarshal(body, &payload) != nil || payload["model"] != "gpt-image-2" || payload["size"] != "2x2" || payload["quality"] != "auto" || payload["response_format"] != "b64_json" {
+				t.Fatalf("生成请求体不符合接口契约：%s", body)
+			}
+		} else if !bytes.Contains(body, []byte("name=\"image[]\"")) || !bytes.Contains(body, []byte("name=\"response_format\"")) {
+			t.Fatalf("编辑请求未包含 image[] 或 response_format：%s", body)
+		}
+		return studioResponse(200, `{"model":"gpt-image-2","data":[{"b64_json":"`+base64.StdEncoding.EncodeToString(imageBytes.Bytes())+`"}]}`), nil
+	})
+	p := Suanzhou{Key: "dummy", BaseURL: "https://relay.example/v1", ResponseFormat: "b64_json"}
+	s := Settings{Model: "gpt-image-2", Width: 2, Height: 2}
+	if _, err := p.generate(context.Background(), s, "test", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.generate(context.Background(), s, "test", []image.Image{image.NewRGBA(image.Rect(0, 0, 2, 2))}); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 {
+		t.Fatalf("请求次数错误：%d", requests)
 	}
 }
 func TestSuanzhouReceipt(t *testing.T) {

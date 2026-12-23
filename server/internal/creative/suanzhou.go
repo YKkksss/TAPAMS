@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -20,23 +21,29 @@ import (
 )
 
 type Suanzhou struct {
-	Key       string
-	Submitted bool
-	reason    string
-	requestID string
-	receipts  []receipt
-	save      func([]receipt)
-	Seal      func(map[string]string) ([]byte, string, error)
-	Open      func([]byte) (map[string]string, error)
-	again     bool
+	Key            string
+	BaseURL        string
+	ResponseFormat string
+	Submitted      bool
+	reason         string
+	requestID      string
+	receipts       []receipt
+	save           func([]receipt)
+	Seal           func(map[string]string) ([]byte, string, error)
+	Open           func([]byte) (map[string]string, error)
+	again          bool
 }
 
 var noRedirect = &http.Client{Timeout: 8 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 var errProvider = errors.New("算舟响应未通过校验")
+const defaultImageBaseURL = "https://api.suanzhou.vip/v1"
 
 // 只提交一次。仅在没有取得连接时，才能断定请求未送达。
 func (p *Suanzhou) generate(ctx context.Context, s Settings, prompt string, refs []image.Image) (image.Image, error) {
 	fields := map[string]string{"model": s.Model, "quality": "auto", "size": fmt.Sprintf("%dx%d", s.Width, s.Height), "prompt": prompt}
+	if strings.EqualFold(strings.TrimSpace(p.ResponseFormat), "b64_json") {
+		fields["response_format"] = "b64_json"
+	}
 	var body bytes.Buffer
 	endpoint, ctype := "/images/generations", "application/json"
 	if len(refs) == 0 {
@@ -64,7 +71,11 @@ func (p *Suanzhou) generate(ctx context.Context, s Settings, prompt string, refs
 			return nil, err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.suanzhou.vip/v1"+endpoint, &body)
+	base := strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
+	if base == "" {
+		base = defaultImageBaseURL
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", base+endpoint, &body)
 	if err != nil {
 		return nil, err
 	}

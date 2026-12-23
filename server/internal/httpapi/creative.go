@@ -34,7 +34,11 @@ func StudioCredential(ctx context.Context, q *db.Queries, org uuid.UUID) string 
 	return ""
 }
 func StudioProvider(ctx context.Context, q *db.Queries, org uuid.UUID) *creative.Suanzhou {
-	p := &creative.Suanzhou{Key: StudioCredential(ctx, q, org)}
+	p := &creative.Suanzhou{
+		Key:            StudioCredential(ctx, q, org),
+		BaseURL:        strings.TrimSpace(os.Getenv("SUANZHOU_IMAGE_BASE_URL")),
+		ResponseFormat: strings.TrimSpace(os.Getenv("SUANZHOU_IMAGE_RESPONSE_FORMAT")),
+	}
 	if vault, err := newCredentialVault(os.Getenv("TAPAMS_CREDENTIAL_KEY")); err == nil {
 		p.Seal, p.Open = vault.seal, vault.open
 	}

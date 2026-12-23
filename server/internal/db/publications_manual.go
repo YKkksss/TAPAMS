@@ -124,7 +124,7 @@ func (q *Queries) CreatePublicationMatrix(ctx context.Context, org, member uuid.
 		input, _ := json.Marshal(map[string]any{"draft_id": in.DraftID, "shop_id": shopID, "mode": mode, "real_publish": false})
 		executor, state := "human", "waiting_human"
 		if in.Simulation { executor, state = "simulation", "queued" }
-		if _, err = q.db.Exec(ctx, `INSERT INTO app.steps(id,org_id,batch_id,step_key,kind,executor,shop_id,state,input,progress) VALUES($1,$2,$3,$4,'publish',$5,$6,$7,0)`, stepID, org, batchID, "shop-"+shopID.String(), shopID, state, input); err != nil {
+		if _, err = q.db.Exec(ctx, `INSERT INTO app.steps(id,org_id,batch_id,step_key,kind,executor,shop_id,state,input,progress) VALUES($1,$2,$3,$4,'publish',$5,$6,$7,$8,0)`, stepID, org, batchID, "shop-"+shopID.String(), executor, shopID, state, input); err != nil {
 			return PublicationMatrixResult{}, err
 		}
 		shopSnapshot, _ := json.Marshal(shopSnapshots[shopID])

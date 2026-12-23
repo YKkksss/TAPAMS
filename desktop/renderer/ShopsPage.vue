@@ -8,6 +8,12 @@ const loading=ref(false), saving=ref(false), syncing=ref(false), error=ref(''), 
 const editor=ref<Shop|null>(null)
 const dialogOpen=ref(false)
 const draft=ref({platform:'temu',site:'th',external_shop_id:'',name:'',enabled:true})
+const syncTarget=ref('tiktok:TH')
+const syncTargets=[
+ {value:'tiktok:TH',label:'TikTok 泰国'},
+ {value:'shopee:TH',label:'虾皮 泰国'},
+ {value:'pddkj:PDDKJ',label:'Temu 全托'}
+]
 const visible=computed(()=>shops.value.filter(item=>includeRemoved.value||!item.removed))
 function startCreate(){ editor.value=null; draft.value={platform:'temu',site:'th',external_shop_id:'',name:'',enabled:true}; dialogOpen.value=true; error.value=''; notice.value='' }
 function startEdit(shop:Shop){ editor.value=shop; draft.value={platform:shop.platform,site:shop.site,external_shop_id:shop.external_shop_id,name:shop.name,enabled:shop.enabled}; dialogOpen.value=true; error.value=''; notice.value='' }
@@ -35,9 +41,11 @@ async function remove(shop:Shop){
 }
 async function syncMiaoshou(){
  if(syncing.value) return
- syncing.value=true; error.value=''; notice.value='正在从妙手读取 Temu 全托店铺…'
- const reply=await window.pod.shops('sync',{platform:'pddkj',site:'PDDKJ'})
- if(reply.ok){ const result=reply.value as {count?:number}; notice.value=`妙手同步完成，新增或更新 ${result.count||0} 家店铺。`; await load() }
+ const [platform,site]=syncTarget.value.split(':')
+ const target=syncTargets.find(item=>item.value===syncTarget.value)?.label||`${platform} ${site}`
+ syncing.value=true; error.value=''; notice.value=`正在从妙手读取 ${target} 店铺…`
+ const reply=await window.pod.shops('sync',{platform,site})
+ if(reply.ok){ const result=reply.value as {count?:number}; notice.value=`妙手同步完成，${target} 新增或更新 ${result.count||0} 家店铺。`; await load() }
  else if(reply.error==='conflict') error.value='妙手凭据未配置，请先在设置中填写 AppKey 和 AppSecret。'
  else error.value='妙手店铺同步失败，请检查凭据、授权权限和服务器网络。'
  syncing.value=false
@@ -50,7 +58,7 @@ onMounted(()=>void load())
  <section class="shops-page">
   <div class="page-toolbar">
    <div><p class="eyebrow">工作空间资源</p><h2><Store/>店铺库</h2><p class="muted">维护本地店铺资料，后续可作为发布稿的目标店铺。</p></div>
-   <div class="toolbar-actions"><button :disabled="syncing" @click="syncMiaoshou"><RefreshCw :class="{spin:syncing}"/>从妙手同步</button><button class="primary" @click="startCreate"><Plus/>添加店铺</button></div>
+   <div class="toolbar-actions"><label class="sync-target">同步平台<select v-model="syncTarget" :disabled="syncing" aria-label="妙手同步平台"><option v-for="target in syncTargets" :key="target.value" :value="target.value">{{target.label}}</option></select></label><button :disabled="syncing" @click="syncMiaoshou"><RefreshCw :class="{spin:syncing}"/>从妙手同步</button><button class="primary" @click="startCreate"><Plus/>添加店铺</button></div>
   </div>
   <p v-if="error" class="notice error" role="alert">{{error}}</p><p v-if="notice" class="notice" role="status">{{notice}}</p>
   <div class="toolbar-row">
@@ -82,5 +90,5 @@ onMounted(()=>void load())
 </template>
 
 <style scoped>
-.shops-page{display:grid;gap:18px}.page-toolbar,.toolbar-row,.shop-head,.shop-row,.dialog-head,.dialog-actions,.two-col{display:flex;align-items:center;gap:14px}.page-toolbar{justify-content:space-between;align-items:flex-end}.toolbar-actions{display:flex;gap:10px;flex-wrap:wrap}.toolbar-actions button{display:inline-flex;align-items:center;gap:7px}.page-toolbar h2,.dialog-head h3{display:flex;align-items:center;gap:9px;margin:5px 0}.eyebrow{margin:0;color:var(--accent);font-size:12px}.muted{color:var(--muted);margin:4px 0;font-size:13px}.toolbar-row{padding:12px;border:1px solid var(--line);background:var(--cockpit-panel)}.toolbar-row input[type=search]{flex:1;min-width:220px}.check{display:flex;align-items:center;gap:7px;white-space:nowrap}.check input{accent-color:var(--accent)}.shop-table{border:1px solid var(--line);background:var(--cockpit-panel)}.shop-head,.shop-row{display:grid;grid-template-columns:1.4fr 1fr 1.2fr .8fr 110px;padding:13px 16px}.shop-head{color:var(--muted);font-size:12px;border-bottom:1px solid var(--line)}.shop-row{border-bottom:1px solid var(--line);min-height:64px}.shop-row:last-child{border-bottom:0}.shop-row strong,.shop-row small{display:block}.shop-row small{color:var(--muted);font-size:12px;margin-top:3px}.shop-row code{font-size:12px;overflow-wrap:anywhere}.removed{opacity:.56}.status{font-size:12px}.status[data-state=active]{color:#63d6a0}.status[data-state=inactive]{color:var(--muted)}.row-actions{display:flex;gap:6px}.danger{color:#ef8c8c}.empty-state{min-height:260px;display:grid;place-items:center;align-content:center;gap:10px;border:1px dashed var(--line);color:var(--muted)}.empty-state strong{color:var(--text)}.notice{padding:10px 12px;border-left:3px solid var(--accent);background:var(--cockpit-panel)}.notice.error{border-color:#ef8c8c}.dialog-backdrop{position:fixed;inset:0;display:grid;place-items:center;background:#0008;z-index:10}.shop-dialog{width:min(520px,calc(100vw - 32px));border:1px solid var(--line);background:var(--cockpit-panel);color:var(--text);padding:22px;display:grid;gap:15px}.shop-dialog label{display:grid;gap:6px}.dialog-head{justify-content:space-between}.dialog-actions{justify-content:flex-end}.two-col>*{flex:1}.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:760px){.shop-head{display:none}.shop-row{grid-template-columns:1fr 1fr;gap:8px}.shop-row>:last-child{grid-column:2}.page-toolbar{align-items:flex-start;gap:12px}.toolbar-row{flex-wrap:wrap}.toolbar-row input[type=search]{flex-basis:100%}}
+.shops-page{display:grid;gap:18px}.page-toolbar,.toolbar-row,.shop-head,.shop-row,.dialog-head,.dialog-actions,.two-col{display:flex;align-items:center;gap:14px}.page-toolbar{justify-content:space-between;align-items:flex-end}.toolbar-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.toolbar-actions button{display:inline-flex;align-items:center;gap:7px}.sync-target{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;white-space:nowrap}.sync-target select{min-width:130px}.page-toolbar h2,.dialog-head h3{display:flex;align-items:center;gap:9px;margin:5px 0}.eyebrow{margin:0;color:var(--accent);font-size:12px}.muted{color:var(--muted);margin:4px 0;font-size:13px}.toolbar-row{padding:12px;border:1px solid var(--line);background:var(--cockpit-panel)}.toolbar-row input[type=search]{flex:1;min-width:220px}.check{display:flex;align-items:center;gap:7px;white-space:nowrap}.check input{accent-color:var(--accent)}.shop-table{border:1px solid var(--line);background:var(--cockpit-panel)}.shop-head,.shop-row{display:grid;grid-template-columns:1.4fr 1fr 1.2fr .8fr 110px;padding:13px 16px}.shop-head{color:var(--muted);font-size:12px;border-bottom:1px solid var(--line)}.shop-row{border-bottom:1px solid var(--line);min-height:64px}.shop-row:last-child{border-bottom:0}.shop-row strong,.shop-row small{display:block}.shop-row small{color:var(--muted);font-size:12px;margin-top:3px}.shop-row code{font-size:12px;overflow-wrap:anywhere}.removed{opacity:.56}.status{font-size:12px}.status[data-state=active]{color:#63d6a0}.status[data-state=inactive]{color:var(--muted)}.row-actions{display:flex;gap:6px}.danger{color:#ef8c8c}.empty-state{min-height:260px;display:grid;place-items:center;align-content:center;gap:10px;border:1px dashed var(--line);color:var(--muted)}.empty-state strong{color:var(--text)}.notice{padding:10px 12px;border-left:3px solid var(--accent);background:var(--cockpit-panel)}.notice.error{border-color:#ef8c8c}.dialog-backdrop{position:fixed;inset:0;display:grid;place-items:center;background:#0008;z-index:10}.shop-dialog{width:min(520px,calc(100vw - 32px));border:1px solid var(--line);background:var(--cockpit-panel);color:var(--text);padding:22px;display:grid;gap:15px}.shop-dialog label{display:grid;gap:6px}.dialog-head{justify-content:space-between}.dialog-actions{justify-content:flex-end}.two-col>*{flex:1}.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:760px){.shop-head{display:none}.shop-row{grid-template-columns:1fr 1fr;gap:8px}.shop-row>:last-child{grid-column:2}.page-toolbar{align-items:flex-start;gap:12px}.toolbar-row{flex-wrap:wrap}.toolbar-row input[type=search]{flex-basis:100%}}
 </style>

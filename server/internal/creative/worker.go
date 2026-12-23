@@ -239,8 +239,15 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 		if len(images) != faces {
 			return Invalid
 		}
+		resultWidth, resultHeight := 0, 0
 		for i, img := range images {
-			if img == nil || img.Bounds().Dx() != s.Width || img.Bounds().Dy() != s.Height {
+			if img == nil || img.Bounds().Dx() <= 0 || img.Bounds().Dy() <= 0 || img.Bounds().Dx() > 32000000/img.Bounds().Dy() {
+				return Invalid
+			}
+			if i == 0 {
+				resultWidth, resultHeight = img.Bounds().Dx(), img.Bounds().Dy()
+				out.Width, out.Height = resultWidth, resultHeight
+			} else if img.Bounds().Dx() != resultWidth || img.Bounds().Dy() != resultHeight {
 				return Invalid
 			}
 			var data bytes.Buffer
@@ -254,8 +261,8 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 			f.Asset = uuid.New()
 			key := w.Org.String() + "/print_art/" + f.Asset.String() + ".png"
 			visible, alpha := false, false
-			for y := 0; y < s.Height && !(visible && alpha); y++ {
-				for x := 0; x < s.Width; x++ {
+			for y := 0; y < resultHeight && !(visible && alpha); y++ {
+				for x := 0; x < resultWidth; x++ {
 					_, _, _, a := img.At(x, y).RGBA()
 					visible = visible || a != 0
 					alpha = alpha || a != 65535
@@ -307,7 +314,7 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 			}
 		}
 		for _, f := range files {
-			if err := q.SaveCreativeAsset(parent, w.Org, f.id, store.Bucket(), f.key, f.sha[:], f.size, s.Width, s.Height, f.alpha); err != nil {
+			if err := q.SaveCreativeAsset(parent, w.Org, f.id, store.Bucket(), f.key, f.sha[:], f.size, out.Width, out.Height, f.alpha); err != nil {
 				return err
 			}
 		}

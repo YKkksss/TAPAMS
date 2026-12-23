@@ -87,6 +87,21 @@ func TestSuanzhouRequestMatchesProviderContract(t *testing.T) {
 		t.Fatalf("请求次数错误：%d", requests)
 	}
 }
+func TestSuanzhouAcceptsValidProviderDimensions(t *testing.T) {
+	defer func() { noRedirect.Transport = nil }()
+	var imageBytes bytes.Buffer
+	if err := png.Encode(&imageBytes, image.NewRGBA(image.Rect(0, 0, 3, 2))); err != nil {
+		t.Fatal(err)
+	}
+	noRedirect.Transport = studioTransport(func(*http.Request) (*http.Response, error) {
+		return studioResponse(200, `{"data":[{"b64_json":"`+base64.StdEncoding.EncodeToString(imageBytes.Bytes())+`"} ]}`), nil
+	})
+	p := Suanzhou{Key: "dummy", BaseURL: "https://relay.example/v1", ResponseFormat: "b64_json"}
+	img, err := p.generate(context.Background(), Settings{Model: "gpt-image-2", Width: 2, Height: 2}, "test", nil)
+	if err != nil || img.Bounds().Dx() != 3 || img.Bounds().Dy() != 2 {
+		t.Fatalf("应保留服务商合法返回尺寸：%v %v", img.Bounds(), err)
+	}
+}
 func TestSuanzhouReceipt(t *testing.T) {
 	orig := downloads.Transport
 	defer func() { noRedirect.Transport = nil; downloads.Transport = orig }()

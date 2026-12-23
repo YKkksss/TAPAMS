@@ -96,12 +96,12 @@ func (p *Suanzhou) fail(reason string, again bool) (image.Image, error) {
 
 func (p *Suanzhou) decode(b []byte, s Settings) (image.Image, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
-	if err != nil || cfg.Width != s.Width || cfg.Height != s.Height {
-		return p.fail("图片格式或尺寸与任务不符", false)
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 32000000/cfg.Height {
+		return p.fail("返回图片格式或尺寸无效", false)
 	}
 	img, _, err := image.Decode(bytes.NewReader(b))
 	if err != nil {
-		return p.fail("返回图片损坏", false)
+		return p.fail("返回图片格式暂不支持或已损坏", false)
 	}
 	p.reason, p.again = "", false
 	return img, nil

@@ -18,7 +18,7 @@ func TestRouter(t *testing.T) {
 		{"GET", "/healthz", true, 200, ""},
 		{"GET", "/readyz", false, 200, ""},
 		{"GET", "/readyz", true, 503, "NOT_READY"},
-		{"GET", "/api/v1/shops", false, 404, "NOT_FOUND"},
+		{"GET", "/api/v1/shops", false, 401, "SESSION_EXPIRED"},
 		{"POST", "/healthz", false, 405, "METHOD_NOT_ALLOWED"},
 	} {
 		t.Run(test.method+test.path, func(t *testing.T) {

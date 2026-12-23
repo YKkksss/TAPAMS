@@ -24,4 +24,5 @@ contextBridge.exposeInMainWorld('pod', {
   saveIntegration: (provider, fields) => ipcRenderer.invoke('pod:saveIntegration',{provider,fields}),
   deleteIntegration: provider => ipcRenderer.invoke('pod:deleteIntegration',provider),
   catalog: (action, params) => ipcRenderer.invoke('pod:catalog',{action,params})
+  ,shops: (action, params) => ipcRenderer.invoke('pod:shops',{action,params})
 });

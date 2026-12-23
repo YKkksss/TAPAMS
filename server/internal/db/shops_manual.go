@@ -1,0 +1,119 @@
+package db
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+var ErrShopConflict = errors.New("店铺已存在或状态不允许")
+
+type ShopRow struct {
+	ID, IntegrationID, OrgID uuid.UUID
+	Platform, Site, ExternalShopID, Name, AuthState string
+	AuthExpiresAt, LastSyncedAt, RemovedAt, CreatedAt, UpdatedAt *time.Time
+	RowVersion int64
+}
+type ShopWriteParams struct {
+	OrgID          uuid.UUID
+	IntegrationID  uuid.UUID
+	Platform       string
+	Site           string
+	ExternalShopID string
+	Name           string
+}
+
+func (q *Queries) ensureManualIntegration(ctx context.Context, org uuid.UUID) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := q.db.QueryRow(ctx, `
+		SELECT id FROM app.integrations
+		WHERE org_id=$1 AND provider='manual' AND account_key='local' AND state='active'
+		ORDER BY created_at LIMIT 1`, org).Scan(&id)
+	if err == nil { return id, nil }
+	if !errors.Is(err, pgx.ErrNoRows) { return uuid.Nil, err }
+	id = uuid.New()
+	_, err = q.db.Exec(ctx, `INSERT INTO app.integrations(id,org_id,provider,account_key,credential_ref,state)
+		VALUES($1,$2,'manual','local','local','active')`, id, org)
+	return id, err
+}
+
+func (q *Queries) ListShops(ctx context.Context, org uuid.UUID, keyword string, includeRemoved bool) ([]ShopRow, error) {
+	keyword = strings.TrimSpace(keyword)
+	rows, err := q.db.Query(ctx, `
+		SELECT id,org_id,integration_id,platform,site,external_shop_id,name,auth_state,
+		 auth_expires_at,last_synced_at,removed_at,created_at,updated_at,row_version
+		FROM app.shops
+		WHERE org_id=$1 AND ($2 OR removed_at IS NULL)
+		 AND ($3='' OR name ILIKE '%'||$3||'%' OR external_shop_id ILIKE '%'||$3||'%' OR platform ILIKE '%'||$3||'%')
+		ORDER BY removed_at NULLS FIRST, updated_at DESC, id DESC`, org, includeRemoved, keyword)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	result := make([]ShopRow, 0)
+	for rows.Next() {
+		var v ShopRow
+		if err := rows.Scan(&v.ID,&v.OrgID,&v.IntegrationID,&v.Platform,&v.Site,&v.ExternalShopID,&v.Name,&v.AuthState,
+			&v.AuthExpiresAt,&v.LastSyncedAt,&v.RemovedAt,&v.CreatedAt,&v.UpdatedAt,&v.RowVersion); err != nil { return nil, err }
+		result = append(result, v)
+	}
+	return result, rows.Err()
+}
+
+func (q *Queries) CreateShop(ctx context.Context, p ShopWriteParams) (ShopRow, error) {
+	if p.IntegrationID == uuid.Nil {
+		var err error
+		p.IntegrationID, err = q.ensureManualIntegration(ctx, p.OrgID)
+		if err != nil { return ShopRow{}, err }
+	}
+	id := uuid.New()
+	var v ShopRow
+	err := q.db.QueryRow(ctx, `
+		INSERT INTO app.shops(id,org_id,integration_id,platform,site,external_shop_id,name,auth_state)
+		VALUES($1,$2,$3,$4,$5,$6,$7,'active')
+		RETURNING id,org_id,integration_id,platform,site,external_shop_id,name,auth_state,
+		 auth_expires_at,last_synced_at,removed_at,created_at,updated_at,row_version`,
+		id,p.OrgID,p.IntegrationID,strings.TrimSpace(p.Platform),strings.TrimSpace(p.Site),strings.TrimSpace(p.ExternalShopID),strings.TrimSpace(p.Name)).Scan(
+		&v.ID,&v.OrgID,&v.IntegrationID,&v.Platform,&v.Site,&v.ExternalShopID,&v.Name,&v.AuthState,
+		&v.AuthExpiresAt,&v.LastSyncedAt,&v.RemovedAt,&v.CreatedAt,&v.UpdatedAt,&v.RowVersion)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate") { return ShopRow{}, ErrShopConflict }
+		return ShopRow{}, err
+	}
+	return v, nil
+}
+
+func (q *Queries) UpdateShop(ctx context.Context, org, id uuid.UUID, name string, enabled bool, rowVersion int64) (ShopRow, error) {
+	state := "revoked"
+	if enabled { state = "active" }
+	var v ShopRow
+	err := q.db.QueryRow(ctx, `
+		UPDATE app.shops SET name=$3,auth_state=$4,updated_at=clock_timestamp(),row_version=row_version+1
+		WHERE org_id=$1 AND id=$2 AND removed_at IS NULL AND row_version=$5
+		RETURNING id,org_id,integration_id,platform,site,external_shop_id,name,auth_state,
+		 auth_expires_at,last_synced_at,removed_at,created_at,updated_at,row_version`,
+		org,id,strings.TrimSpace(name),state,rowVersion).Scan(
+		&v.ID,&v.OrgID,&v.IntegrationID,&v.Platform,&v.Site,&v.ExternalShopID,&v.Name,&v.AuthState,
+		&v.AuthExpiresAt,&v.LastSyncedAt,&v.RemovedAt,&v.CreatedAt,&v.UpdatedAt,&v.RowVersion)
+	if errors.Is(err, pgx.ErrNoRows) { return ShopRow{}, ErrShopConflict }
+	return v, err
+}
+
+func (q *Queries) ArchiveShop(ctx context.Context, org, id, member uuid.UUID) error {
+	tag, err := q.db.Exec(ctx, `UPDATE app.shops SET removed_at=clock_timestamp(),removed_by=$3,auth_state='revoked',updated_at=clock_timestamp(),row_version=row_version+1
+		WHERE org_id=$1 AND id=$2 AND removed_at IS NULL`, org,id,member)
+	if err != nil { return err }
+	if tag.RowsAffected() != 1 { return pgx.ErrNoRows }
+	return nil
+}
+
+func ShopFromRow(v ShopRow) map[string]any {
+	return map[string]any{
+		"id":v.ID,"platform":v.Platform,"site":v.Site,"external_shop_id":v.ExternalShopID,"name":v.Name,
+		"enabled":v.AuthState=="active" && v.RemovedAt==nil,"auth_state":v.AuthState,"removed":v.RemovedAt!=nil,
+		"auth_expires_at":v.AuthExpiresAt,"last_synced_at":v.LastSyncedAt,"created_at":v.CreatedAt,"updated_at":v.UpdatedAt,"row_version":v.RowVersion,
+	}
+}
+

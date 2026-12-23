@@ -281,6 +281,21 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       }
       return result;
     }
+    if (action === 'shops') {
+      check(['list','create','update','delete'].includes(input?.action));
+      const op=input.action, params=input.params && typeof input.params==='object'&&!Array.isArray(input.params)?input.params:{};
+      if (op==='list') {
+        if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
+        const keyword=typeof params.keyword==='string'?params.keyword:'';
+        const includeRemoved=params.include_removed===true?'true':'false';
+        return await authorized('/shops?keyword='+encodeURIComponent(keyword)+'&include_removed='+includeRemoved);
+      }
+      if (!current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
+      let path='/shops',method='POST',body=params;
+      if(op==='update'){check(valid(params.id));path+='/'+encodeURIComponent(params.id);method='PUT';body=params.body;}
+      else if(op==='delete'){check(valid(params.id));path+='/'+encodeURIComponent(params.id);method='DELETE';body=undefined;}
+      return await authorized(path,method,body);
+    }
     throw new Failure('denied');
   }
 

@@ -2634,6 +2634,37 @@
         }
       }
     },
+    "/shops": {
+      "get": {
+        "tags": ["店铺库"],
+        "summary": "查询组织店铺",
+        "operationId": "listShops",
+        "parameters": [
+          {"name":"keyword","in":"query","schema":{"type":"string"}},
+          {"name":"include_removed","in":"query","schema":{"type":"boolean","default":false}}
+        ],
+        "responses": {"200":{"description":"店铺列表","content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Shop"}}}}},"default":{"$ref":"#/components/responses/Errordefault"}}
+      },
+      "post": {
+        "tags": ["店铺库"],
+        "summary": "添加本地店铺",
+        "operationId": "createShop",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ShopCreate"}}}},
+        "responses": {"200":{"description":"店铺已添加","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Shop"}}}},"default":{"$ref":"#/components/responses/Errordefault"}}
+      }
+    },
+    "/shops/{id}": {
+      "put": {
+        "tags": ["店铺库"], "summary":"编辑店铺","operationId":"updateShop",
+        "parameters":[{"$ref":"#/components/parameters/Id"}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ShopUpdate"}}}},
+        "responses":{"200":{"description":"店铺已更新","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Shop"}}}},"default":{"$ref":"#/components/responses/Errordefault"}}
+      },
+      "delete": {
+        "tags":["店铺库"],"summary":"软删除店铺","operationId":"archiveShop","parameters":[{"$ref":"#/components/parameters/Id"}],
+        "responses":{"200":{"description":"店铺已移除"},"default":{"$ref":"#/components/responses/Errordefault"}}
+      }
+    },
     "/generations": {
       "get": {
         "tags": [
@@ -9651,6 +9682,26 @@
           "width",
           "height"
         ]
+      },
+      "Shop": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","format":"uuid"},
+          "platform": {"type":"string"}, "site": {"type":"string"},
+          "external_shop_id": {"type":"string"}, "name": {"type":"string"},
+          "enabled": {"type":"boolean"}, "removed": {"type":"boolean"},
+          "auth_state": {"type":"string"}, "row_version": {"type":"integer"},
+          "created_at": {"type":"string","format":"date-time"}, "updated_at": {"type":"string","format":"date-time"}
+        },
+        "required": ["id","platform","site","external_shop_id","name","enabled","removed","row_version"]
+      },
+      "ShopCreate": {
+        "type":"object","required":["platform","site","external_shop_id","name"],
+        "properties":{"platform":{"type":"string","maxLength":40},"site":{"type":"string","maxLength":40},"external_shop_id":{"type":"string","maxLength":160},"name":{"type":"string","maxLength":120}}
+      },
+      "ShopUpdate": {
+        "type":"object","required":["name","enabled","row_version"],
+        "properties":{"name":{"type":"string","maxLength":120},"enabled":{"type":"boolean"},"row_version":{"type":"integer","minimum":1}}
       },
       "StudioJob": {
         "type": "object",

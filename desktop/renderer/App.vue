@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {onMounted,onUnmounted,ref} from 'vue'
-import {Orbit, House, Inbox, Settings2, Menu, Monitor, LogOut, RefreshCw, Images, PackageOpen} from '@lucide/vue'
+import {Orbit, House, Inbox, Settings2, Menu, Monitor, LogOut, RefreshCw, Images, PackageOpen, Store} from '@lucide/vue'
 import HomePage from './HomePage.vue'
 import SourcingPage from './SourcingPage.vue'
 import PrintsPage from './PrintsPage.vue'
@@ -11,6 +11,7 @@ import AccountPage from './AccountPage.vue'
 import InboxPage from './InboxPage.vue'
 import CatalogPage from './CatalogPage.vue'
 import CompositionPage from './CompositionPage.vue'
+import ShopsPage from './ShopsPage.vue'
 import {Layers} from '@lucide/vue'
 import SettingsPage from './SettingsPage.vue'
 import TransferBar from './TransferBar.vue'
@@ -19,7 +20,7 @@ const station = ref<Profile|null>(null)
 const initialized = ref(false)
 const leaving = ref(false)
 const reconnecting = ref(false)
-const titles = {home:'首页',sources:'选品中心',prints:'印花中心',studio:'AI 创作中心',catalog:'商品库',compose:'商品组合与发布稿',inbox:'任务中心',settings:'设置'}
+const titles = {home:'首页',sources:'选品中心',prints:'印花中心',studio:'AI 创作中心',catalog:'商品库',shops:'店铺库',compose:'商品组合与发布稿',inbox:'任务中心',settings:'设置'}
 const studioSelection=ref<string[]>([])
 const compositionSelection=ref<string[]>([])
 function composeFrom(ids:string[]){
@@ -174,6 +175,7 @@ onUnmounted(() => {
           <a href="#/prints" :aria-current="page==='prints'?'page':undefined"><Palette/>印花中心<i v-if="page==='prints'" class="ws-shell-active-dot"/></a>
           <a href="#/studio" :aria-current="page==='studio'?'page':undefined"><Sparkles/>AI 创作中心<i v-if="page==='studio'" class="ws-shell-active-dot"/></a>
           <a href="#/catalog" :aria-current="page==='catalog'?'page':undefined"><PackageOpen/>商品库<i v-if="page==='catalog'" class="ws-shell-active-dot"/></a>
+          <a href="#/shops" :aria-current="page==='shops'?'page':undefined"><Store/>店铺库<i v-if="page==='shops'" class="ws-shell-active-dot"/></a>
           <a href="#/compose" :aria-current="page==='compose'?'page':undefined"><Layers/>组合与发布稿<i v-if="page==='compose'" class="ws-shell-active-dot"/></a>
           <a href="#/inbox" :aria-current="page==='inbox'?'page':undefined"><Inbox/>任务中心<i v-if="page==='inbox'" class="ws-shell-active-dot"/></a>
           <a href="#/settings" :aria-current="page==='settings'?'page':undefined"><Settings2/>设置<i v-if="page==='settings'" class="ws-shell-active-dot"/></a>
@@ -202,6 +204,7 @@ onUnmounted(() => {
       <PrintsPage v-else-if="page==='prints'" :profile="station" :batches="batches" @create="createFrom" @batch="openBatch" @compose="composeFrom"/>
       <StudioPage v-else-if="page==='studio'" :initial="studioSelection" :batch="studioBatch" @consumed="studioSelection=[];studioBatch=''"/>
       <CatalogPage v-else-if="page==='catalog'" :profile="station"/>
+      <ShopsPage v-else-if="page==='shops'"/>
       <CompositionPage v-else-if="page==='compose'" :profile="station" :initial="compositionSelection" @consumed="compositionSelection=[]"/>
       <SettingsPage v-else-if="page==='settings'" :profile="station" :look="appearance" @change="setLook"/>
       <InboxPage v-else :rows="batches" :runtime="station.runtime" :busy="busy" :error="!!warning" :can-read="!!station && !warning" @refresh="sync()" @batch="openBatch"/>

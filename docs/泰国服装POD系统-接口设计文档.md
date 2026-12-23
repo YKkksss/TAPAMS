@@ -208,6 +208,15 @@ sequenceDiagram
 | 选择入库 `adoptGeneration` | `POST /generations/{id}/adopt` | confirmSources | steps：候选步骤 UUID 数组 | 200 {id} | 同一候选重复入库不新建版本；模拟图不得正式发号。 |
 | 重试 `retryGeneration` | `POST /generations/{id}/retry` | confirmSources | 无 | 200 {id} | 仅 failed 步骤，结果未知不重发。 |
 | 回查 `recheckGeneration` | `POST /generations/{id}/recheck` | confirmSources | 无 | 200 {id} | 仅将本批次有完整加密回执、未在回查的 uncertain 候选排队只读查询一次。无符合项返回 409，不触发生成。 |
+
+### 3.7 店铺库
+
+| 操作 | 方法和路径 | 权限与约束 | 请求 | 成功 | 业务规则 |
+| --- | --- | --- | --- | --- | --- |
+| 查询店铺 | `GET /shops?keyword=&include_removed=false` | 登录成员、复用 `listCatalog` | 无 | 200 `Shop[]` | 默认只返回未移除店铺；按名称、平台和外部店铺 ID 搜索。 |
+| 添加本地店铺 | `POST /shops` | 运营/管理员、复用 `manageCatalog` | `platform`、`site`、`external_shop_id`、`name` | 200 `Shop` | 组织内唯一；使用本地维护集成占位，不调用平台接口。 |
+| 编辑店铺 | `PUT /shops/{id}` | 运营/管理员、复用 `manageCatalog` | `name`、`enabled`、`row_version` | 200 `Shop` | 乐观锁更新；平台、站点和外部 ID 创建后冻结。 |
+| 移除店铺 | `DELETE /shops/{id}` | 运营/管理员、复用 `manageCatalog` | 无 | 200 `{id, removed:true}` | 软删除，已有发布记录不删除；后续发布选择器不再展示。 |
 | 取消 `cancelGeneration` | `POST /generations/{id}/cancel` | confirmSources | 无 | 200 {id} | 仅取消排队项，已执行的结果保留。 |
 
 ### 3.6 合规与终审

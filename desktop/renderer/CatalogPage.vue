@@ -80,7 +80,11 @@ const templateSets = computed(() => {
   const product = productRecord.value
   return product ? listTemplateSets(product, rules) : []
 })
-const activeDraft = computed(() => activeTemplateDraft(state))
+const activeDraft = computed(() => {
+  const draft = activeTemplateDraft(state)
+  normalizeTemplateDraft(draft)
+  return draft
+})
 const allowedColors = computed(() => {
   const product = productRecord.value
   if (!product) return []
@@ -133,6 +137,45 @@ function remoteStyleToProduct(raw: any): ProductRecord | null {
   }
 }
 
+const DEFAULT_REGION_PLACEMENT = {x: 0.1, y: 0.1, width: 0.8, height: 0.8, rotation_deg: 0}
+
+function finiteOr(value: unknown, fallback: number): number {
+  const parsed = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
+function normalizeTemplateRegions(raw: any): Array<{side: 'front' | 'back'; placement: typeof DEFAULT_REGION_PLACEMENT}> {
+  const candidates = Array.isArray(raw)
+    ? raw
+    : (raw && Array.isArray(raw.placements) ? raw.placements : [])
+  return candidates.map((region: any) => {
+    const source = region && typeof region === 'object' ? region : {}
+    const rawPlacement = source.placement && typeof source.placement === 'object'
+      ? source.placement
+      : source
+    return {
+      side: source.side === 'back' ? 'back' : 'front',
+      placement: {
+        x: finiteOr(rawPlacement.x, DEFAULT_REGION_PLACEMENT.x),
+        y: finiteOr(rawPlacement.y, DEFAULT_REGION_PLACEMENT.y),
+        width: finiteOr(rawPlacement.width, DEFAULT_REGION_PLACEMENT.width),
+        height: finiteOr(rawPlacement.height, DEFAULT_REGION_PLACEMENT.height),
+        rotation_deg: finiteOr(rawPlacement.rotation_deg, DEFAULT_REGION_PLACEMENT.rotation_deg),
+        ...(Number.isFinite(Number(rawPlacement.print_width_mm))
+          ? {print_width_mm: Number(rawPlacement.print_width_mm)}
+          : {}),
+      },
+    }
+  })
+}
+
+function normalizeTemplateDraft(draft: TemplateDraft | null | undefined): void {
+  if (!draft) return
+  for (const slot of draft.slots) {
+    slot.regions = normalizeTemplateRegions(slot.regions)
+  }
+}
+
 function remoteTemplateToTemplate(raw: any): CatalogTemplate | null {
   if (!raw || typeof raw.id !== 'string' || typeof raw.style_id !== 'string') return null
   return {
@@ -142,7 +185,7 @@ function remoteTemplateToTemplate(raw: any): CatalogTemplate | null {
     slots: Array.isArray(raw.slots) ? raw.slots.map((slot: any) => ({
       slot_key: String(slot.slot_key || ''), kind: slot.kind, color_code: slot.color_code || undefined,
       base_asset_id: String(slot.base_asset_id || ''), sort_no: Number(slot.sort_no) || 0,
-      regions: Array.isArray(slot.regions) ? slot.regions : (slot.regions?.placements || []),
+      regions: normalizeTemplateRegions(slot.regions),
     })) : [],
   }
 }
@@ -422,6 +465,7 @@ function switchTab(tab: 'product' | 'template'): void {
     productMessage.value = '请先保存商品，再维护模板。'
     return
   }
+  normalizeTemplateDraft(activeDraft.value)
   productMessage.value = ''
 }
 function changeContext(field: 'platform' | 'site' | 'category_id' | 'schema_version', event: Event): void {
@@ -489,6 +533,7 @@ function openTemplate(setKey: string | null): void {
   const product = productRecord.value
   if (!product) return
   const result = openTemplateEditor(state, rules, product.id, setKey)
+  if (result.ok) normalizeTemplateDraft(result.draft)
   templateErrors.value = result.ok ? [] : result.errors
   templateMessage.value = ''
   canReloadTemplate.value = false
@@ -560,6 +605,7 @@ function reloadTemplate(): void {
     templateErrors.value = result.errors
     return
   }
+  normalizeTemplateDraft(result.draft)
   templateErrors.value = []
   templateMessage.value = '已重新加载最新模板版本，请确认后再保存。'
   canReloadTemplate.value = false
@@ -625,13 +671,19 @@ function shadowItem(assetId: string) {
 function isLocalBaseAsset(assetId: string): boolean {
   return LOCAL_BASE_ASSETS.some(asset => asset.id === assetId)
 }
-function placementStyle(placement: {x: number; y: number; width: number; height: number; rotation_deg: number}) {
+function placementStyle(placement: unknown) {
+  const value = placement && typeof placement === 'object' ? placement as Record<string, unknown> : {}
+  const x = Math.max(0, Math.min(1, finiteOr(value.x, DEFAULT_REGION_PLACEMENT.x)))
+  const y = Math.max(0, Math.min(1, finiteOr(value.y, DEFAULT_REGION_PLACEMENT.y)))
+  const width = Math.max(0, Math.min(1, finiteOr(value.width, DEFAULT_REGION_PLACEMENT.width)))
+  const height = Math.max(0, Math.min(1, finiteOr(value.height, DEFAULT_REGION_PLACEMENT.height)))
+  const rotation = finiteOr(value.rotation_deg, DEFAULT_REGION_PLACEMENT.rotation_deg)
   return {
-    left: `${Math.max(0, Math.min(1, placement.x)) * 100}%`,
-    top: `${Math.max(0, Math.min(1, placement.y)) * 100}%`,
-    width: `${Math.max(0, Math.min(1, placement.width)) * 100}%`,
-    height: `${Math.max(0, Math.min(1, placement.height)) * 100}%`,
-    transform: `rotate(${Number.isFinite(placement.rotation_deg) ? placement.rotation_deg : 0}deg)`,
+    left: `${x * 100}%`,
+    top: `${y * 100}%`,
+    width: `${width * 100}%`,
+    height: `${height * 100}%`,
+    transform: `rotate(${rotation}deg)`,
   }
 }
 function regionOnSide(editor: TemplateDraft, slotIndex: number, side: 'front' | 'back') {

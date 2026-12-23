@@ -109,6 +109,11 @@ func (p *Suanzhou) generate(ctx context.Context, s Settings, prompt string, refs
 		return nil, errProvider
 	}
 	p.Submitted = true
+	// generate 也会被契约测试和回查恢复路径直接调用；没有经过 Render
+	// 预先登记回执时，仍需为本次已受理请求保留一个回执槽位。
+	if len(p.receipts) == 0 {
+		p.receipts = append(p.receipts, receipt{})
+	}
 	return p.response(ctx, s, resp, &p.receipts[len(p.receipts)-1], true)
 }
 func (p *Suanzhou) Render(ctx context.Context, s Settings, in db.CreativeInput, refs []image.Image) ([]image.Image, error) {

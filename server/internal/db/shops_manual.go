@@ -45,7 +45,7 @@ func (q *Queries) ListShops(ctx context.Context, org uuid.UUID, keyword string, 
 	keyword = strings.TrimSpace(keyword)
 	rows, err := q.db.Query(ctx, `
 		SELECT s.id,s.org_id,s.integration_id,s.platform,s.site,s.external_shop_id,s.name,s.auth_state,coalesce(i.provider,''),
-		 auth_expires_at,last_synced_at,removed_at,created_at,updated_at,row_version
+		 s.auth_expires_at,s.last_synced_at,s.removed_at,s.created_at,s.updated_at,s.row_version
 		FROM app.shops s JOIN app.integrations i ON i.org_id=s.org_id AND i.id=s.integration_id
 		WHERE s.org_id=$1 AND ($2 OR s.removed_at IS NULL)
 		 AND ($3='' OR s.name ILIKE '%'||$3||'%' OR s.external_shop_id ILIKE '%'||$3||'%' OR s.platform ILIKE '%'||$3||'%')

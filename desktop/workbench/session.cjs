@@ -1,4 +1,4 @@
-const {randomUUID} = require('node:crypto');
+const {randomUUID, createHash} = require('node:crypto');
 const {startRuntime} = require('./runtime.cjs');
 const {uuid} = require('./executor.cjs');
 const fs = require('node:fs/promises');
@@ -296,6 +296,19 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       if (['createStyle','updateStyle','createTemplate','saveTemplate','freezeTemplate','archiveStyle','archiveTemplate','importTemplateAssets'].includes(op) && !current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
       if (op === 'importTemplateAssets') {
         check(valid(params.style_id));
+        const knownAssets = new Map();
+        if (Array.isArray(params.known_assets)) {
+          for (const item of params.known_assets) {
+            if (valid(item?.asset_id) && /^[a-f0-9]{64}$/i.test(item?.sha256)) {
+              knownAssets.set(String(item.sha256).toLowerCase(), {
+                asset_id:String(item.asset_id), mime_type:typeof item.mime_type==='string'?item.mime_type:'',
+                size_bytes:Number.isSafeInteger(item.size_bytes)?item.size_bytes:0,
+                width_px:Number.isSafeInteger(item.width_px)?item.width_px:0,
+                height_px:Number.isSafeInteger(item.height_px)?item.height_px:0,
+              });
+            }
+          }
+        }
         const directory = await current.runtime.chooseTemplateDirectory();
         if (!directory) return {cancelled:true, items:[]};
         const root = path.resolve(directory);
@@ -305,29 +318,64 @@ function createSession({origin, version, store, accountStore, deviceKey = random
           for (const entry of entries) {
             const full = path.join(currentPath, entry.name);
             if (entry.isDirectory()) await walk(full);
-            else if (entry.isFile() && /\.(png|jpe?g)$/i.test(entry.name)) files.push(full);
+            else if (entry.isFile()) files.push(full);
           }
         }
         await walk(root);
         files.sort((a,b) => a.localeCompare(b, 'zh-CN'));
         if (files.length === 0) throw new Failure('input');
         const items = [];
+        const failures = [];
+        const seen = new Set();
         for (const filePath of files) {
-          const asset = await current.runtime.uploadAssetPath(filePath, 'template');
-          if (!asset?.id || asset.state !== 'ready') throw new Failure('offline');
           const relative = path.relative(root, filePath).replaceAll(path.sep, '/');
-          items.push({
-            asset_id: asset.id,
-            file_name: path.basename(filePath),
-            relative_path: relative,
-            directory: path.dirname(relative) === '.' ? path.basename(root) : path.dirname(relative),
-            mime_type: asset.mime_type,
-            size_bytes: asset.size_bytes,
-            width_px: asset.width_px,
-            height_px: asset.height_px,
-          });
+          const fileName = path.basename(filePath);
+          if (!/\.(png|jpe?g|webp)$/i.test(fileName)) {
+            failures.push({file_name:fileName, relative_path:relative, reason:'unsupported_format', message:'不支持的格式，目前支持 PNG、JPEG、WebP'});
+            continue;
+          }
+          try {
+            const bytes = await fs.readFile(filePath);
+            const digest = createHash('sha256').update(bytes).digest('hex');
+            if (seen.has(digest)) {
+              failures.push({file_name:fileName, relative_path:relative, reason:'duplicate', message:'与本次导入中的另一张图片内容相同，已跳过重复资产'});
+              continue;
+            }
+            seen.add(digest);
+            const known = knownAssets.get(digest);
+            if (known) {
+              items.push({
+                asset_id: known.asset_id, file_name: fileName, relative_path: relative,
+                directory: path.dirname(relative) === '.' ? path.basename(root) : path.dirname(relative),
+                mime_type: known.mime_type, size_bytes: known.size_bytes, width_px: known.width_px, height_px: known.height_px,
+              });
+              continue;
+            }
+            const asset = await current.runtime.uploadAssetPath(filePath, 'template');
+            if (!asset?.id || asset.state !== 'ready') throw new Failure('offline');
+            items.push({
+              asset_id: asset.id,
+              file_name: fileName,
+              relative_path: relative,
+              directory: path.dirname(relative) === '.' ? path.basename(root) : path.dirname(relative),
+              mime_type: asset.mime_type,
+              size_bytes: asset.size_bytes,
+              width_px: asset.width_px,
+              height_px: asset.height_px,
+            });
+          } catch (error) {
+            const code = error?.code || error?.message || 'upload_failed';
+            const messages = {
+              unsupported_format:'不支持的格式，目前支持 PNG、JPEG、WebP',
+              invalid_file:'文件无效或为空',
+              size_limit:'文件超过 64 MiB 限制',
+              integrity:'文件完整性校验失败',
+              offline:'对象存储不可用或上传失败',
+            };
+            failures.push({file_name:fileName, relative_path:relative, reason:String(code), message:messages[code] || '图片上传失败，请重试'});
+          }
         }
-        return {cancelled:false, root_name:path.basename(root), items};
+        return {cancelled:false, root_name:path.basename(root), items, failures};
       }
       let requestPath;
       if (op === 'listStyles') requestPath = '/styles?keyword=' + encodeURIComponent(typeof params.keyword === 'string' ? params.keyword : '') + '&include_archived=' + (params.include_archived === true ? 'true' : 'false');

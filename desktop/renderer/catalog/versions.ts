@@ -28,6 +28,13 @@ export type TemplateSlotIn = {
   kind: TemplateSlotKind
   color_code?: string
   base_asset_id: string
+  asset_meta?: {
+    sha256?: string
+    mime_type?: string
+    size_bytes?: number
+    width_px?: number
+    height_px?: number
+  }
   sort_no: number
   regions: TemplateRegion[]
 }

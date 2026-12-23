@@ -184,6 +184,13 @@ function remoteTemplateToTemplate(raw: any): CatalogTemplate | null {
     slots: Array.isArray(raw.slots) ? raw.slots.map((slot: any) => ({
       slot_key: String(slot.slot_key || ''), kind: slot.kind, color_code: slot.color_code || undefined,
       base_asset_id: String(slot.base_asset_id || ''), sort_no: Number(slot.sort_no) || 0,
+      asset_meta: slot.base_asset && typeof slot.base_asset === 'object' ? {
+        sha256: typeof slot.base_asset.sha256 === 'string' ? slot.base_asset.sha256 : undefined,
+        mime_type: typeof slot.base_asset.mime_type === 'string' ? slot.base_asset.mime_type : undefined,
+        size_bytes: Number(slot.base_asset.size_bytes) || undefined,
+        width_px: Number(slot.base_asset.width_px) || undefined,
+        height_px: Number(slot.base_asset.height_px) || undefined,
+      } : undefined,
       regions: normalizeTemplateRegions(slot.regions),
     })) : [],
   }
@@ -273,16 +280,20 @@ async function importClothingTemplates(): Promise<void> {
   templateImportMessage.value = ''
   templateImportWarnings.value = []
   try {
-    const reply = await window.pod.catalog('importTemplateAssets', {style_id: product.id})
+    const known_assets = product.templates.flatMap(template => template.slots)
+      .map(slot => ({asset_id: slot.base_asset_id, ...(slot.asset_meta || {})}))
+      .filter(asset => asset.asset_id && asset.sha256)
+    const reply = await window.pod.catalog('importTemplateAssets', {style_id: product.id, known_assets})
     if (!reply.ok || !reply.value || typeof reply.value !== 'object') {
       templateImportMessage.value = '模板导入失败，请检查目录、登录状态和对象存储。'
       return
     }
-    const result = reply.value as {cancelled?: boolean; items?: any[]}
+    const result = reply.value as {cancelled?: boolean; items?: any[]; failures?: Array<{file_name?: string; relative_path?: string; message?: string; reason?: string}>}
     if (result.cancelled) return
     const items = Array.isArray(result.items) ? result.items : []
-    if (!items.length) {
-      templateImportMessage.value = '所选目录没有 PNG/JPG 图片。'
+    const failures = Array.isArray(result.failures) ? result.failures : []
+    if (!items.length && !failures.length) {
+      templateImportMessage.value = '所选目录没有可导入的 PNG、JPEG 或 WebP 图片。'
       return
     }
     const groups = new Map<string, any[]>()
@@ -307,6 +318,11 @@ async function importClothingTemplates(): Promise<void> {
         }
       })
       const setKey = `${templateKeyPart(product.style_code)}-${templateKeyPart(directory)}`
+      const existing = product.templates.find(template => template.set_key === setKey)
+      if (existing) {
+        templateImportWarnings.value.push(`${directory} 已存在，已复用现有模板套系，不重复创建`)
+        continue
+      }
       const createdReply = await window.pod.catalog('createTemplate', {
         style_id: product.id,
         set_key: setKey,
@@ -322,7 +338,11 @@ async function importClothingTemplates(): Promise<void> {
     }
     await loadRemoteCatalog(product.id)
     state.selected_tab = 'template'
-    templateImportMessage.value = `已导入 ${items.length} 张模板图片，创建 ${created} 套模板；可在模板编辑器继续校准可印区域。`
+    const failureText = failures.length ? `，${failures.length} 个文件未导入` : ''
+    templateImportMessage.value = `已导入 ${items.length} 张模板图片，创建 ${created} 套模板${failureText}；可在模板编辑器继续校准可印区域。`
+    for (const failure of failures) {
+      templateImportWarnings.value.push(`${failure.relative_path || failure.file_name || '未知文件'}：${failure.message || failure.reason || '导入失败'}`)
+    }
   } finally {
     templateImporting.value = false
   }

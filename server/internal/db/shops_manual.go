@@ -14,7 +14,7 @@ var ErrShopConflict = errors.New("店铺已存在或状态不允许")
 
 type ShopRow struct {
 	ID, IntegrationID, OrgID uuid.UUID
-	Platform, Site, ExternalShopID, Name, AuthState string
+	Platform, Site, ExternalShopID, Name, AuthState, Provider string
 	AuthExpiresAt, LastSyncedAt, RemovedAt, CreatedAt, UpdatedAt *time.Time
 	RowVersion int64
 }
@@ -44,22 +44,39 @@ func (q *Queries) ensureManualIntegration(ctx context.Context, org uuid.UUID) (u
 func (q *Queries) ListShops(ctx context.Context, org uuid.UUID, keyword string, includeRemoved bool) ([]ShopRow, error) {
 	keyword = strings.TrimSpace(keyword)
 	rows, err := q.db.Query(ctx, `
-		SELECT id,org_id,integration_id,platform,site,external_shop_id,name,auth_state,
+		SELECT s.id,s.org_id,s.integration_id,s.platform,s.site,s.external_shop_id,s.name,s.auth_state,coalesce(i.provider,''),
 		 auth_expires_at,last_synced_at,removed_at,created_at,updated_at,row_version
-		FROM app.shops
-		WHERE org_id=$1 AND ($2 OR removed_at IS NULL)
-		 AND ($3='' OR name ILIKE '%'||$3||'%' OR external_shop_id ILIKE '%'||$3||'%' OR platform ILIKE '%'||$3||'%')
-		ORDER BY removed_at NULLS FIRST, updated_at DESC, id DESC`, org, includeRemoved, keyword)
+		FROM app.shops s JOIN app.integrations i ON i.org_id=s.org_id AND i.id=s.integration_id
+		WHERE s.org_id=$1 AND ($2 OR s.removed_at IS NULL)
+		 AND ($3='' OR s.name ILIKE '%'||$3||'%' OR s.external_shop_id ILIKE '%'||$3||'%' OR s.platform ILIKE '%'||$3||'%')
+		ORDER BY s.removed_at NULLS FIRST, s.updated_at DESC, s.id DESC`, org, includeRemoved, keyword)
 	if err != nil { return nil, err }
 	defer rows.Close()
 	result := make([]ShopRow, 0)
 	for rows.Next() {
 		var v ShopRow
-		if err := rows.Scan(&v.ID,&v.OrgID,&v.IntegrationID,&v.Platform,&v.Site,&v.ExternalShopID,&v.Name,&v.AuthState,
+		if err := rows.Scan(&v.ID,&v.OrgID,&v.IntegrationID,&v.Platform,&v.Site,&v.ExternalShopID,&v.Name,&v.AuthState,&v.Provider,
 			&v.AuthExpiresAt,&v.LastSyncedAt,&v.RemovedAt,&v.CreatedAt,&v.UpdatedAt,&v.RowVersion); err != nil { return nil, err }
 		result = append(result, v)
 	}
 	return result, rows.Err()
+}
+
+type SyncedShop struct { IntegrationID uuid.UUID; Platform, Site, ExternalID, Name, AuthState string; AuthExpiresAt, LastSyncedAt *time.Time }
+
+func (q *Queries) UpsertSyncedShops(ctx context.Context, org uuid.UUID, items []SyncedShop) (int, error) {
+	count:=0
+	for _, item := range items {
+		if item.IntegrationID==uuid.Nil || strings.TrimSpace(item.ExternalID)=="" { continue }
+		_, err:=q.db.Exec(ctx, `
+			INSERT INTO app.shops(id,org_id,integration_id,platform,site,external_shop_id,name,auth_state,auth_expires_at,last_synced_at)
+			VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6,CASE WHEN $7='' THEN 'unknown' ELSE $7 END,$8,coalesce($9,clock_timestamp()))
+			ON CONFLICT(org_id,integration_id,platform,site,external_shop_id) DO UPDATE SET
+			 name=excluded.name,auth_state=excluded.auth_state,auth_expires_at=excluded.auth_expires_at,last_synced_at=excluded.last_synced_at,updated_at=clock_timestamp(),row_version=app.shops.row_version+1`,
+			org,item.IntegrationID,strings.TrimSpace(item.Platform),strings.TrimSpace(item.Site),strings.TrimSpace(item.ExternalID),strings.TrimSpace(item.Name),strings.TrimSpace(item.AuthState),item.AuthExpiresAt,item.LastSyncedAt)
+		if err!=nil { return count,err }; count++
+	}
+	return count,nil
 }
 
 func (q *Queries) CreateShop(ctx context.Context, p ShopWriteParams) (ShopRow, error) {
@@ -112,7 +129,7 @@ func (q *Queries) ArchiveShop(ctx context.Context, org, id, member uuid.UUID) er
 func ShopFromRow(v ShopRow) map[string]any {
 	return map[string]any{
 		"id":v.ID,"platform":v.Platform,"site":v.Site,"external_shop_id":v.ExternalShopID,"name":v.Name,
-		"enabled":v.AuthState=="active" && v.RemovedAt==nil,"auth_state":v.AuthState,"removed":v.RemovedAt!=nil,
+		"enabled":v.AuthState=="active" && v.RemovedAt==nil,"auth_state":v.AuthState,"removed":v.RemovedAt!=nil,"provider":v.Provider,
 		"auth_expires_at":v.AuthExpiresAt,"last_synced_at":v.LastSyncedAt,"created_at":v.CreatedAt,"updated_at":v.UpdatedAt,"row_version":v.RowVersion,
 	}
 }

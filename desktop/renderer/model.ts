@@ -19,7 +19,7 @@ export type Batch = {
   id:string; kind:string; state:string; created_at:string
   counts:Record<'total'|'succeeded'|'pending'|'cancelled'|'failed'|'uncertain',number>
 }
-export type Shop = {id:string;platform:string;site:string;external_shop_id:string;name:string;enabled:boolean;removed:boolean;auth_state:string;row_version:number;created_at?:string;updated_at?:string}
+export type Shop = {id:string;platform:string;site:string;external_shop_id:string;name:string;enabled:boolean;removed:boolean;auth_state:string;provider?:string;row_version:number;created_at?:string;updated_at?:string}
 export type Result<T> = {ok:true; value:T} | {ok:false; error:string}
 export type Category='print'|'garment'
 export type Source={
@@ -61,7 +61,7 @@ declare global {
       saveIntegration(provider:string,fields:Record<string,string>):Promise<Result<IntegrationConfig>>
       deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
-      shops(action:'list'|'create'|'update'|'delete',params?:unknown):Promise<Result<Shop[]|Shop|{id:string;removed:boolean}>>
+      shops(action:'list'|'create'|'update'|'delete'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|{id:string;removed:boolean;count?:number;platform?:string;site?:string}>>
     }
     WorkspaceAppearance:{current:Appearance; update(data:Partial<Appearance>):void}
   }

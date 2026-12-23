@@ -4,7 +4,7 @@ import {Plus, RefreshCw, Save, Store, Trash2, X} from '@lucide/vue'
 import type {Shop} from './model'
 
 const shops=ref<Shop[]>([])
-const loading=ref(false), saving=ref(false), error=ref(''), notice=ref(''), keyword=ref(''), includeRemoved=ref(false)
+const loading=ref(false), saving=ref(false), syncing=ref(false), error=ref(''), notice=ref(''), keyword=ref(''), includeRemoved=ref(false)
 const editor=ref<Shop|null>(null)
 const dialogOpen=ref(false)
 const draft=ref({platform:'temu',site:'th',external_shop_id:'',name:'',enabled:true})
@@ -33,6 +33,15 @@ async function remove(shop:Shop){
  const reply=await window.pod.shops('delete',{id:shop.id})
  if(reply.ok){notice.value='店铺已移除。';await load()} else error.value='店铺移除失败，请刷新后重试。'
 }
+async function syncMiaoshou(){
+ if(syncing.value) return
+ syncing.value=true; error.value=''; notice.value='正在从妙手读取 Temu 全托店铺…'
+ const reply=await window.pod.shops('sync',{platform:'pddkj',site:'PDDKJ'})
+ if(reply.ok){ const result=reply.value as {count?:number}; notice.value=`妙手同步完成，新增或更新 ${result.count||0} 家店铺。`; await load() }
+ else if(reply.error==='conflict') error.value='妙手凭据未配置，请先在设置中填写 AppKey 和 AppSecret。'
+ else error.value='妙手店铺同步失败，请检查凭据、授权权限和服务器网络。'
+ syncing.value=false
+}
 function labelState(shop:Shop){return shop.removed?'已移除':shop.enabled?'已启用':'已停用'}
 onMounted(()=>void load())
 </script>
@@ -41,7 +50,7 @@ onMounted(()=>void load())
  <section class="shops-page">
   <div class="page-toolbar">
    <div><p class="eyebrow">工作空间资源</p><h2><Store/>店铺库</h2><p class="muted">维护本地店铺资料，后续可作为发布稿的目标店铺。</p></div>
-   <button class="primary" @click="startCreate"><Plus/>添加店铺</button>
+   <div class="toolbar-actions"><button :disabled="syncing" @click="syncMiaoshou"><RefreshCw :class="{spin:syncing}"/>从妙手同步</button><button class="primary" @click="startCreate"><Plus/>添加店铺</button></div>
   </div>
   <p v-if="error" class="notice error" role="alert">{{error}}</p><p v-if="notice" class="notice" role="status">{{notice}}</p>
   <div class="toolbar-row">
@@ -54,7 +63,7 @@ onMounted(()=>void load())
   <div v-else class="shop-table" role="table" aria-label="店铺列表">
    <div class="shop-head" role="row"><span>店铺</span><span>平台 / 站点</span><span>外部店铺 ID</span><span>状态</span><span>操作</span></div>
    <div v-for="shop in visible" :key="shop.id" class="shop-row" :class="{removed:shop.removed}" role="row">
-    <div><strong>{{shop.name}}</strong><small>{{shop.removed?'已从可用店铺中移除':'本地维护'}}</small></div>
+    <div><strong>{{shop.name}}</strong><small>{{shop.removed?'已从可用店铺中移除':shop.provider==='miaoshou'?'妙手同步':'本地维护'}}</small></div>
     <span>{{shop.platform.toUpperCase()}} · {{shop.site.toUpperCase()}}</span><code>{{shop.external_shop_id}}</code>
     <span class="status" :data-state="shop.enabled&&!shop.removed?'active':'inactive'">{{labelState(shop)}}</span>
     <div class="row-actions"><button class="tool" title="编辑店铺" :aria-label="`编辑 ${shop.name}`" :disabled="shop.removed" @click="startEdit(shop)"><Save/></button><button class="tool danger" title="移除店铺" :aria-label="`移除 ${shop.name}`" :disabled="shop.removed" @click="remove(shop)"><Trash2/></button></div>
@@ -73,5 +82,5 @@ onMounted(()=>void load())
 </template>
 
 <style scoped>
-.shops-page{display:grid;gap:18px}.page-toolbar,.toolbar-row,.shop-head,.shop-row,.dialog-head,.dialog-actions,.two-col{display:flex;align-items:center;gap:14px}.page-toolbar{justify-content:space-between;align-items:flex-end}.page-toolbar h2,.dialog-head h3{display:flex;align-items:center;gap:9px;margin:5px 0}.eyebrow{margin:0;color:var(--accent);font-size:12px}.muted{color:var(--muted);margin:4px 0;font-size:13px}.toolbar-row{padding:12px;border:1px solid var(--line);background:var(--cockpit-panel)}.toolbar-row input[type=search]{flex:1;min-width:220px}.check{display:flex;align-items:center;gap:7px;white-space:nowrap}.check input{accent-color:var(--accent)}.shop-table{border:1px solid var(--line);background:var(--cockpit-panel)}.shop-head,.shop-row{display:grid;grid-template-columns:1.4fr 1fr 1.2fr .8fr 110px;padding:13px 16px}.shop-head{color:var(--muted);font-size:12px;border-bottom:1px solid var(--line)}.shop-row{border-bottom:1px solid var(--line);min-height:64px}.shop-row:last-child{border-bottom:0}.shop-row strong,.shop-row small{display:block}.shop-row small{color:var(--muted);font-size:12px;margin-top:3px}.shop-row code{font-size:12px;overflow-wrap:anywhere}.removed{opacity:.56}.status{font-size:12px}.status[data-state=active]{color:#63d6a0}.status[data-state=inactive]{color:var(--muted)}.row-actions{display:flex;gap:6px}.danger{color:#ef8c8c}.empty-state{min-height:260px;display:grid;place-items:center;align-content:center;gap:10px;border:1px dashed var(--line);color:var(--muted)}.empty-state strong{color:var(--text)}.notice{padding:10px 12px;border-left:3px solid var(--accent);background:var(--cockpit-panel)}.notice.error{border-color:#ef8c8c}.dialog-backdrop{position:fixed;inset:0;display:grid;place-items:center;background:#0008;z-index:10}.shop-dialog{width:min(520px,calc(100vw - 32px));border:1px solid var(--line);background:var(--cockpit-panel);color:var(--text);padding:22px;display:grid;gap:15px}.shop-dialog label{display:grid;gap:6px}.dialog-head{justify-content:space-between}.dialog-actions{justify-content:flex-end}.two-col>*{flex:1}.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:760px){.shop-head{display:none}.shop-row{grid-template-columns:1fr 1fr;gap:8px}.shop-row>:last-child{grid-column:2}.page-toolbar{align-items:flex-start;gap:12px}.toolbar-row{flex-wrap:wrap}.toolbar-row input[type=search]{flex-basis:100%}}
+.shops-page{display:grid;gap:18px}.page-toolbar,.toolbar-row,.shop-head,.shop-row,.dialog-head,.dialog-actions,.two-col{display:flex;align-items:center;gap:14px}.page-toolbar{justify-content:space-between;align-items:flex-end}.toolbar-actions{display:flex;gap:10px;flex-wrap:wrap}.toolbar-actions button{display:inline-flex;align-items:center;gap:7px}.page-toolbar h2,.dialog-head h3{display:flex;align-items:center;gap:9px;margin:5px 0}.eyebrow{margin:0;color:var(--accent);font-size:12px}.muted{color:var(--muted);margin:4px 0;font-size:13px}.toolbar-row{padding:12px;border:1px solid var(--line);background:var(--cockpit-panel)}.toolbar-row input[type=search]{flex:1;min-width:220px}.check{display:flex;align-items:center;gap:7px;white-space:nowrap}.check input{accent-color:var(--accent)}.shop-table{border:1px solid var(--line);background:var(--cockpit-panel)}.shop-head,.shop-row{display:grid;grid-template-columns:1.4fr 1fr 1.2fr .8fr 110px;padding:13px 16px}.shop-head{color:var(--muted);font-size:12px;border-bottom:1px solid var(--line)}.shop-row{border-bottom:1px solid var(--line);min-height:64px}.shop-row:last-child{border-bottom:0}.shop-row strong,.shop-row small{display:block}.shop-row small{color:var(--muted);font-size:12px;margin-top:3px}.shop-row code{font-size:12px;overflow-wrap:anywhere}.removed{opacity:.56}.status{font-size:12px}.status[data-state=active]{color:#63d6a0}.status[data-state=inactive]{color:var(--muted)}.row-actions{display:flex;gap:6px}.danger{color:#ef8c8c}.empty-state{min-height:260px;display:grid;place-items:center;align-content:center;gap:10px;border:1px dashed var(--line);color:var(--muted)}.empty-state strong{color:var(--text)}.notice{padding:10px 12px;border-left:3px solid var(--accent);background:var(--cockpit-panel)}.notice.error{border-color:#ef8c8c}.dialog-backdrop{position:fixed;inset:0;display:grid;place-items:center;background:#0008;z-index:10}.shop-dialog{width:min(520px,calc(100vw - 32px));border:1px solid var(--line);background:var(--cockpit-panel);color:var(--text);padding:22px;display:grid;gap:15px}.shop-dialog label{display:grid;gap:6px}.dialog-head{justify-content:space-between}.dialog-actions{justify-content:flex-end}.two-col>*{flex:1}.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:760px){.shop-head{display:none}.shop-row{grid-template-columns:1fr 1fr;gap:8px}.shop-row>:last-child{grid-column:2}.page-toolbar{align-items:flex-start;gap:12px}.toolbar-row{flex-wrap:wrap}.toolbar-row input[type=search]{flex-basis:100%}}
 </style>

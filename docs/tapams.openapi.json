@@ -1088,6 +1088,18 @@
             "$ref": "#/components/responses/Errordefault"
           }
         }
+      },
+      "post": {
+        "tags": ["店铺库"], "summary": "只读同步妙手店铺", "operationId": "syncMiaoshouShops",
+        "requestBody": {"required":false,"content":{"application/json":{"schema":{"type":"object","properties":{"platform":{"type":"string","default":"pddkj"},"site":{"type":"string","default":"PDDKJ"}}}}}},
+        "responses": {"200":{"description":"同步完成","content":{"application/json":{"schema":{"type":"object","properties":{"count":{"type":"integer"},"platform":{"type":"string"},"site":{"type":"string"}}}}}},"409":{"$ref":"#/components/responses/Errordefault"},"default":{"$ref":"#/components/responses/Errordefault"}}
+      }
+    },
+    "/shops/sync": {
+      "post": {
+        "tags": ["店铺库"], "summary": "只读同步妙手店铺", "operationId": "syncMiaoshouShops",
+        "requestBody": {"required":false,"content":{"application/json":{"schema":{"type":"object","properties":{"platform":{"type":"string","default":"pddkj"},"site":{"type":"string","default":"PDDKJ"}}}}}},
+        "responses": {"200":{"description":"同步完成","content":{"application/json":{"schema":{"type":"object","properties":{"count":{"type":"integer"},"platform":{"type":"string"},"site":{"type":"string"}}}}}},"409":{"$ref":"#/components/responses/Errordefault"},"default":{"$ref":"#/components/responses/Errordefault"}}
       }
     },
     "/shops/{id}": {
@@ -2651,6 +2663,13 @@
         "operationId": "createShop",
         "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ShopCreate"}}}},
         "responses": {"200":{"description":"店铺已添加","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Shop"}}}},"default":{"$ref":"#/components/responses/Errordefault"}}
+      }
+    },
+    "/shops/sync": {
+      "post": {
+        "tags": ["店铺库"], "summary": "只读同步妙手店铺", "operationId": "syncMiaoshouShops",
+        "requestBody": {"required":false,"content":{"application/json":{"schema":{"type":"object","properties":{"platform":{"type":"string","default":"pddkj"},"site":{"type":"string","default":"PDDKJ"}}}}}},
+        "responses": {"200":{"description":"同步完成","content":{"application/json":{"schema":{"type":"object","properties":{"count":{"type":"integer"},"platform":{"type":"string"},"site":{"type":"string"}}}}}},"409":{"$ref":"#/components/responses/Errordefault"},"default":{"$ref":"#/components/responses/Errordefault"}}
       }
     },
     "/shops/{id}": {

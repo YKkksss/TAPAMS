@@ -282,7 +282,7 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       return result;
     }
     if (action === 'shops') {
-      check(['list','create','update','delete'].includes(input?.action));
+      check(['list','create','update','delete','sync'].includes(input?.action));
       const op=input.action, params=input.params && typeof input.params==='object'&&!Array.isArray(input.params)?input.params:{};
       if (op==='list') {
         if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
@@ -292,7 +292,8 @@ function createSession({origin, version, store, deviceKey = randomUUID, transpor
       }
       if (!current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
       let path='/shops',method='POST',body=params;
-      if(op==='update'){check(valid(params.id));path+='/'+encodeURIComponent(params.id);method='PUT';body=params.body;}
+      if(op==='sync'){path='/shops/sync';method='POST';body=params;}
+      else if(op==='update'){check(valid(params.id));path+='/'+encodeURIComponent(params.id);method='PUT';body=params.body;}
       else if(op==='delete'){check(valid(params.id));path+='/'+encodeURIComponent(params.id);method='DELETE';body=undefined;}
       return await authorized(path,method,body);
     }

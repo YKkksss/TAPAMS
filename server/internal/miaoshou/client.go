@@ -1,0 +1,111 @@
+package miaoshou
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const DefaultBaseURL = "https://openapi-erp.91miaoshou.com"
+const shopListPath = "/open/v1/product/shop/shop/get_shop_list"
+
+var ErrUnavailable = errors.New("妙手店铺接口暂不可用")
+
+type Client struct {
+		AppKey, AppSecret, BaseURL string
+		HTTP *http.Client
+}
+
+type Shop struct {
+	ExternalID string
+	Site       string
+	SiteName   string
+	Name       string
+	Nick       string
+	Platform   string
+	Status     string
+	ExpiresAt  *time.Time
+	LastAuthAt *time.Time
+}
+
+type listRequest struct {
+	Platform string `json:"platform"`
+	Site     string `json:"site"`
+	PageNo   int    `json:"pageNo"`
+	PageSize int    `json:"pageSize"`
+}
+
+type listResponse struct {
+	Result string `json:"result"`
+	Code   string `json:"code"`
+	Data   struct {
+		ShopList []struct {
+			ShopID         json.RawMessage `json:"shopId"`
+			Site           string          `json:"site"`
+			SiteName       string          `json:"siteName"`
+			PlatformName   string          `json:"platformShopName"`
+			ShopNick       string          `json:"shopNick"`
+			Platform       string          `json:"platform"`
+			Status         string          `json:"status"`
+			GmtExpire      string          `json:"gmtExpire"`
+			GmtLastAuth    string          `json:"gmtLastAuth"`
+		} `json:"shopList"`
+	} `json:"data"`
+}
+
+func (c Client) ListShops(ctx context.Context, platform, site string) ([]Shop, error) {
+	if strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" || strings.TrimSpace(platform) == "" || strings.TrimSpace(site) == "" {
+		return nil, ErrUnavailable
+	}
+	if c.BaseURL == "" { c.BaseURL = DefaultBaseURL }
+	if c.HTTP == nil { c.HTTP = &http.Client{Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }} }
+	result := make([]Shop, 0)
+	for page := 1; page <= 100; page++ {
+		body, err := json.Marshal(listRequest{Platform:platform,Site:site,PageNo:page,PageSize:100})
+		if err != nil { return nil, ErrUnavailable }
+		timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+		sign := sign(c.AppSecret, shopListPath, timestamp, c.AppKey, body)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL,"/")+shopListPath, bytes.NewReader(body))
+		if err != nil { return nil, ErrUnavailable }
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-app-key", c.AppKey)
+		req.Header.Set("x-timestamp", timestamp)
+		req.Header.Set("x-sign", sign)
+		resp, err := c.HTTP.Do(req)
+		if err != nil { return nil, ErrUnavailable }
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		resp.Body.Close()
+		if readErr != nil || resp.StatusCode != http.StatusOK { return nil, ErrUnavailable }
+		var decoded listResponse
+		if json.Unmarshal(data, &decoded) != nil { return nil, ErrUnavailable }
+		if !success(decoded.Result, decoded.Code) { return nil, fmt.Errorf("妙手店铺接口返回错误: %s", safeCode(decoded.Code)) }
+		before := len(result)
+		for _, item := range decoded.Data.ShopList {
+			id := rawString(item.ShopID)
+			if id == "" { continue }
+			result = append(result, Shop{ExternalID:id,Site:item.Site,SiteName:item.SiteName,Name:first(item.PlatformName,item.ShopNick,id),Nick:item.ShopNick,Platform:item.Platform,Status:item.Status,ExpiresAt:parseTime(item.GmtExpire),LastAuthAt:parseTime(item.GmtLastAuth)})
+		}
+		if len(decoded.Data.ShopList) < 100 || len(result)==before { break }
+	}
+	return result, nil
+}
+
+func sign(secret, path, timestamp, key string, body []byte) string {
+	content := secret + path + timestamp + key + string(body) + secret
+	h := hmac.New(sha256.New, []byte(secret)); _, _ = h.Write([]byte(content)); return hex.EncodeToString(h.Sum(nil))
+}
+func rawString(raw json.RawMessage) string { var s string; if json.Unmarshal(raw,&s)==nil { return strings.TrimSpace(s) }; var n json.Number; if json.Unmarshal(raw,&n)==nil { return n.String() }; return "" }
+func first(values ...string) string { for _, v := range values { if strings.TrimSpace(v)!="" { return strings.TrimSpace(v) } }; return "" }
+func safeCode(value string) string { value=strings.TrimSpace(value); if len(value)>64 { return value[:64] }; for _, r:=range value { if r<'0'||r>'z' { return "provider_error" } }; return value }
+func success(result, code string) bool { return strings.EqualFold(result,"success") || strings.EqualFold(code,"success") || (result==""&&code=="") }
+func parseTime(raw string) *time.Time { raw=strings.TrimSpace(raw); if raw=="" { return nil }; for _, layout:=range []string{"2006-01-02 15:04:05","2006-01-02T15:04:05Z07:00","2006-01-02T15:04:05.000Z07:00"} { if t,e:=time.ParseInLocation(layout,raw,time.Local);e==nil{return &t} }; return nil }

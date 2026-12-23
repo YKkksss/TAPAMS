@@ -215,6 +215,7 @@ sequenceDiagram
 | --- | --- | --- | --- | --- | --- |
 | 查询店铺 | `GET /shops?keyword=&include_removed=false` | 登录成员、复用 `listCatalog` | 无 | 200 `Shop[]` | 默认只返回未移除店铺；按名称、平台和外部店铺 ID 搜索。 |
 | 添加本地店铺 | `POST /shops` | 运营/管理员、复用 `manageCatalog` | `platform`、`site`、`external_shop_id`、`name` | 200 `Shop` | 组织内唯一；使用本地维护集成占位，不调用平台接口。 |
+| 只读同步妙手店铺 | `POST /shops/sync` | 运营/管理员、复用 `manageCatalog` | `{ platform?: "pddkj", site?: "PDDKJ" }` | 200 `{ count, platform, site }` | 服务端读取组织共享妙手 AppKey/AppSecret，调用官方店铺列表接口并按外部 ID 幂等入库；不恢复已移除店铺，不执行任何远端写操作。 |
 | 编辑店铺 | `PUT /shops/{id}` | 运营/管理员、复用 `manageCatalog` | `name`、`enabled`、`row_version` | 200 `Shop` | 乐观锁更新；平台、站点和外部 ID 创建后冻结。 |
 | 移除店铺 | `DELETE /shops/{id}` | 运营/管理员、复用 `manageCatalog` | 无 | 200 `{id, removed:true}` | 软删除，已有发布记录不删除；后续发布选择器不再展示。 |
 | 取消 `cancelGeneration` | `POST /generations/{id}/cancel` | confirmSources | 无 | 200 {id} | 仅取消排队项，已执行的结果保留。 |

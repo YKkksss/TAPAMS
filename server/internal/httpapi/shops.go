@@ -78,8 +78,11 @@ func shopHandler(auth *identity.Service, op string) gin.HandlerFunc {
 				client:=miaoshou.Client{AppKey:fields["app_key"],AppSecret:fields["app_secret"]}
 				remote,e:=client.ListShops(ctx,in.Platform,in.Site); if e!=nil{return e}
 				integrationUUID:=uuid.UUID(integration.ID.Bytes)
-				items:=make([]db.SyncedShop,0,len(remote)); for _, shop:=range remote { items=append(items,db.SyncedShop{IntegrationID:integrationUUID,Platform:firstNonEmpty(shop.Platform,in.Platform),Site:firstNonEmpty(shop.Site,in.Site),ExternalID:shop.ExternalID,Name:shop.Name,AuthState:normalizeShopState(shop.Status),AuthExpiresAt:shop.ExpiresAt,LastSyncedAt:timePtr(time.Now())}) }
-				count,e:=sc.Queries().UpsertSyncedShops(ctx,org,items); if e!=nil{return e}; output=gin.H{"count":count,"platform":in.Platform,"site":in.Site}; return sc.Audit(ctx,"shop.sync","shop",integrationUUID,nil)
+				syncedAt:=time.Now()
+				items:=make([]db.SyncedShop,0,len(remote)); for _, shop:=range remote { items=append(items,db.SyncedShop{IntegrationID:integrationUUID,Platform:in.Platform,Site:in.Site,ExternalID:shop.ExternalID,Name:shop.Name,AuthState:normalizeShopState(shop.Status),AuthExpiresAt:shop.ExpiresAt,LastSyncedAt:timePtr(syncedAt)}) }
+				count,e:=sc.Queries().UpsertSyncedShops(ctx,org,items); if e!=nil{return e}
+				if e=sc.Queries().MarkMissingSyncedShops(ctx,org,integrationUUID,in.Platform,in.Site,syncedAt); e!=nil{return e}
+				output=gin.H{"count":count,"platform":in.Platform,"site":in.Site}; return sc.Audit(ctx,"shop.sync","shop",integrationUUID,nil)
 			}
 			return identity.ErrInput
 		})
@@ -98,7 +101,6 @@ func shopHandler(auth *identity.Service, op string) gin.HandlerFunc {
 }
 
 var ErrMiaoshouNotConfigured = errors.New("妙手凭据未配置")
-func firstNonEmpty(a,b string)string{if strings.TrimSpace(a)!=""{return strings.TrimSpace(a)};return strings.TrimSpace(b)}
 func timePtr(v time.Time)*time.Time{return &v}
 func normalizeShopState(value string) string { switch strings.ToLower(strings.TrimSpace(value)) { case "active","normal","enabled","valid","1": return "active"; case "expired","expire": return "expired"; case "revoked","disabled","off","0": return "revoked"; default: return "unknown" } }
 

@@ -15,16 +15,16 @@ const syncTargets=[
  {value:'pddkj:PDDKJ',label:'Temu 全托'}
 ]
 const platformOptions=[
- {value:'tiktok',label:'TikTok 普通店铺'},
- {value:'tiktokGlobal',label:'TikTok 全球店铺'},
- {value:'pddkj',label:'Temu 全托'},
- {value:'pddkjChoice',label:'Temu 半托'},
- {value:'shopee',label:'虾皮普通店铺'},
- {value:'shopeeGlobal',label:'虾皮全球店铺'},
+ {value:'tiktok',label:'TikTok'},
+ {value:'tiktokGlobal',label:'TikTok'},
+ {value:'pddkj',label:'Temu'},
+ {value:'pddkjChoice',label:'Temu'},
+ {value:'shopee',label:'虾皮'},
+ {value:'shopeeGlobal',label:'虾皮'},
  {value:'mercadolibre',label:'美客多'},
  {value:'ozon',label:'Ozon'},
  {value:'shein',label:'SHEIN'},
- {value:'sheinChoice',label:'SHEIN 半托'}
+ {value:'sheinChoice',label:'SHEIN'}
 ]
 const visible=computed(()=>shops.value.filter(item=>includeRemoved.value||!item.removed))
 function startCreate(){ editor.value=null; draft.value={platform:'pddkj',site:'PDDKJ',external_shop_id:'',name:'',enabled:true}; dialogOpen.value=true; error.value=''; notice.value='' }

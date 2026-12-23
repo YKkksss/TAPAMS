@@ -79,6 +79,18 @@ func (q *Queries) UpsertSyncedShops(ctx context.Context, org uuid.UUID, items []
 	return count,nil
 }
 
+// MarkMissingSyncedShops 将本次同步范围内未被接口返回的店铺标为失效，
+// 不删除历史记录，避免发布稿和审计记录失去关联。
+func (q *Queries) MarkMissingSyncedShops(ctx context.Context, org, integration uuid.UUID, platform, site string, syncedAt time.Time) error {
+	_, err := q.db.Exec(ctx, `
+		UPDATE app.shops
+		SET auth_state='revoked', updated_at=clock_timestamp(), row_version=row_version+1
+		WHERE org_id=$1 AND integration_id=$2 AND platform=$3 AND site=$4
+		  AND removed_at IS NULL AND (last_synced_at IS NULL OR last_synced_at < $5)`,
+		org, integration, strings.TrimSpace(platform), strings.TrimSpace(site), syncedAt)
+	return err
+}
+
 func (q *Queries) CreateShop(ctx context.Context, p ShopWriteParams) (ShopRow, error) {
 	if p.IntegrationID == uuid.Nil {
 		var err error

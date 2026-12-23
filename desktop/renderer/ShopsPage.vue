@@ -7,15 +7,27 @@ const shops=ref<Shop[]>([])
 const loading=ref(false), saving=ref(false), syncing=ref(false), error=ref(''), notice=ref(''), keyword=ref(''), includeRemoved=ref(false)
 const editor=ref<Shop|null>(null)
 const dialogOpen=ref(false)
-const draft=ref({platform:'temu',site:'th',external_shop_id:'',name:'',enabled:true})
+const draft=ref({platform:'pddkj',site:'TH',external_shop_id:'',name:'',enabled:true})
 const syncTarget=ref('tiktok:TH')
 const syncTargets=[
  {value:'tiktok:TH',label:'TikTok 泰国'},
  {value:'shopee:TH',label:'虾皮 泰国'},
  {value:'pddkj:PDDKJ',label:'Temu 全托'}
 ]
+const platformOptions=[
+ {value:'tiktok',label:'TikTok 普通店铺'},
+ {value:'tiktokGlobal',label:'TikTok 全球店铺'},
+ {value:'pddkj',label:'Temu 全托'},
+ {value:'pddkjChoice',label:'Temu 半托'},
+ {value:'shopee',label:'虾皮普通店铺'},
+ {value:'shopeeGlobal',label:'虾皮全球店铺'},
+ {value:'mercadolibre',label:'美客多'},
+ {value:'ozon',label:'Ozon'},
+ {value:'shein',label:'SHEIN'},
+ {value:'sheinChoice',label:'SHEIN 半托'}
+]
 const visible=computed(()=>shops.value.filter(item=>includeRemoved.value||!item.removed))
-function startCreate(){ editor.value=null; draft.value={platform:'temu',site:'th',external_shop_id:'',name:'',enabled:true}; dialogOpen.value=true; error.value=''; notice.value='' }
+function startCreate(){ editor.value=null; draft.value={platform:'pddkj',site:'PDDKJ',external_shop_id:'',name:'',enabled:true}; dialogOpen.value=true; error.value=''; notice.value='' }
 function startEdit(shop:Shop){ editor.value=shop; draft.value={platform:shop.platform,site:shop.site,external_shop_id:shop.external_shop_id,name:shop.name,enabled:shop.enabled}; dialogOpen.value=true; error.value=''; notice.value='' }
 async function load(){
  loading.value=true; error.value=''
@@ -51,6 +63,7 @@ async function syncMiaoshou(){
  syncing.value=false
 }
 function labelState(shop:Shop){return shop.removed?'已移除':shop.enabled?'已启用':'已停用'}
+function platformLabel(platform:string){return platformOptions.find(item=>item.value===platform)?.label||platform.toUpperCase()}
 onMounted(()=>void load())
 </script>
 
@@ -72,7 +85,7 @@ onMounted(()=>void load())
    <div class="shop-head" role="row"><span>店铺</span><span>平台 / 站点</span><span>外部店铺 ID</span><span>状态</span><span>操作</span></div>
    <div v-for="shop in visible" :key="shop.id" class="shop-row" :class="{removed:shop.removed}" role="row">
     <div><strong>{{shop.name}}</strong><small>{{shop.removed?'已从可用店铺中移除':shop.provider==='miaoshou'?'妙手同步':'本地维护'}}</small></div>
-    <span>{{shop.platform.toUpperCase()}} · {{shop.site.toUpperCase()}}</span><code>{{shop.external_shop_id}}</code>
+    <span>{{platformLabel(shop.platform)}} · {{shop.site.toUpperCase()}}</span><code>{{shop.external_shop_id}}</code>
     <span class="status" :data-state="shop.enabled&&!shop.removed?'active':'inactive'">{{labelState(shop)}}</span>
     <div class="row-actions"><button class="tool" title="编辑店铺" :aria-label="`编辑 ${shop.name}`" :disabled="shop.removed" @click="startEdit(shop)"><Save/></button><button class="tool danger" title="移除店铺" :aria-label="`移除 ${shop.name}`" :disabled="shop.removed" @click="remove(shop)"><Trash2/></button></div>
    </div>
@@ -80,10 +93,10 @@ onMounted(()=>void load())
   <div v-if="dialogOpen" class="dialog-backdrop" @click.self="dialogOpen=false">
    <form class="shop-dialog" @submit.prevent="save"><div class="dialog-head"><div><p class="eyebrow">{{editor?'编辑店铺':'新增店铺'}}</p><h3>{{editor?'更新本地店铺资料':'添加本地店铺'}}</h3></div><button type="button" class="tool" title="关闭" aria-label="关闭" @click="dialogOpen=false"><X/></button></div>
     <label>店铺名称<input v-model.trim="draft.name" maxlength="120" required placeholder="例如：泰国服装主店"></label>
-    <div class="two-col"><label>平台<select v-model="draft.platform"><option value="temu">Temu</option><option value="other">其他平台</option></select></label><label>站点<input v-model.trim="draft.site" maxlength="40" required placeholder="th"></label></div>
+    <div class="two-col"><label>平台<select v-model="draft.platform" :disabled="!!editor"><option v-for="platform in platformOptions" :key="platform.value" :value="platform.value">{{platform.label}}</option></select></label><label>站点<input v-model.trim="draft.site" maxlength="40" required placeholder="TH" :disabled="!!editor"></label></div>
     <label>外部店铺 ID<input v-model.trim="draft.external_shop_id" maxlength="160" :disabled="!!editor" required placeholder="平台中的店铺标识"></label>
     <label v-if="editor" class="check"><input v-model="draft.enabled" type="checkbox">店铺可用于后续发布选择</label>
-    <p class="muted">当前只保存本地店铺资料，不会连接或操作真实店铺。</p><div class="dialog-actions"><button type="button" @click="dialogOpen=false">取消</button><button class="primary" :disabled="saving"><Save/>{{saving?'保存中…':'保存店铺'}}</button></div>
+    <p class="muted">{{editor?'平台、站点和外部店铺 ID 来自妙手同步，编辑时保持不变。':'当前只保存本地店铺资料，不会连接或操作真实店铺。'}}</p><div class="dialog-actions"><button type="button" @click="dialogOpen=false">取消</button><button class="primary" :disabled="saving"><Save/>{{saving?'保存中…':'保存店铺'}}</button></div>
    </form>
   </div>
  </section>

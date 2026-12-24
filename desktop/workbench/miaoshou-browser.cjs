@@ -1,0 +1,151 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const net = require('node:net');
+
+const PLUGIN_ID = 'ecofkipcicjifkppbgnkaghcfofmpkia';
+const LOGIN_URL = 'https://erp.91miaoshou.com/';
+const validKey = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value);
+const trim = value => typeof value === 'string' ? value.trim() : '';
+
+function createMiaoshouBrowser({directory}) {
+  const file = path.join(directory, 'miaoshou-browser.json');
+  const defaultProfile = path.join(directory, 'miaoshou-chrome');
+
+  function read() {
+    try {
+      const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return value && typeof value === 'object' && Array.isArray(value.browsers)
+        ? value
+        : {version: 1, browsers: [], shopBindings: {}};
+    } catch {
+      return {version: 1, browsers: [], shopBindings: {}};
+    }
+  }
+  function write(value) {
+    fs.mkdirSync(directory, {recursive: true});
+    const temp = file + '.tmp';
+    fs.writeFileSync(temp, JSON.stringify(value, null, 2), {encoding: 'utf8', mode: 0o600});
+    fs.renameSync(temp, file);
+  }
+  function normalize(input, previous) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('请填写 Chrome 浏览器配置。');
+    const key = trim(input.key) || previous?.key || `miaoshou-chrome-${Date.now()}`;
+    if (!validKey(key)) throw new Error('浏览器编号无效。');
+    const name = trim(input.name) || previous?.name || '妙手 Temu 采集浏览器';
+    const connectionMode = input.connectionMode || previous?.connectionMode || 'dedicated';
+    if (!['dedicated', 'existing'].includes(connectionMode)) throw new Error('Chrome 连接方式无效。');
+    if (connectionMode === 'existing') {
+      const localAppData = process.env.LOCALAPPDATA;
+      if (process.platform !== 'win32' || !localAppData) throw new Error('当前 Chrome 会话连接需要 Windows 本机用户目录。');
+      return {key, type: 'chrome', name, connectionMode, userDataDir: path.join(localAppData, 'Google', 'Chrome', 'User Data'),
+        pluginId: PLUGIN_ID};
+    }
+    const debugPort = Number(input.debugPort || previous?.debugPort || 9232);
+    if (!Number.isInteger(debugPort) || debugPort < 1024 || debugPort > 65535) throw new Error('Chrome 调试端口应为 1024—65535 的整数。');
+    const executable = trim(input.executable) || previous?.executable || '';
+    if (executable && (!path.isAbsolute(executable) || path.basename(executable).toLowerCase() !== 'chrome.exe')) {
+      throw new Error('Chrome 路径必须是 chrome.exe 的完整路径。');
+    }
+    return {key, type: 'chrome', name, connectionMode, debugPort, executable,
+      userDataDir: previous?.userDataDir || path.join(defaultProfile, key), pluginId: PLUGIN_ID};
+  }
+  async function portAvailable(port) {
+    return new Promise(resolve => {
+      const server = net.createServer();
+      server.once('error', () => resolve(false));
+      server.listen({host: '127.0.0.1', port}, () => server.close(() => resolve(true)));
+    });
+  }
+  async function suggestPort() {
+    for (let port = 9232; port <= 65535; port++) if (await portAvailable(port)) return {debugPort: port};
+    throw new Error('没有可用的 Chrome 调试端口。');
+  }
+  async function endpoint(config) {
+    const response = await fetch(`http://127.0.0.1:${config.debugPort}/json/version`, {signal: AbortSignal.timeout(3000)});
+    if (!response.ok) throw new Error('Chrome 调试端口不可用。');
+    const version = await response.json();
+    if (typeof version.webSocketDebuggerUrl !== 'string') throw new Error('Chrome 未返回调试地址。');
+    return {version, targets: async () => {
+      const result = await fetch(`http://127.0.0.1:${config.debugPort}/json/list`, {signal: AbortSignal.timeout(3000)});
+      if (!result.ok) throw new Error('无法读取 Chrome 页面列表。');
+      return result.json();
+    }};
+  }
+  async function inspect({key} = {}) {
+    const state = read();
+    const config = state.browsers.find(item => item.key === key) || state.browsers[0];
+    if (!config) return {state: 'not_configured', connected: false, pluginId: PLUGIN_ID, message: '尚未保存妙手浏览器。'};
+    try {
+      let info;
+      if (config.connectionMode === 'existing') {
+        const mod = await import('../workspace-support/auto-listing/scripts/lib/chrome-existing.mjs');
+        info = await mod.inspectExistingChrome(config);
+        if (!info.connected && info.state !== 'available') return {...info, key: config.key, name: config.name, pluginId: PLUGIN_ID};
+        const connection = await mod.connectExistingChrome(config);
+        const cdp = await import('../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs').then(module => module.connect(connection.ws));
+        let targets;
+        try { targets = await connection.targets(); } finally { cdp.close(); }
+        const erpOpen = targets.some(item => /^https:\/\/erp\.91miaoshou\.com\//.test(item.url || ''));
+        return {state: info.connected ? 'available' : info.state, connected: info.connected === true, key: config.key, name: config.name,
+          connectionMode: config.connectionMode, pluginId: PLUGIN_ID, pluginInstalled: null, erpOpen,
+          loggedIn: erpOpen ? null : false, message: erpOpen ? '妙手页面已打开，账号身份待核验。' : '浏览器已连接，请打开妙手登录页面。', checkedAt: new Date().toISOString()};
+      }
+      const owner = await import('../workspace-support/auto-listing/scripts/lib/chrome-owner.mjs').then(module => module.inspectChromeOwner(config));
+      if (owner !== 'owned') throw new Error(owner === 'closed' ? '独立 Chrome 尚未启动，请点击打开妙手登录。' : 'Chrome 调试端口不属于当前独立窗口。');
+      const current = await endpoint(config);
+      const targets = await current.targets();
+      const erpOpen = targets.some(item => /^https:\/\/erp\.91miaoshou\.com\//.test(item.url || ''));
+      return {state: 'available', connected: true, key: config.key, name: config.name, connectionMode: config.connectionMode,
+        debugPort: config.debugPort, pluginId: PLUGIN_ID, pluginInstalled: null, erpOpen, loggedIn: erpOpen ? null : false,
+        message: erpOpen ? '妙手页面已打开，账号身份待核验。' : '浏览器已连接，请打开妙手登录页面。', checkedAt: new Date().toISOString()};
+    } catch (error) {
+      return {state: 'unavailable', connected: false, key: config.key, name: config.name, connectionMode: config.connectionMode,
+        debugPort: config.debugPort, pluginId: PLUGIN_ID, pluginInstalled: null, erpOpen: false, loggedIn: false,
+        message: error.message || '无法连接 Chrome，请检查浏览器和调试端口。', checkedAt: new Date().toISOString()};
+    }
+  }
+  async function openLogin({key} = {}) {
+    const state = read();
+    const config = state.browsers.find(item => item.key === key) || state.browsers[0];
+    if (!config) throw new Error('请先保存妙手浏览器绑定。');
+    const mod = await import('../workspace-support/auto-listing/scripts/lib/chrome-cdp.mjs');
+    const info = await mod.openChrome(config);
+    const browser = await import('../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs').then(module => module.connect(info.ws));
+    try {
+      const result = await browser.send('Target.createTarget', {url: LOGIN_URL});
+      return {opened: true, targetId: result.targetId, message: '妙手登录页面已打开，请在浏览器中完成登录。'};
+    } finally { browser.close(); }
+  }
+  return {
+    async run(action, input = {}) {
+      if (action === 'list') {
+        const state = read();
+        return {browsers: state.browsers.map(item => ({...item, userDataDir: undefined})), shopBindings: state.shopBindings || {}, pluginId: PLUGIN_ID};
+      }
+      if (action === 'suggestPort') return suggestPort();
+      if (action === 'save') {
+        const state = read();
+        const previous = state.browsers.find(item => item.key === input.browser?.key);
+        const browser = normalize(input.browser, previous);
+        const conflict = state.browsers.find(item => item.key !== browser.key && item.connectionMode === 'dedicated' && item.debugPort === browser.debugPort);
+        if (conflict) throw new Error(`端口 ${browser.debugPort} 已被 ${conflict.name} 使用。`);
+        state.browsers = state.browsers.filter(item => item.key !== browser.key).concat(browser);
+        if (!state.shopBindings) state.shopBindings = {};
+        write(state);
+        return {...browser, userDataDir: undefined};
+      }
+      if (action === 'bindShop') {
+        const state = read();
+        if (!validKey(input.browserKey) || !trim(input.shopId)) throw new Error('请选择浏览器和妙手店铺。');
+        state.shopBindings = {...(state.shopBindings || {}), [input.browserKey]: {shopId: trim(input.shopId), platform: trim(input.platform), site: trim(input.site), updatedAt: new Date().toISOString()}};
+        write(state);
+        return state.shopBindings[input.browserKey];
+      }
+      if (action === 'inspect') return inspect(input);
+      if (action === 'openLogin') return openLogin(input);
+      throw new Error('不支持的妙手浏览器操作。');
+    }
+  };
+}
+
+module.exports = {createMiaoshouBrowser, PLUGIN_ID};

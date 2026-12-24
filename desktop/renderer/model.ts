@@ -50,6 +50,9 @@ export type CreativePromptSettings = {cutout_prompt:string;variation_prompt:stri
 export type EchoTikStrategy = {id:string;name:string;config:{regions:string[];keywords:string[];boards:string[];target_count:number;max_pages:number;skip_collected:boolean;exclude_terms:string[];new_days:number};enabled:boolean;updated_at?:string}
 export type EchoTikRun = {id:string;strategy_id:string;state:string;total_count:number;new_count:number;skipped_count:number;failed_count:number;last_error?:string;created_at?:string;started_at?:string;finished_at?:string}
 export type EchoTikItem = {id:string;product_id:string;product_name:string;region:string;category_key:string;keyword:string;board:string;rank_no?:number;status:string;payload:Record<string,unknown>;detail:Record<string,unknown>;image_urls:string[];last_error?:string;first_seen_at?:string;last_seen_at?:string;collected_at?:string}
+export type MiaoshouBrowser = {key:string;name:string;type:'chrome';connectionMode:'dedicated'|'existing';debugPort?:number;pluginId:string;pluginInstalled?:boolean|null}
+export type MiaoshouBrowserState = {state:string;connected:boolean;key?:string;name?:string;connectionMode?:string;debugPort?:number;pluginId:string;pluginInstalled?:boolean|null;erpOpen:boolean;loggedIn:boolean|null;message:string;checkedAt?:string}
+export type MiaoshouShopBinding = {shopId:string;platform?:string;site?:string;updatedAt:string}
 
 declare global {
   interface Window {
@@ -80,6 +83,7 @@ declare global {
       shops(action:'list'|'create'|'update'|'delete'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|{id:string;removed:boolean;count?:number;platform?:string;site?:string}>>
       publications(action:'list'|'get'|'matrix'|'retry',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[];simulation?:boolean;version?:number;reason?:string}):Promise<Result<Publication[]|Publication|{batch_id:string;publication_ids:string[];count:number;reused:boolean}|{id:string;state:string}>>
       taskControl(op:'cancelBatch'|'retryStep'|'resumeStep',params:{id:string;version:number;reason?:string}):Promise<Result<unknown>>
+      miaoshouBrowser(action:'list'|'save'|'suggestPort'|'inspect'|'openLogin'|'bindShop',params?:Record<string,unknown>):Promise<Result<{browsers:MiaoshouBrowser[];shopBindings:Record<string,MiaoshouShopBinding>;pluginId:string}|MiaoshouBrowser|MiaoshouBrowserState|{debugPort:number}|{opened:boolean;message:string}|MiaoshouShopBinding>>
     }
     WorkspaceAppearance:{current:Appearance; update(data:Partial<Appearance>):void}
   }

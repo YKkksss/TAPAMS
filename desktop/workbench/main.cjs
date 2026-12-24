@@ -7,6 +7,7 @@ const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const windowOptions = require('../desktop/window-options.cjs');
 const {createSession} = require('./session.cjs');
+const {createMiaoshouBrowser} = require('./miaoshou-browser.cjs');
 
 if (!app.commandLine.hasSwitch('user-data-dir')) {
   app.setPath('userData', path.join(app.getPath('appData'), 'TAPAMS'));
@@ -27,6 +28,7 @@ async function start() {
   const win = new BrowserWindow(options);
   const entry = pathToFileURL(path.join(__dirname,'../renderer/dist/index.html')).href;
   const contents = win.webContents;
+  const miaoshouBrowser = createMiaoshouBrowser({directory: app.getPath('userData')});
   const call = createSession({
     cacheOptions:{directory:app.getPath('userData'),origin,safeStorage},
     origin, version:require('../package.json').version, deviceKey,
@@ -87,6 +89,15 @@ async function start() {
       return call(name, input);
     });
   }
+  ipcMain.handle('pod:miaoshouBrowser', async (event, input) => {
+    if (event.sender !== contents || event.senderFrame !== contents.mainFrame ||
+        event.senderFrame.url.split('#')[0] !== entry) return {ok:false,error:'denied'};
+    try {
+      return {ok:true,value:await miaoshouBrowser.run(input?.action, input)};
+    } catch (error) {
+      return {ok:false,error:typeof error?.message === 'string' ? error.message : '妙手浏览器操作失败。'};
+    }
+  });
   app.on('second-instance', () => { win.restore(); win.focus(); });
   await win.loadURL(entry);
   win.show();

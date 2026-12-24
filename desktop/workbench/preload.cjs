@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('pod', {
   catalog: (action, params) => ipcRenderer.invoke('pod:catalog',{action,params}),
   catalogFile: (file, params) => ipcRenderer.invoke('pod:catalogFile',{path:webUtils.getPathForFile(file),params})
   ,shops: (action, params) => ipcRenderer.invoke('pod:shops',{action,params})
+  ,miaoshouBrowser: (action, params = {}) => ipcRenderer.invoke('pod:miaoshouBrowser',{action,...params})
   ,publications: (action, params) => ipcRenderer.invoke('pod:publications',{action,...params})
   ,taskControl: (op, params) => ipcRenderer.invoke('pod:taskControl',{op,...params})
 });

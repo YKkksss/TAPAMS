@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, reactive, ref} from 'vue'
-import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive,FolderOpen,RotateCcw,Sparkles} from '@lucide/vue'
-import type {Profile,Appearance,IntegrationConfig,ImageCacheStats,ImageCacheAction,CreativePromptSettings} from './model'
+import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive,FolderOpen,RotateCcw,Sparkles,AppWindow,PlugZap,Store,ExternalLink} from '@lucide/vue'
+import type {Profile,Appearance,IntegrationConfig,ImageCacheStats,ImageCacheAction,CreativePromptSettings, MiaoshouBrowser, MiaoshouBrowserState, Shop, MiaoshouShopBinding} from './model'
 
 const props = defineProps<{profile:Profile|null; look:Appearance}>()
 defineEmits<{change:[Partial<Appearance>]}>()
@@ -16,6 +16,17 @@ const saving = reactive<Record<string,boolean>>({})
 const feedback = reactive<Record<string,string>>({})
 const drafts = reactive<Record<string,Record<string,string>>>({})
 const canEdit = computed(() => !!props.profile?.permissions.includes('saveIntegrationSettings'))
+const miaoshouBrowsers = ref<MiaoshouBrowser[]>([])
+const miaoshouBinding = reactive<{browserKey:string;shopId:string}>({browserKey:'',shopId:''})
+const miaoshouDraft = reactive<{key:string;name:string;connectionMode:'dedicated'|'existing';debugPort:number;executable:string}>({key:'',name:'妙手 Temu 采集浏览器',connectionMode:'dedicated',debugPort:9232,executable:''})
+const miaoshouState = ref<MiaoshouBrowserState|null>(null)
+const miaoshouShops = ref<Shop[]>([])
+const miaoshouLoading = ref(false)
+const miaoshouSaving = ref(false)
+const miaoshouFeedback = ref('')
+const miaoshouError = ref('')
+const miaoshouPluginId = ref('ecofkipcicjifkppbgnkaghcfofmpkia')
+const miaoshouShopBindings = ref<Record<string,MiaoshouShopBinding>>({})
 function fieldLabel(key:string) { return fieldNames[key] || key }
 function fieldPlaceholder(field:{key:string;configured:boolean;masked_value?:string}) { return field.configured ? `${field.masked_value || '已配置'}（留空保持不变）` : `请输入${fieldLabel(field.key)}` }
 function ensureDraft(item:IntegrationConfig) {
@@ -58,6 +69,78 @@ async function remove(item:IntegrationConfig) {
     feedback[item.provider] = '已清除该服务的共享凭据。'
   } else feedback[item.provider] = '清除失败，请稍后重试。'
   saving[item.provider] = false
+}
+async function loadMiaoshou() {
+  miaoshouLoading.value = true
+  miaoshouError.value = ''
+  const [browserResult, shopResult] = await Promise.all([window.pod.miaoshouBrowser('list'), window.pod.shops('list')])
+  if (browserResult.ok) {
+    const value = browserResult.value as {browsers:MiaoshouBrowser[];shopBindings:Record<string,MiaoshouShopBinding>;pluginId:string}
+    miaoshouBrowsers.value = value.browsers || []
+    miaoshouShopBindings.value = value.shopBindings || {}
+    miaoshouPluginId.value = value.pluginId || miaoshouPluginId.value
+    const first = miaoshouBrowsers.value[0]
+    if (first) {
+      miaoshouDraft.key = first.key
+      miaoshouDraft.name = first.name
+      miaoshouDraft.connectionMode = first.connectionMode
+      miaoshouDraft.debugPort = first.debugPort || 9232
+      miaoshouDraft.executable = ''
+      miaoshouBinding.browserKey = first.key
+      miaoshouBinding.shopId = miaoshouShopBindings.value[first.key]?.shopId || ''
+    }
+  } else miaoshouError.value = browserResult.error
+  if (shopResult.ok) miaoshouShops.value = shopResult.value as Shop[]
+  miaoshouLoading.value = false
+}
+async function suggestMiaoshouPort() {
+  const result = await window.pod.miaoshouBrowser('suggestPort')
+  if (result.ok) miaoshouDraft.debugPort = (result.value as {debugPort:number}).debugPort
+  else miaoshouFeedback.value = result.error
+}
+async function saveMiaoshouBrowser() {
+  if (miaoshouSaving.value) return
+  miaoshouSaving.value = true; miaoshouFeedback.value = ''; miaoshouError.value = ''
+  const result = await window.pod.miaoshouBrowser('save', {browser: {...miaoshouDraft}})
+  if (result.ok) {
+    const saved = result.value as MiaoshouBrowser
+    const index = miaoshouBrowsers.value.findIndex(item => item.key === saved.key)
+    if (index >= 0) miaoshouBrowsers.value[index] = saved
+    else miaoshouBrowsers.value.push(saved)
+    miaoshouDraft.key = saved.key; miaoshouBinding.browserKey = saved.key
+    miaoshouFeedback.value = '浏览器绑定已保存。'
+  } else miaoshouError.value = result.error
+  miaoshouSaving.value = false
+}
+async function inspectMiaoshouBrowser() {
+  const key = miaoshouBinding.browserKey || miaoshouDraft.key
+  if (!key) { miaoshouFeedback.value = '请先保存浏览器绑定。'; return }
+  miaoshouState.value = null
+  const result = await window.pod.miaoshouBrowser('inspect', {key})
+  if (result.ok) miaoshouState.value = result.value as MiaoshouBrowserState
+  else miaoshouError.value = result.error
+}
+async function openMiaoshouLogin() {
+  const key = miaoshouBinding.browserKey || miaoshouDraft.key
+  if (!key) { miaoshouFeedback.value = '请先保存浏览器绑定。'; return }
+  const result = await window.pod.miaoshouBrowser('openLogin', {key})
+  miaoshouFeedback.value = result.ok ? (result.value as {message:string}).message : result.error
+}
+async function syncMiaoshouShops(platform = 'all') {
+  miaoshouFeedback.value = '正在同步妙手店铺…'; miaoshouError.value = ''
+  const result = await window.pod.shops('sync', platform === 'all' ? {} : {platform})
+  if (result.ok) {
+    const list = await window.pod.shops('list')
+    if (list.ok) miaoshouShops.value = list.value as Shop[]
+    miaoshouFeedback.value = `店铺同步完成，共 ${Array.isArray(result.value) ? result.value.length : (result.value as {count?:number}).count || 0} 条。`
+  } else miaoshouError.value = result.error === 'offline' ? '服务器暂不可用，无法同步店铺。' : result.error
+}
+async function bindMiaoshouShop() {
+  if (!miaoshouBinding.browserKey || !miaoshouBinding.shopId) { miaoshouFeedback.value = '请选择浏览器和妙手店铺。'; return }
+  const shop = miaoshouShops.value.find(item => item.id === miaoshouBinding.shopId)
+  const result = await window.pod.miaoshouBrowser('bindShop', {browserKey:miaoshouBinding.browserKey,shopId:miaoshouBinding.shopId,platform:shop?.platform,site:shop?.site})
+  miaoshouFeedback.value = result.ok ? '妙手店铺绑定已保存到本机。' : result.error
+  if (result.ok) miaoshouShopBindings.value[miaoshouBinding.browserKey] = result.value as MiaoshouShopBinding
 }
 const prompts=reactive<CreativePromptSettings>({cutout_prompt:'',variation_prompt:''})
 const promptLoading=ref(false),promptSaving=ref(false),promptFeedback=ref(''),promptError=ref('')
@@ -117,7 +200,7 @@ async function manageCache(action:ImageCacheAction,limit?:number) {
   } catch { cacheError.value='本机缓存操作失败，请检查磁盘空间和目录权限。' }
   finally { movingCache.value=false; cacheBusy.value=false }
 }
-onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void manageCache('stats') })
+onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void manageCache('stats'); void loadMiaoshou() })
 </script>
 
 <template>
@@ -133,6 +216,44 @@ onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void mana
         <dt>客户端版本</dt><dd>{{profile.version}}</dd>
       </template>
     </dl>
+  </section>
+  <section class="miaoshou-settings">
+    <div class="section-head">
+      <div><h2><AppWindow/>妙手浏览器与店铺连接</h2><p class="settings-help">用于 Temu 关键词选品的本机浏览器绑定。登录信息保留在浏览器中，不会上传到服务器。</p></div>
+      <span class="integration-badge"><PlugZap/>插件 ID 已登记</span>
+    </div>
+    <div v-if="miaoshouLoading" class="api-loading">正在读取妙手浏览器配置…</div>
+    <div v-else class="miaoshou-grid">
+      <article class="connection-card">
+        <div class="connection-card-head"><div><strong>浏览器绑定</strong><small>独立 Chrome 推荐用于采集</small></div><span class="connection-index">01</span></div>
+        <label class="api-field"><span>浏览器名称</span><input v-model="miaoshouDraft.name" placeholder="例如：妙手 Temu 采集浏览器"></label>
+        <label class="api-field"><span>连接方式</span><select v-model="miaoshouDraft.connectionMode"><option value="dedicated">独立 Chrome 窗口</option><option value="existing">当前日常 Chrome</option></select></label>
+        <label v-if="miaoshouDraft.connectionMode==='dedicated'" class="api-field"><span>调试端口</span><div class="inline-field"><input v-model.number="miaoshouDraft.debugPort" type="number" min="1024" max="65535"><button class="tool" title="自动选择可用端口" aria-label="自动选择可用端口" @click="suggestMiaoshouPort"><RefreshCw/></button></div></label>
+        <p class="connection-note">{{miaoshouDraft.connectionMode==='dedicated'?'工作台会使用独立用户目录启动 Chrome，不影响日常浏览器。':'连接当前 Chrome 需要先开启远程调试，并在弹窗中允许工作台。'}}</p>
+        <div class="connection-actions"><button class="primary" :disabled="miaoshouSaving" @click="saveMiaoshouBrowser"><Save/> {{miaoshouSaving?'保存中…':'保存浏览器绑定'}}</button></div>
+      </article>
+      <article class="connection-card">
+        <div class="connection-card-head"><div><strong>妙手账号</strong><small>只检查页面和连接状态</small></div><span class="connection-index">02</span></div>
+        <div class="status-row"><span>连接状态</span><strong :class="miaoshouState?.connected?'status-ok':'status-muted'">{{miaoshouState?.connected?'已连接':'未检查'}}</strong></div>
+        <div class="status-row"><span>妙手页面</span><strong>{{miaoshouState?.erpOpen?'已打开':'未打开'}}</strong></div>
+        <div class="status-row"><span>登录状态</span><strong>{{miaoshouState?.loggedIn===true?'已登录':miaoshouState?.loggedIn===false?'未登录':'待核验'}}</strong></div>
+        <p class="connection-note">{{miaoshouState?.message || '检查结果会显示在这里。页面打开不等于账号身份已核验。'}}</p>
+        <div class="connection-actions"><button @click="openMiaoshouLogin"><ExternalLink/>打开妙手登录</button><button @click="inspectMiaoshouBrowser"><RefreshCw/>检查连接</button></div>
+      </article>
+      <article class="connection-card connection-card-wide">
+        <div class="connection-card-head"><div><strong>店铺绑定</strong><small>店铺数据仍保存在服务器商品库</small></div><span class="connection-index">03</span></div>
+        <div class="shop-toolbar"><button @click="syncMiaoshouShops()"><RefreshCw/>同步妙手店铺</button><span class="settings-help">支持同步已配置的虾皮、TikTok、Temu 店铺</span></div>
+        <div class="shop-bind-row">
+          <label class="api-field"><span>浏览器</span><select v-model="miaoshouBinding.browserKey"><option value="" disabled>请选择浏览器</option><option v-for="browser in miaoshouBrowsers" :key="browser.key" :value="browser.key">{{browser.name}}</option></select></label>
+          <label class="api-field"><span>妙手店铺</span><select v-model="miaoshouBinding.shopId"><option value="" disabled>请选择店铺</option><option v-for="shop in miaoshouShops.filter(item => !item.removed)" :key="shop.id" :value="shop.id">{{shop.name}} · {{shop.platform}} {{shop.site}}</option></select></label>
+          <button class="primary" @click="bindMiaoshouShop"><Store/>保存绑定</button>
+        </div>
+        <p v-if="miaoshouBinding.browserKey && miaoshouShopBindings[miaoshouBinding.browserKey]" class="connection-note">当前已绑定店铺：{{miaoshouShops.find(item => item.id===miaoshouShopBindings[miaoshouBinding.browserKey]?.shopId)?.name || miaoshouShopBindings[miaoshouBinding.browserKey].shopId}}</p>
+        <p class="plugin-note"><PlugZap/>妙手采集插件 ID：<code>{{miaoshouPluginId}}</code>。插件安装和账号登录需要在绑定的 Chrome 中由用户完成。</p>
+      </article>
+    </div>
+    <p v-if="miaoshouFeedback" class="api-feedback" role="status">{{miaoshouFeedback}}</p>
+    <p v-if="miaoshouError" class="api-feedback error" role="alert">{{miaoshouError}}</p>
   </section>
   <section class="image-cache">
     <h2><HardDrive/>本机图片缓存<button class="tool" aria-label="刷新缓存占用" title="刷新缓存占用" :disabled="cacheBusy" @click="manageCache('stats')"><RefreshCw/></button></h2>
@@ -198,6 +319,17 @@ onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void mana
 </template>
 
 <style scoped>
+.miaoshou-settings {border:1px solid var(--line);background:var(--panel);border-radius:8px;overflow:hidden}
+.section-head {display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 20px;border-bottom:1px solid var(--line)}
+.section-head h2 {display:flex;align-items:center;gap:9px;margin:0}.section-head .settings-help {margin:8px 0 0;max-width:760px}
+.integration-badge {display:inline-flex;align-items:center;gap:6px;color:var(--accent);font-size:12px;white-space:nowrap}.integration-badge svg,.plugin-note svg {width:15px;height:15px}
+.miaoshou-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:16px 20px}
+.connection-card {border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input);padding:16px;display:grid;gap:13px;min-width:0}
+.connection-card-wide {grid-column:1 / -1}.connection-card-head {display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.connection-card-head strong{display:block;font-size:15px}.connection-card-head small{display:block;margin-top:4px;color:var(--muted);font-size:12px}.connection-index{display:grid;place-items:center;width:28px;height:28px;border-radius:7px;background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent);font-weight:700;font-size:12px}
+.connection-card .api-field {margin:0}.connection-card .api-field select,.connection-card .api-field input {width:100%;box-sizing:border-box;background:var(--cockpit-bg);color:inherit;border:1px solid var(--line);border-radius:7px;padding:10px 11px;font:inherit}.connection-card .api-field select:focus,.connection-card .api-field input:focus {outline:2px solid color-mix(in srgb,var(--accent) 35%,transparent);outline-offset:1px}
+.inline-field {display:flex;gap:8px}.inline-field input {flex:1}.inline-field .tool {flex:0 0 auto}.connection-note {margin:0;color:var(--muted);font-size:12px;line-height:1.5}.connection-actions {display:flex;align-items:center;gap:9px;flex-wrap:wrap}.connection-actions button,.shop-toolbar button,.shop-bind-row > button {display:inline-flex;align-items:center;gap:6px}.connection-actions button svg,.shop-toolbar button svg,.shop-bind-row button svg{width:16px;height:16px}
+.status-row {display:flex;justify-content:space-between;gap:12px;padding-bottom:9px;border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent);font-size:13px}.status-row span{color:var(--muted)}.status-ok{color:var(--accent)}.status-muted{color:var(--muted)}
+.shop-toolbar {display:flex;align-items:center;gap:12px;flex-wrap:wrap}.shop-bind-row {display:grid;grid-template-columns:minmax(180px,1fr) minmax(240px,1.4fr) auto;align-items:end;gap:12px}.shop-bind-row .api-field{margin:0}.plugin-note {display:flex;align-items:center;gap:6px;margin:0;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.plugin-note code{user-select:text;color:inherit}
 .cache-controls {display:flex;align-items:center;gap:20px;flex-wrap:wrap}
 .cache-controls button,.cache-controls select {background:var(--cockpit-input);color:inherit;border:1px solid var(--line);border-radius:7px;padding:8px 12px;font:inherit}
 .cache-controls select,.cache-usage small {margin-left:8px}
@@ -225,4 +357,5 @@ onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void mana
 .prompt-card textarea:focus {outline:2px solid color-mix(in srgb,var(--accent) 35%,transparent);outline-offset:1px}.prompt-card textarea:disabled {opacity:.55;cursor:not-allowed}
 .prompt-card-foot {display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:11px}.prompt-actions {display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap;padding:0 20px 17px}.prompt-actions .settings-help {margin:0}.prompt-feedback {color:var(--accent);font-size:12px}.prompt-feedback.error {color:var(--cockpit-danger)}
 @media(max-width:760px){.prompt-grid{grid-template-columns:1fr;padding:14px}.prompt-section-head{padding:15px 14px}.prompt-actions{padding:0 14px 15px;justify-content:flex-start}.prompt-actions .primary{margin-left:auto}}
+@media(max-width:760px){.miaoshou-grid{grid-template-columns:1fr;padding:14px}.section-head{padding:15px 14px}.connection-card-wide{grid-column:auto}.shop-bind-row{grid-template-columns:1fr}.integration-badge{display:none}}
 </style>

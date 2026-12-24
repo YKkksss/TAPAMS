@@ -679,9 +679,7 @@ function defaultSlot(): TemplateSlotIn {
     kind: 'main',
     base_asset_id: LOCAL_BASE_ASSETS[0].id,
     sort_no: 0,
-    regions: [
-      {side: 'front', placement: defaultPlacement()},
-    ],
+    regions: [],
   }
 }
 
@@ -690,7 +688,7 @@ function requiredSidesFromSlots(slots: readonly TemplateSlotIn[]): Side[] {
   for (const side of ['front', 'back'] as const) {
     if (slots.some(slot => slot.regions.some(region => region.side === side))) sides.push(side)
   }
-  return sides.length ? sides : ['front']
+  return sides
 }
 
 export function nextTemplateSetKey(product: ProductRecord): string {
@@ -722,7 +720,7 @@ export function openTemplateEditor(
         set_key: nextKey,
         name: `新模板 ${nextKey}`,
         slots: [defaultSlot()],
-        required_sides: ['front'],
+        required_sides: [],
         is_new_set: true,
         base: null,
       }

@@ -16,6 +16,7 @@ import {
   LOCAL_FIELD_SPEC,
   activeProductDraft,
   activeTemplateDraft,
+  addTemplateRegion,
   addTemplateSlot,
   applyProductContext,
   closeTemplateEditor,
@@ -225,7 +226,7 @@ test('AC02 上下文切换调用款式规则清空旧属性，保留其它字段
   assert.equal(conflict.errors.some(error => error.field === 'fieldSpec.schema_version'), true)
 })
 
-test('AC03 新增模板套系：默认只生成正面可印区，背面按需添加', () => {
+test('AC03 新增模板套系：默认不预设面别，由维护者确认正面或背面', () => {
   const {state, product} = savedProductState()
   assert.equal(selectCatalogTab(state, 'template'), true)
   assert.equal(listTemplateSets(product, rules).length, 0)
@@ -236,10 +237,13 @@ test('AC03 新增模板套系：默认只生成正面可印区，背面按需添
   assert.equal(draft.set_key, 'set-1')
   assert.equal(draft.slots.length, 1)
   assert.equal(draft.slots[0].base_asset_id, LOCAL_BASE_ASSETS[0].id)
-  assert.deepEqual(draft.slots[0].regions.map(region => region.side), ['front'])
-  assert.equal(draft.required_sides.includes('front'), true)
+  assert.deepEqual(draft.slots[0].regions.map(region => region.side), [])
+  assert.equal(draft.required_sides.includes('front'), false)
   assert.equal(draft.required_sides.includes('back'), false)
 
+  addTemplateRegion(draft, 0)
+  assert.deepEqual(draft.slots[0].regions.map(region => region.side), ['front'])
+  draft.required_sides = ['front']
   const validation = validateTemplateDraft(state, rules, product.id)
   assert.equal(validation.ok, true, JSON.stringify(validation.errors))
   assert.deepEqual(validation.coverage?.coveredSides, ['front'])
@@ -261,7 +265,9 @@ test('AC03 新增模板套系：默认只生成正面可印区，背面按需添
 
 test('AC03 槽位重复、底图缺失、可印区越界/缺面、SKU 缺色阻止模板保存', () => {
   const {state, product} = savedProductState()
-  openTemplateEditor(state, rules, product.id, null)
+  const initial = openTemplateEditor(state, rules, product.id, null)
+  addTemplateRegion(initial.draft, 0)
+  initial.draft.required_sides = ['front']
   saveTemplateDraft(state, rules, deterministicOptions())
   assert.equal(product.templates.length, 1)
 
@@ -333,7 +339,9 @@ test('AC03 槽位重复、底图缺失、可印区越界/缺面、SKU 缺色阻�
 
 test('AC03 可编辑版本更新后冻结，冻结版本直接修改被阻止，另存新版本保留旧版本', () => {
   const {state, product} = savedProductState()
-  openTemplateEditor(state, rules, product.id, null)
+  const initial = openTemplateEditor(state, rules, product.id, null)
+  addTemplateRegion(initial.draft, 0)
+  initial.draft.required_sides = ['front']
   const created = saveTemplateDraft(state, rules, deterministicOptions())
   assert.equal(created.ok, true)
   const v1 = created.template
@@ -387,7 +395,9 @@ test('AC03 可编辑版本更新后冻结，冻结版本直接修改被阻止，
 
 test('AC03 版本过期触发重新加载，不覆盖当前模板，重新加载后恢复基准', () => {
   const {state, product} = savedProductState()
-  openTemplateEditor(state, rules, product.id, null)
+  const initial = openTemplateEditor(state, rules, product.id, null)
+  addTemplateRegion(initial.draft, 0)
+  initial.draft.required_sides = ['front']
   const created = saveTemplateDraft(state, rules, deterministicOptions())
   assert.equal(created.ok, true)
   const edit = openTemplateEditor(state, rules, product.id, 'set-1')

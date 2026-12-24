@@ -174,6 +174,11 @@ function normalizeTemplateDraft(draft: TemplateDraft | null | undefined): void {
     if (JSON.stringify(slot.regions) !== JSON.stringify(normalized)) slot.regions = normalized
   }
   // 历史草稿可能沿用了双面默认值；没有背面可印区时不能继续声称需要背面。
+  const actualSides = ['front', 'back'].filter(side => draft.slots.some(slot => slot.regions.some(region => region.side === side))) as Array<'front' | 'back'>
+  if (!actualSides.length) {
+    draft.required_sides = []
+    return
+  }
   const hasBackRegion = draft.slots.some(slot => slot.regions.some(region => region.side === 'back'))
   if (!hasBackRegion && draft.required_sides.includes('back')) draft.required_sides = ['front']
 }
@@ -273,7 +278,8 @@ function colorForTemplateFile(fileName: string, product: ProductRecord): string 
 }
 
 function defaultTemplateRegion() {
-  return [{side: 'front', placement: {x: 0.25, y: 0.2, width: 0.5, height: 0.5, rotation_deg: 0}}]
+  // 导入阶段不替用户判断正面或背面；面别和可印区由模板维护者确认。
+  return []
 }
 
 async function importClothingTemplates(): Promise<void> {
@@ -347,7 +353,7 @@ async function importClothingTemplates(): Promise<void> {
     state.selected_tab = 'template'
     const failureText = failures.length ? `，${failures.length} 个文件未导入` : ''
     templateImportMessage.value = created
-      ? `已导入 ${items.length} 张模板图片，创建 ${created} 套模板${failureText}；可在模板编辑器继续校准可印区域。`
+      ? `已导入 ${items.length} 张模板图片，创建 ${created} 套待配置模板${failureText}；请由维护者逐槽位设置正面/背面和可印区域。`
       : failures.length
         ? `没有创建模板：${failures.length} 个文件被跳过，请确认选择的是 ${product.name} 对应的模板目录。`
         : '没有新模板需要导入。'
@@ -1005,7 +1011,7 @@ function variantDraftSummary(): string {
                   </span>
                 </div>
                 <div class="slot-summary">
-                  <span v-for="slot in set.latest.slots" :key="slot.slot_key" class="slot-chip">{{ slot.kind }} · {{ slot.color_code || '通用' }} · {{ slot.regions.length }} 区</span>
+                   <span v-for="slot in set.latest.slots" :key="slot.slot_key" class="slot-chip">{{ slot.kind }} · {{ slot.color_code || '通用' }} · {{ slot.regions.length ? `${slot.regions.length} 区` : '待设置面别/可印区' }}</span>
                 </div>
                 <div v-if="!remoteSyncing && !remoteError" class="template-thumbs">
                   <template v-for="slot in set.latest.slots.slice(0, 6)" :key="`thumb-${slot.slot_key}`">

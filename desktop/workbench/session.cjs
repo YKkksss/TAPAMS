@@ -33,8 +33,10 @@ function account(raw) {
   return {organization_id, member_id, device_id, display_name, role, permissions};
 }
 const same = (a, b) => ['organization_id','member_id','device_id'].every(k => a[k] === b[k]);
-const sameAccess = (a,b) => same(a,b) && a.role === b.role &&
-  a.permissions.length === b.permissions.length && a.permissions.every(p => b.permissions.includes(p));
+// 权限集合由服务器按角色动态计算，发布新模块后可能增加权限。
+// 刷新令牌只需校验会话身份和角色没有串换，权限应以服务器最新结果为准，
+// 不能因为旧会话缺少新权限就把本次刷新判成无效。
+const sameAccess = (a,b) => same(a,b) && a.role === b.role;
 
 function createSession({origin, version, store, accountStore, deviceKey = randomUUID, transport = fetch, notify = () => {}, ...runtimeOptions}) {
   const url = new URL(origin);
@@ -495,6 +497,12 @@ function createSession({origin, version, store, accountStore, deviceKey = random
     // 私有预览下载不能阻塞退出、取消或会话刷新。
     if (action==='assetPreview' || (action==='source' && input?.action==='picture')) {
       return run(action,input).then(value=>({ok:true,value}),()=>({ok:false,error:'offline'}));
+    }
+    // EchoTik 采集接口是独立的短请求，不能被素材传输、缓存迁移或其他长任务占住。
+    // 服务端仍会执行会话和角色权限校验。
+    if (action === 'echotik') {
+      return run(action,input).then(value=>({ok:true,value}),
+        error => ({ok:false,error:error instanceof Failure ? error.message : 'offline'}));
     }
     queue = queue.then(() => run(action,input)).then(value => ({ok:true,value}),
       error => ({ok:false,error:error instanceof Failure ? error.message : 'offline'}));

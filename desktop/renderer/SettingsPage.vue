@@ -71,10 +71,16 @@ async function loadStrategies() {
 }
 function addStrategy() { strategyDraft.id=''; strategyDraft.name='全球服装趋势采集'; strategyDraft.config={regions:['global'],keywords:['圆领卫衣','连帽卫衣','短袖','儿童短袖'],boards:['hot_sale','hot_push','new_candidate'],target_count:10,max_pages:10,skip_collected:true,exclude_terms:['solid color','plain','basic','blank'],new_days:90} }
 async function saveStrategy() {
+  if(strategyBusy.value) return
   strategyBusy.value=true; strategyNotice.value=''; strategyError.value=''
-  const result=await window.pod.echotik('saveStrategy',{id:strategyDraft.id,name:strategyDraft.name,enabled:strategyDraft.enabled,config:strategyDraft.config})
-  if(result.ok){const saved=result.value as EchoTikStrategy;const index=strategies.value.findIndex(item=>item.id===saved.id);if(index>=0) strategies.value[index]=saved; else strategies.value.unshift(saved);strategyDraft.id=saved.id;strategyNotice.value='采集策略已保存。';clearTimeout(strategyToastTimer);strategyToastTimer=setTimeout(()=>{strategyNotice.value=''},4000)} else strategyError.value=result.error==='denied'?'当前账号没有保存采集策略的权限。':'保存策略失败，请检查参数或服务状态。'
-  strategyBusy.value=false
+  try {
+    const result=await Promise.race([
+      window.pod.echotik('saveStrategy',{id:strategyDraft.id,name:strategyDraft.name,enabled:strategyDraft.enabled,config:strategyDraft.config}),
+      new Promise<{ok:false;error:string}>(resolve=>setTimeout(()=>resolve({ok:false,error:'timeout'}),10000))
+    ])
+    if(result.ok){const saved=result.value as EchoTikStrategy;const index=strategies.value.findIndex(item=>item.id===saved.id);if(index>=0) strategies.value[index]=saved; else strategies.value.unshift(saved);strategyDraft.id=saved.id;strategyNotice.value='采集策略已保存。';clearTimeout(strategyToastTimer);strategyToastTimer=setTimeout(()=>{strategyNotice.value=''},4000)} else strategyError.value=result.error==='denied'?'当前账号没有保存采集策略的权限。':result.error==='expired'||result.error==='unauthorized'?'会话已过期，请重新登录后再保存。':result.error==='timeout'?'保存请求超时，请检查服务器连接。':'保存策略失败，请检查服务状态。'
+  } catch { strategyError.value='保存请求未完成，请检查会话和服务器连接后重试。'
+  } finally { strategyBusy.value=false }
 }
 const cache=ref<ImageCacheStats>()
 const cacheBusy=ref(false),cacheError=ref('')
@@ -192,7 +198,7 @@ onMounted(() => { void loadIntegrations(); void loadStrategies(); void manageCac
       <label class="api-field"><span>新品时间范围（天）</span><input v-model.number="strategyDraft.config.new_days" type="number" min="1" max="365" :disabled="strategyBusy"></label>
     </div>
     <label class="remember"><input v-model="strategyDraft.config.skip_collected" type="checkbox" :disabled="strategyBusy">跳过已经成功采集的商品</label>
-    <div class="api-actions"><button class="primary" :disabled="strategyBusy" @click="saveStrategy"><Save/>保存采集策略</button></div>
+    <div class="api-actions"><button class="primary" :disabled="strategyBusy" @click="saveStrategy"><Save/> {{strategyBusy ? '保存中…' : '保存采集策略'}}</button></div>
     <small v-if="strategyError" class="api-error" role="alert">{{strategyError}}</small>
     <div v-if="strategies.length" class="strategy-list"><button v-for="item in strategies" :key="item.id" class="strategy-row" @click="strategyDraft.id=item.id;strategyDraft.name=item.name;strategyDraft.config={...item.config}"><strong>{{item.name}}</strong><span>{{item.config.keywords.join('、')}} · {{item.config.target_count}} 条/类</span></button></div>
   </section>
@@ -223,6 +229,8 @@ onMounted(() => { void loadIntegrations(); void loadStrategies(); void manageCac
 .strategy-list {display:grid;gap:8px;margin-top:16px}
 .strategy-row {display:flex;justify-content:space-between;gap:16px;text-align:left;background:var(--cockpit-input);border:1px solid var(--line);border-radius:7px;padding:10px 12px;color:inherit}
 .strategy-row span {color:var(--muted);font-size:12px}
+.collection-strategies .primary {background:var(--accent);color:var(--cockpit-bg);font-weight:650;padding:8px 12px}
+.collection-strategies .primary:not(:disabled):hover {filter:brightness(1.08)}
 .save-toast {position:fixed;top:22px;right:24px;z-index:20;padding:11px 16px;border:1px solid color-mix(in srgb,var(--accent) 42%,var(--line));border-radius:8px;background:var(--cockpit-panel);box-shadow:0 12px 30px rgba(0,0,0,.22);color:var(--text);font-size:13px}
 @media (max-width:700px) {.strategy-grid {grid-template-columns:1fr}.strategy-row {display:grid}}
 </style>

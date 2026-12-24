@@ -176,7 +176,7 @@ async function save(items:Source[],category?:Category) {
 <template>
   <section class="sourcing" :class="{dragging}" @dragover.prevent="dragging=true" @dragleave.self="dragging=false" @drop.prevent="upload(Array.from($event.dataTransfer?.files||[]))">
   <section class="trend-collection">
-    <div class="row trend-head"><div><h2><ChartSpline/>EchoTik 数据采集箱</h2><small>全球 · 圆领卫衣、连帽卫衣、短袖、儿童短袖</small></div><button class="primary" :disabled="collectionBusy || !collectionStrategies.length" @click="startCollection"><RefreshCw/> {{collectionBusy?'采集中…':'开始采集'}}</button></div>
+    <div class="row trend-head"><div><h2><ChartSpline/>EchoTik 数据采集箱</h2><small>全球 · 圆领卫衣、连帽卫衣、短袖、儿童短袖</small></div><button class="primary" :disabled="collectionBusy" @click="startCollection"><RefreshCw/> {{collectionBusy?'采集中…':'开始采集'}}</button></div>
     <p v-if="collectionError" role="alert">{{collectionError}}</p>
     <p v-if="collectionRun" role="status">任务 {{collectionRun.state==='queued'?'排队中':collectionRun.state==='running'?'进行中':collectionRun.state==='succeeded'?'已完成':collectionRun.state==='partial_failed'?'部分失败':'失败'}} · 新增 {{collectionRun.new_count}} · 跳过 {{collectionRun.skipped_count}} · 失败 {{collectionRun.failed_count}}</p>
     <div v-if="!collectionItems.length" class="collection-empty">暂无已采集商品，先在设置中保存策略后开始采集。</div>

@@ -178,21 +178,21 @@ onMounted(() => { void loadIntegrations(); void loadStrategies(); void manageCac
   </section>
   <section class="collection-strategies">
     <div v-if="strategyNotice" class="save-toast" role="status">{{strategyNotice}}</div>
-    <h2><ChartSpline/>EchoTik 采集策略 <button class="tool" title="新建策略" aria-label="新建策略" :disabled="strategyBusy || !canEdit" @click="addStrategy"><Plus/></button></h2>
+    <h2><ChartSpline/>EchoTik 采集策略 <button class="tool" title="新建策略" aria-label="新建策略" :disabled="strategyBusy" @click="addStrategy"><Plus/></button></h2>
     <p class="settings-help">采集策略由公司工作空间共享。全球会按 EchoTik 支持地区合并；新品为首次抓取时间筛选的候选，不代表独立新品榜。</p>
-    <label class="api-field"><span>策略名称</span><input v-model="strategyDraft.name" maxlength="80" :disabled="!canEdit || strategyBusy"></label>
-    <label class="api-field"><span>关键词（逗号分隔）</span><input :value="strategyDraft.config.keywords.join('、')" :disabled="!canEdit || strategyBusy" @change="strategyDraft.config.keywords=($event.target as HTMLInputElement).value.split(/[、,，]/).map(value=>value.trim()).filter(Boolean)"></label>
+    <label class="api-field"><span>策略名称</span><input v-model="strategyDraft.name" maxlength="80" :disabled="strategyBusy"></label>
+    <label class="api-field"><span>关键词（逗号分隔）</span><input :value="strategyDraft.config.keywords.join('、')" :disabled="strategyBusy" @change="strategyDraft.config.keywords=($event.target as HTMLInputElement).value.split(/[、,，]/).map(value=>value.trim()).filter(Boolean)"></label>
     <div class="choice strategy-boards">
-      <label><input v-model="strategyDraft.config.boards" type="checkbox" value="hot_sale" :disabled="!canEdit || strategyBusy">热销榜</label>
-      <label><input v-model="strategyDraft.config.boards" type="checkbox" value="hot_push" :disabled="!canEdit || strategyBusy">热推候选</label>
-      <label><input v-model="strategyDraft.config.boards" type="checkbox" value="new_candidate" :disabled="!canEdit || strategyBusy">新品候选</label>
+      <label><input v-model="strategyDraft.config.boards" type="checkbox" value="hot_sale" :disabled="strategyBusy">热销榜</label>
+      <label><input v-model="strategyDraft.config.boards" type="checkbox" value="hot_push" :disabled="strategyBusy">热推候选</label>
+      <label><input v-model="strategyDraft.config.boards" type="checkbox" value="new_candidate" :disabled="strategyBusy">新品候选</label>
     </div>
     <div class="strategy-grid">
-      <label class="api-field"><span>每类目标数量</span><input v-model.number="strategyDraft.config.target_count" type="number" min="1" max="100" :disabled="!canEdit || strategyBusy"></label>
-      <label class="api-field"><span>新品时间范围（天）</span><input v-model.number="strategyDraft.config.new_days" type="number" min="1" max="365" :disabled="!canEdit || strategyBusy"></label>
+      <label class="api-field"><span>每类目标数量</span><input v-model.number="strategyDraft.config.target_count" type="number" min="1" max="100" :disabled="strategyBusy"></label>
+      <label class="api-field"><span>新品时间范围（天）</span><input v-model.number="strategyDraft.config.new_days" type="number" min="1" max="365" :disabled="strategyBusy"></label>
     </div>
-    <label class="remember"><input v-model="strategyDraft.config.skip_collected" type="checkbox" :disabled="!canEdit || strategyBusy">跳过已经成功采集的商品</label>
-    <div class="api-actions"><button class="primary" :disabled="!canEdit || strategyBusy" @click="saveStrategy"><Save/>保存采集策略</button></div>
+    <label class="remember"><input v-model="strategyDraft.config.skip_collected" type="checkbox" :disabled="strategyBusy">跳过已经成功采集的商品</label>
+    <div class="api-actions"><button class="primary" :disabled="strategyBusy" @click="saveStrategy"><Save/>保存采集策略</button></div>
     <small v-if="strategyError" class="api-error" role="alert">{{strategyError}}</small>
     <div v-if="strategies.length" class="strategy-list"><button v-for="item in strategies" :key="item.id" class="strategy-row" @click="strategyDraft.id=item.id;strategyDraft.name=item.name;strategyDraft.config={...item.config}"><strong>{{item.name}}</strong><span>{{item.config.keywords.join('、')}} · {{item.config.target_count}} 条/类</span></button></div>
   </section>

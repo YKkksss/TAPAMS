@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
-import {UploadCloud,Shirt,Image as Picture,RefreshCw,X,RotateCcw,ArrowLeftRight,Check,ChevronDown,FolderOpen} from '@lucide/vue'
-import type {Category,Profile,Source,Result} from './model'
+import {UploadCloud,Shirt,Image as Picture,RefreshCw,X,RotateCcw,ArrowLeftRight,Check,ChevronDown,FolderOpen,ChartSpline,Link} from '@lucide/vue'
+import type {Category,Profile,Source,EchoTikStrategy,EchoTikRun,EchoTikItem} from './model'
 
 const source=window.pod.source
 const props=defineProps<{profile:Profile}>()
@@ -16,17 +16,19 @@ const enabled=computed(()=>props.profile.permissions.includes('createSource'))
 const rows=ref<Source[]>([]), selected=ref<Source[]>([]), filter=ref<Category|''>('')
 const day=ref(''),batch=ref('')
 const cursor=ref(''), message=ref(''), error=ref(''), large=ref('')
-const loading=ref(false), saving=ref(false), dragging=ref(false)
+const loading=ref(false), saving=ref(false)
 const thumbs=ref<Record<string,string>>({})
 const extracted=ref<{status:string;images:{data_url:string;status:string;group_key:string|null}[]}|null>(null)
 const dialog=ref<HTMLDialogElement>(), detail=ref<Source>()
+const collectionItems=ref<EchoTikItem[]>([]), collectionStrategies=ref<EchoTikStrategy[]>([]), collectionRun=ref<EchoTikRun>(), collectionBusy=ref(false), collectionError=ref('')
+const collectionDialog=ref<HTMLDialogElement>(), collectionDetail=ref<EchoTikItem>()
 const mode=ref('front'), generate=ref(false), count=ref(5)
 const canPair=computed(()=>selected.value.length===2 && selected.value[0].category===selected.value[1].category)
 const onlyPrint=computed(()=>selected.value.every(s=>s.category==='print'))
 const full=computed(()=>rows.value.length>0 && rows.value.slice(0,100).every(checked))
 const checked=(s:Source)=>selected.value.some(item=>item.id===s.id)
 const queue=ref<HTMLDetailsElement>()
-let serial=0,previewID=0,timer:ReturnType<typeof setTimeout>|undefined
+let serial=0,previewID=0,timer:ReturnType<typeof setTimeout>|undefined,collectionTimer:ReturnType<typeof setTimeout>|undefined
 let disposed=false
 const describe=(e:string)=>({conflict:'素材已经变更，请刷新后重新选择。',input:'请检查素材分类、正背配对和数量。',denied:'当前服务尚未开放选品中心。',COMPLIANCE_BLOCKED:'合规检查未通过，不能批准印花。',COMPLIANCE_CONFLICT:'该印花版本已经审核，不能重复操作。',COMPLIANCE_INVALID:'审核参数无效，驳回必须填写理由。',DESIGN_CONFLICT:'印花资产未准备好，请稍后重试。'}[e]||'暂时无法读取或保存素材，请稍后重试。')
 async function load(more=false) {
@@ -58,7 +60,6 @@ async function load(more=false) {
     }
   }
   void thumbnail()
-  void thumbnail()
 }
 function showBatch(id=''){
   dialog.value?.close()
@@ -77,19 +78,30 @@ watch(()=>props.profile.runtime.sourceTick,()=>{
   clearTimeout(timer)
   timer=setTimeout(()=>void load(),250)
 })
-onMounted(()=>{void load()})
-onUnmounted(()=>{disposed=true;clearTimeout(timer)})
-async function upload(files?:File[]) {
-  if (!enabled.value) return
-  dragging.value=false
-  const reply:Result<string|null>=files?await window.pod.drop(files):await window.pod.source('choose')
-  if (!reply.ok) error.value=describe(reply.error)
-  else if (reply.value==='limit') error.value='单次最多 100 张，请分批上传或清理已结束的记录。'
-  else {
-    if (filter.value || day.value || batch.value) showBatch()
-    if (queue.value) queue.value.open=true
-  }
+onMounted(()=>{void load();void loadCollection()})
+onUnmounted(()=>{disposed=true;clearTimeout(timer);clearTimeout(collectionTimer)})
+async function loadCollection(){
+  const strategies=await window.pod.echotik('strategies')
+  if(strategies.ok) collectionStrategies.value=strategies.value as EchoTikStrategy[]
+  const items=await window.pod.echotik('items',{limit:100,offset:0})
+  if(items.ok) collectionItems.value=(items.value as {items:EchoTikItem[]}).items
 }
+async function startCollection(){
+  const latest=await window.pod.echotik('strategies')
+  if(latest.ok) collectionStrategies.value=latest.value as EchoTikStrategy[]
+  const strategy=collectionStrategies.value.find(item=>item.enabled)||collectionStrategies.value[0]
+  if(!strategy||collectionBusy.value){if(!strategy)collectionError.value='请先在设置中配置选品策略。';return}
+  collectionBusy.value=true;collectionError.value=''
+  const created=await window.pod.echotik('createRun',{strategy_id:strategy.id})
+  if(!created.ok){collectionError.value='创建采集任务失败，请检查 EchoTik 配置。';collectionBusy.value=false;return}
+  collectionRun.value=created.value as EchoTikRun
+  const poll=async()=>{if(disposed)return;const result=await window.pod.echotik('getRun',{id:collectionRun.value!.id});if(result.ok){collectionRun.value=result.value as EchoTikRun;if(['succeeded','partial_failed','failed'].includes(collectionRun.value.state)){collectionBusy.value=false;await loadCollection();return}}collectionTimer=setTimeout(poll,2000)}
+  void poll()
+}
+function openCollection(item:EchoTikItem){collectionDetail.value=item;collectionDialog.value?.showModal()}
+function hideBrokenImage(event:Event){(event.currentTarget as HTMLImageElement).style.display='none'}
+function displayDetail(value:unknown){return typeof value==='string'?value:JSON.stringify(value,null,2)}
+function imageList(item:EchoTikItem|undefined){return Array.isArray(item?.image_urls)?item.image_urls:[]}
 function toggle(s:Source) {
   if (checked(s)) selected.value=selected.value.filter(r=>r.id!==s.id)
   else if (selected.value.length<100) selected.value.push(s)
@@ -154,10 +166,22 @@ async function save(items:Source[],category?:Category) {
 </script>
 
 <template>
-  <section class="sourcing" :class="{dragging}" @dragover.prevent="dragging=true" @dragleave.self="dragging=false" @drop.prevent="upload(Array.from($event.dataTransfer?.files||[]))">
+  <section class="sourcing">
+  <section class="product-collection">
+    <div class="row collection-head"><div><h2><ChartSpline/>选品商品</h2><small>按已保存的选品策略采集，卡片展示商品元数据</small></div><button class="primary" :disabled="collectionBusy" @click="startCollection"><RefreshCw/> {{collectionBusy?'采集中…':'开始采集'}}</button></div>
+    <p v-if="collectionError" role="alert">{{collectionError}}</p>
+    <p v-if="collectionRun" role="status">任务 {{collectionRun.state==='queued'?'排队中':collectionRun.state==='running'?'进行中':collectionRun.state==='succeeded'?'已完成':collectionRun.state==='partial_failed'?'部分失败':'失败'}} · 新增 {{collectionRun.new_count}} · 跳过 {{collectionRun.skipped_count}} · 失败 {{collectionRun.failed_count}}<template v-if="collectionRun.last_error"> · {{collectionRun.last_error}}</template></p>
+    <div v-if="!collectionItems.length" class="collection-empty">暂无采集商品，请点击“开始采集”。</div>
+    <div v-else class="product-grid">
+      <button v-for="item in collectionItems" :key="item.id" class="product-card" @click="openCollection(item)">
+        <div class="product-thumb"><img v-if="imageList(item)[0]" :src="imageList(item)[0]" alt="" referrerpolicy="no-referrer" @error="hideBrokenImage"><span v-else>暂无图片</span></div>
+        <div class="product-card-body"><strong :title="item.product_name || item.product_id">{{item.product_name || item.product_id}}</strong><div class="product-meta"><span>EchoTik</span><span>{{item.region || '全球'}}</span><span>{{item.keyword}}</span></div><small>{{item.board==='hot_sale'?'热销榜':item.board==='hot_push'?'热推榜':'新品榜'}} · {{imageList(item).length?'已采集图片':'图片待下载'}}</small></div>
+      </button>
+    </div>
+  </section>
   <div class="row channels">
     <h2><FolderOpen/>本地素材</h2>
-    <button class="primary" :disabled="!enabled" @click="upload()"><UploadCloud/>上传本地素材</button>
+    <small><Link/>本地素材仅用于查看、确认和处理；印花上传请前往印花中心</small>
   </div>
   <details v-show="jobs.length" ref="queue">
     <summary>上传记录 · {{jobs.length}} 张 <small>{{pending}} 处理中 · {{failures}} 失败</small><ChevronDown/></summary>
@@ -246,6 +270,14 @@ async function save(items:Source[],category?:Category) {
       <button class="primary" :disabled="saving || (generate && (!Number.isInteger(count)||count<5||count>10))" @click="save(selected)">{{!onlyPrint?'确认并提取':generate?'提交模拟裂变':'确认入库'}}</button>
     </template>
   </dialog>
+  <dialog ref="collectionDialog">
+    <div class="row title"><h2>商品详情</h2><button aria-label="关闭" @click="collectionDialog?.close()"><X/></button></div>
+    <template v-if="collectionDetail">
+      <div class="collection-detail-images"><img v-for="url in imageList(collectionDetail)" :key="url" :src="url" alt="商品图片" referrerpolicy="no-referrer" @error="hideBrokenImage"></div>
+      <dl class="product-facts"><dt>商品 ID</dt><dd>{{collectionDetail.product_id}}</dd><dt>标题</dt><dd>{{collectionDetail.product_name}}</dd><dt>来源平台</dt><dd>EchoTik</dd><dt>采集地区</dt><dd>{{collectionDetail.region||'全球'}}</dd><dt>关键词</dt><dd>{{collectionDetail.keyword}}</dd><dt>榜单</dt><dd>{{collectionDetail.board==='hot_sale'?'热销榜':collectionDetail.board==='hot_push'?'热推榜':'新品榜'}} · 排名 {{collectionDetail.rank_no||'--'}}</dd><dt>状态</dt><dd>{{collectionDetail.status==='success'?(imageList(collectionDetail).length?'详情和图片已采集':'详情已采集，图片待下载'):collectionDetail.status}}</dd><template v-if="collectionDetail.last_error"><dt>失败原因</dt><dd class="review">{{collectionDetail.last_error}}</dd></template></dl>
+      <details class="raw-detail"><summary>完整采集字段</summary><pre>{{displayDetail(collectionDetail.detail)}}</pre></details>
+    </template>
+  </dialog>
   <section v-if="extracted?.images.length" class="extraction-result" aria-live="polite">
     <div class="row"><h3>本机提取候选</h3><small>状态：{{extracted.status}} · 需人工终审</small></div>
     <div class="result-grid">
@@ -260,6 +292,12 @@ async function save(items:Source[],category?:Category) {
 
 <style scoped>
 .sourcing {min-height:65vh}
+.product-collection {border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:16px;margin-bottom:20px}
+.collection-head {justify-content:space-between;gap:16px}.collection-head h2 {margin:0 0 5px}.collection-head small {color:var(--muted)}
+.product-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:14px;max-height:520px;overflow:auto}
+.product-card {display:grid;grid-template-columns:86px 1fr;gap:12px;width:100%;min-width:0;text-align:left;color:inherit;background:var(--cockpit-input);border:1px solid var(--line);border-radius:8px;padding:10px}
+.product-card:hover {border-color:var(--accent)}.product-thumb {width:86px;height:86px;border-radius:6px;background:#fff;display:grid;place-items:center;overflow:hidden;color:#87939b;font-size:12px}.product-thumb img {width:100%;height:100%;object-fit:contain}.product-card-body {display:grid;gap:6px;min-width:0}.product-card-body strong {overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}.product-card-body small {color:var(--muted)}.product-meta {display:flex;gap:6px;flex-wrap:wrap;color:var(--accent);font-size:12px}.product-meta span:not(:last-child)::after {content:' ·';color:var(--muted)}
+.collection-detail-images {display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-bottom:14px}.collection-detail-images img {width:100%;aspect-ratio:1;object-fit:contain;background:#fff;border-radius:5px}.product-facts {display:grid;grid-template-columns:90px 1fr;gap:8px 12px}.product-facts dt {color:var(--muted)}.product-facts dd {margin:0;overflow-wrap:anywhere}.raw-detail {margin-top:16px}.raw-detail pre {max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--cockpit-input);border:1px solid var(--line);border-radius:6px;padding:10px;font-size:12px}
 .dragging {outline:2px dashed var(--accent);outline-offset:5px}
 .row,label {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .channels {gap:22px;margin-bottom:20px}

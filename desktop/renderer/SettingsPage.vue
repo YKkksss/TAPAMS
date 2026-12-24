@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, reactive, ref} from 'vue'
-import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive,FolderOpen,RotateCcw} from '@lucide/vue'
-import type {Profile,Appearance,IntegrationConfig,ImageCacheStats,ImageCacheAction} from './model'
+import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive,FolderOpen,RotateCcw,ChartSpline} from '@lucide/vue'
+import type {Profile,Appearance,IntegrationConfig,ImageCacheStats,ImageCacheAction,EchoTikStrategy} from './model'
 
 const props = defineProps<{profile:Profile|null; look:Appearance}>()
 defineEmits<{change:[Partial<Appearance>]}>()
@@ -16,6 +16,7 @@ const saving = reactive<Record<string,boolean>>({})
 const feedback = reactive<Record<string,string>>({})
 const drafts = reactive<Record<string,Record<string,string>>>({})
 const canEdit = computed(() => !!props.profile?.permissions.includes('saveIntegrationSettings'))
+const canSaveStrategy = computed(() => !!props.profile?.permissions.includes('saveEchoTikStrategy'))
 function fieldLabel(key:string) { return fieldNames[key] || key }
 function fieldPlaceholder(field:{key:string;configured:boolean;masked_value?:string}) { return field.configured ? `${field.masked_value || '已配置'}（留空保持不变）` : `请输入${fieldLabel(field.key)}` }
 function ensureDraft(item:IntegrationConfig) {
@@ -59,6 +60,47 @@ async function remove(item:IntegrationConfig) {
   } else feedback[item.provider] = '清除失败，请稍后重试。'
   saving[item.provider] = false
 }
+const strategy=ref<EchoTikStrategy>()
+const strategyName=ref('默认选品策略')
+const strategyKeywords=ref('圆领卫衣,连帽卫衣,短袖,儿童短袖')
+const strategyExclude=ref('solid color,plain,basic,blank')
+const strategyBoards=ref<string[]>(['hot_sale','hot_push','new_candidate'])
+const strategyTarget=ref(10)
+const strategyLoading=ref(false),strategySaving=ref(false),strategyFeedback=ref('')
+const boardOptions=[['hot_sale','热销榜'],['hot_push','热推榜'],['new_candidate','新品榜']] as const
+function splitStrategy(value:string){return value.split(/[,，\n]/).map(item=>item.trim()).filter(Boolean)}
+function applyStrategy(value:EchoTikStrategy){
+  strategy.value=value
+  strategyName.value=value.name||'默认选品策略'
+  strategyKeywords.value=value.config.keywords.join(',')
+  strategyExclude.value=value.config.exclude_terms.join(',')
+  strategyBoards.value=[...value.config.boards]
+  strategyTarget.value=value.config.target_count
+}
+async function loadStrategy(){
+  strategyLoading.value=true
+  const result=await window.pod.echotik('strategies')
+  if(result.ok){
+    const items=result.value as EchoTikStrategy[]
+    const current=items.find(item=>item.enabled)||items[0]
+    if(current) applyStrategy(current)
+    strategyFeedback.value=items.length?'已加载当前选品策略。':''
+  }else strategyFeedback.value='暂时无法读取选品策略，请检查服务连接。'
+  strategyLoading.value=false
+}
+function toggleBoard(board:string){
+  strategyBoards.value=strategyBoards.value.includes(board)?strategyBoards.value.filter(item=>item!==board):[...strategyBoards.value,board]
+}
+async function saveStrategy(){
+  if(!canSaveStrategy.value||strategySaving.value)return
+  const keywords=splitStrategy(strategyKeywords.value),boards=[...strategyBoards.value]
+  if(!keywords.length||!boards.length||!Number.isInteger(strategyTarget.value)||strategyTarget.value<1||strategyTarget.value>100){strategyFeedback.value='请填写至少一个关键词、选择一个榜单，并将采集数量设为 1～100。';return}
+  strategySaving.value=true;strategyFeedback.value=''
+  const result=await window.pod.echotik('saveStrategy',{id:strategy.value?.id,name:strategyName.value.trim()||'默认选品策略',enabled:true,config:{regions:['global'],keywords,boards,target_count:strategyTarget.value,max_pages:10,skip_collected:true,exclude_terms:splitStrategy(strategyExclude.value),new_days:90}})
+  if(result.ok){applyStrategy(result.value as EchoTikStrategy);strategyFeedback.value='选品策略已保存，选品中心会按此条件采集。'}
+  else strategyFeedback.value=result.error==='denied'?'当前账号没有修改选品策略的权限。':'保存选品策略失败，请检查服务连接。'
+  strategySaving.value=false
+}
 const cache=ref<ImageCacheStats>()
 const cacheBusy=ref(false),cacheError=ref('')
 const cacheNotice=ref('')
@@ -97,7 +139,7 @@ async function manageCache(action:ImageCacheAction,limit?:number) {
   } catch { cacheError.value='本机缓存操作失败，请检查磁盘空间和目录权限。' }
   finally { movingCache.value=false; cacheBusy.value=false }
 }
-onMounted(() => { void loadIntegrations(); void manageCache('stats') })
+onMounted(() => { void loadIntegrations(); void loadStrategy(); void manageCache('stats') })
 </script>
 
 <template>
@@ -159,6 +201,20 @@ onMounted(() => { void loadIntegrations(); void manageCache('stats') })
     </div>
     <p v-if="!canEdit" class="settings-help">当前账号可以使用已配置的服务，但没有修改共享凭据的权限。</p>
   </section>
+  <section class="sourcing-settings">
+    <h2><ChartSpline/>EchoTik 选品策略</h2>
+    <p class="settings-help">选品中心会读取这里保存的条件。地区当前固定为全球；重复采集到的商品会自动跳过。</p>
+    <div v-if="strategyLoading" class="api-loading">正在读取选品策略…</div>
+    <template v-else>
+      <label class="strategy-field">策略名称<input v-model="strategyName" type="text" maxlength="80" :disabled="!canSaveStrategy"></label>
+      <label class="strategy-field">关键词（逗号分隔）<input v-model="strategyKeywords" type="text" placeholder="圆领卫衣,连帽卫衣,短袖,儿童短袖" :disabled="!canSaveStrategy"></label>
+      <div class="strategy-field"><span>采集榜单</span><div class="choice strategy-boards"><button v-for="([value,label]) in boardOptions" :key="value" type="button" :aria-pressed="strategyBoards.includes(value)" :disabled="!canSaveStrategy" @click="toggleBoard(value)">{{label}}</button></div></div>
+      <label class="strategy-field">每次采集数量<input v-model.number="strategyTarget" type="number" min="1" max="100" :disabled="!canSaveStrategy"></label>
+      <label class="strategy-field">排除标题词（逗号分隔）<input v-model="strategyExclude" type="text" placeholder="solid color,plain,basic,blank" :disabled="!canSaveStrategy"></label>
+      <div class="strategy-actions"><button class="primary" :disabled="!canSaveStrategy||strategySaving" @click="saveStrategy"><Save/> {{strategySaving?'保存中…':'保存选品策略'}}</button><small v-if="strategyFeedback" role="status">{{strategyFeedback}}</small></div>
+    </template>
+    <p v-if="!canSaveStrategy" class="settings-help">当前账号没有修改选品策略的权限。</p>
+  </section>
   <section>
     <h2><Palette/>外观</h2>
     <div class="option">主题<div class="choice"><button :aria-pressed="look.theme==='dark'" @click="$emit('change',{theme:'dark'})"><Moon/>深海黑</button><button :aria-pressed="look.theme==='light'" @click="$emit('change',{theme:'light'})"><Sun/>雾光白</button></div></div>
@@ -180,4 +236,9 @@ onMounted(() => { void loadIntegrations(); void manageCache('stats') })
 .cache-directory button {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .cache-directory button svg {width:16px;height:16px}
 .image-cache [role=status] {margin:10px 0 0;font-size:13px}
+.sourcing-settings {display:grid;gap:14px}
+.strategy-field {display:grid;gap:7px;max-width:720px;color:var(--muted)}
+.strategy-field input {width:100%;box-sizing:border-box;background:var(--cockpit-input);color:inherit;border:1px solid var(--line);border-radius:7px;padding:9px 11px;font:inherit}
+.strategy-boards {gap:8px}.strategy-boards button[aria-pressed="true"] {border-color:var(--accent);color:var(--accent)}
+.strategy-actions {display:flex;align-items:center;gap:14px;flex-wrap:wrap}.strategy-actions small {color:var(--muted)}
 </style>

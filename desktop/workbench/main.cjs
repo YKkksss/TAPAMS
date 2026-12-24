@@ -20,7 +20,7 @@ function deviceKey() {
 }
 
 async function start() {
-  const origin = process.env.TAPAMS_API_ORIGIN || 'http://107.151.245.182:18080';
+  const origin = process.env.TAPAMS_API_ORIGIN || 'http://191.40.41.139:18080';
   const options = windowOptions('泰国服装 POD 工作台');
   options.webPreferences.preload = path.join(__dirname,'preload.cjs');
   options.backgroundColor = '#080e12';

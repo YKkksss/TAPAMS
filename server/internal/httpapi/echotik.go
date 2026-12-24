@@ -331,7 +331,10 @@ func createEchoTikExtraction(ctx context.Context, sc *identity.Scope, assetServi
 	}
 	hash := sha256.Sum256(data)
 	hexHash := hex.EncodeToString(hash[:])
-	requestKey := "echotik-image:" + item.ID + ":" + hexHash
+	// 旧版本只按商品和内容哈希幂等；同一图片的 MIME/长度发生变化时会与旧失败记录冲突，
+	// 任务甚至无法进入创作队列。加入请求参数指纹并升级前缀，兼容旧记录且保留重复提交保护。
+	fingerprint := sha256.Sum256([]byte(mimeType + "\x00" + strconv.FormatInt(int64(len(data)), 10)))
+	requestKey := "echotik2:" + item.ID + ":" + hexHash + ":" + hex.EncodeToString(fingerprint[:])[:12]
 	reserved, err := assetService.Upload(ctx, sc, assets.UploadRequest{Kind: "source", MimeType: mimeType, SizeBytes: int64(len(data)), SHA256: hexHash}, requestKey)
 	if err != nil {
 		return uuid.Nil, err

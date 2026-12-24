@@ -121,7 +121,7 @@ watch(()=>active.value.filter(j=>j.state==='saved').length,()=>{if(history.value
 function submit(check:boolean){
  void run(async()=>{
  const id=seq,rows=check?[item.value]:included.value
- if(rows.some(r=>!r.title.trim()||!r.description.trim()))throw Error('请填写泰语标题与描述。')
+ if(!check&&rows.some(r=>!r.title.trim()||!r.description.trim()))throw Error('请填写泰语标题与描述。')
  const output=await api<{error?:string;url:string;count:number;original:boolean;fallback:boolean}>(check?'preview':'create',{style:styleID.value,version:product.value?.style_version_id,pairs:rows,colors:colors.value,adjust:rows[0].adjust,color:color.value,side:side.value})
  if(output.error)throw Error('选中颜色缺少对应面别的模板图位，请调整颜色或模板。')
  if(check){if(id===seq)preview.value=output}

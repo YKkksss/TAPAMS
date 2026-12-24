@@ -83,6 +83,18 @@ const templateSets = computed(() => {
   const product = productRecord.value
   return product ? listTemplateSets(product, rules) : []
 })
+const productAssets = computed(() => {
+  const seen = new Set<string>()
+  const assets: Array<{id:string;color:string;kind:string;name:string}> = []
+  for (const set of templateSets.value) {
+    for (const slot of set.latest.slots) {
+      if (!slot.base_asset_id || seen.has(slot.base_asset_id)) continue
+      seen.add(slot.base_asset_id)
+      assets.push({id:slot.base_asset_id,color:slot.color_code || '通用',kind:slot.kind,name:set.latest.name})
+    }
+  }
+  return assets
+})
 const activeDraft = computed(() => {
   return activeTemplateDraft(state)
 })
@@ -569,7 +581,7 @@ async function importProductWorkbook(event: Event): Promise<void> {
     importing.value = false
   }
 }
-function switchTab(tab: 'product' | 'template'): void {
+function switchTab(tab: 'product' | 'template' | 'publish'): void {
   if (!selectCatalogTab(state, tab)) {
     productMessage.value = '请先保存商品，再维护模板。'
     return
@@ -951,9 +963,16 @@ function variantDraftSummary(): string {
             type="button"
             :aria-pressed="activeTab==='template'"
             :disabled="!productRecord"
-            :title="!productRecord ? '请先保存商品' : '维护模板与版本'"
+            :title="!productRecord ? '请先保存商品' : '维护本商品图片、可印区和展示模板'"
             @click="switchTab('template')"
-          ><Layers/>模板与版本</button>
+          ><Layers/>图片与模板</button>
+          <button
+            type="button"
+            :aria-pressed="activeTab==='publish'"
+            :disabled="!productRecord"
+            :title="!productRecord ? '请先保存商品' : '维护平台、站点、类目和发布规则'"
+            @click="switchTab('publish')"
+          ><PackageOpen/>发布配置</button>
         </div>
 
         <template v-if="activeTab==='product'">
@@ -1109,9 +1128,37 @@ function variantDraftSummary(): string {
           </form>
         </template>
 
+        <template v-else-if="activeTab==='publish'">
+          <div class="editor-head">
+            <h2><PackageOpen/>发布配置</h2>
+            <small>{{ productRecord?.style_code }} · 先保存基础资料，再核对平台字段</small>
+          </div>
+          <p v-if="productMessage" role="status" class="success"><Check/>{{ productMessage }}</p>
+          <form class="product-form" @submit.prevent="saveProduct">
+            <fieldset class="form-block">
+              <legend>平台与站点</legend>
+              <div class="form-grid">
+                <label><span>平台 <b>*</b></span><input :value="draft.platform" placeholder="例如 miaoshou" aria-label="发布平台" @change="changeContext('platform', $event)" /></label>
+                <label><span>站点 <b>*</b></span><input :value="draft.site" placeholder="例如 TH" aria-label="发布站点" @change="changeContext('site', $event)" /></label>
+                <label><span>末级类目 <b>*</b></span><input :value="draft.category_id" placeholder="例如 children-tshirt" aria-label="发布类目" @change="changeContext('category_id', $event)" /></label>
+                <label><span>字段版本 <b>*</b></span><input :value="draft.schema_version" placeholder="catalog-v1" aria-label="发布字段版本" @change="changeContext('schema_version', $event)" /></label>
+              </div>
+            </fieldset>
+            <fieldset class="form-block">
+              <legend>发布默认值</legend>
+              <div class="form-grid">
+                <label><span>默认售价</span><input v-model="draft.price" placeholder="例如 199.00" inputmode="decimal" /></label>
+                <label><span>币种</span><input v-model="draft.currency" maxlength="3" placeholder="THB" /></label>
+                <label><span>重量（克）</span><input v-model.number="draft.weight_g" type="number" min="1" step="1" /></label>
+              </div>
+            </fieldset>
+            <div class="form-actions"><button type="submit" class="primary"><Save/>保存发布配置</button><button type="button" @click="switchTab('product')"><RotateCcw/>返回基础资料</button></div>
+          </form>
+        </template>
+
         <template v-else>
           <div class="editor-head">
-            <h2><Layers/>模板与版本</h2>
+            <h2><Layers/>图片与模板</h2>
             <small v-if="productRecord">{{ productRecord.style_code }} · {{ productRecord.name }} · 本地模板{{ templateSets.length }} 套</small>
           </div>
           <p v-if="templateMessage" role="status" class="success"><Check/>{{ templateMessage }}</p>
@@ -1126,6 +1173,19 @@ function variantDraftSummary(): string {
             <span>请先保存商品，再维护模板与版本</span>
           </div>
           <template v-else>
+            <section class="asset-library" aria-labelledby="product-assets-title">
+              <div class="asset-library-head">
+                <div><h3 id="product-assets-title">本商品素材</h3><small>模板底图、各色图和详情图统一从这里查看；点击新增模板可继续上传图片。</small></div>
+                <span class="badge">{{ productAssets.length }} 张素材</span>
+              </div>
+              <div v-if="!productAssets.length" class="asset-library-empty">暂无已上传素材。先新增模板套系，再上传本商品图片。</div>
+              <div v-else class="asset-library-grid">
+                <article v-for="asset in productAssets" :key="asset.id" class="asset-library-card">
+                  <AssetPreview :id="asset.id" :alt="`${asset.name} ${asset.color}`" />
+                  <div><strong>{{ asset.color }}</strong><small>{{ asset.kind }} · {{ asset.name }}</small></div>
+                </article>
+              </div>
+            </section>
             <div class="template-toolbar">
               <button type="button" class="primary" @click="openTemplate(null)"><Plus/>新增模板套系</button>
                <button type="button" :disabled="templateImporting" @click="importClothingTemplates"><Upload/>{{ templateImporting ? '导入中…' : '导入服装模板目录' }}</button>
@@ -1342,6 +1402,16 @@ function variantDraftSummary(): string {
 .catalog-toolbar-actions {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .visually-hidden {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .catalog-title {align-items:flex-start;flex-direction:column;gap:2px}
+.asset-library {border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:14px;margin-bottom:14px}
+.asset-library-head {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
+.asset-library-head h3 {margin:0 0 4px;font-size:15px}
+.asset-library-head small,.asset-library-card small {display:block;color:var(--muted);font-size:12px}
+.asset-library-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
+.asset-library-card {border:1px solid var(--line);border-radius:7px;overflow:hidden;background:var(--cockpit-input)}
+.asset-library-card .asset-preview {aspect-ratio:1;background:#fff}
+.asset-library-card>div {padding:7px 8px;min-width:0}
+.asset-library-card strong,.asset-library-card small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.asset-library-empty {padding:18px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:7px}
 .catalog-title h2 {margin:0}
 .catalog .primary {background:var(--accent);color:var(--cockpit-bg);font-weight:650}
 .catalog .primary:hover {filter:brightness(1.08)}

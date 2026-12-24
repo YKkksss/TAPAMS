@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, reactive, ref} from 'vue'
-import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive,FolderOpen,RotateCcw,Plus,ChartSpline} from '@lucide/vue'
-import type {Profile,Appearance,IntegrationConfig,ImageCacheStats,ImageCacheAction,EchoTikStrategy} from './model'
+import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive,FolderOpen,RotateCcw} from '@lucide/vue'
+import type {Profile,Appearance,IntegrationConfig,ImageCacheStats,ImageCacheAction} from './model'
 
 const props = defineProps<{profile:Profile|null; look:Appearance}>()
 defineEmits<{change:[Partial<Appearance>]}>()
@@ -16,11 +16,6 @@ const saving = reactive<Record<string,boolean>>({})
 const feedback = reactive<Record<string,string>>({})
 const drafts = reactive<Record<string,Record<string,string>>>({})
 const canEdit = computed(() => !!props.profile?.permissions.includes('saveIntegrationSettings'))
-const strategies=ref<EchoTikStrategy[]>([])
-const strategyBusy=ref(false),strategyNotice=ref(''),strategyError=ref('')
-let strategyToastTimer:ReturnType<typeof setTimeout>|undefined
-const strategyDraft=reactive<EchoTikStrategy>({id:'',name:'全球服装趋势采集',config:{regions:['global'],keywords:['圆领卫衣','连帽卫衣','短袖','儿童短袖'],boards:['hot_sale','hot_push','new_candidate'],target_count:10,max_pages:10,skip_collected:true,exclude_terms:['solid color','plain','basic','blank'],new_days:90},enabled:true})
-
 function fieldLabel(key:string) { return fieldNames[key] || key }
 function fieldPlaceholder(field:{key:string;configured:boolean;masked_value?:string}) { return field.configured ? `${field.masked_value || '已配置'}（留空保持不变）` : `请输入${fieldLabel(field.key)}` }
 function ensureDraft(item:IntegrationConfig) {
@@ -64,31 +59,6 @@ async function remove(item:IntegrationConfig) {
   } else feedback[item.provider] = '清除失败，请稍后重试。'
   saving[item.provider] = false
 }
-async function loadStrategies() {
-  const result=await window.pod.echotik('strategies')
-  if (result.ok) strategies.value=result.value as EchoTikStrategy[]
-  else strategyError.value='读取采集策略失败，请确认 EchoTik 已配置。'
-}
-function addStrategy() { strategyDraft.id=''; strategyDraft.name='全球服装趋势采集'; strategyDraft.config={regions:['global'],keywords:['圆领卫衣','连帽卫衣','短袖','儿童短袖'],boards:['hot_sale','hot_push','new_candidate'],target_count:10,max_pages:10,skip_collected:true,exclude_terms:['solid color','plain','basic','blank'],new_days:90} }
-async function saveStrategy() {
-  if(strategyBusy.value) return
-  strategyBusy.value=true; strategyNotice.value=''; strategyError.value=''
-  try {
-    // Electron IPC 不能直接克隆 Vue reactive 代理，先转换成普通 JSON 数据。
-    const payload = JSON.parse(JSON.stringify({
-      id: strategyDraft.id,
-      name: strategyDraft.name,
-      enabled: strategyDraft.enabled,
-      config: strategyDraft.config
-    }))
-    const result=await Promise.race([
-      window.pod.echotik('saveStrategy',payload),
-      new Promise<{ok:false;error:string}>(resolve=>setTimeout(()=>resolve({ok:false,error:'timeout'}),10000))
-    ])
-    if(result.ok){const saved=result.value as EchoTikStrategy;const index=strategies.value.findIndex(item=>item.id===saved.id);if(index>=0) strategies.value[index]=saved; else strategies.value.unshift(saved);strategyDraft.id=saved.id;strategyNotice.value='采集策略已保存。';clearTimeout(strategyToastTimer);strategyToastTimer=setTimeout(()=>{strategyNotice.value=''},4000)} else strategyError.value=result.error==='denied'?'当前账号没有保存采集策略的权限。':result.error==='expired'||result.error==='unauthorized'?'会话已过期，请重新登录后再保存。':result.error==='timeout'?'保存请求超时，请检查服务器连接。':'保存策略失败，请检查服务状态。'
-  } catch { strategyError.value='保存请求未完成，请检查会话和服务器连接后重试。'
-  } finally { strategyBusy.value=false }
-}
 const cache=ref<ImageCacheStats>()
 const cacheBusy=ref(false),cacheError=ref('')
 const cacheNotice=ref('')
@@ -127,7 +97,7 @@ async function manageCache(action:ImageCacheAction,limit?:number) {
   } catch { cacheError.value='本机缓存操作失败，请检查磁盘空间和目录权限。' }
   finally { movingCache.value=false; cacheBusy.value=false }
 }
-onMounted(() => { void loadIntegrations(); void loadStrategies(); void manageCache('stats') })
+onMounted(() => { void loadIntegrations(); void manageCache('stats') })
 </script>
 
 <template>
@@ -189,26 +159,6 @@ onMounted(() => { void loadIntegrations(); void loadStrategies(); void manageCac
     </div>
     <p v-if="!canEdit" class="settings-help">当前账号可以使用已配置的服务，但没有修改共享凭据的权限。</p>
   </section>
-  <section class="collection-strategies">
-    <div v-if="strategyNotice" class="save-toast" role="status">{{strategyNotice}}</div>
-    <h2><ChartSpline/>EchoTik 采集策略 <button class="tool" title="新建策略" aria-label="新建策略" :disabled="strategyBusy" @click="addStrategy"><Plus/></button></h2>
-    <p class="settings-help">采集策略由公司工作空间共享。全球会按 EchoTik 支持地区合并；新品为首次抓取时间筛选的候选，不代表独立新品榜。</p>
-    <label class="api-field"><span>策略名称</span><input v-model="strategyDraft.name" maxlength="80" :disabled="strategyBusy"></label>
-    <label class="api-field"><span>关键词（逗号分隔）</span><input :value="strategyDraft.config.keywords.join('、')" :disabled="strategyBusy" @change="strategyDraft.config.keywords=($event.target as HTMLInputElement).value.split(/[、,，]/).map(value=>value.trim()).filter(Boolean)"></label>
-    <div class="choice strategy-boards">
-      <label><input v-model="strategyDraft.config.boards" type="checkbox" value="hot_sale" :disabled="strategyBusy">热销榜</label>
-      <label><input v-model="strategyDraft.config.boards" type="checkbox" value="hot_push" :disabled="strategyBusy">热推候选</label>
-      <label><input v-model="strategyDraft.config.boards" type="checkbox" value="new_candidate" :disabled="strategyBusy">新品候选</label>
-    </div>
-    <div class="strategy-grid">
-      <label class="api-field"><span>每类目标数量</span><input v-model.number="strategyDraft.config.target_count" type="number" min="1" max="100" :disabled="strategyBusy"></label>
-      <label class="api-field"><span>新品时间范围（天）</span><input v-model.number="strategyDraft.config.new_days" type="number" min="1" max="365" :disabled="strategyBusy"></label>
-    </div>
-    <label class="remember"><input v-model="strategyDraft.config.skip_collected" type="checkbox" :disabled="strategyBusy">跳过已经成功采集的商品</label>
-    <div class="api-actions"><button class="primary" :disabled="strategyBusy" @click="saveStrategy"><Save/> {{strategyBusy ? '保存中…' : '保存采集策略'}}</button></div>
-    <small v-if="strategyError" class="api-error" role="alert">{{strategyError}}</small>
-    <div v-if="strategies.length" class="strategy-list"><button v-for="item in strategies" :key="item.id" class="strategy-row" @click="strategyDraft.id=item.id;strategyDraft.name=item.name;strategyDraft.config={...item.config}"><strong>{{item.name}}</strong><span>{{item.config.keywords.join('、')}} · {{item.config.target_count}} 条/类</span></button></div>
-  </section>
   <section>
     <h2><Palette/>外观</h2>
     <div class="option">主题<div class="choice"><button :aria-pressed="look.theme==='dark'" @click="$emit('change',{theme:'dark'})"><Moon/>深海黑</button><button :aria-pressed="look.theme==='light'" @click="$emit('change',{theme:'light'})"><Sun/>雾光白</button></div></div>
@@ -230,14 +180,4 @@ onMounted(() => { void loadIntegrations(); void loadStrategies(); void manageCac
 .cache-directory button {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .cache-directory button svg {width:16px;height:16px}
 .image-cache [role=status] {margin:10px 0 0;font-size:13px}
-.strategy-grid {display:grid;grid-template-columns:repeat(2,minmax(180px,1fr));gap:12px}
-.strategy-boards {display:flex;gap:16px;flex-wrap:wrap;margin:12px 0}
-.strategy-boards label {display:flex;align-items:center;gap:6px}
-.strategy-list {display:grid;gap:8px;margin-top:16px}
-.strategy-row {display:flex;justify-content:space-between;gap:16px;text-align:left;background:var(--cockpit-input);border:1px solid var(--line);border-radius:7px;padding:10px 12px;color:inherit}
-.strategy-row span {color:var(--muted);font-size:12px}
-.collection-strategies .primary {background:var(--accent);color:var(--cockpit-bg);font-weight:650;padding:8px 12px}
-.collection-strategies .primary:not(:disabled):hover {filter:brightness(1.08)}
-.save-toast {position:fixed;top:22px;right:24px;z-index:20;padding:11px 16px;border:1px solid color-mix(in srgb,var(--accent) 42%,var(--line));border-radius:8px;background:var(--cockpit-panel);box-shadow:0 12px 30px rgba(0,0,0,.22);color:var(--text);font-size:13px}
-@media (max-width:700px) {.strategy-grid {grid-template-columns:1fr}.strategy-row {display:grid}}
 </style>

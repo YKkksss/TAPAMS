@@ -46,6 +46,9 @@ export type IntegrationConfig = {
   provider:string; label:string; auth_mode:string; base_url?:string; fields:string[]; required:string[]; note:string
   configured:boolean; state:string; updated_at?:string; credential_fields:IntegrationField[]
 }
+export type EchoTikStrategy = {id:string;name:string;config:{regions:string[];keywords:string[];boards:string[];target_count:number;max_pages:number;skip_collected:boolean;exclude_terms:string[];new_days:number};enabled:boolean;updated_at?:string}
+export type EchoTikRun = {id:string;strategy_id:string;state:string;total_count:number;new_count:number;skipped_count:number;failed_count:number;last_error?:string;created_at?:string;started_at?:string;finished_at?:string}
+export type EchoTikItem = {id:string;product_id:string;product_name:string;region:string;category_key:string;keyword:string;board:string;rank_no?:number;status:string;payload:Record<string,unknown>;detail:Record<string,unknown>;image_urls:string[];last_error?:string;first_seen_at?:string;last_seen_at?:string;collected_at?:string}
 
 declare global {
   interface Window {
@@ -66,6 +69,7 @@ declare global {
       subscribe(callback:(message:{state?:Runtime;expired?:boolean;snapshot?:boolean})=>void):()=>void
       batches():Promise<Result<Batch[]>>
       integrations():Promise<Result<IntegrationConfig[]>>
+      echotik(action:'strategies'|'saveStrategy'|'createRun'|'getRun'|'items'|'item',params?:unknown):Promise<Result<unknown>>
       saveIntegration(provider:string,fields:Record<string,string>):Promise<Result<IntegrationConfig>>
       deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
       catalog(action:string,params?:unknown):Promise<Result<unknown>>

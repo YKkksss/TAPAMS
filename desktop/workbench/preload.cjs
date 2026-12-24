@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('pod', {
   logout: () => ipcRenderer.invoke('pod:logout'),
   batches: () => ipcRenderer.invoke('pod:batches'),
   integrations: () => ipcRenderer.invoke('pod:integrations'),
+  echotik: (action, params) => ipcRenderer.invoke('pod:echotik', {action, params}),
   saveIntegration: (provider, fields) => ipcRenderer.invoke('pod:saveIntegration',{provider,fields}),
   deleteIntegration: provider => ipcRenderer.invoke('pod:deleteIntegration',provider),
   catalog: (action, params) => ipcRenderer.invoke('pod:catalog',{action,params}),

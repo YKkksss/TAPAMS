@@ -52,6 +52,10 @@ func New(pool *pgxpool.Pool, key Key) *Service {
 	return &Service{pool: pool, key: key}
 }
 
+// Pool 返回服务使用的数据库连接池，供后台异步业务在请求结束后继续执行。
+// 调用方必须自行绑定 app.org_id，并且只能使用已校验的组织 ID。
+func (s *Service) Pool() *pgxpool.Pool { return s.pool }
+
 type Login struct {
 	Organization string `json:"organization_code"`
 	Code         string `json:"auth_code"`
@@ -77,12 +81,13 @@ type Session struct {
 }
 
 func permissions(role string) []string {
-	p := []string{"getMe", "listBatches", "getBatch", "listSteps", "subscribeEvents", "logout", "assetRead", "assetDownload", "listSources", "getSource", "getIntegrationSettings", "listCatalog"}
+	p := []string{"getMe", "listBatches", "getBatch", "listSteps", "subscribeEvents", "logout", "assetRead", "assetDownload", "listSources", "getSource", "getIntegrationSettings", "listCatalog", "listEchoTikStrategies", "listEchoTikItems", "getEchoTikItem"}
 	if role == "operator" || role == "admin" {
 		p = append(p, "devicePresence", "assetUpload", "assetComplete", "claimTask", "renewTask", "authorizeSubmission", "returnTask", "cancelBatch", "resumeStep", "retryStep")
 		p = append(p, "createSource", "correctSources", "confirmSources")
 		p = append(p, "saveIntegrationSettings")
 		p = append(p, "manageCatalog")
+		p = append(p, "saveEchoTikStrategy", "runEchoTikCollection")
 	}
 	if role == "admin" {
 		p = append(p, "listDevices", "listIntegrations", "listAudit", "listUsage")

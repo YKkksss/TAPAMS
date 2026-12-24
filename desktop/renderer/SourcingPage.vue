@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import {UploadCloud,Shirt,Image as Picture,RefreshCw,X,RotateCcw,ArrowLeftRight,Check,ChevronDown,FolderOpen,Link,ChartSpline} from '@lucide/vue'
-import type {Category,Profile,Source,Result} from './model'
+import type {Category,Profile,Source,Result,EchoTikStrategy,EchoTikRun,EchoTikItem} from './model'
 
 const source=window.pod.source
 const props=defineProps<{profile:Profile}>()
@@ -20,6 +20,8 @@ const loading=ref(false), saving=ref(false), dragging=ref(false)
 const thumbs=ref<Record<string,string>>({})
 const extracted=ref<{status:string;images:{data_url:string;status:string;group_key:string|null}[]}|null>(null)
 const dialog=ref<HTMLDialogElement>(), detail=ref<Source>()
+const collectionStrategies=ref<EchoTikStrategy[]>([]), collectionItems=ref<EchoTikItem[]>([]), collectionRun=ref<EchoTikRun>(), collectionBusy=ref(false), collectionError=ref('')
+const collectionDialog=ref<HTMLDialogElement>(), collectionDetail=ref<EchoTikItem>()
 const mode=ref('front'), generate=ref(false), count=ref(5)
 const canPair=computed(()=>selected.value.length===2 && selected.value[0].category===selected.value[1].category)
 const onlyPrint=computed(()=>selected.value.every(s=>s.category==='print'))
@@ -28,6 +30,7 @@ const checked=(s:Source)=>selected.value.some(item=>item.id===s.id)
 const queue=ref<HTMLDetailsElement>()
 let serial=0,previewID=0,timer:ReturnType<typeof setTimeout>|undefined
 let disposed=false
+let collectionTimer:ReturnType<typeof setTimeout>|undefined
 const describe=(e:string)=>({conflict:'素材已经变更，请刷新后重新选择。',input:'请检查素材分类、正背配对和数量。',denied:'当前服务尚未开放选品中心。',COMPLIANCE_BLOCKED:'合规检查未通过，不能批准印花。',COMPLIANCE_CONFLICT:'该印花版本已经审核，不能重复操作。',COMPLIANCE_INVALID:'审核参数无效，驳回必须填写理由。',DESIGN_CONFLICT:'印花资产未准备好，请稍后重试。'}[e]||'暂时无法读取或保存素材，请稍后重试。')
 async function load(more=false) {
   const seq=++serial
@@ -77,8 +80,25 @@ watch(()=>props.profile.runtime.sourceTick,()=>{
   clearTimeout(timer)
   timer=setTimeout(()=>void load(),250)
 })
-onMounted(()=>void load())
-onUnmounted(()=>{disposed=true;clearTimeout(timer)})
+onMounted(()=>{void load();void loadCollection()})
+async function loadCollection() {
+  const strategies=await window.pod.echotik('strategies')
+  if(strategies.ok) collectionStrategies.value=strategies.value as EchoTikStrategy[]
+  const items=await window.pod.echotik('items',{limit:40,offset:0})
+  if(items.ok) collectionItems.value=(items.value as {items:EchoTikItem[]}).items
+}
+async function startCollection() {
+  const strategy=collectionStrategies.value[0]
+  if(!strategy||collectionBusy.value) { if(!strategy) collectionError.value='请先在设置中保存 EchoTik 采集策略。'; return }
+  collectionBusy.value=true;collectionError.value=''
+  const created=await window.pod.echotik('createRun',{strategy_id:strategy.id})
+  if(!created.ok){collectionError.value='创建采集任务失败，请确认 EchoTik 凭据已配置。';collectionBusy.value=false;return}
+  collectionRun.value=created.value as EchoTikRun
+  const poll=async()=>{if(disposed)return;const result=await window.pod.echotik('getRun',{id:collectionRun.value!.id});if(result.ok){collectionRun.value=result.value as EchoTikRun;if(['succeeded','partial_failed','failed'].includes(collectionRun.value.state)){collectionBusy.value=false;await loadCollection();return}}collectionTimer=setTimeout(poll,2000)}
+  void poll()
+}
+function openCollection(item:EchoTikItem){collectionDetail.value=item;collectionDialog.value?.showModal()}
+onUnmounted(()=>{disposed=true;clearTimeout(timer);clearTimeout(collectionTimer)})
 async function upload(files?:File[]) {
   if (!enabled.value) return
   dragging.value=false
@@ -155,6 +175,13 @@ async function save(items:Source[],category?:Category) {
 
 <template>
   <section class="sourcing" :class="{dragging}" @dragover.prevent="dragging=true" @dragleave.self="dragging=false" @drop.prevent="upload(Array.from($event.dataTransfer?.files||[]))">
+  <section class="trend-collection">
+    <div class="row trend-head"><div><h2><ChartSpline/>EchoTik 数据采集箱</h2><small>全球 · 圆领卫衣、连帽卫衣、短袖、儿童短袖</small></div><button class="primary" :disabled="collectionBusy || !collectionStrategies.length" @click="startCollection"><RefreshCw/> {{collectionBusy?'采集中…':'开始采集'}}</button></div>
+    <p v-if="collectionError" role="alert">{{collectionError}}</p>
+    <p v-if="collectionRun" role="status">任务 {{collectionRun.state==='queued'?'排队中':collectionRun.state==='running'?'进行中':collectionRun.state==='succeeded'?'已完成':collectionRun.state==='partial_failed'?'部分失败':'失败'}} · 新增 {{collectionRun.new_count}} · 跳过 {{collectionRun.skipped_count}} · 失败 {{collectionRun.failed_count}}</p>
+    <div v-if="!collectionItems.length" class="collection-empty">暂无已采集商品，先在设置中保存策略后开始采集。</div>
+    <div v-else class="collection-list"><button v-for="item in collectionItems" :key="item.id" class="collection-row" @click="openCollection(item)"><img v-if="item.image_urls[0]" :src="item.image_urls[0]" alt=""><span class="collection-main"><strong>{{item.product_name || item.product_id}}</strong><small>{{item.keyword}} · {{item.board==='hot_sale'?'热销榜':item.board==='hot_push'?'热推候选':'新品候选'}} · {{item.status==='success'?'已采集':item.status}}</small></span><span class="collection-region">{{item.region || '全球'}}</span></button></div>
+  </section>
   <div class="row channels">
     <h2><FolderOpen/>本地素材</h2>
     <small><ChartSpline/>EchoTik · 待接入</small><small><Link/>同行链接 · 待接入</small>
@@ -247,6 +274,10 @@ async function save(items:Source[],category?:Category) {
       <button class="primary" :disabled="saving || (generate && (!Number.isInteger(count)||count<5||count>10))" @click="save(selected)">{{!onlyPrint?'确认并提取':generate?'提交模拟裂变':'确认入库'}}</button>
     </template>
   </dialog>
+  <dialog ref="collectionDialog">
+    <div class="row title"><h2>商品采集详情</h2><button aria-label="关闭" @click="collectionDialog?.close()"><X/></button></div>
+    <template v-if="collectionDetail"><div class="collection-detail-images"><img v-for="url in collectionDetail.image_urls" :key="url" :src="url" alt="商品图片"></div><dl><dt>商品 ID</dt><dd>{{collectionDetail.product_id}}</dd><dt>标题</dt><dd>{{collectionDetail.product_name}}</dd><dt>关键词</dt><dd>{{collectionDetail.keyword}}</dd><dt>数据来源</dt><dd>{{collectionDetail.board==='hot_sale'?'热销榜':collectionDetail.board==='hot_push'?'热推候选':'新品候选'}} · {{collectionDetail.region||'全球'}}</dd><dt>采集状态</dt><dd>{{collectionDetail.status==='success'?'详情和图片已采集':collectionDetail.status}}</dd></dl></template>
+  </dialog>
   <section v-if="extracted?.images.length" class="extraction-result" aria-live="polite">
     <div class="row"><h3>本机提取候选</h3><small>状态：{{extracted.status}} · 需人工终审</small></div>
     <div class="result-grid">
@@ -261,6 +292,12 @@ async function save(items:Source[],category?:Category) {
 
 <style scoped>
 .sourcing {min-height:65vh}
+.trend-collection {border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:16px;margin-bottom:20px}
+.trend-head {justify-content:space-between;gap:16px}.trend-head h2 {margin:0 0 5px}.trend-head small {color:var(--muted)}
+.collection-empty {padding:26px 10px;color:var(--muted);text-align:center}
+.collection-list {display:grid;gap:8px;margin-top:14px;max-height:360px;overflow:auto}
+.collection-row {display:flex;align-items:center;gap:12px;width:100%;text-align:left;color:inherit;background:var(--cockpit-input);border:1px solid var(--line);border-radius:7px;padding:8px 10px}
+.collection-row:hover {border-color:var(--accent)}.collection-row img {width:54px;height:54px;object-fit:contain;background:#fff;border-radius:5px;flex:none}.collection-main {display:grid;gap:4px;min-width:0;flex:1}.collection-main strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.collection-main small,.collection-region {color:var(--muted);font-size:12px}.collection-detail-images {display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-bottom:14px}.collection-detail-images img {width:100%;aspect-ratio:1;object-fit:contain;background:#fff;border-radius:5px}
 .dragging {outline:2px dashed var(--accent);outline-offset:5px}
 .row,.channels small,label {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .channels {gap:22px;margin-bottom:20px}

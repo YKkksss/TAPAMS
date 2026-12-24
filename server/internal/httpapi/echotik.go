@@ -1,0 +1,245 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"tapams/server/internal/db"
+	"tapams/server/internal/identity"
+)
+
+var echoTikRegions = []string{"US", "ID", "TH", "PH", "MY", "VN", "GB", "MX", "SG", "SA", "BR", "ES", "DE", "FR", "JP", "IT", "IE", "GR", "BE", "CZ", "PL", "PT", "AT", "HU", "NL"}
+
+type echoTikStrategyConfig struct {
+	Regions []string `json:"regions"`
+	Keywords []string `json:"keywords"`
+	Boards []string `json:"boards"`
+	TargetCount int `json:"target_count"`
+	MaxPages int `json:"max_pages"`
+	SkipCollected bool `json:"skip_collected"`
+	ExcludeTerms []string `json:"exclude_terms"`
+	NewDays int `json:"new_days"`
+}
+
+type echoTikStrategyInput struct {
+	ID string `json:"id"`
+	Name string `json:"name"`
+	Config echoTikStrategyConfig `json:"config"`
+	Enabled bool `json:"enabled"`
+}
+
+type echoTikStrategyView struct {
+	ID string `json:"id"`
+	Name string `json:"name"`
+	Config echoTikStrategyConfig `json:"config"`
+	Enabled bool `json:"enabled"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+}
+
+type echoTikRunInput struct { StrategyID string `json:"strategy_id"` }
+
+type echoTikRunView struct {
+	ID string `json:"id"`
+	StrategyID string `json:"strategy_id"`
+	State string `json:"state"`
+	TotalCount int32 `json:"total_count"`
+	NewCount int32 `json:"new_count"`
+	SkippedCount int32 `json:"skipped_count"`
+	FailedCount int32 `json:"failed_count"`
+	LastError string `json:"last_error,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
+	FinishedAt string `json:"finished_at,omitempty"`
+}
+
+type echoTikItemView struct {
+	ID string `json:"id"`
+	ExternalProductID string `json:"product_id"`
+	ProductName string `json:"product_name"`
+	Region string `json:"region"`
+	CategoryKey string `json:"category_key"`
+	Keyword string `json:"keyword"`
+	Board string `json:"board"`
+	RankNo int32 `json:"rank_no,omitempty"`
+	Status string `json:"status"`
+	Payload json.RawMessage `json:"payload"`
+	Detail json.RawMessage `json:"detail"`
+	ImageURLs []string `json:"image_urls"`
+	LastError string `json:"last_error,omitempty"`
+	FirstSeenAt string `json:"first_seen_at,omitempty"`
+	LastSeenAt string `json:"last_seen_at,omitempty"`
+	CollectedAt string `json:"collected_at,omitempty"`
+}
+
+type echoTikCredentials struct { Username, Password string }
+
+type echoTikCandidate struct {
+	ProductID string `json:"product_id"`
+	ProductName string `json:"product_name"`
+	Region string `json:"region"`
+	Keyword string `json:"keyword"`
+	Board string `json:"board"`
+	Rank int `json:"rank_no"`
+	Payload map[string]any `json:"payload"`
+}
+
+func defaultEchoTikConfig() echoTikStrategyConfig {
+	return echoTikStrategyConfig{Regions: []string{"global"}, Keywords: []string{"圆领卫衣", "连帽卫衣", "短袖", "儿童短袖"}, Boards: []string{"hot_sale", "hot_push", "new_candidate"}, TargetCount: 10, MaxPages: 10, SkipCollected: true, ExcludeTerms: []string{"solid color", "plain", "basic", "blank"}, NewDays: 90}
+}
+
+func normalizeEchoTikConfig(in echoTikStrategyConfig) (echoTikStrategyConfig, error) {
+	if len(in.Regions) == 0 { in.Regions = []string{"global"} }
+	if len(in.Keywords) == 0 || len(in.Keywords) > 20 || len(in.Boards) == 0 || len(in.Boards) > 3 { return in, identity.ErrInput }
+	if in.TargetCount < 1 || in.TargetCount > 100 { return in, identity.ErrInput }
+	if in.MaxPages < 1 || in.MaxPages > 100 { return in, identity.ErrInput }
+	if in.NewDays < 1 || in.NewDays > 365 { in.NewDays = 90 }
+	allowed := map[string]bool{"hot_sale":true,"hot_push":true,"new_candidate":true}
+	for i := range in.Boards { in.Boards[i] = strings.TrimSpace(in.Boards[i]); if !allowed[in.Boards[i]] { return in, identity.ErrInput } }
+	for i := range in.Keywords { in.Keywords[i] = strings.TrimSpace(in.Keywords[i]); if in.Keywords[i] == "" { return in, identity.ErrInput } }
+	return in, nil
+}
+
+func registerEchoTik(r *gin.Engine, service *identity.Service) {
+	group := r.Group("/api/v1/echotik")
+	group.GET("/strategies", echoTikHandler(service, "listStrategies"))
+	group.POST("/strategies", echoTikHandler(service, "saveStrategy"))
+	group.POST("/runs", echoTikHandler(service, "createRun"))
+	group.GET("/runs/:id", echoTikHandler(service, "getRun"))
+	group.GET("/items", echoTikHandler(service, "listItems"))
+	group.GET("/items/:id", echoTikHandler(service, "getItem"))
+}
+
+func echoTikHandler(service *identity.Service, op string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+		defer cancel()
+		raw, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+		permission := map[string]string{"listStrategies":"listEchoTikStrategies", "saveStrategy":"saveEchoTikStrategy", "createRun":"runEchoTikCollection", "getRun":"listEchoTikStrategies", "listItems":"listEchoTikItems", "getItem":"getEchoTikItem"}[op]
+		var output any
+		err := service.Authorized(ctx, raw, c.Writer.Header().Get("X-Request-ID"), permission, func(sc *identity.Scope) error {
+			var err error
+			switch op {
+			case "listStrategies": output, err = listEchoTikStrategies(ctx, sc)
+			case "saveStrategy": output, err = saveEchoTikStrategy(c, ctx, sc)
+			case "createRun": output, err = createEchoTikRun(c, ctx, sc, service)
+			case "getRun": output, err = getEchoTikRun(ctx, sc, c.Param("id"))
+			case "listItems": output, err = listEchoTikItems(ctx, sc, c)
+			case "getItem": output, err = getEchoTikItem(ctx, sc, c.Param("id"))
+			}
+			return err
+		})
+		switch {
+		case err == nil: c.JSON(http.StatusOK, output)
+		case errors.Is(err, identity.ErrInput): fail(c, 400, "INVALID_ARGUMENT", "采集策略或参数无效", "correct")
+		case errors.Is(err, identity.ErrDenied): fail(c, 403, "FORBIDDEN", "没有采集权限", "contact_admin")
+		case errors.Is(err, identity.ErrCredential): fail(c, 401, "SESSION_EXPIRED", "会话已过期", "refresh")
+		case errors.Is(err, pgx.ErrNoRows): fail(c, 404, "NOT_FOUND", "采集记录不存在", "correct")
+		default: fail(c, 503, "UPSTREAM_UNAVAILABLE", "采集服务暂不可用", "wait")
+		}
+	}
+}
+
+func listEchoTikStrategies(ctx context.Context, sc *identity.Scope) ([]echoTikStrategyView, error) {
+	rows, err := sc.Queries().ListEchoTikStrategies(ctx, pgtype.UUID{Bytes: sc.OrganizationID(), Valid:true})
+	if err != nil { return nil, err }
+	result := make([]echoTikStrategyView,0,len(rows))
+	for _, row := range rows { var cfg echoTikStrategyConfig; if err:=json.Unmarshal(row.Config,&cfg); err!=nil{return nil,err}; result=append(result, echoTikStrategyView{ID:uuid.UUID(row.ID.Bytes).String(),Name:row.Name,Config:cfg,Enabled:row.Enabled,UpdatedAt:formatTime(row.UpdatedAt)}) }
+	return result,nil
+}
+
+func saveEchoTikStrategy(c *gin.Context, ctx context.Context, sc *identity.Scope) (echoTikStrategyView, error) {
+	var in echoTikStrategyInput
+	if err:=c.ShouldBindJSON(&in); err!=nil{return echoTikStrategyView{},identity.ErrInput}
+	if strings.TrimSpace(in.Name)=="" || len([]rune(in.Name))>80{return echoTikStrategyView{},identity.ErrInput}
+	cfg,err:=normalizeEchoTikConfig(in.Config); if err!=nil{return echoTikStrategyView{},err}
+	id:=uuid.New(); if strings.TrimSpace(in.ID)!="" { id,err=uuid.Parse(in.ID); if err!=nil||id==uuid.Nil{return echoTikStrategyView{},identity.ErrInput} }
+	data,_:=json.Marshal(cfg)
+	row,err:=sc.Queries().UpsertEchoTikStrategy(ctx,pgtype.UUID{Bytes:id,Valid:true},pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},pgtype.UUID{Bytes:sc.Account().Member,Valid:true},strings.TrimSpace(in.Name),data,in.Enabled)
+	if err!=nil{return echoTikStrategyView{},err}
+	return echoTikStrategyView{ID:uuid.UUID(row.ID.Bytes).String(),Name:row.Name,Config:cfg,Enabled:row.Enabled,UpdatedAt:formatTime(row.UpdatedAt)},nil
+}
+
+func createEchoTikRun(c *gin.Context, ctx context.Context, sc *identity.Scope, service *identity.Service) (echoTikRunView, error) {
+	var in echoTikRunInput
+	if err:=c.ShouldBindJSON(&in); err!=nil{return echoTikRunView{},identity.ErrInput}
+	strategyID,err:=uuid.Parse(in.StrategyID); if err!=nil||strategyID==uuid.Nil{return echoTikRunView{},identity.ErrInput}
+	rows,err:=sc.Queries().ListEchoTikStrategies(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true}); if err!=nil{return echoTikRunView{},err}
+	var strategy db.EchoTikStrategyRow
+	for _,row:=range rows {if row.ID.Bytes==strategyID {strategy=row;break}}
+	if strategy.ID.Bytes==uuid.Nil{return echoTikRunView{},pgx.ErrNoRows}
+	var cfg echoTikStrategyConfig; if err:=json.Unmarshal(strategy.Config,&cfg);err!=nil{return echoTikRunView{},err}; cfg,err=normalizeEchoTikConfig(cfg);if err!=nil{return echoTikRunView{},err}
+	vault,err:=newCredentialVault(os.Getenv("TAPAMS_CREDENTIAL_KEY"));if err!=nil{return echoTikRunView{},err}
+	credentials,err:=loadEchoTikCredentials(ctx,sc,vault);if err!=nil{return echoTikRunView{},err}
+	configBytes,_:=json.Marshal(cfg)
+	run,err:=sc.Queries().CreateEchoTikRun(ctx,pgtype.UUID{Bytes:uuid.New(),Valid:true},pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},pgtype.UUID{Bytes:strategyID,Valid:true},pgtype.UUID{Bytes:sc.Account().Member,Valid:true},configBytes);if err!=nil{return echoTikRunView{},err}
+	view:=echoTikRunViewFromRow(run)
+	go func(){time.Sleep(200*time.Millisecond);executeEchoTik(context.Background(),service.Pool(),sc.OrganizationID(),run.ID.Bytes,strategyID,cfg,credentials)}()
+	return view,nil
+}
+
+func loadEchoTikCredentials(ctx context.Context, sc *identity.Scope, vault *credentialVault) (echoTikCredentials,error) {
+	rows,err:=sc.Queries().ListIntegrationCredentials(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true});if err!=nil{return echoTikCredentials{},err}
+	for _,row:=range rows {if row.Provider!="echotik"||len(row.CredentialCiphertext)==0{continue};fields,err:=vault.open(row.CredentialCiphertext);if err!=nil{return echoTikCredentials{},err};if strings.TrimSpace(fields["username"])==""||strings.TrimSpace(fields["password"])==""{return echoTikCredentials{},identity.ErrInput};return echoTikCredentials{fields["username"],fields["password"]},nil}
+	return echoTikCredentials{},identity.ErrInput
+}
+
+func getEchoTikRun(ctx context.Context, sc *identity.Scope, raw string) (echoTikRunView,error) {
+	id,err:=uuid.Parse(raw);if err!=nil||id==uuid.Nil{return echoTikRunView{},identity.ErrInput}
+	var row db.EchoTikRunRow
+	err=sc.Queries().GetEchoTikRun(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},pgtype.UUID{Bytes:id,Valid:true},&row)
+	if err!=nil{return echoTikRunView{},err};return echoTikRunViewFromRow(row),nil
+}
+
+func listEchoTikItems(ctx context.Context, sc *identity.Scope, c *gin.Context) (gin.H,error) {
+	limit,_:=strconv.Atoi(c.DefaultQuery("limit","40"));offset,_:=strconv.Atoi(c.DefaultQuery("offset","0"));if limit<1||limit>100||offset<0{return nil,identity.ErrInput}
+	rows,err:=sc.Queries().ListEchoTikItems(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},int32(limit),int32(offset));if err!=nil{return nil,err}
+	items:=make([]echoTikItemView,0,len(rows));for _,row:=range rows{items=append(items,echoTikItemViewFromRow(row))};return gin.H{"items":items,"limit":limit,"offset":offset},nil
+}
+
+func getEchoTikItem(ctx context.Context, sc *identity.Scope, raw string) (echoTikItemView,error) { id,err:=uuid.Parse(raw);if err!=nil||id==uuid.Nil{return echoTikItemView{},identity.ErrInput};row,err:=sc.Queries().GetEchoTikItem(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},pgtype.UUID{Bytes:id,Valid:true});if err!=nil{return echoTikItemView{},err};return echoTikItemViewFromRow(row),nil }
+
+func formatTime(value pgtype.Timestamptz) string { if !value.Valid{return ""};return value.Time.UTC().Format(time.RFC3339) }
+func echoTikRunViewFromRow(row db.EchoTikRunRow) echoTikRunView { out:=echoTikRunView{ID:uuid.UUID(row.ID.Bytes).String(),StrategyID:uuid.UUID(row.StrategyID.Bytes).String(),State:row.State,TotalCount:row.TotalCount,NewCount:row.NewCount,SkippedCount:row.SkippedCount,FailedCount:row.FailedCount};if row.LastError!=nil{out.LastError=*row.LastError};out.CreatedAt=formatTime(row.CreatedAt);out.StartedAt=formatTime(row.StartedAt);out.FinishedAt=formatTime(row.FinishedAt);return out }
+func echoTikItemViewFromRow(row db.EchoTikItemRow) echoTikItemView { var images []string;_ = json.Unmarshal(row.ImageURLs,&images);return echoTikItemView{ID:uuid.UUID(row.ID.Bytes).String(),ExternalProductID:row.ExternalProductID,ProductName:row.ProductName,Region:row.Region,CategoryKey:row.CategoryKey,Keyword:row.Keyword,Board:row.Board,RankNo:row.RankNo.Int32,Status:row.Status,Payload:json.RawMessage(row.Payload),Detail:json.RawMessage(row.Detail),ImageURLs:images,LastError:valueString(row.LastError),FirstSeenAt:formatTime(row.FirstSeenAt),LastSeenAt:formatTime(row.LastSeenAt),CollectedAt:formatTime(row.CollectedAt)} }
+func valueString(value *string) string {if value==nil{return ""};return *value}
+func ptrString(value string) *string { return &value }
+
+func executeEchoTik(ctx context.Context, pool *pgxpool.Pool, org uuid.UUID, runID, strategyID uuid.UUID, cfg echoTikStrategyConfig, credentials echoTikCredentials) {
+	// 该函数由 createRun 启动，所有写入都通过组织绑定的短事务完成。
+	setRun:=func(state string,total,fresh,skipped,failed int32,last *string,started,finished pgtype.Timestamptz){_ = withEchoTikTx(ctx,pool,org,func(q *db.Queries)error{return q.UpdateEchoTikRun(ctx,pgtype.UUID{Bytes:org,Valid:true},pgtype.UUID{Bytes:runID,Valid:true},state,total,fresh,skipped,failed,last,started,finished)})}
+	now:=time.Now();setRun("running",0,0,0,0,nil,pgtype.Timestamptz{Time:now,Valid:true},pgtype.Timestamptz{})
+	products:=make([]echoTikCandidate,0);failed:=0
+	for _,keyword:=range cfg.Keywords {for _,board:=range cfg.Boards {items,err:=fetchEchoTikGlobal(ctx,credentials,keyword,board,cfg);if err!=nil{failed++;continue};products=append(products,items...)}}
+	seen:=map[string]bool{};newCount,skipCount,total:=int32(0),int32(0),int32(0)
+	for _,candidate:=range products {if seen[candidate.ProductID]{continue};seen[candidate.ProductID]=true;total++;existing,err:=findEchoTikItem(ctx,pool,org,candidate.ProductID);if err==nil&&existing.Status=="success"&&cfg.SkipCollected{skipCount++;continue};detail,err:=fetchEchoTikDetail(ctx,credentials,candidate.ProductID);if err!=nil{failed++;_ = saveEchoTikItem(ctx,pool,org,candidate,"failed",nil,nil,ptrString(err.Error()));continue};images:=extractEchoTikImages(detail);if err:=saveEchoTikItem(ctx,pool,org,candidate,"success",detail,images,nil);err!=nil{failed++;continue};newCount++}
+	state:="succeeded";if failed>0{state="partial_failed"};setRun(state,total,newCount,skipCount,int32(failed),nil,pgtype.Timestamptz{},pgtype.Timestamptz{Time:time.Now(),Valid:true})
+}
+
+func withEchoTikTx(ctx context.Context,pool *pgxpool.Pool,org uuid.UUID,fn func(*db.Queries)error)error{tx,err:=pool.Begin(ctx);if err!=nil{return err};q:=db.New(tx);if err=q.BindOrganization(ctx,org.String());err!=nil{_ = tx.Rollback(ctx);return err};if err=fn(q);err!=nil{_ = tx.Rollback(ctx);return err};return tx.Commit(ctx)}
+
+func findEchoTikItem(ctx context.Context,pool *pgxpool.Pool,org uuid.UUID,externalID string)(db.EchoTikItemRow,error){var out db.EchoTikItemRow;err:=withEchoTikTx(ctx,pool,org,func(q *db.Queries)error{return q.FindEchoTikItemByExternalID(ctx,pgtype.UUID{Bytes:org,Valid:true},externalID,&out)});return out,err}
+func saveEchoTikItem(ctx context.Context,pool *pgxpool.Pool,org uuid.UUID,candidate echoTikCandidate,status string,detail map[string]any,images []string,lastError *string)error{payload,_:=json.Marshal(candidate.Payload);detailJSON,_:=json.Marshal(detail);imagesJSON,_:=json.Marshal(images);return withEchoTikTx(ctx,pool,org,func(q *db.Queries)error{_,err:=q.UpsertEchoTikItem(ctx,pgtype.UUID{Bytes:uuid.New(),Valid:true},pgtype.UUID{Bytes:org,Valid:true},candidate.ProductID,candidate.ProductName,candidate.Region,candidate.Keyword,candidate.Keyword,candidate.Board,status,candidate.Rank,payload,detailJSON,imagesJSON,lastError);return err})}
+
+func fetchEchoTikGlobal(ctx context.Context,credentials echoTikCredentials,keyword,board string,cfg echoTikStrategyConfig)([]echoTikCandidate,error){regions:=cfg.Regions;if len(regions)==0||strings.EqualFold(regions[0],"global"){regions=echoTikRegions};type result struct{items []echoTikCandidate;err error};ch:=make(chan result,len(regions));var wg sync.WaitGroup;for _,region:=range regions{region:=region;wg.Add(1);go func(){defer wg.Done();items,err:=fetchEchoTikRegion(ctx,credentials,region,keyword,board,cfg);ch<-result{items,err}}()};wg.Wait();close(ch);merged:=map[string]echoTikCandidate{};var firstErr error;for item:=range ch{if item.err!=nil{firstErr=item.err;continue};for _,candidate:=range item.items{if _,ok:=merged[candidate.ProductID];!ok{merged[candidate.ProductID]=candidate}}};out:=make([]echoTikCandidate,0,len(merged));for _,item:=range merged{out=append(out,item)};sort.SliceStable(out,func(i,j int)bool{return numericEcho(out[j].Payload["total_sale_cnt"])-numericEcho(out[i].Payload["total_sale_cnt"])>0});if len(out)>cfg.TargetCount{out=out[:cfg.TargetCount]};if len(out)==0&&firstErr!=nil{return nil,firstErr};return out,nil}
+
+func fetchEchoTikRegion(ctx context.Context,credentials echoTikCredentials,region,keyword,board string,cfg echoTikStrategyConfig)([]echoTikCandidate,error){params:=url.Values{"region":{region},"keyword":{keyword},"product_sort_field":{"1"},"sort_type":{"1"},"page_num":{"1"},"page_size":{strconv.Itoa(cfg.TargetCount)}};if board=="hot_push"{params.Set("product_sort_field","4");params.Set("sales_trend_flag","1")}else if board=="new_candidate"{params.Set("product_sort_field","4");start:=time.Now().AddDate(0,0,-cfg.NewDays).Format("20060102");params.Set("min_first_crawl_dt",start)};endpoint:="https://open.echotik.live/api/v3/echotik/product/list?"+params.Encode();request,_:=http.NewRequestWithContext(ctx,http.MethodGet,endpoint,nil);request.SetBasicAuth(credentials.Username,credentials.Password);response,err:=http.DefaultClient.Do(request);if err!=nil{return nil,err};defer response.Body.Close();var body struct{Code int `json:"code"`;Message string `json:"message"`;Data []map[string]any `json:"data"`};if err:=json.NewDecoder(response.Body).Decode(&body);err!=nil{return nil,err};if response.StatusCode>=300||body.Code!=0{return nil,fmt.Errorf("EchoTik %s: %s",region,body.Message)};out:=make([]echoTikCandidate,0,len(body.Data));for index,item:=range body.Data{id,_:=item["product_id"].(string);name,_:=item["product_name"].(string);if id==""||containsExcluded(name,cfg.ExcludeTerms){continue};out=append(out,echoTikCandidate{ProductID:id,ProductName:name,Region:region,Keyword:keyword,Board:board,Rank:index+1,Payload:item})};return out,nil}
+func containsExcluded(value string,terms []string)bool{lower:=strings.ToLower(value);for _,term:=range terms{if term!=""&&strings.Contains(lower,strings.ToLower(term)){return true}};return false}
+func numericEcho(value any)float64{switch v:=value.(type){case float64:return v;case int:return float64(v);case json.Number,nil:return 0;default:f,_:=strconv.ParseFloat(fmt.Sprint(v),64);return f}}
+func fetchEchoTikDetail(ctx context.Context,credentials echoTikCredentials,productID string)(map[string]any,error){endpoint:="https://open.echotik.live/api/v3/echotik/product/detail?product_ids="+url.QueryEscape(productID);request,_:=http.NewRequestWithContext(ctx,http.MethodGet,endpoint,nil);request.SetBasicAuth(credentials.Username,credentials.Password);response,err:=http.DefaultClient.Do(request);if err!=nil{return nil,err};defer response.Body.Close();var body struct{Code int `json:"code"`;Message string `json:"message"`;Data []map[string]any `json:"data"`};if err:=json.NewDecoder(response.Body).Decode(&body);err!=nil{return nil,err};if response.StatusCode>=300||body.Code!=0{return nil,fmt.Errorf("EchoTik detail: %s",body.Message)};if len(body.Data)==0{return nil,errors.New("EchoTik 未返回商品详情")};return body.Data[0],nil}
+func extractEchoTikImages(detail map[string]any)[]string{urls:=map[string]bool{};var visit func(any,string);visit=func(value any,key string){switch v:=value.(type){case string:if strings.HasPrefix(v,"http://")||strings.HasPrefix(v,"https://"){if strings.Contains(strings.ToLower(key),"image")||strings.Contains(strings.ToLower(key),"cover")||strings.Contains(strings.ToLower(key),"pic")||strings.Contains(strings.ToLower(key),"url"){urls[v]=true}};if strings.HasPrefix(strings.TrimSpace(v),"[")||strings.HasPrefix(strings.TrimSpace(v),"{"){var nested any;if json.Unmarshal([]byte(v),&nested)==nil{visit(nested,key)}};case []any:for _,item:=range v{visit(item,key)};case map[string]any:for child,item:=range v{visit(item,child)}}};visit(detail,"");out:=make([]string,0,len(urls));for item:=range urls{out=append(out,item)};sort.Strings(out);return out}

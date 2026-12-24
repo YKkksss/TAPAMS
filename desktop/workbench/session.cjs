@@ -305,6 +305,20 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       check(valid(input) && input.length <= 64);
       return await authorized('/integrations/config/' + encodeURIComponent(input), 'DELETE');
     }
+    if (action === 'echotik') {
+      check(['strategies','saveStrategy','createRun','getRun','items','item'].includes(input?.action));
+      const permissions = {strategies:'listEchoTikStrategies',saveStrategy:'saveEchoTikStrategy',createRun:'runEchoTikCollection',getRun:'listEchoTikStrategies',items:'listEchoTikItems',item:'getEchoTikItem'};
+      if (!current.user.permissions.includes(permissions[input.action])) throw new Failure('denied');
+      const params = input.params && typeof input.params === 'object' && !Array.isArray(input.params) ? input.params : {};
+      if (input.action === 'strategies') return await authorized('/echotik/strategies');
+      if (input.action === 'saveStrategy') return await authorized('/echotik/strategies','POST',params,{key:randomUUID()});
+      if (input.action === 'createRun') return await authorized('/echotik/runs','POST',params,{key:randomUUID()});
+      if (input.action === 'getRun' || input.action === 'item') {
+        check(valid(params.id));
+        return await authorized('/echotik/' + (input.action === 'getRun' ? 'runs/' : 'items/') + encodeURIComponent(params.id));
+      }
+      return await authorized('/echotik/items?limit=' + encodeURIComponent(String(params.limit || 40)) + '&offset=' + encodeURIComponent(String(params.offset || 0)));
+    }
     if (action === 'catalog') {
       check(valid(input?.action));
       const params = input?.params && typeof input.params === 'object' && !Array.isArray(input.params) ? input.params : {};

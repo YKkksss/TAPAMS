@@ -21,6 +21,7 @@ func registerSources(r *gin.Engine, service *identity.Service) {
 	group.POST("/upload", sourceHandler(service, "createSource"))
 	group.POST("/classify", sourceHandler(service, "correctSources"))
 	group.POST("/confirm", sourceHandler(service, "confirmSources"))
+	group.POST("/extract-ai", sourceHandler(service, "extractAI"))
 }
 
 func sourceHandler(service *identity.Service, op string) gin.HandlerFunc {
@@ -66,6 +67,16 @@ func sourceHandler(service *identity.Service, op string) gin.HandlerFunc {
 					return identity.ErrInput
 				}
 				data, err = sourcing.Confirm(ctx, sc, in)
+			case "extractAI":
+				var in sourcing.Ref
+				if decodeAssetJSON(c, &in) != nil {
+					return identity.ErrInput
+				}
+				id, e := sourcing.ExtractAI(ctx, sc, in)
+				if e == nil {
+					data = gin.H{"id": id}
+				}
+				err = e
 			}
 			return err
 		})

@@ -275,24 +275,33 @@ func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uu
 	if len(out.Faces) == 0 || (in.Mode == "pair" && len(out.Faces) != 2) {
 		return uuid.Nil, errors.New("候选不完整")
 	}
+	var simulated, extracted bool
+	if err = q.db.QueryRow(ctx, `SELECT selection->>'model'='simulation', selection->>'mode'='extract' FROM app.batches WHERE org_id=$1 AND id=$2`, org, batch).Scan(&simulated, &extracted); err != nil {
+		return uuid.Nil, err
+	}
 	if in.Source == nil {
 		source := uuid.New()
-		_, err = q.db.Exec(ctx, `INSERT INTO app.source_items(id,org_id,channel,source_key,batch_id,route,captured_at,metadata,category) VALUES($1,$2,'upload',$3,$4,'generate',now(),'{"origin":"studio"}','print')`, source, org, "studio:"+step.String(), batch)
+		origin := "studio"
+		if extracted {
+			origin = "ai_extraction"
+		}
+		_, err = q.db.Exec(ctx, `INSERT INTO app.source_items(id,org_id,channel,source_key,batch_id,route,captured_at,metadata,category) VALUES($1,$2,'upload',$3,$4,'generate',now(),jsonb_build_object('origin',$5::text),'print')`, source, org, "studio:"+step.String(), batch, origin)
 		if err != nil {
 			return uuid.Nil, err
 		}
 		in.Source = &source
 	}
 	version, design := uuid.New(), uuid.New()
-	var simulated bool
-	if err = q.db.QueryRow(ctx, `SELECT selection->>'model'='simulation' FROM app.batches WHERE org_id=$1 AND id=$2`, org, batch).Scan(&simulated); err != nil {
-		return uuid.Nil, err
-	}
 	label := "AI 创作 · "
 	if simulated {
 		label = "模拟创作 · "
 	}
-	_, err = q.db.Exec(ctx, `INSERT INTO app.designs(id,org_id,source_id,origin,label) VALUES($1,$2,$3,'generated',$4)`, design, org, *in.Source, label+in.Label)
+	designOrigin := "generated"
+	if extracted {
+		label = "AI 抠图 · "
+		designOrigin = "extracted"
+	}
+	_, err = q.db.Exec(ctx, `INSERT INTO app.designs(id,org_id,source_id,origin,label) VALUES($1,$2,$3,$4,$5)`, design, org, *in.Source, designOrigin, label+in.Label)
 	if err != nil {
 		return uuid.Nil, err
 	}

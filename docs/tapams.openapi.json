@@ -2245,6 +2245,53 @@
         }
       }
     },
+    "/sources/extract-ai": {
+      "post": {
+        "tags": [
+          "选品与来源"
+        ],
+        "summary": "创建 AI 抠图任务",
+        "description": "仅接受 garment 来源。服务端固定使用专业抠图提示词，复用创作队列和算舟图片编辑请求；任务完成后由桌面端自动 adopt 到印花库。相同来源幂等，不自动重发未知结果。",
+        "operationId": "extractAISource",
+        "x-actor": "运营",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceAIExtraction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "任务已创建或复用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["id"],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/Error400"},
+          "401": {"$ref": "#/components/responses/Error401"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "404": {"$ref": "#/components/responses/Error404"},
+          "409": {"$ref": "#/components/responses/Error409"},
+          "503": {"$ref": "#/components/responses/Error503"},
+          "default": {"$ref": "#/components/responses/Errordefault"}
+        }
+      }
+    },
     "/sources/{id}/extract": {
       "post": {
         "tags": [
@@ -9397,6 +9444,21 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 10
+          }
+        }
+      },
+      "SourceAIExtraction": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "revision"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       },

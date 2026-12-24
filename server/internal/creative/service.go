@@ -57,6 +57,9 @@ func (s Settings) valid() bool {
 		return n == 1 && s.Count == 1
 	case "variation":
 		return n >= 1 && s.Count >= 5
+	case "extract":
+		// AI 抠图是独立入口：输入素材在 CreativeInput 中，不能混用印花裂变的参考版本。
+		return n == 0 && len(s.Reference) == 0 && s.Count == 1 && strings.TrimSpace(s.Prompt) != ""
 	}
 	return false
 }
@@ -121,6 +124,43 @@ func Create(ctx context.Context, sc *identity.Scope, s Settings) (uuid.UUID, err
 	}
 	info, _ := json.Marshal(map[string]string{"model": s.Model})
 	return id, sc.Audit(ctx, "generation.create", "batch", id, info)
+}
+
+// CreateExtraction 创建独立的 AI 抠图批次。它与创作中心共用同一队列、凭据和
+// Suanzhou 请求实现，但不会进入自由生图/印花裂变的参数校验或业务分支。
+func CreateExtraction(ctx context.Context, sc *identity.Scope, source, asset uuid.UUID) (uuid.UUID, error) {
+	if source == uuid.Nil || asset == uuid.Nil {
+		return uuid.Nil, Invalid
+	}
+	org, member := sc.OrganizationID(), sc.Account().Member
+	refImage, err := sc.Queries().FindPrimarySourceImageID(ctx, db.FindPrimarySourceImageIDParams{OrgID: pg(org), SourceID: pg(source)})
+	if err != nil {
+		return uuid.Nil, Invalid
+	}
+	refImageID := uuid.UUID(refImage.Bytes)
+	settings := Settings{
+		Key: uuid.NewSHA1(org, []byte("extract:"+source.String())), Mode: "extract", Model: "gpt-image-2", Count: 1,
+		Width: 1024, Height: 1024, Strength: 0, Transparent: true,
+		Prompt: ExtractionPrompt,
+	}
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	digest := sha256.Sum256(raw)
+	id := uuid.New()
+	input := db.CreativeInput{
+		Label: "AI 抠图",
+		Mode: "front",
+		Faces: []db.CreativeFace{{Side: "front", Asset: asset, Reference: &refImageID}},
+	}
+	// 使用源素材做幂等键，重复点击不会重复创建任务。
+	key := "studio:extract:" + source.String()
+	created, err := sc.Queries().CreateCreative(ctx, org, member, id, key, digest[:], raw, []db.CreativeInput{input})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return created, sc.Audit(ctx, "source.extract_ai", "source", source, []byte(`{"mode":"ai"}`))
 }
 func complete(mode string, faces []db.CreativeFace) bool {
 	if mode == "pair" {

@@ -3,7 +3,7 @@ const path=require('node:path');
 const {createFiles}=require('./files.cjs');
 const {uuid}=require('./executor.cjs');
 const {analyze,preview}=require('./classify.cjs');
-const {runLocalExtraction}=require('./local-extraction.cjs');
+const {runAIExtraction}=require('./ai-extraction.cjs');
 const {createPrintDownload,validCode}=require('./print-download.cjs');
 
 function createSourcing(options) {
@@ -126,40 +126,26 @@ function createSourcing(options) {
     }
     if (!selected.length) return {status:'skipped',complete:false,images:[]};
     const key='extract-'+randomUUID();
-    const task={key,name:selected.length===1?'本机提取 · '+selected[0].name:'本机提取 · '+selected.length+' 张服装素材',state:'extracting',progress:1,category:'garment',kind:'extract',extractInput:{items:input.items.map(item=>({id:item.id,revision:item.revision})),face_mode:input.face_mode||'front'}};
+    const task={key,name:selected.length===1?'AI 抠图 · '+selected[0].name:'AI 抠图 · '+selected.length+' 张服装素材',state:'extracting',progress:1,category:'garment',kind:'extract',generationIds:[],extractInput:{items:input.items.map(item=>({id:item.id,revision:item.revision})),face_mode:input.face_mode||'front'}};
     task.controller=new AbortController();
     const taskSignal=AbortSignal.any([signal,task.controller.signal]);
     jobs.push(task);
     publish();
     try {
-      const faceMode=input.face_mode||'front';
-      const result=await runLocalExtraction({api,signal:taskSignal,storageOrigin,transport,disk,sources:selected,faceMode,onProgress(progress){
-        task.progress=Math.max(1,Math.min(99,progress));
-        publish();
-      }});
-      const groups=new Map();
-      for (const image of result.images||[]) {
-        const key=image.group_key||'default';
-        if (!groups.has(key)) groups.set(key,[]);
-        groups.get(key).push(image);
+      let result={status:'succeeded',images:[],generation_ids:[]};
+      for (let index=0; index<selected.length; index++) {
+        const item=selected[index];
+        const current=await runAIExtraction({api,signal:taskSignal,source:item.id,revision:item.revision,onCreated(id){task.generationIds.push(id)},onProgress(progress){
+          const overall=((index*100)+progress)/selected.length;
+          task.progress=Math.max(1,Math.min(99,Math.floor(overall)));
+          publish();
+        }});
+        result.generation_ids.push(current.generation_id);
       }
-      const designs=[];
-      for (const faces of groups.values()) {
-        const normalized=faces.filter(face=>face.asset_id).map(face=>({
-          side:face.side || (faceMode==='back'?'back':'front'),
-          art_asset_id:face.asset_id,
-          placement:face.placement||null,
-          reference_source_id:face.side==='back' ? (selected[1]?.id||selected[0].id) : selected[0].id,
-          quality:{status:face.status,group_key:face.group_key,processor:'local_cpu'},
-        }));
-        if (!normalized.length) continue;
-        const saved=await api('/designs','POST',{source_id:selected[0].id,face_mode:faceMode,label:'本机提取 · '+selected[0].name,faces:normalized});
-        designs.push(saved);
-      }
-      result.designs=designs;
+      task.progress=99;
+      publish();
       task.progress=100;
-      task.state=designs.length?'ready':'failed';
-      if (!designs.length) task.error='未得到可用候选，请查看素材或稍后重试';
+      task.state='ready';
       return result;
     } catch (error) {
       task.progress=100;
@@ -273,6 +259,11 @@ function createSourcing(options) {
       if (action==='cancel') {
         if (job.controller) job.controller.abort();
         else if (job.state==='queued') job.state='cancelled';
+        if (job.generationIds?.length) {
+          for (const generationId of job.generationIds) {
+            try { await api('/generations/'+generationId+'/cancel','POST',{}); } catch {}
+          }
+        }
       }
       if (action==='retry' && job.extractInput && ['failed','cancelled'].includes(job.state)) {
         void extract(job.extractInput);

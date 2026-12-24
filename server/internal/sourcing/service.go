@@ -84,6 +84,29 @@ type Receipt struct {
 	Duplicate bool `json:"duplicate"`
 }
 
+// ExtractAI 为已登记的衣服素材创建独立 AI 抠图任务。任务复用创作队列，完成后
+// 由客户端调用生成任务的 adopt 接口，将透明印花登记到印花库。
+func ExtractAI(ctx context.Context, sc *identity.Scope, ref Ref) (uuid.UUID, error) {
+	if ref.ID == uuid.Nil || ref.Revision < 1 {
+		return uuid.Nil, identity.ErrInput
+	}
+	page, err := Find(ctx, sc, Filter{Target: ref.ID, Limit: 1})
+	if err != nil || len(page.Items) != 1 {
+		if err == nil {
+			err = ErrMissing
+		}
+		return uuid.Nil, err
+	}
+	item := page.Items[0]
+	if item.Revision != ref.Revision {
+		return uuid.Nil, ErrConflict
+	}
+	if item.Category != "garment" {
+		return uuid.Nil, identity.ErrInput
+	}
+	return creative.CreateExtraction(ctx, sc, ref.ID, uuid.UUID(item.Asset.Bytes))
+}
+
 type Filter struct {
 	Target                             uuid.UUID
 	Category, Hash, Cursor, Batch, Day string

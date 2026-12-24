@@ -179,7 +179,8 @@ sequenceDiagram
 | 来源详情 `getSource` | `GET /sources/{id}` | 登录成员 | 无 | 200 SourceItem | 通过资产 ID 访问原图。 |
 | 手动改类 `correctSources` | `POST /sources/classify` | 运营 | SourceCorrection | 200 SourceChange | 一次 1～100 张，版本冲突整批回滚。 |
 | 确认处理 `confirmSources` | `POST /sources/confirm` | 运营 | SourceConfirmation | 200 SourceChange | 返回新增组数 changed，重复为 0。不发起付费调用。 |
-| 创建单面或双面提取任务<br>`extractDesign` | `POST /sources/{id}/extract` | 运营 · K | Body `Extraction` | 202 `Queued` | 仅对当前来源图提取，不跨商品配对。由本地执行器完成透明图及位置比例记录。 |
+| 创建单面或双面提取任务<br>`extractDesign` | `POST /sources/{id}/extract` | 运营 · K | Body `Extraction` | 202 `Queued` | 历史接口保留；当前桌面确认流程使用下方 AI 抠图入口。 |
+| 创建 AI 抠图任务<br>`extractAI` | `POST /sources/extract-ai` | 运营 | `{id, revision}` | 200 `{id}` | 仅接受 garment 来源；服务端固定使用专业抠图提示词，复用创作队列和算舟图片编辑请求，完成后通过生成任务 adopt 自动登记到印花库。相同来源幂等，不自动重发未知结果。 |
 
 ### 3.5 印花与二创
 
@@ -187,13 +188,13 @@ sequenceDiagram
 
 #### 本期 P07/P08 本地闭环已实现接口
 
-一期桌面端先使用下面三个轻量接口完成“本地 CPU 提取 -> 印花库 -> 人工终审”。它们与后续完整的 `/design-versions` 契约并存，后续接入第三方生图或合规检查时再扩展版本能力。
+一期桌面端先使用来源确认与 AI 抠图任务完成“服装素材 -> 印花库 -> 人工终审”。历史本地 CPU 提取接口仍保留兼容，但当前默认路径由服务端创作队列调用算舟图片编辑服务；它们与后续完整的 `/design-versions` 契约并存。
 
 | 操作 | 方法和路径 | 请求/响应 | 说明 |
 | --- | --- | --- | --- |
 | 查询本机提取印花库 | `GET /designs?state=candidate\|approved\|rejected` | 返回 `LocalDesign[]` | `draft` 在接口外映射为 `candidate`；每个正/背面返回私有下载签名地址。 |
-| 保存提取候选 | `POST /designs` | `LocalDesignCreate` -> `LocalDesign` | 仅接受已核验的 `print_art` 资产；同一版本最多正、背两面；初始为候选，不代表合规或最终通过。 |
-| 人工审核 | `POST /designs/{version_id}/review` | `{ "decision": "approve"\|"reject" }` | 通过写入 `approved` 并冻结版本；驳回写入 `rejected`，可重新执行本机提取。 |
+| 保存提取候选 | `POST /designs` | `LocalDesignCreate` -> `LocalDesign` | 仅接受已核验的 `print_art` 资产；AI 抠图完成后自动登记，人工上传仍可复用；同一版本最多正、背两面；初始为候选，不代表合规或最终通过。 |
+| 人工审核 | `POST /designs/{version_id}/review` | `{ "decision": "approve"\|"reject" }` | 通过写入 `approved` 并冻结版本；驳回写入 `rejected`，AI 抠图结果可从印花中心重新发起处理。 |
 
 桌面端上传的透明 `print.png` 仍复用 `POST /assets/uploads`、对象存储直传和 `POST /assets/{id}/complete` 的完整性核验链路，服务端不会把 data URL 或未经核验的文件直接写入印花库。
 

@@ -135,9 +135,13 @@ async function save(items:Source[],category?:Category) {
         message.value='已登记 '+reply.value.changed+' 组处理意图，但本机提取未完成'
       } else {
         extracted.value=result.value
-        message.value=result.value.images.length
-          ? '已登记 '+reply.value.changed+' 组处理意图，本机提取完成 '+result.value.images.length+' 个候选，请人工终审'
-          : '已登记 '+reply.value.changed+' 组处理意图，本机未得到可用候选，请调整素材后重试'
+        message.value=result.value.status==='queued'
+          ? '已登记 '+reply.value.changed+' 组处理意图，AI 抠图任务已提交，请在任务中心查看进度'
+          : result.value.status==='succeeded'
+            ? '已登记 '+reply.value.changed+' 组处理意图，AI 抠图完成，结果已进入印花中心，请到印花中心终审'
+          : result.value.images.length
+            ? '已登记 '+reply.value.changed+' 组处理意图，AI 抠图完成 '+result.value.images.length+' 个候选，请到印花中心终审'
+            : '已登记 '+reply.value.changed+' 组处理意图，AI 抠图未得到可用候选，请调整素材后重试'
       }
     } else {
       extracted.value=null

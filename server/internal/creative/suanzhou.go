@@ -38,6 +38,9 @@ var noRedirect = &http.Client{Timeout: 8 * time.Minute, CheckRedirect: func(*htt
 var errProvider = errors.New("算舟响应未通过校验")
 const defaultImageBaseURL = "https://api.suanzhou.vip/v1"
 
+// ExtractionPrompt 是所有 AI 抠图任务共用的固定提示词，由服务端统一维护。
+const ExtractionPrompt = `从输入的服装商品图片中，完整提取所有可见的服装印花、图案、文字和装饰图形，输出仅包含印花本身的透明 PNG。保留印花的完整边缘、细线、文字、颜色、纹理、渐变、镂空和原始比例，尽可能保留原始分辨率与清晰度。移除衣服面料、褶皱、缝线、阴影、反光、模特、人体、背景和任何不属于印花的内容。不得重绘、补全、改色、简化、裁切、变形或生成任何新图案；如果印花有多个彼此分离的区域，全部保留在同一张透明图中。只返回抠出的原始印花，不要返回衣服效果图、商品图、说明文字、边框或水印。`
+
 // 只提交一次。仅在没有取得连接时，才能断定请求未送达。
 func (p *Suanzhou) generate(ctx context.Context, s Settings, prompt string, refs []image.Image) (image.Image, error) {
 	fields := map[string]string{"model": s.Model, "quality": "auto", "size": fmt.Sprintf("%dx%d", s.Width, s.Height), "prompt": prompt}
@@ -120,6 +123,9 @@ func (p *Suanzhou) Render(ctx context.Context, s Settings, in db.CreativeInput, 
 	if p.Key == "" || s.Model == "simulation" || !s.valid() {
 		return nil, Invalid
 	}
+	if s.Mode == "extract" {
+		return p.renderExtraction(ctx, s, refs)
+	}
 	out := []image.Image{}
 	for i := 0; i < max(1, len(refs)); i++ {
 		prompt := fmt.Sprintf("创作独立服装印花图案，不要衣服、模特、样机、边框或水印。第%d款，风格：%s。参考强度：%d%%。主题：%s。避免：%s。", in.Slot, s.Style, s.Strength, s.Prompt, s.Negative)
@@ -151,4 +157,20 @@ func (p *Suanzhou) Render(ctx context.Context, s Settings, in db.CreativeInput, 
 		out = append(out, img)
 	}
 	return out, nil
+}
+
+// renderExtraction 是独立的 AI 抠图请求路径。它复用 generate 的认证、图片上传、
+// 回执和错误处理，但不会改变自由生图/单张裂变/批量裂变的提示词与参数逻辑。
+func (p *Suanzhou) renderExtraction(ctx context.Context, s Settings, refs []image.Image) ([]image.Image, error) {
+	if len(refs) != 1 {
+		return nil, Invalid
+	}
+	p.receipts = append(p.receipts, receipt{})
+	img, err := p.generate(ctx, s, ExtractionPrompt+"背景必须完全透明，输出透明 PNG。", refs)
+	if err != nil {
+		return nil, err
+	}
+	p.reason = ""
+	p.again = false
+	return []image.Image{img}, nil
 }

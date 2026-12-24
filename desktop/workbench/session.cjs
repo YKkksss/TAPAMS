@@ -6,6 +6,23 @@ const path = require('node:path');
 
 class Failure extends Error {}
 const valid = value => typeof value === 'string' && value.trim() && !/[\r\n\0]/.test(value);
+
+// 服装模板目录必须先匹配当前款号，避免把总目录中的其他款式挂到当前商品。
+const CLOTHING_TEMPLATE_DIRECTORY_RULES = Object.freeze({
+  FS05: ['防晒衣', '防晒', 'sun'],
+  BS02: ['冰丝裤', '冰丝', '裤', 'pants'],
+  DS01: ['短袖', 't恤', 't-shirt', 'tshirt', 'tee'],
+  TT02: ['圆领卫衣', '圆领', 'crewneck'],
+  LM03: ['连帽卫衣', '连帽', 'hoodie'],
+  JRLM: ['加绒卫衣', '加绒', '羊羔绒', '抓绒', 'fleece'],
+});
+
+function templateDirectoryMatchesStyle(directory, styleCode) {
+  const tokens = CLOTHING_TEMPLATE_DIRECTORY_RULES[String(styleCode || '').trim().toUpperCase()];
+  if (!tokens) return true;
+  const value = String(directory || '').trim().toLowerCase();
+  return tokens.some(token => value.includes(String(token).toLowerCase()));
+}
 function check(ok) {
   if (!ok) throw new Failure('invalid');
 }
@@ -296,6 +313,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       if (['createStyle','updateStyle','createTemplate','saveTemplate','freezeTemplate','archiveStyle','archiveTemplate','importTemplateAssets'].includes(op) && !current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
       if (op === 'importTemplateAssets') {
         check(valid(params.style_id));
+        check(params.style_code === undefined || valid(params.style_code));
         const knownAssets = new Map();
         if (Array.isArray(params.known_assets)) {
           for (const item of params.known_assets) {
@@ -330,6 +348,16 @@ function createSession({origin, version, store, accountStore, deviceKey = random
         for (const filePath of files) {
           const relative = path.relative(root, filePath).replaceAll(path.sep, '/');
           const fileName = path.basename(filePath);
+          const relativeDirectory = path.dirname(relative) === '.' ? path.basename(root) : path.dirname(relative).split('/')[0];
+          if (params.style_code && !templateDirectoryMatchesStyle(relativeDirectory, params.style_code)) {
+            failures.push({
+              file_name: fileName,
+              relative_path: relative,
+              reason: 'product_mismatch',
+              message: `目录“${relativeDirectory}”与当前商品 ${params.style_code} 不匹配，已跳过`,
+            });
+            continue;
+          }
           if (!/\.(png|jpe?g|webp)$/i.test(fileName)) {
             failures.push({file_name:fileName, relative_path:relative, reason:'unsupported_format', message:'不支持的格式，目前支持 PNG、JPEG、WebP'});
             continue;
@@ -452,4 +480,4 @@ function createSession({origin, version, store, accountStore, deviceKey = random
   call.close = () => clear(current);
   return call;
 }
-module.exports = {createSession};
+module.exports = {createSession, templateDirectoryMatchesStyle};

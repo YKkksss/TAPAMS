@@ -1,10 +1,16 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createSession} from '../../workbench/session.cjs'
+import {createSession, templateDirectoryMatchesStyle} from '../../workbench/session.cjs'
 
 const user = {member_id:'m',organization_id:'org',device_id:'device',display_name:'成员',role:'viewer',permissions:['listBatches']}
 const session = account => ({access_token:'first',refresh_token:'refresh',account})
 const options = {origin:'https://example.invalid',version:'1'}
+test('模板目录必须与当前商品款号匹配', () => {
+  assert.equal(templateDirectoryMatchesStyle('短袖T恤-模板1高清版', 'DS01'), true)
+  assert.equal(templateDirectoryMatchesStyle('连帽卫衣高清版', 'LM03'), true)
+  assert.equal(templateDirectoryMatchesStyle('短袖T恤-模板1高清版', 'LM03'), false)
+  assert.equal(templateDirectoryMatchesStyle('未定义款式目录', 'CUSTOM'), true)
+})
 test('重启断网保留密文，恢复后轮换，撤销后清除',async()=>{
   let stored={refresh:'initial',identity:user}
   let status=503

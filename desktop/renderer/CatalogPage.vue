@@ -283,7 +283,11 @@ async function importClothingTemplates(): Promise<void> {
     const known_assets = product.templates.flatMap(template => template.slots)
       .map(slot => ({asset_id: slot.base_asset_id, ...(slot.asset_meta || {})}))
       .filter(asset => asset.asset_id && asset.sha256)
-    const reply = await window.pod.catalog('importTemplateAssets', {style_id: product.id, known_assets})
+    const reply = await window.pod.catalog('importTemplateAssets', {
+      style_id: product.id,
+      style_code: product.style_code,
+      known_assets,
+    })
     if (!reply.ok || !reply.value || typeof reply.value !== 'object') {
       templateImportMessage.value = '模板导入失败，请检查目录、登录状态和对象存储。'
       return
@@ -339,7 +343,11 @@ async function importClothingTemplates(): Promise<void> {
     await loadRemoteCatalog(product.id)
     state.selected_tab = 'template'
     const failureText = failures.length ? `，${failures.length} 个文件未导入` : ''
-    templateImportMessage.value = `已导入 ${items.length} 张模板图片，创建 ${created} 套模板${failureText}；可在模板编辑器继续校准可印区域。`
+    templateImportMessage.value = created
+      ? `已导入 ${items.length} 张模板图片，创建 ${created} 套模板${failureText}；可在模板编辑器继续校准可印区域。`
+      : failures.length
+        ? `没有创建模板：${failures.length} 个文件被跳过，请确认选择的是 ${product.name} 对应的模板目录。`
+        : '没有新模板需要导入。'
     for (const failure of failures) {
       templateImportWarnings.value.push(`${failure.relative_path || failure.file_name || '未知文件'}：${failure.message || failure.reason || '导入失败'}`)
     }

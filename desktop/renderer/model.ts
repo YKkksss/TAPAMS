@@ -69,7 +69,7 @@ declare global {
       subscribe(callback:(message:{state?:Runtime;expired?:boolean;snapshot?:boolean})=>void):()=>void
       batches():Promise<Result<Batch[]>>
       integrations():Promise<Result<IntegrationConfig[]>>
-      echotik(action:'strategies'|'saveStrategy'|'createRun'|'getRun'|'items'|'item',params?:unknown):Promise<Result<unknown>>
+      echotik(action:'strategies'|'saveStrategy'|'createRun'|'getRun'|'items'|'item'|'extract',params?:unknown):Promise<Result<unknown>>
       saveIntegration(provider:string,fields:Record<string,string>):Promise<Result<IntegrationConfig>>
       deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
       catalog(action:string,params?:unknown):Promise<Result<unknown>>

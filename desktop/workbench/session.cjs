@@ -308,13 +308,14 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       return await authorized('/integrations/config/' + encodeURIComponent(input), 'DELETE');
     }
     if (action === 'echotik') {
-      check(['strategies','saveStrategy','createRun','getRun','items','item'].includes(input?.action));
+      check(['strategies','saveStrategy','createRun','getRun','items','item','extract'].includes(input?.action));
       // EchoTik 的最终权限由服务端按当前会话角色校验。这里不再使用桌面进程
       // 启动时缓存的旧权限列表提前拦截，避免后端新增权限后必须重新登录才能使用。
       const params = input.params && typeof input.params === 'object' && !Array.isArray(input.params) ? input.params : {};
       if (input.action === 'strategies') return await authorized('/echotik/strategies');
       if (input.action === 'saveStrategy') return await authorized('/echotik/strategies','POST',params,{key:randomUUID()});
       if (input.action === 'createRun') return await authorized('/echotik/runs','POST',params,{key:randomUUID()});
+      if (input.action === 'extract') return await authorized('/echotik/extract-ai','POST',params,{key:randomUUID()});
       if (input.action === 'getRun' || input.action === 'item') {
         check(valid(params.id));
         return await authorized('/echotik/' + (input.action === 'getRun' ? 'runs/' : 'items/') + encodeURIComponent(params.id));

@@ -104,7 +104,7 @@ func routerWithServicesAndDesignsAndCompliance(ready func(context.Context) error
 	})
 	registerIdentity(r, service)
 	registerIntegrationCredentials(r, service)
-	registerEchoTik(r, service)
+	registerEchoTik(r, service, assetService)
 	registerCatalog(r, service, catalog.New())
 	registerShops(r, service)
 	registerPublications(r, service)

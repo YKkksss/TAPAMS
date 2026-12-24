@@ -1,10 +1,14 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,8 +24,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"tapams/server/internal/assets"
+	"tapams/server/internal/creative"
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
+	"tapams/server/internal/sourcing"
 )
 
 var echoTikRegions = []string{"US", "ID", "TH", "PH", "MY", "VN", "GB", "MX", "SG", "SA", "BR", "ES", "DE", "FR", "JP", "IT", "IE", "GR", "BE", "CZ", "PL", "PT", "AT", "HU", "NL"}
@@ -115,7 +122,7 @@ func normalizeEchoTikConfig(in echoTikStrategyConfig) (echoTikStrategyConfig, er
 	return in, nil
 }
 
-func registerEchoTik(r *gin.Engine, service *identity.Service) {
+func registerEchoTik(r *gin.Engine, service *identity.Service, assetServices ...*assets.Service) {
 	group := r.Group("/api/v1/echotik")
 	group.GET("/strategies", echoTikHandler(service, "listStrategies"))
 	group.POST("/strategies", echoTikHandler(service, "saveStrategy"))
@@ -123,6 +130,142 @@ func registerEchoTik(r *gin.Engine, service *identity.Service) {
 	group.GET("/runs/:id", echoTikHandler(service, "getRun"))
 	group.GET("/items", echoTikHandler(service, "listItems"))
 	group.GET("/items/:id", echoTikHandler(service, "getItem"))
+	if len(assetServices) > 0 && assetServices[0] != nil {
+		group.POST("/extract-ai", echoTikExtractHandler(service, assetServices[0]))
+	}
+}
+
+type echoTikExtractInput struct {
+	Images []echoTikExtractImage `json:"images"`
+}
+
+type echoTikExtractImage struct {
+	ItemID   string `json:"item_id"`
+	ImageURL string `json:"image_url"`
+}
+
+func echoTikExtractHandler(service *identity.Service, assetService *assets.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+		defer cancel()
+		raw, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+		var in echoTikExtractInput
+		if err := decodeLimitedJSON(c, &in, 128*1024); err != nil || len(in.Images) < 1 || len(in.Images) > 20 {
+			fail(c, 400, "INVALID_ARGUMENT", "请选择 1～20 张商品图片", "correct")
+			return
+		}
+		var output gin.H
+		err := service.Authorized(ctx, raw, c.Writer.Header().Get("X-Request-ID"), "confirmSources", func(sc *identity.Scope) error {
+			ids := make([]string, 0, len(in.Images))
+			seen := map[string]bool{}
+			for _, image := range in.Images {
+				itemID, err := uuid.Parse(strings.TrimSpace(image.ItemID))
+				if err != nil || itemID == uuid.Nil || strings.TrimSpace(image.ImageURL) == "" {
+					return identity.ErrInput
+				}
+				key := itemID.String() + "\x00" + image.ImageURL
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				item, err := getEchoTikItem(ctx, sc, itemID.String())
+				if err != nil {
+					return err
+				}
+				if !containsString(item.ImageURLs, image.ImageURL) {
+					return identity.ErrInput
+				}
+				id, err := createEchoTikExtraction(ctx, sc, assetService, item, image.ImageURL)
+				if err != nil {
+					return err
+				}
+				ids = append(ids, id.String())
+			}
+			output = gin.H{"ids": ids, "submitted": len(ids)}
+			return nil
+		})
+		switch {
+		case err == nil:
+			c.JSON(http.StatusOK, output)
+		case errors.Is(err, identity.ErrInput):
+			fail(c, 400, "INVALID_ARGUMENT", "商品图片无效或已失效，请刷新后重试", "correct")
+		case errors.Is(err, identity.ErrDenied):
+			fail(c, 403, "FORBIDDEN", "没有 AI 抠图权限", "contact_admin")
+		case errors.Is(err, identity.ErrCredential):
+			fail(c, 401, "SESSION_EXPIRED", "会话已过期", "refresh")
+		default:
+			fail(c, 503, "UPSTREAM_UNAVAILABLE", "AI 抠图任务暂时无法提交，请稍后重试", "wait")
+		}
+	}
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func createEchoTikExtraction(ctx context.Context, sc *identity.Scope, assetService *assets.Service, item echoTikItemView, imageURL string) (uuid.UUID, error) {
+	parsed, err := url.Parse(imageURL)
+	if err != nil || parsed.Scheme != "https" || parsed.Host != "echosell-images.tos-ap-southeast-1.volces.com" {
+		return uuid.Nil, identity.ErrInput
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return uuid.Nil, fmt.Errorf("商品图片下载失败：HTTP %d", response.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, 64*1024*1024+1))
+	if err != nil || len(data) == 0 || len(data) > 64*1024*1024 {
+		return uuid.Nil, errors.New("商品图片大小无效")
+	}
+	mimeType := http.DetectContentType(data)
+	if mimeType == "application/octet-stream" && len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		mimeType = "image/webp"
+	}
+	if mimeType != "image/png" && mimeType != "image/jpeg" && mimeType != "image/webp" {
+		return uuid.Nil, errors.New("商品图片格式不支持")
+	}
+	hash := sha256.Sum256(data)
+	hexHash := hex.EncodeToString(hash[:])
+	requestKey := "echotik-image:" + item.ID + ":" + hexHash
+	reserved, err := assetService.Upload(ctx, sc, assets.UploadRequest{Kind: "source", MimeType: mimeType, SizeBytes: int64(len(data)), SHA256: hexHash}, requestKey)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	put, err := http.NewRequestWithContext(ctx, http.MethodPut, reserved.UploadURL, bytes.NewReader(data))
+	if err != nil {
+		return uuid.Nil, err
+	}
+	put.Header.Set("Content-Type", mimeType)
+	putResponse, err := http.DefaultClient.Do(put)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	_ = putResponse.Body.Close()
+	if putResponse.StatusCode < 200 || putResponse.StatusCode >= 300 {
+		return uuid.Nil, fmt.Errorf("商品图片保存失败：HTTP %d", putResponse.StatusCode)
+	}
+	asset, err := assetService.Complete(ctx, sc, reserved.AssetID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	group := uuid.NewSHA1(sc.OrganizationID(), []byte(requestKey))
+	receipt, err := sourcing.Create(ctx, sc, sourcing.Upload{Prediction: sourcing.Prediction{Name: item.ProductName, Auto: "garment", Confidence: 100}, Asset: asset.ID, Group: group})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return creative.CreateExtraction(ctx, sc, receipt.Item.ID, asset.ID)
 }
 
 func echoTikHandler(service *identity.Service, op string) gin.HandlerFunc {

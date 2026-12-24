@@ -18,6 +18,7 @@ const drafts = reactive<Record<string,Record<string,string>>>({})
 const canEdit = computed(() => !!props.profile?.permissions.includes('saveIntegrationSettings'))
 const strategies=ref<EchoTikStrategy[]>([])
 const strategyBusy=ref(false),strategyNotice=ref(''),strategyError=ref('')
+let strategyToastTimer:ReturnType<typeof setTimeout>|undefined
 const strategyDraft=reactive<EchoTikStrategy>({id:'',name:'全球服装趋势采集',config:{regions:['global'],keywords:['圆领卫衣','连帽卫衣','短袖','儿童短袖'],boards:['hot_sale','hot_push','new_candidate'],target_count:10,max_pages:10,skip_collected:true,exclude_terms:['solid color','plain','basic','blank'],new_days:90},enabled:true})
 
 function fieldLabel(key:string) { return fieldNames[key] || key }
@@ -72,7 +73,7 @@ function addStrategy() { strategyDraft.id=''; strategyDraft.name='全球服装�
 async function saveStrategy() {
   strategyBusy.value=true; strategyNotice.value=''; strategyError.value=''
   const result=await window.pod.echotik('saveStrategy',{id:strategyDraft.id,name:strategyDraft.name,enabled:strategyDraft.enabled,config:strategyDraft.config})
-  if(result.ok){const saved=result.value as EchoTikStrategy;const index=strategies.value.findIndex(item=>item.id===saved.id);if(index>=0) strategies.value[index]=saved; else strategies.value.unshift(saved);strategyDraft.id=saved.id;strategyNotice.value='采集策略已保存。'} else strategyError.value='保存策略失败，请检查参数或服务状态。'
+  if(result.ok){const saved=result.value as EchoTikStrategy;const index=strategies.value.findIndex(item=>item.id===saved.id);if(index>=0) strategies.value[index]=saved; else strategies.value.unshift(saved);strategyDraft.id=saved.id;strategyNotice.value='采集策略已保存。';clearTimeout(strategyToastTimer);strategyToastTimer=setTimeout(()=>{strategyNotice.value=''},4000)} else strategyError.value=result.error==='denied'?'当前账号没有保存采集策略的权限。':'保存策略失败，请检查参数或服务状态。'
   strategyBusy.value=false
 }
 const cache=ref<ImageCacheStats>()
@@ -176,6 +177,7 @@ onMounted(() => { void loadIntegrations(); void loadStrategies(); void manageCac
     <p v-if="!canEdit" class="settings-help">当前账号可以使用已配置的服务，但没有修改共享凭据的权限。</p>
   </section>
   <section class="collection-strategies">
+    <div v-if="strategyNotice" class="save-toast" role="status">{{strategyNotice}}</div>
     <h2><ChartSpline/>EchoTik 采集策略 <button class="tool" title="新建策略" aria-label="新建策略" :disabled="strategyBusy || !canEdit" @click="addStrategy"><Plus/></button></h2>
     <p class="settings-help">采集策略由公司工作空间共享。全球会按 EchoTik 支持地区合并；新品为首次抓取时间筛选的候选，不代表独立新品榜。</p>
     <label class="api-field"><span>策略名称</span><input v-model="strategyDraft.name" maxlength="80" :disabled="!canEdit || strategyBusy"></label>
@@ -191,7 +193,7 @@ onMounted(() => { void loadIntegrations(); void loadStrategies(); void manageCac
     </div>
     <label class="remember"><input v-model="strategyDraft.config.skip_collected" type="checkbox" :disabled="!canEdit || strategyBusy">跳过已经成功采集的商品</label>
     <div class="api-actions"><button class="primary" :disabled="!canEdit || strategyBusy" @click="saveStrategy"><Save/>保存采集策略</button></div>
-    <small v-if="strategyNotice" class="api-feedback" role="status">{{strategyNotice}}</small><small v-if="strategyError" class="api-error" role="alert">{{strategyError}}</small>
+    <small v-if="strategyError" class="api-error" role="alert">{{strategyError}}</small>
     <div v-if="strategies.length" class="strategy-list"><button v-for="item in strategies" :key="item.id" class="strategy-row" @click="strategyDraft.id=item.id;strategyDraft.name=item.name;strategyDraft.config={...item.config}"><strong>{{item.name}}</strong><span>{{item.config.keywords.join('、')}} · {{item.config.target_count}} 条/类</span></button></div>
   </section>
   <section>
@@ -221,5 +223,6 @@ onMounted(() => { void loadIntegrations(); void loadStrategies(); void manageCac
 .strategy-list {display:grid;gap:8px;margin-top:16px}
 .strategy-row {display:flex;justify-content:space-between;gap:16px;text-align:left;background:var(--cockpit-input);border:1px solid var(--line);border-radius:7px;padding:10px 12px;color:inherit}
 .strategy-row span {color:var(--muted);font-size:12px}
+.save-toast {position:fixed;top:22px;right:24px;z-index:20;padding:11px 16px;border:1px solid color-mix(in srgb,var(--accent) 42%,var(--line));border-radius:8px;background:var(--cockpit-panel);box-shadow:0 12px 30px rgba(0,0,0,.22);color:var(--text);font-size:13px}
 @media (max-width:700px) {.strategy-grid {grid-template-columns:1fr}.strategy-row {display:grid}}
 </style>

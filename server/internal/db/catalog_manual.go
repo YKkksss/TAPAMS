@@ -192,3 +192,16 @@ func (q *Queries) CatalogFreezeTemplateVersion(ctx context.Context, org, setID p
 		)`, org, setID)
 	return err
 }
+
+// CatalogUnfreezeTemplateVersion 解除模板套系当前版本的冻结状态。
+func (q *Queries) CatalogUnfreezeTemplateVersion(ctx context.Context, org, setID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, `
+		UPDATE app.template_versions
+		SET frozen_at=NULL,updated_at=clock_timestamp(),row_version=row_version+1
+		WHERE org_id=$1 AND id=(
+			SELECT id FROM app.template_versions
+			WHERE org_id=$1 AND set_id=$2
+			ORDER BY version_no DESC LIMIT 1
+		)`, org, setID)
+	return err
+}

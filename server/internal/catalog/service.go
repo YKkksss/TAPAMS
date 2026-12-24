@@ -492,6 +492,31 @@ func (s *Service) FreezeTemplate(ctx context.Context, sc *identity.Scope, id uui
 	}
 	return templateOutput(ctx, sc.Queries(), set)
 }
+
+// UnfreezeTemplate 解除模板套系当前版本冻结，允许继续编辑当前版本。
+func (s *Service) UnfreezeTemplate(ctx context.Context, sc *identity.Scope, id uuid.UUID) (Template, error) {
+	if id == uuid.Nil {
+		return Template{}, ErrInvalid
+	}
+	org := pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}
+	set, err := sc.Queries().CatalogGetTemplateSet(ctx, org, pgtype.UUID{Bytes: id, Valid: true})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Template{}, ErrMissing
+	}
+	if err != nil {
+		return Template{}, err
+	}
+	if set.ArchivedAt.Valid {
+		return Template{}, ErrConflict
+	}
+	if err := sc.Queries().CatalogUnfreezeTemplateVersion(ctx, org, set.ID); err != nil {
+		return Template{}, err
+	}
+	if err := sc.Audit(ctx, "catalog.template.unfreeze", "template_set", id, nil); err != nil {
+		return Template{}, err
+	}
+	return templateOutput(ctx, sc.Queries(), set)
+}
 func (s *Service) SaveTemplate(ctx context.Context, sc *identity.Scope, id uuid.UUID, in TemplateWrite) (Template, error) {
 	if id == uuid.Nil || validateTemplate(in) != nil {
 		return Template{}, ErrInvalid

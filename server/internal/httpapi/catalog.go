@@ -26,6 +26,7 @@ func registerCatalog(r *gin.Engine, auth *identity.Service, service *catalog.Ser
 	r.PUT("/api/v1/templates/:id", catalogHandler(auth, service, "saveTemplate"))
 	r.GET("/api/v1/templates/:id", catalogHandler(auth, service, "getTemplate"))
 	r.POST("/api/v1/templates/:id/freeze", catalogHandler(auth, service, "freezeTemplate"))
+	r.POST("/api/v1/templates/:id/unfreeze", catalogHandler(auth, service, "unfreezeTemplate"))
 	r.DELETE("/api/v1/templates/:id", catalogHandler(auth, service, "archiveTemplate"))
 }
 
@@ -41,7 +42,7 @@ func catalogHandler(auth *identity.Service, service *catalog.Service, op string)
 		var output any
 		err := auth.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), map[string]string{
 			"listStyles": "listCatalog", "getStyle": "listCatalog", "listTemplates": "listCatalog", "getTemplate": "listCatalog",
-			"createStyle": "manageCatalog", "updateStyle": "manageCatalog", "createTemplate": "manageCatalog", "saveTemplate": "manageCatalog", "freezeTemplate": "manageCatalog", "archiveStyle": "manageCatalog", "archiveTemplate": "manageCatalog",
+			"createStyle": "manageCatalog", "updateStyle": "manageCatalog", "createTemplate": "manageCatalog", "saveTemplate": "manageCatalog", "freezeTemplate": "manageCatalog", "unfreezeTemplate": "manageCatalog", "archiveStyle": "manageCatalog", "archiveTemplate": "manageCatalog",
 		}[op], func(sc *identity.Scope) error {
 			switch op {
 			case "listStyles":
@@ -122,6 +123,13 @@ func catalogHandler(auth *identity.Service, service *catalog.Service, op string)
 					return identity.ErrInput
 				}
 				output, e = service.FreezeTemplate(ctx, sc, id)
+				return e
+			case "unfreezeTemplate":
+				id, e := uuid.Parse(c.Param("id"))
+				if e != nil {
+					return identity.ErrInput
+				}
+				output, e = service.UnfreezeTemplate(ctx, sc, id)
 				return e
 			case "archiveTemplate":
 				id, e := uuid.Parse(c.Param("id"))

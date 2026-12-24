@@ -63,7 +63,10 @@ watch(state, () => {
   if (disposed) return
   if (!saveCatalogState(storage, state)) notice.value = '本地会话保存失败，刷新后可能丢失草稿。'
 }, {deep: true})
-onUnmounted(() => { disposed = true })
+onUnmounted(() => {
+  disposed = true
+  endRegionPointer()
+})
 
 const products = computed(() => state.products)
 const draft = computed(() => activeProductDraft(state))
@@ -120,6 +123,13 @@ const templateImportMessage = ref('')
 const templateImportWarnings = ref<string[]>([])
 const templateImageInput = ref<HTMLInputElement | null>(null)
 const templateImageUploading = ref(false)
+type RegionHandle = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
+type RegionDrag = {
+  slotIndex: number; regionIndex: number; handle: RegionHandle
+  startX: number; startY: number; canvasWidth: number; canvasHeight: number
+  initial: {x: number; y: number; width: number; height: number}
+}
+const regionDrag = ref<RegionDrag | null>(null)
 
 if (state.products.length === 0) {
   const seed = createProductInfoSeed()
@@ -728,6 +738,39 @@ async function freezeTemplate(setKey: string): Promise<void> {
   templateErrors.value = []
   templateMessage.value = `已冻结模板套系 ${setKey} 的当前版本 v${result.template.version_no}`
 }
+async function unfreezeTemplate(setKey: string): Promise<void> {
+  const product = productRecord.value
+  if (!product) return
+  const latest = rules.pickLatestTemplateVersion(product.templates, product.id, setKey)
+  if (!latest) return
+  const remoteReply = await window.pod.catalog('unfreezeTemplate', {id: latest.id})
+  if (!remoteReply.ok) {
+    templateErrors.value = [{field: 'template', code: 'REMOTE_UNFREEZE_FAILED', message: '服务器解除冻结失败，请重试。'}]
+    return
+  }
+  if (!await loadRemoteTemplates(product)) {
+    templateErrors.value = [{field: 'template', code: 'REMOTE_RELOAD_FAILED', message: '已解除冻结，但服务器模板状态暂时无法回读。'}]
+    return
+  }
+  templateErrors.value = []
+  templateMessage.value = `已解除模板套系 ${setKey} 当前版本的冻结`
+}
+async function deleteTemplate(setKey: string): Promise<void> {
+  const product = productRecord.value
+  if (!product) return
+  const latest = rules.pickLatestTemplateVersion(product.templates, product.id, setKey)
+  if (!latest) return
+  if (!window.confirm(`确定删除模板套系“${setKey}”吗？删除后将从商品库隐藏。`)) return
+  const remoteReply = await window.pod.catalog('archiveTemplate', {id: latest.id})
+  if (!remoteReply.ok) {
+    templateErrors.value = [{field: 'template', code: 'REMOTE_DELETE_FAILED', message: '删除模板失败，请重试。'}]
+    return
+  }
+  if (activeDraft.value?.set_key === setKey) closeTemplateEditor(state, true)
+  await loadRemoteTemplates(product)
+  templateErrors.value = []
+  templateMessage.value = `已删除模板套系 ${setKey}`
+}
 function setSlotColor(slotIndex: number, event: Event): void {
   const editor = activeDraft.value
   if (!editor) return
@@ -784,6 +827,58 @@ function placementStyle(placement: unknown) {
     height: `${height * 100}%`,
     transform: `rotate(${rotation}deg)`,
   }
+}
+function clampUnit(value: number, min = 0, max = 1): number {
+  return Math.max(min, Math.min(max, value))
+}
+function startRegionPointer(slotIndex: number, regionIndex: number, event: PointerEvent, handle: RegionHandle): void {
+  const editor = activeDraft.value
+  const canvas = (event.currentTarget as HTMLElement)?.closest('.preview-canvas') as HTMLElement | null
+  const region = editor?.slots[slotIndex]?.regions[regionIndex]
+  if (!editor || !canvas || !region) return
+  const rect = canvas.getBoundingClientRect()
+  const placement = region.placement
+  regionDrag.value = {
+    slotIndex, regionIndex, handle, startX: event.clientX, startY: event.clientY,
+    canvasWidth: rect.width, canvasHeight: rect.height,
+    initial: {x: finiteOr(placement.x, 0.1), y: finiteOr(placement.y, 0.1), width: finiteOr(placement.width, 0.8), height: finiteOr(placement.height, 0.8)},
+  }
+  event.preventDefault()
+  event.stopPropagation()
+  window.addEventListener('pointermove', moveRegionPointer)
+  window.addEventListener('pointerup', endRegionPointer, {once: true})
+}
+function moveRegionPointer(event: PointerEvent): void {
+  const drag = regionDrag.value
+  const editor = activeDraft.value
+  const region = drag && editor?.slots[drag.slotIndex]?.regions[drag.regionIndex]
+  if (!drag || !region) return
+  const dx = (event.clientX - drag.startX) / drag.canvasWidth
+  const dy = (event.clientY - drag.startY) / drag.canvasHeight
+  const minSize = 0.02
+  let {x, y, width, height} = drag.initial
+  if (drag.handle === 'move') {
+    x = clampUnit(x + dx, 0, 1 - width)
+    y = clampUnit(y + dy, 0, 1 - height)
+  } else {
+    if (drag.handle.includes('w')) {
+      const nextX = clampUnit(x + dx, 0, x + width - minSize)
+      width += x - nextX
+      x = nextX
+    }
+    if (drag.handle.includes('e')) width = clampUnit(width + dx, minSize, 1 - x)
+    if (drag.handle.includes('n')) {
+      const nextY = clampUnit(y + dy, 0, y + height - minSize)
+      height += y - nextY
+      y = nextY
+    }
+    if (drag.handle.includes('s')) height = clampUnit(height + dy, minSize, 1 - y)
+  }
+  Object.assign(region.placement, {x, y, width, height})
+}
+function endRegionPointer(): void {
+  window.removeEventListener('pointermove', moveRegionPointer)
+  regionDrag.value = null
 }
 function regionOnSide(editor: TemplateDraft, slotIndex: number, side: 'front' | 'back') {
   return editor.slots[slotIndex].regions
@@ -1061,7 +1156,9 @@ function variantDraftSummary(): string {
                   </div>
                   <div class="set-actions">
                     <button type="button" @click="openTemplate(set.set_key)"><Pencil/>编辑模板</button>
-                    <button type="button" :disabled="set.frozen" @click="freezeTemplate(set.set_key)"><Snowflake/>{{ set.frozen ? '已冻结' : '冻结当前版本' }}</button>
+                    <button v-if="set.frozen" type="button" @click="unfreezeTemplate(set.set_key)"><RotateCcw/>解除冻结</button>
+                    <button v-else type="button" @click="freezeTemplate(set.set_key)"><Snowflake/>冻结当前版本</button>
+                    <button type="button" class="danger-button" @click="deleteTemplate(set.set_key)"><Trash2/>删除模板</button>
                   </div>
                 </div>
                 <div class="version-history">
@@ -1155,12 +1252,15 @@ function variantDraftSummary(): string {
                       <small>{{ side==='front' ? '正面' : '背面' }}可印区</small>
                       <div class="preview-canvas" :style="{backgroundColor:shadowItem(slot.base_asset_id)?.color ?? '#31465a'}">
                         <AssetPreview v-if="!remoteSyncing && !remoteError && slot.base_asset_id && !isLocalBaseAsset(slot.base_asset_id)" class="slot-preview-image" :id="slot.base_asset_id" :alt="`${slot.color_code || '通用'} 底图`" />
-                        <span
+                        <div
                           v-for="item in regionOnSide(activeDraft, slotIndex, side)"
                           :key="item.index"
                           class="region-box"
                           :style="placementStyle(item.region.placement)"
-                        />
+                          @pointerdown="startRegionPointer(slotIndex, item.index, $event, 'move')"
+                        >
+                          <span v-for="handle in ['nw','n','ne','e','se','s','sw','w']" :key="handle" class="region-handle" :class="`handle-${handle}`" @pointerdown.stop="startRegionPointer(slotIndex, item.index, $event, handle as RegionHandle)" />
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1314,11 +1414,14 @@ function variantDraftSummary(): string {
 .slots {display:grid;gap:14px;margin-top:12px}
 .slot-card {border:1px solid var(--line);border-radius:9px;padding:12px;background:var(--cockpit-input)}
 .slot-head,.region-head {justify-content:space-between;margin-bottom:10px}
-.slot-preview {display:grid;grid-template-columns:repeat(2,minmax(0,160px));gap:10px;margin:10px 0}
+.slot-preview {display:grid;grid-template-columns:repeat(2,minmax(0,240px));gap:14px;margin:14px 0}
 .side-preview {display:flex;flex-direction:column;gap:4px}
 .preview-canvas {position:relative;width:100%;aspect-ratio:1;border-radius:7px;border:1px solid var(--line);overflow:hidden}
 .slot-preview-image {position:absolute;inset:0}
-.region-box {position:absolute;pointer-events:none;border:1.5px solid #fff;background:rgba(255,255,255,.18);box-shadow:0 0 0 1px rgba(0,0,0,.25);transform-origin:center}
+.region-box {position:absolute;pointer-events:auto;border:1.5px solid #fff;background:rgba(255,255,255,.18);box-shadow:0 0 0 1px rgba(0,0,0,.25);transform-origin:center;cursor:move;touch-action:none}
+.region-handle {position:absolute;width:10px;height:10px;border:1px solid var(--cockpit-bg);background:var(--accent);border-radius:50%;z-index:2}
+.handle-nw{left:-6px;top:-6px;cursor:nwse-resize}.handle-n{left:calc(50% - 5px);top:-6px;cursor:ns-resize}.handle-ne{right:-6px;top:-6px;cursor:nesw-resize}.handle-e{right:-6px;top:calc(50% - 5px);cursor:ew-resize}.handle-se{right:-6px;bottom:-6px;cursor:nwse-resize}.handle-s{left:calc(50% - 5px);bottom:-6px;cursor:ns-resize}.handle-sw{left:-6px;bottom:-6px;cursor:nesw-resize}.handle-w{left:-6px;top:calc(50% - 5px);cursor:ew-resize}
+.danger-button {color:var(--cockpit-danger);border-color:color-mix(in srgb,var(--cockpit-danger) 55%,var(--line))}
 .regions {display:flex;flex-direction:column;gap:8px}
 .region-card {border:1px dashed var(--line);border-radius:8px;padding:10px;background:var(--panel)}
 .region-grid {grid-template-columns:repeat(auto-fit,minmax(100px,1fr))}

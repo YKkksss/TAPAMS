@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref} from 'vue'
 import {AlertCircle,ChartSpline,Check,RefreshCw,Sparkles,X,Save,SlidersHorizontal} from '@lucide/vue'
-import type {Profile,EchoTikStrategy,EchoTikRun,EchoTikItem} from './model'
+import type {Profile,EchoTikStrategy,EchoTikRun,EchoTikItem,TemuItem,MiaoshouBrowser} from './model'
 
 const props=defineProps<{profile:Profile}>()
 
@@ -32,6 +32,14 @@ const strategyTarget=ref(10)
 const strategyOpen=ref(false)
 const strategySaving=ref(false)
 const strategyFeedback=ref('')
+const temuItems=ref<TemuItem[]>([])
+const temuKeyword=ref('短袖')
+const temuRegion=ref('全球')
+const temuBrowserKey=ref('')
+const temuBrowsers=ref<MiaoshouBrowser[]>([])
+const temuBusy=ref(false)
+const temuFeedback=ref('')
+const temuRun=ref<{id:string;state:string}>()
 const canSaveStrategy=computed(()=>props.profile.permissions.includes('saveEchoTikStrategy'))
 const boardOptions=[['hot_sale','热销榜'],['hot_push','热推榜'],['new_candidate','新品榜']] as const
 const strategyBoardLabels=computed(()=>strategyBoards.value.map(board=>boardName(board)).join('、')||'未选择榜单')
@@ -85,6 +93,12 @@ function rememberSize(key:string,event:Event){
   if(image.naturalWidth>0&&image.naturalHeight>0) dimensions.value[key]=`${image.naturalWidth} × ${image.naturalHeight}`
 }
 function displayDetail(value:unknown){return typeof value==='string'?value:JSON.stringify(value,null,2)}
+function collectImageUrls(value:unknown, output:string[]=[]):string[]{
+  if(typeof value==='string'&&/^https?:\/\//i.test(value)&&/\.(?:png|jpe?g|webp|avif)(?:\?|$)/i.test(value)) output.push(value)
+  else if(Array.isArray(value)) value.forEach(item=>collectImageUrls(item,output))
+  else if(value&&typeof value==='object') Object.values(value).forEach(item=>collectImageUrls(item,output))
+  return [...new Set(output)]
+}
 function toggleImage(item:EchoTikItem,index:number,url:string,checked:boolean){
   const key=imageKey(item,index)
   if(checked){
@@ -178,7 +192,69 @@ async function extractSelected(images:ReadonlyArray<SelectedImage>=selectedImage
     : (result.detail||'AI 抠图任务提交失败，请稍后重试。')
   extracting.value=false
 }
-onMounted(()=>{void loadCollection()})
+async function loadTemu(){
+  const browsers=await window.pod.miaoshouBrowser('list')
+  if(browsers.ok){temuBrowsers.value=(browsers.value as {browsers:MiaoshouBrowser[]}).browsers||[];temuBrowserKey.value ||= temuBrowsers.value[0]?.key||''}
+  const result=await window.pod.temu('items',{limit:100,offset:0})
+  if(result.ok) temuItems.value=(result.value as {items:TemuItem[]}).items||[]
+}
+async function openTemuSearch(){
+  if(!temuBrowserKey.value){temuFeedback.value='请先在设置中绑定妙手浏览器。';return}
+  const result=await window.pod.miaoshouBrowser('openTemu',{key:temuBrowserKey.value,keyword:temuKeyword.value})
+  temuFeedback.value=result.ok?'Temu 搜索页已打开，请按商品逐个点击妙手插件采集。':(result.error||'无法打开 Temu 页面。')
+}
+async function startTemuRun(){
+  if(temuBusy.value)return
+  if(!temuBrowserKey.value){temuFeedback.value='请先在设置中绑定妙手浏览器。';return}
+  temuBusy.value=true;temuFeedback.value='正在登记 Temu 采集任务…'
+  try{
+    const created=await window.pod.temu('createRun',{browser_key:temuBrowserKey.value,keyword:temuKeyword.value,region:temuRegion.value,target_count:5})
+    if(!created.ok)throw new Error(created.detail||created.error||'创建 Temu 采集任务失败')
+    temuRun.value=created.value as {id:string;state:string}
+    const opened=await window.pod.miaoshouBrowser('openTemu',{key:temuBrowserKey.value,keyword:temuKeyword.value})
+    if(!opened.ok)throw new Error(opened.error||'无法打开 Temu 页面')
+    const updated=await window.pod.temu('updateRun',{id:temuRun.value.id,state:'page_ready',total_count:0,new_count:0,skipped_count:0,failed_count:0})
+    if(updated.ok)temuRun.value=updated.value as {id:string;state:string}
+    temuFeedback.value='任务已登记，Temu 页面已打开。请按商品逐个点击妙手插件，完成后回收公共采集箱。'
+  }catch(error){temuFeedback.value=error instanceof Error?error.message:'Temu 采集任务创建失败。'}finally{temuBusy.value=false}
+}
+function readCollectionList(value:unknown){return (((value as {data?:{detailList?:unknown[]}})?.data?.detailList)||[]) as Record<string,unknown>[]}
+async function syncTemuCollection(){
+  if(temuBusy.value)return
+  if(!temuBrowserKey.value){temuFeedback.value='请先在设置中绑定妙手浏览器。';return}
+  temuBusy.value=true;temuFeedback.value='正在只读核对妙手公共采集箱…'
+  try{
+    let saved=0,skipped=0,total=0,pageNo=1
+    while(saved<5&&pageNo<=10){
+    const box=await window.pod.miaoshouBrowser('readCollectionBox',{key:temuBrowserKey.value,pageNo,pageSize:50})
+    if(!box.ok)throw new Error(box.error||'读取公共采集箱失败')
+    const rows=readCollectionList((box.value as {response?:unknown}).response);if(!rows.length)break
+    total+=rows.length
+    for(const row of rows){
+      const source=Array.isArray(row.sourceList)?(row.sourceList[0] as Record<string,unknown>|undefined):undefined
+      const sourceID=String(source?.sourceItemId||row.itemNum||row.commonCollectBoxDetailId||'').trim()
+      if(!sourceID)continue
+      let detail:unknown={}
+      const detailID=String(row.commonCollectBoxDetailId||'')
+      if(detailID){const result=await window.pod.miaoshouBrowser('readCollectionBox',{key:temuBrowserKey.value,detailId:detailID});if(result.ok)detail=(result.value as {response?:unknown}).response}
+      const urls=collectImageUrls(detail);if(typeof row.thumbnail==='string')urls.unshift(row.thumbnail);if(typeof row.listThumbnail==='string')urls.unshift(row.listThumbnail)
+      const status=String(row.status||'').toLowerCase().includes('fail')?'needs_review':'completed'
+      const savedResult=await window.pod.temu('saveItem',{source_item_id:sourceID,title:String(row.title||''),source_url:String(source?.sourceItemUrl||''),region:temuRegion.value,keyword:temuKeyword.value,collection_box_detail_id:detailID,status,match_method:'source_item_id',match_confidence:1,payload:row,detail,image_urls:[...new Set(urls)].slice(0,50),last_error:status==='needs_review'?String(row.reason||'妙手返回采集失败'):''})
+      if(savedResult.ok){if((savedResult.value as TemuItem).created)saved++;else skipped++}
+      if(saved>=5)break
+    }
+    if(rows.length<50)break
+    pageNo++
+    }
+    if(temuRun.value){
+      const state=saved?'succeeded':'collection_box_timeout'
+      const updated=await window.pod.temu('updateRun',{id:temuRun.value.id,state,total_count:total,new_count:saved,skipped_count:skipped,failed_count:saved?0:total})
+      if(updated.ok)temuRun.value=updated.value as {id:string;state:string}
+    }
+    await loadTemu();temuFeedback.value=`已从公共采集箱核对 ${saved} 条新增商品，跳过 ${skipped} 条已采集记录（只读）。`
+  }catch(error){temuFeedback.value=error instanceof Error?error.message:'读取公共采集箱失败。'}finally{temuBusy.value=false}
+}
+onMounted(()=>{void loadCollection();void loadTemu()})
 onUnmounted(()=>{disposed=true;clearTimeout(timer)})
 </script>
 
@@ -188,6 +264,17 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer)})
       <div><h1><ChartSpline/>选品中心</h1><p>按当前采集策略获取商品，并从商品图片中提取印花。</p></div>
       <div class="head-actions"><div class="link-form"><input v-model="linkURL" type="url" inputmode="url" placeholder="粘贴 TikTok 商品分享链接" aria-label="TikTok 商品分享链接" @keyup.enter="collectLink"><button class="primary" :disabled="linkBusy||busy" @click="collectLink"><RefreshCw/> {{linkBusy?'采集中…':'采集同行商品'}}</button></div><button class="primary" :disabled="busy" @click="startCollection"><RefreshCw/> {{busy?'采集中…':'开始采集'}}</button></div>
     </header>
+    <section class="temu-panel" aria-labelledby="temu-title">
+      <div class="temu-panel-head"><div><h2 id="temu-title">Temu 妙手采集</h2><p>在绑定的独立 Chrome 中完成插件采集，再只读回收公共采集箱数据。</p></div><span class="temu-count">{{temuItems.length}} 条已入库</span></div>
+      <div class="temu-controls"><label>关键词<input v-model="temuKeyword" placeholder="短袖、卫衣" /></label><label>地区<input v-model="temuRegion" placeholder="全球" /></label><label>浏览器<select v-model="temuBrowserKey"><option value="">选择妙手浏览器</option><option v-for="browser in temuBrowsers" :key="browser.key" :value="browser.key">{{browser.name}}</option></select></label><button class="primary" :disabled="temuBusy" @click="startTemuRun"><RefreshCw/>{{temuBusy?'登记中…':'开始 Temu 采集'}}</button><button class="tool" :disabled="temuBusy" @click="openTemuSearch"><RefreshCw/>打开 Temu</button><button class="primary" :disabled="temuBusy" @click="syncTemuCollection"><RefreshCw/>{{temuBusy?'核对中…':'回收公共采集箱'}}</button></div>
+      <p v-if="temuFeedback" class="temu-feedback" role="status">{{temuFeedback}}</p>
+      <div v-if="temuItems.length" class="temu-grid">
+        <article v-for="item in temuItems" :key="item.id" class="temu-card">
+          <div class="temu-cover"><img v-if="item.image_urls[0]" :src="item.image_urls[0]" :alt="item.title" @error="hideBrokenImage"><span v-else>暂无图片</span></div>
+          <div class="temu-card-body"><strong :title="item.title">{{item.title||'未命名 Temu 商品'}}</strong><div class="meta"><span>Temu</span><span>妙手插件</span><span>{{item.region||'全球'}}</span></div><small>ID：{{item.source_item_id}}</small><small>图片 {{item.image_urls.length }} 张 · {{item.status==='completed'?'已完成':item.status}}</small></div>
+        </article>
+      </div>
+    </section>
 
     <section class="strategy-panel" aria-labelledby="strategy-title">
       <div class="strategy-summary">
@@ -261,4 +348,5 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer)})
 .head-actions{display:flex;align-items:center;gap:10px;margin-left:auto;flex-wrap:wrap}.link-form{display:flex;align-items:center;gap:8px}.link-form input{width:min(290px,32vw);min-width:190px;border:1px solid var(--line);border-radius:7px;padding:9px 11px;background:var(--cockpit-input);color:inherit;font:inherit}
 .sourcing-page{min-height:65vh}.page-head,.section-head,.dialog-head,.dialog-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.page-head{border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:18px}.page-head h1,.section-head h2{display:flex;align-items:center;gap:9px;margin:0}.page-head p,.section-head p{color:var(--muted);margin:7px 0 0}.page-head button{margin-left:auto}button{font:inherit}.primary,.extract-action{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--accent);border-radius:7px;padding:9px 14px;background:var(--accent);color:var(--cockpit-bg);font-weight:650}.primary:disabled,.extract-action:disabled{opacity:.45;cursor:not-allowed}.extract-action{background:transparent;color:var(--accent)}.notice{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:7px;padding:10px 12px;margin:0 0 14px}.notice.danger,.danger-text{color:var(--cockpit-danger)}.notice.success{color:var(--accent)}.run-status{color:var(--muted);font-size:13px;margin:0 0 14px}.run-status span{color:var(--cockpit-danger)}.selection-panel{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:16px}.section-head{align-items:flex-end;border-bottom:1px solid var(--line);padding-bottom:14px}.section-head h2 small{font-size:13px;color:var(--muted);font-weight:400}.selection-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-left:auto}.view-switch{display:flex;align-items:center;gap:6px}.view-switch>span{color:var(--muted);font-size:13px;margin-right:3px}.view-switch button{border:1px solid var(--line);background:var(--cockpit-input);color:inherit;border-radius:6px;padding:7px 10px}.view-switch button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}.empty{display:grid;place-items:center;min-height:180px;color:var(--muted)}.product-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px;margin-top:16px}.product-card,.image-card{border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input);overflow:hidden;min-width:0}.product-card:hover,.image-card.selected{border-color:var(--accent)}.product-open,.image-open{display:block;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:0;cursor:pointer}.product-cover{aspect-ratio:1;background:#fff;display:grid;place-items:center;color:var(--muted);overflow:hidden}.product-cover img{width:100%;height:100%;object-fit:contain}.card-caption{padding:10px 11px;display:grid;gap:6px}.card-caption strong,.image-caption strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.meta{display:flex;gap:5px;flex-wrap:wrap;color:var(--accent);font-size:12px}.meta span:not(:last-child)::after{content:' ·';color:var(--muted)}.card-caption small,.image-caption small{color:var(--muted);font-size:12px}.image-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px;margin-top:16px}.image-group{display:contents}.image-card{position:relative}.image-card>input,.image-choice>input{position:absolute;top:9px;left:9px;z-index:2;width:18px;height:18px;accent-color:var(--accent)}.image-frame{aspect-ratio:1;background:#fff;display:grid;place-items:center;color:var(--muted);overflow:hidden}.image-frame img{width:100%;height:100%;object-fit:contain}.image-caption{display:grid;gap:5px;padding:10px 11px}.image-caption strong{font-size:13px}.detail-dialog{width:min(900px,94vw);max-height:90vh;overflow:auto;background:var(--cockpit-bg);color:inherit;border:1px solid var(--line);border-radius:8px;padding:22px}.detail-dialog::backdrop{background:#0009;backdrop-filter:blur(4px)}.dialog-head{margin-bottom:14px}.dialog-head h2{margin:0}.dialog-head button{border:0;background:transparent;color:inherit;padding:6px}.detail-summary{display:grid;gap:5px;border-bottom:1px solid var(--line);padding-bottom:12px}.detail-summary span{color:var(--muted);font-size:13px}.detail-images{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;margin:16px 0}.image-choice{position:relative;border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input);overflow:hidden;cursor:pointer}.image-choice.selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}.image-choice img{display:block;width:100%;aspect-ratio:1;object-fit:contain;background:#fff}.image-choice small{display:block;padding:7px 9px;color:var(--muted);font-size:11px}.facts{display:grid;grid-template-columns:100px 1fr;gap:8px 12px;border-top:1px solid var(--line);padding-top:14px;font-size:13px}.facts dt{color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere}.raw-detail{margin-top:14px}.raw-detail pre{max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--cockpit-input);border:1px solid var(--line);border-radius:6px;padding:10px;font-size:12px}.dialog-actions{border-top:1px solid var(--line);padding-top:14px;margin-top:16px}.dialog-actions span{color:var(--muted);font-size:13px}@media(max-width:760px){.selection-actions{width:100%;margin-left:0}.view-switch{flex:1}.view-switch button{flex:1}.extract-action{flex:1;justify-content:center}.product-grid,.image-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.detail-dialog{padding:16px}}
 .strategy-panel{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:14px 16px;margin:0 0 14px}.strategy-summary{display:flex;align-items:center;gap:16px;flex-wrap:wrap}.strategy-heading{display:flex;align-items:center;gap:11px;min-width:220px}.strategy-heading h2{font-size:16px;margin:0}.strategy-heading p{color:var(--muted);font-size:12px;margin:4px 0 0}.strategy-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:7px;color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}.strategy-chips{display:flex;align-items:center;gap:7px;flex:1;flex-wrap:wrap}.strategy-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:999px;padding:5px 9px;color:var(--muted);font-size:12px;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.strategy-chip strong{color:inherit;font-weight:600}.strategy-toggle{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:7px;padding:8px 11px;background:var(--cockpit-input);color:inherit;white-space:nowrap;cursor:pointer}.strategy-toggle:hover{border-color:var(--accent);color:var(--accent)}.strategy-editor{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}.strategy-fields{display:grid;grid-template-columns:minmax(180px,1fr) minmax(140px,180px);gap:12px}.strategy-field{display:grid;gap:6px;color:var(--muted);font-size:12px}.strategy-field-wide{grid-column:1 / -1}.strategy-field input{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:7px;padding:9px 11px;background:var(--cockpit-input);color:inherit;font:inherit}.strategy-field input:focus{outline:2px solid color-mix(in srgb,var(--accent) 35%,transparent);outline-offset:1px}.strategy-field input:disabled{opacity:.55;cursor:not-allowed}.strategy-board-field{display:grid;gap:7px;margin-top:13px;color:var(--muted);font-size:12px}.strategy-board-options{display:flex;gap:8px;flex-wrap:wrap}.strategy-board-options button{border:1px solid var(--line);border-radius:7px;padding:7px 11px;background:var(--cockpit-input);color:inherit;cursor:pointer}.strategy-board-options button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}.strategy-board-options button:disabled{opacity:.55;cursor:not-allowed}.strategy-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;flex-wrap:wrap}.strategy-help{color:var(--muted);font-size:12px}.strategy-save{margin-left:auto}.strategy-feedback{margin:11px 0 0;color:var(--accent);font-size:12px}.strategy-feedback.error{color:var(--cockpit-danger)}@media(max-width:760px){.strategy-summary{align-items:flex-start}.strategy-chips{order:3;flex-basis:100%}.strategy-toggle{margin-left:auto}.strategy-fields{grid-template-columns:1fr}.strategy-field-wide{grid-column:auto}}
+.temu-panel{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:16px;margin:0 0 14px}.temu-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.temu-panel h2{font-size:16px;margin:0}.temu-panel p{margin:5px 0 0;color:var(--muted);font-size:12px}.temu-count{color:var(--accent);font-size:12px;white-space:nowrap}.temu-controls{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-top:14px}.temu-controls label{display:grid;gap:5px;color:var(--muted);font-size:12px;min-width:150px}.temu-controls input,.temu-controls select{height:38px;box-sizing:border-box;border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input);color:inherit;padding:0 10px;font:inherit}.temu-controls input:focus,.temu-controls select:focus{outline:2px solid color-mix(in srgb,var(--accent) 35%,transparent);outline-offset:1px}.temu-feedback{color:var(--accent)!important;margin-top:10px!important}.temu-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin-top:14px}.temu-card{border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input);overflow:hidden;min-width:0}.temu-cover{aspect-ratio:1;background:#fff;display:grid;place-items:center;color:var(--muted);overflow:hidden}.temu-cover img{width:100%;height:100%;object-fit:contain}.temu-card-body{display:grid;gap:5px;padding:10px}.temu-card-body strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.temu-card-body small{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}@media(max-width:760px){.temu-controls label{flex:1;min-width:130px}.temu-controls button{flex:1;justify-content:center}.temu-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
 </style>

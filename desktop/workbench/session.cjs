@@ -334,6 +334,16 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       }
       return await authorized('/echotik/items?limit=' + encodeURIComponent(String(params.limit || 40)) + '&offset=' + encodeURIComponent(String(params.offset || 0)));
     }
+    if (action === 'temu') {
+      check(['items','item','createRun','getRun','updateRun','saveItem'].includes(input?.action));
+      const params = input.params && typeof input.params === 'object' && !Array.isArray(input.params) ? input.params : {};
+      if (input.action === 'items') return await authorized('/temu/items?limit=' + encodeURIComponent(String(params.limit || 40)) + '&offset=' + encodeURIComponent(String(params.offset || 0)));
+      if (input.action === 'item') { check(valid(params.id)); return await authorized('/temu/items/' + encodeURIComponent(params.id)); }
+      if (input.action === 'createRun') return await authorized('/temu/runs','POST',params,{key:randomUUID()});
+      if (input.action === 'saveItem') return await authorized('/temu/items','POST',params,{key:randomUUID()});
+      if (input.action === 'updateRun') { check(valid(params.id)); return await authorized('/temu/runs/' + encodeURIComponent(params.id),'PATCH',params,{key:randomUUID()}); }
+      check(valid(params.id)); return await authorized('/temu/runs/' + encodeURIComponent(params.id));
+    }
     if (action === 'catalog') {
       check(valid(input?.action));
       const params = input?.params && typeof input.params === 'object' && !Array.isArray(input.params) ? input.params : {};

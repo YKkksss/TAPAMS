@@ -106,6 +106,7 @@ func routerWithServicesAndDesignsAndCompliance(ready func(context.Context) error
 	registerIntegrationCredentials(r, service)
 	registerCreativePrompts(r, service)
 	registerEchoTik(r, service, assetService)
+	registerTemu(r, service)
 	registerCatalog(r, service, catalog.New())
 	registerShops(r, service)
 	registerPublications(r, service)

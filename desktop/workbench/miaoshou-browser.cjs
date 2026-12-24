@@ -141,6 +141,51 @@ function createMiaoshouBrowser({directory}) {
       return {opened: true, targetId: result.targetId, message: '妙手登录页面已打开，请在浏览器中完成登录。'};
     } finally { browser.close(); }
   }
+  async function connectConfig(config) {
+    if (config.connectionMode === 'existing') {
+      const mod = await import('../workspace-support/auto-listing/scripts/lib/chrome-existing.mjs');
+      const connection = await mod.connectExistingChrome(config);
+      return {connection, cdp: await import('../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs').then(module => module.connect(connection.ws)), targets: await connection.targets()};
+    }
+    const current = await endpoint(config);
+    const targets = await current.targets();
+    const owner = await import('../workspace-support/auto-listing/scripts/lib/chrome-owner.mjs').then(module => module.inspectChromeOwner(config));
+    if (owner !== 'owned') throw new Error(owner === 'closed' ? '独立 Chrome 尚未启动，请先打开妙手登录。' : 'Chrome 调试端口不属于当前独立窗口。');
+    const info = await import('../workspace-support/auto-listing/scripts/lib/chrome-cdp.mjs');
+    const connection = await info.chromeConnection(config);
+    return {connection, cdp: await import('../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs').then(module => module.connect(connection.ws)), targets};
+  }
+  function configuredBrowser(key) {
+    const state = read();
+    const config = state.browsers.find(item => item.key === key) || state.browsers[0];
+    if (!config) throw new Error('请先保存妙手浏览器绑定。');
+    return config;
+  }
+  async function openTemu({key, url, keyword} = {}) {
+    const config = configuredBrowser(key);
+    const destination = trim(url) || `https://www.temu.com/s/${encodeURIComponent(trim(keyword) || '短袖')}.html`;
+    const browser = await connectConfig(config);
+    try {
+      const result = await browser.cdp.send('Target.createTarget', {url: destination});
+      return {opened: true, targetId: result.targetId, url: destination, message: 'Temu 商品页已打开，请使用妙手插件完成采集。'};
+    } finally { browser.cdp.close(); }
+  }
+  async function readCollectionBox({key, detailId, sourceItemId, pageNo = 1, pageSize = 50} = {}) {
+    const config = configuredBrowser(key);
+    const browser = await connectConfig(config);
+    const target = browser.targets.find(item => item.type === 'page' && /^https:\/\/erp\.91miaoshou\.com\//.test(item.url || '') && item.webSocketDebuggerUrl);
+    if (!target) { browser.cdp.close(); throw new Error('请先在独立浏览器中打开已登录的妙手页面。'); }
+    const page = await import('../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs').then(module => module.connect(target.webSocketDebuggerUrl));
+    try {
+      const endpoint = detailId ? '/open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_detail' : '/open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_list';
+      const body = detailId ? {commonCollectBoxDetailId: Number(detailId)} : {pageNo:Number(pageNo),pageSize:Math.min(Math.max(Number(pageSize)||50,1),500),filter:{tabPaneName:'noClaimed',...(trim(sourceItemId)?{sourceItemIdKeyword:trim(sourceItemId)}:{})}};
+      const expression = `(async()=>{const r=await fetch(${JSON.stringify(endpoint)},{method:'POST',headers:{'Content-Type':'application/json','x-enable-debug':'1'},body:${JSON.stringify(JSON.stringify(body))}});return {status:r.status,body:await r.json()};})()`;
+      const result = await page.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
+      const value = result?.result?.value;
+      if (!value || value.status >= 400) throw new Error('妙手公共采集箱读取失败。');
+      return {readOnly:true,endpoint,request:body,response:value.body};
+    } finally { page.close(); browser.cdp.close(); }
+  }
   return {
     async run(action, input = {}) {
       if (action === 'list') {
@@ -168,6 +213,8 @@ function createMiaoshouBrowser({directory}) {
       }
       if (action === 'inspect') return inspect(input);
       if (action === 'openLogin') return openLogin(input);
+      if (action === 'openTemu') return openTemu(input);
+      if (action === 'readCollectionBox') return readCollectionBox(input);
       throw new Error('不支持的妙手浏览器操作。');
     }
   };

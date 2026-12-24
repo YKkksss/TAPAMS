@@ -681,9 +681,16 @@ function defaultSlot(): TemplateSlotIn {
     sort_no: 0,
     regions: [
       {side: 'front', placement: defaultPlacement()},
-      {side: 'back', placement: defaultPlacement()},
     ],
   }
+}
+
+function requiredSidesFromSlots(slots: readonly TemplateSlotIn[]): Side[] {
+  const sides: Side[] = []
+  for (const side of ['front', 'back'] as const) {
+    if (slots.some(slot => slot.regions.some(region => region.side === side))) sides.push(side)
+  }
+  return sides.length ? sides : ['front']
 }
 
 export function nextTemplateSetKey(product: ProductRecord): string {
@@ -715,7 +722,7 @@ export function openTemplateEditor(
         set_key: nextKey,
         name: `新模板 ${nextKey}`,
         slots: [defaultSlot()],
-        required_sides: ['front', 'back'],
+        required_sides: ['front'],
         is_new_set: true,
         base: null,
       }
@@ -741,7 +748,7 @@ export function openTemplateEditor(
       set_key: setKey,
       name: latest.name,
       slots: cloneJson(latest.slots),
-      required_sides: ['front', 'back'],
+        required_sides: requiredSidesFromSlots(latest.slots),
       is_new_set: false,
       base: rules.captureTemplateEditBase(latest),
     }

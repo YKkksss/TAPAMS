@@ -173,6 +173,9 @@ function normalizeTemplateDraft(draft: TemplateDraft | null | undefined): void {
     const normalized = normalizeTemplateRegions(slot.regions)
     if (JSON.stringify(slot.regions) !== JSON.stringify(normalized)) slot.regions = normalized
   }
+  // 历史草稿可能沿用了双面默认值；没有背面可印区时不能继续声称需要背面。
+  const hasBackRegion = draft.slots.some(slot => slot.regions.some(region => region.side === 'back'))
+  if (!hasBackRegion && draft.required_sides.includes('back')) draft.required_sides = ['front']
 }
 
 function remoteTemplateToTemplate(raw: any): CatalogTemplate | null {

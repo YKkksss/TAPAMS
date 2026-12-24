@@ -225,7 +225,7 @@ test('AC02 上下文切换调用款式规则清空旧属性，保留其它字段
   assert.equal(conflict.errors.some(error => error.field === 'fieldSpec.schema_version'), true)
 })
 
-test('AC03 新增模板套系：默认正背可印区经 templates 规则校验后保存 v1', () => {
+test('AC03 新增模板套系：默认只生成正面可印区，背面按需添加', () => {
   const {state, product} = savedProductState()
   assert.equal(selectCatalogTab(state, 'template'), true)
   assert.equal(listTemplateSets(product, rules).length, 0)
@@ -236,13 +236,13 @@ test('AC03 新增模板套系：默认正背可印区经 templates 规则校验�
   assert.equal(draft.set_key, 'set-1')
   assert.equal(draft.slots.length, 1)
   assert.equal(draft.slots[0].base_asset_id, LOCAL_BASE_ASSETS[0].id)
-  assert.deepEqual(draft.slots[0].regions.map(region => region.side), ['front', 'back'])
+  assert.deepEqual(draft.slots[0].regions.map(region => region.side), ['front'])
   assert.equal(draft.required_sides.includes('front'), true)
-  assert.equal(draft.required_sides.includes('back'), true)
+  assert.equal(draft.required_sides.includes('back'), false)
 
   const validation = validateTemplateDraft(state, rules, product.id)
   assert.equal(validation.ok, true, JSON.stringify(validation.errors))
-  assert.deepEqual(validation.coverage?.coveredSides, ['front', 'back'])
+  assert.deepEqual(validation.coverage?.coveredSides, ['front'])
   const saved = saveTemplateDraft(state, rules, deterministicOptions())
   assert.equal(saved.ok, true, JSON.stringify(saved))
   assert.equal(saved.action, 'created')
@@ -303,6 +303,8 @@ test('AC03 槽位重复、底图缺失、可印区越界/缺面、SKU 缺色阻�
 
   reloadTemplateDraft(state, rules, product.id)
   draft = openExisting()
+  draft.required_sides = ['front', 'back']
+  draft.slots[0].regions.push({side: 'back', placement: {x: 0.1, y: 0.1, width: 0.8, height: 0.8, rotation_deg: 0}})
   removeTemplateRegion(draft, 0, 1)
   validation = validateTemplateDraft(state, rules, product.id)
   assert.equal(validation.ok, false)

@@ -69,6 +69,13 @@ test('服务器签发兼容地址时仍可下载图片',async t=>{
   assert.equal(model.calls,1)
   assert.equal(states.at(-1).state,'ready')
 })
+test('雨云桶域名可直传图片',async t=>{
+  const origin='https://tapams-assets.cn-nb2.rains3.com'
+  const {transfer,model,states}=await setup(t,{storageOrigin:origin,remoteOrigin:origin})
+  await transfer('choose')
+  assert.equal(model.calls,1)
+  assert.equal(states.at(-1).state,'ready')
+})
 test('下载内容大小相同但校验失败，不生成文件',async t=>{
   const {transfer,states,dest}=await setup(t)
   await transfer('choose')

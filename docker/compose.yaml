@@ -7,7 +7,7 @@ x-logging: &logging
     max-file: "3"
 
 x-service: &service
-  restart: unless-stopped
+  restart: always
   logging: *logging
 
 x-probe: &probe
@@ -27,15 +27,13 @@ x-server: &server
 
 x-app: &app
   <<: *server
-  restart: unless-stopped
+  restart: always
   networks: [app, data]
   depends_on:
     migrate:
       condition: service_completed_successfully
     redis:
       condition: service_healthy
-    minio:
-      condition: service_started
 
 services:
   postgres:
@@ -102,14 +100,15 @@ services:
       TAPAMS_CREDENTIAL_KEY: ${TAPAMS_CREDENTIAL_KEY:?请先配置第三方凭据加密密钥}
       DATABASE_URL: postgres://tapams_api:${API_DB_PASSWORD}@postgres:5432/tapams?sslmode=disable
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
-      OBJECT_STORAGE_ENDPOINT: ${OBJECT_STORAGE_ENDPOINT:-http://minio:9000}
-      OBJECT_STORAGE_PUBLIC_ENDPOINT: ${OBJECT_STORAGE_PUBLIC_ENDPOINT:-http://192.168.110.86:19000}
-      OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
-      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-tapams-private}
-      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-tapams-admin}
-      OBJECT_STORAGE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?请先初始化 docker/.env}
-      OBJECT_STORAGE_FORCE_PATH_STYLE: ${OBJECT_STORAGE_FORCE_PATH_STYLE:-true}
-      OBJECT_STORAGE_AUTO_CREATE_BUCKET: ${OBJECT_STORAGE_AUTO_CREATE_BUCKET:-true}
+      OBJECT_STORAGE_ENDPOINT: ${COS_ASSETS_ENDPOINT:?请配置 COS_ASSETS_ENDPOINT}
+      # SDK 以 API 端点为 BaseEndpoint，关闭 path-style 后自动生成桶访问域名。
+      OBJECT_STORAGE_PUBLIC_ENDPOINT: ${COS_ASSETS_ENDPOINT:?请配置 COS_ASSETS_ENDPOINT}
+      OBJECT_STORAGE_REGION: ${COS_ASSETS_REGION:-cn-nb2}
+      OBJECT_STORAGE_BUCKET: ${COS_ASSETS_BUCKET:?请配置 COS_ASSETS_BUCKET}
+      OBJECT_STORAGE_ACCESS_KEY: ${COS_ASSETS_ACCESS_KEY:?请配置 COS_ASSETS_ACCESS_KEY}
+      OBJECT_STORAGE_SECRET_KEY: ${COS_ASSETS_SECRET_KEY:?请配置 COS_ASSETS_SECRET_KEY}
+      OBJECT_STORAGE_FORCE_PATH_STYLE: ${COS_ASSETS_FORCE_PATH_STYLE:-false}
+      OBJECT_STORAGE_AUTO_CREATE_BUCKET: ${COS_ASSETS_AUTO_CREATE_BUCKET:-false}
       OBJECT_STORAGE_UPLOAD_TTL: ${OBJECT_STORAGE_UPLOAD_TTL:-15m}
       OBJECT_STORAGE_DOWNLOAD_TTL: ${OBJECT_STORAGE_DOWNLOAD_TTL:-10m}
     stop_grace_period: 15s
@@ -126,14 +125,14 @@ services:
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
       DATABASE_URL: postgres://tapams_worker:${WORKER_DB_PASSWORD}@postgres:5432/tapams?sslmode=disable
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
-      OBJECT_STORAGE_ENDPOINT: ${OBJECT_STORAGE_ENDPOINT:-http://minio:9000}
-      OBJECT_STORAGE_PUBLIC_ENDPOINT: ${OBJECT_STORAGE_PUBLIC_ENDPOINT:-http://192.168.110.86:19000}
-      OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
-      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-tapams-private}
-      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-tapams-admin}
-      OBJECT_STORAGE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?请先初始化 docker/.env}
-      OBJECT_STORAGE_FORCE_PATH_STYLE: ${OBJECT_STORAGE_FORCE_PATH_STYLE:-true}
-      OBJECT_STORAGE_AUTO_CREATE_BUCKET: ${OBJECT_STORAGE_AUTO_CREATE_BUCKET:-true}
+      OBJECT_STORAGE_ENDPOINT: ${COS_ASSETS_ENDPOINT:?请配置 COS_ASSETS_ENDPOINT}
+      OBJECT_STORAGE_PUBLIC_ENDPOINT: ${COS_ASSETS_ENDPOINT:?请配置 COS_ASSETS_ENDPOINT}
+      OBJECT_STORAGE_REGION: ${COS_ASSETS_REGION:-cn-nb2}
+      OBJECT_STORAGE_BUCKET: ${COS_ASSETS_BUCKET:?请配置 COS_ASSETS_BUCKET}
+      OBJECT_STORAGE_ACCESS_KEY: ${COS_ASSETS_ACCESS_KEY:?请配置 COS_ASSETS_ACCESS_KEY}
+      OBJECT_STORAGE_SECRET_KEY: ${COS_ASSETS_SECRET_KEY:?请配置 COS_ASSETS_SECRET_KEY}
+      OBJECT_STORAGE_FORCE_PATH_STYLE: ${COS_ASSETS_FORCE_PATH_STYLE:-false}
+      OBJECT_STORAGE_AUTO_CREATE_BUCKET: ${COS_ASSETS_AUTO_CREATE_BUCKET:-false}
       OBJECT_STORAGE_UPLOAD_TTL: ${OBJECT_STORAGE_UPLOAD_TTL:-15m}
       OBJECT_STORAGE_DOWNLOAD_TTL: ${OBJECT_STORAGE_DOWNLOAD_TTL:-10m}
     stop_grace_period: 30s
@@ -158,7 +157,8 @@ services:
   # 仅用于本地 S3 联调。后端接入前不下发存储密钥，也不公开管理控制台。
   minio:
     <<: *service
-    # 本地开发默认启用 MinIO，生产切换到受控 COS/OSS 配置。
+    # 仅供历史本地联调，生产不启动；正式环境使用雨云第二代 S3 对象存储。
+    profiles: [local-minio]
     image: cgr.dev/chainguard/minio@sha256:0dab2f9fee1c1139ae8753b5e35bb4461af2a276cfe0923a2504c75a6170bc64
     networks: [app]
     command: ["server", "/data"]

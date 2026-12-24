@@ -10,7 +10,7 @@ Go 模块 `tapams/server`，按模块化单体组织，API、Worker 和数据库
 
 ## 日常开发
 
-本机只编写代码。日常部署从项目根目录运行 `.\docker\deploy.ps1`，由笔记本服务器构建并运行服务。访问 [局域网就绪检查](http://192.168.110.86:18080/readyz)，详见[部署说明](../docker/README.md)。以下旧版开发编排仅供参考，不在本机启动，也不要用它操作服务器上正在运行的 `tapams-stack`。
+本机只编写代码。日常部署从项目根目录运行 `./docker/deploy.ps1`，由数据服务器构建并运行服务。访问 [服务器就绪检查](http://191.40.41.139:18080/readyz)，详见[部署说明](../docker/README.md)。以下旧版开发编排仅供参考，不在本机启动，也不要用它操作服务器上正在运行的 `tapams-stack`。
 
 ## 旧版独立开发环境（停用）
 
@@ -47,7 +47,7 @@ docker compose up -d
 | `internal/httpapi` | 路由、错误响应、请求追踪、探针与单元测试 |
 | `internal/identity` | 账号密码、访问和刷新令牌、设备心跳、分页查询及组织事务上下文 |
 | `internal/platform` | pgx 连接池与 Redis 客户端生命周期、依赖健康检查 |
-| `internal/storage` | S3 兼容对象存储；MinIO、腾讯云 COS、阿里云 OSS 通过端点、凭据、桶和签名有效期配置切换 |
+| `internal/storage` | S3 兼容对象存储；雨云第二代对象存储、MinIO、腾讯云 COS、阿里云 OSS 均通过端点、凭据、桶和签名有效期配置切换 |
 | `internal/assets` | 文件元数据、幂等上传、对象核验、图片尺寸读取和按权限签发下载地址 |
 | `db/migrations` | 嵌入迁移程序的 SQL，首版仅创建 app 模式 |
 | `db/queries`、`internal/db` | sqlc 查询源及其生成代码；不要手改生成文件 |
@@ -82,20 +82,20 @@ docker build -f deploy/Dockerfile -t tapams-server:dev .
 | `WORKER_CONCURRENCY` | Worker 并发数，默认 4，允许 1～128 |
 | `TAPAMS_AUTH_KEY` | 32 字节随机身份签名密钥，仅用于本地 Compose 或受保护的部署环境 |
 | `TAPAMS_AUTH_KEY_FILE` | 身份签名密钥文件路径，设置后优先于 `TAPAMS_AUTH_KEY` |
-| `OBJECT_STORAGE_ENDPOINT` | API 容器访问对象存储的内部地址，例如 `http://minio:9000` |
-| `OBJECT_STORAGE_PUBLIC_ENDPOINT` | 签名 URL 中桌面端实际访问的地址，不能填写容器名 |
-| `OBJECT_STORAGE_REGION` | S3 区域，MinIO 默认 `us-east-1` |
+| `OBJECT_STORAGE_ENDPOINT` | API 访问对象存储的 S3 API 端点，例如雨云 `https://cn-nb2.rains3.com` |
+| `OBJECT_STORAGE_PUBLIC_ENDPOINT` | S3 SDK 用于签名的 BaseEndpoint；雨云应填 API 端点，关闭 path-style 后会自动生成桶访问域名 |
+| `OBJECT_STORAGE_REGION` | S3 区域；雨云浙江宁波第二代使用 `cn-nb2` |
 | `OBJECT_STORAGE_BUCKET` | 私有业务桶名称 |
 | `OBJECT_STORAGE_ACCESS_KEY` / `OBJECT_STORAGE_SECRET_KEY` | 服务端对象存储凭据，不下发桌面端 |
-| `OBJECT_STORAGE_FORCE_PATH_STYLE` | MinIO 通常设为 `true`；COS/OSS 按兼容性要求配置 |
-| `OBJECT_STORAGE_AUTO_CREATE_BUCKET` | 开发环境可设为 `true`，生产应预创建私有桶并设为 `false` |
+| `OBJECT_STORAGE_FORCE_PATH_STYLE` | 雨云桶访问域名使用虚拟主机风格，设为 `false`；本地 MinIO 才通常设为 `true` |
+| `OBJECT_STORAGE_AUTO_CREATE_BUCKET` | 雨云桶已预创建，生产设为 `false`；本地联调才可设为 `true` |
 | `OBJECT_STORAGE_UPLOAD_TTL` / `OBJECT_STORAGE_DOWNLOAD_TTL` | 上传和下载签名地址有效期，例如 `15m`、`10m` |
 
 P02 的上传流程是：API 创建 `pending` 文件元数据并签发一次性 PUT 地址，桌面端直传对象，随后调用完成接口；服务端从对象存储读取并核对大小、SHA-256、真实 MIME 和图片尺寸，成功后才变为 `ready`。只有 `ready` 文件可以申请下载地址。数据库只保存桶名、对象键和元数据，切换 COS/OSS 时保持数据库字段和 HTTP 契约不变，先迁移对象再切换配置。
 
 ### P02 隔离端到端测试
 
-`internal/httpapi/assets_e2e_test.go` 覆盖真实 PostgreSQL、MinIO 和 API 路由的完整文件链路，并验证：
+`internal/httpapi/assets_e2e_test.go` 覆盖真实 PostgreSQL、S3 兼容对象存储和 API 路由的完整文件链路，并验证：
 
 - 申请上传、对象直传、完成核验、查询和下载；
 - 下载签名过期后被对象存储拒绝，重新申请后恢复；

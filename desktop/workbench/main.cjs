@@ -32,7 +32,8 @@ async function start() {
     origin, version:require('../package.json').version, deviceKey,
     store:sessionStore({directory:app.getPath('userData'),origin,deviceKey,safeStorage}),
     accountStore:accountPreference({directory:app.getPath('userData'),origin}),
-    storageOrigin:process.env.TAPAMS_STORAGE_ORIGIN || 'http://107.151.245.182:19000',
+    // 服务端签发的图片 URL 直接指向雨云对象存储访问域名，避免经过应用服务器中转。
+    storageOrigin:process.env.TAPAMS_STORAGE_ORIGIN || 'https://tapams-assets.cn-nb2.rains3.com',
     notify(message) {
       if (!contents.isDestroyed() && contents.getURL().split('#')[0] === entry) {
         contents.send('pod:update',message);

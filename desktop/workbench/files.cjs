@@ -24,7 +24,13 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
   }
   async function direct(ticket, method, cancel, body) {
     const addr = new URL(body ? ticket.upload_url : ticket.download_url);
-    const allowedStorageOrigins = new Set([storageOrigin, 'http://107.151.245.182:19000', 'http://191.40.41.139:19000']);
+    const allowedStorageOrigins = new Set([
+      storageOrigin,
+      'https://tapams-assets.cn-nb2.rains3.com',
+      'https://tapams-temp.cn-nb2.rains3.com',
+      'http://107.151.245.182:19000',
+      'http://191.40.41.139:19000',
+    ]);
     verify(allowedStorageOrigins.has(addr.origin) && !addr.username && !addr.password &&
       (addr.protocol === 'https:' || addr.hostname === '127.0.0.1' ||
         ['http://107.151.245.182:19000', 'http://191.40.41.139:19000'].includes(addr.origin)));

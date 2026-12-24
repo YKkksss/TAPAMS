@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// 通过 STORAGE_INTEGRATION=1 显式开启，避免普通单元测试依赖 MinIO。
-func TestMinIOPresignedObjectLifecycle(t *testing.T) {
+// 通过 STORAGE_INTEGRATION=1 显式开启，避免普通单元测试依赖外部对象存储。
+func TestPresignedObjectLifecycle(t *testing.T) {
 	if os.Getenv("STORAGE_INTEGRATION") != "1" {
 		t.Skip("未开启对象存储联调")
 	}
@@ -24,7 +24,7 @@ func TestMinIOPresignedObjectLifecycle(t *testing.T) {
 	if err := store.EnsureBucket(ctx); err != nil { t.Fatal(err) }
 	key := "integration/" + time.Now().UTC().Format("20060102T150405.000000000Z")
 	defer store.Delete(context.Background(), key)
-	body := []byte("tapams-minio-integration")
+	body := []byte("tapams-s3-integration")
 	uploadURL, _, err := store.PutURL(ctx, key, "text/plain", int64(len(body)))
 	if err != nil { t.Fatal(err) }
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, uploadURL, strings.NewReader(string(body)))

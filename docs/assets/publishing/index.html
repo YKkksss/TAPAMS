@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>泰国服装 POD · 商品上架离线评审</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#080e12;--p:#10191f;--hi:#67ddd5;--ok:#83dbb6;--w:#f6c389;--d:#ffaba1;--muted:#a2b4c0;--line:#293941;--soft:#122e32}
+body{margin:0;background:var(--bg);color:#e9f2f4;font:14px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+h1,h2,h3,p{margin:0}h1{font-size:24px}h2{font-size:18px}h3{font-size:15px}
+small,.muted,.unit{font-size:13px;color:var(--muted)}.ok{color:var(--ok)}.warn{color:var(--w)}.bad{color:var(--d)}.accent{color:var(--hi)}
+svg{flex:none;vertical-align:middle;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
+button,input,select{font:inherit;color:inherit;background:var(--p);border:1px solid #364751;border-radius:8px;min-height:38px;padding:7px 12px;max-width:100%}
+button,.row,.bar,.mark,header,footer{display:flex;align-items:center;gap:10px}
+button{justify-content:center;gap:7px;font-size:13px;cursor:pointer;white-space:nowrap}
+button:hover:not(:disabled){background:#20363f}button.primary{color:#062324;font-weight:650;background:var(--hi);border-color:var(--hi)}button.primary:hover:not(:disabled){background:#93efe7}
+button.quiet{border:0;background:transparent;color:var(--hi);padding:4px 7px}
+button:disabled{opacity:.5;cursor:not-allowed}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--hi);outline-offset:3px}
+input[type=checkbox]{accent-color:var(--hi);width:18px;height:18px;margin:0;min-height:0;cursor:pointer;flex:none}
+label{display:flex;align-items:center;gap:10px;cursor:pointer}
+#app{max-width:1620px;margin:auto;display:grid;grid-template-columns:216px minmax(0,1fr);gap:30px;padding:16px 32px 16px 16px}
+nav{height:calc(100dvh - 32px);position:sticky;top:16px;display:flex;flex-direction:column;background:#0f191f;border:1px solid var(--line);border-radius:22px;padding:24px 15px 14px;overflow:auto}
+nav button{justify-content:start;font-size:14px;background:transparent;min-height:44px;border:1px solid transparent;color:#b7c8d2;margin-bottom:4px;gap:12px}
+nav button.sel{color:var(--hi);background:#143337;border-color:#2e5457}
+nav small{margin:26px 12px 10px;font-size:12px}.brand{font-size:17px;padding-left:10px;line-height:1.3}.brand small{margin:0}.logo{background:#153439;color:var(--hi);border-radius:9px;padding:7px}
+main{min-width:0;min-height:calc(100dvh - 32px);display:flex;flex-direction:column}
+header{padding:10px 0 22px;border-bottom:1px solid var(--line)}.bar,footer{justify-content:space-between;flex-wrap:wrap}.bar{padding:24px 0}.row{flex-wrap:wrap}.end{margin-left:auto}.bottom{margin-top:auto}.grow{flex:1;min-width:0}.col{display:flex;flex-direction:column;gap:16px}.line{border-bottom:1px solid var(--line)}.muted{line-height:1.75}
+footer{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);margin-top:auto;padding:19px 0 10px;z-index:1}
+section{padding:0 0 24px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 24px}.split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:28px}.side{border-left:1px solid var(--line);padding-left:24px}
+.field{align-items:stretch;flex-direction:column;gap:6px;cursor:default;font-size:13px;color:#c5d4dd}
+.field input,.field select{font-size:14px;color:#e9f2f4;width:100%}
+.box{background:var(--p);padding:16px 18px;border-radius:8px}
+.note{background:#292218;border:1px solid #564730;color:var(--w);border-radius:8px;padding:14px 16px}
+.mark{font-size:13px;gap:7px}.pic{display:block;flex:none;border-radius:7px;background-image:url('../catalog-redesign/11-drafts.png');background-repeat:no-repeat}
+.heroPic{width:100%;max-width:430px;aspect-ratio:1;background-image:url('../catalog-redesign/12-detail.png');background-size:273.764% auto;background-position:28.9% 47.5%;border-radius:8px}
+.table{width:100%;overflow:auto}table{width:100%;border-spacing:0;text-align:left;white-space:nowrap}
+th,td{border-bottom:1px solid var(--line);padding:16px 12px}th{color:var(--muted);font-weight:500;font-size:13px;padding-block:14px;background:var(--p)}
+tr:hover td{background:#0e191f}.matrix td{padding-block:22px}.matrix td label{padding:16px 13px;min-width:115px;border-radius:7px;background:#10191f;border:1px solid var(--line);font-size:13px}
+.matrix label.chosen{background:var(--soft);border-color:#356a69;color:var(--hi)}.matrix td label:hover{border-color:var(--hi)}
+.mark b{font-weight:600}.gap{gap:22px}.divider{width:1px;height:18px;background:var(--line)}
+.count{font-size:34px;font-weight:600;line-height:1.2}.pad{padding:16px 0}.state{margin-top:20px}.total{font-size:16px}
+dialog{background:var(--p);color:inherit;padding:26px;border-radius:12px;border:1px solid #48616e;width:min(520px,94vw)}dialog::backdrop{background:#01070bc2}
+@media(max-width:1150px){#app{grid-template-columns:180px minmax(0,1fr);gap:20px;padding:12px 20px 12px 12px}.split{grid-template-columns:minmax(0,1fr) 250px;gap:18px}.side{padding-left:16px}.grid{gap:12px}nav{padding-inline:9px}th,td{padding-inline:8px}}
+@media(max-width:980px){#app{display:block;padding:12px 18px}nav{height:auto;position:static;flex-direction:row;gap:5px;border-radius:8px;padding:5px}nav small,.brand{display:none}nav button{margin:0;min-height:36px}main{min-height:calc(100dvh - 75px)}header{padding:18px 0;flex-wrap:wrap}}
+@media(max-width:760px){.split,.grid{grid-template-columns:1fr}.side{padding:18px 0 0;border:0;border-top:1px solid var(--line)}header h1{font-size:20px}footer{padding-bottom:15px}.bar{padding:16px 0}.row{gap:8px}.table{max-width:calc(100vw - 36px)}}
+</style>
+<!-- 项目沿用 Lucide 图标。许可文本如下
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+***
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-orbit" viewBox="0 0 24 24"><path d="M20.341 6.484A10 10 0 0 1 10.266 21.85"/><path d="M3.659 17.516A10 10 0 0 1 13.74 2.152"/><circle cx="12" cy="12" r="3"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/></symbol>
+<symbol id="i-package-open" viewBox="0 0 24 24"><path d="M12 22v-9"/><path d="M15.17 2.21a1.67 1.67 0 0 1 1.63 0L21 4.57a1.93 1.93 0 0 1 0 3.36L8.82 14.79a1.66 1.66 0 0 1-1.64 0L3 12.43a1.93 1.93 0 0 1 0-3.36z"/><path d="M20 13v3.87a2.06 2.06 0 0 1-1.11 1.83l-6 3.08a1.93 1.93 0 0 1-1.78 0l-6-3.08A2.06 2.06 0 0 1 4 16.87V13"/><path d="M21 12.43a1.93 1.93 0 0 0 0-3.36L8.83 2.2a1.64 1.64 0 0 0-1.63 0L3 4.57a1.93 1.93 0 0 0 0 3.36l12.18 6.86a1.64 1.64 0 0 0 1.63 0z"/></symbol>
+<symbol id="i-store" viewBox="0 0 24 24"><path d="M15 21v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5"/><path d="M17.774 10.31a1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.451 0 1.12 1.12 0 0 0-1.548 0 2.5 2.5 0 0 1-3.452 0 1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.77-3.248l2.889-4.184A2 2 0 0 1 7 2h10a2 2 0 0 1 1.653.873l2.895 4.192a2.5 2.5 0 0 1-3.774 3.244"/><path d="M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05"/></symbol>
+<symbol id="i-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></symbol>
+<symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z"/><path d="M20.7 3.3 9.34 14.66"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11"/></symbol>
+<symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+<symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol>
+<symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></symbol>
+<symbol id="i-triangle-exclamation-point" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+<symbol id="i-list-filter" viewBox="0 0 24 24"><path d="M2 5h20"/><path d="M6 12h12"/><path d="M9 19h6"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
+<symbol id="i-circle-exclamation-point" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+</svg>
+<div id="app"></div>
+<dialog id="modal"></dialog>
+<script>
+'use strict'
+const el=id=>document.getElementById(id)
+const pages=['商品发布配置','店铺发布配置','发布稿详情','选择目标店铺','上架预检','核对提交范围','逐店发布结果']
+const icons=['package-open','store','file-text','layers','circle-check','send','inbox']
+const shops=['泰国店 A','泰国店 B','泰国店 C']
+const drafts=['夏日混色','白底平铺','场景展示']
+const indices=[0,1,2]
+const shopOf=k=>Number(k[1])
+const draftOf=k=>Number(k[0])
+const draftId=i=>'D0'+(i+1)
+const label=k=>draftId(draftOf(k))+' / '+shops[shopOf(k)]
+const state={
+  page:3,selected:new Set(['00','01','11','12','20']),shop:2,draft:0,
+  item:{weight:180,length:25,width:20,height:2,price:199},
+  rules:[{price:199,stock:30,warehouse:'A 主仓'},{price:209,stock:20,warehouse:'B 主仓'},{price:219,stock:15,warehouse:''}],
+  overrides:{},records:{},note:''
+}
+const icon=(n,w=18)=>`<svg width="${w}" height="${w}" aria-hidden="true"><use href="#i-${n}"/></svg>`
+const btn=(title,action,n='',style='',disabled=false)=>`<button type="button" class="${style}" data-do="${action}" ${disabled?'disabled':''}>${n?icon(n,16):''}${title}</button>`
+const next=(title,page,disabled=false)=>btn(title,'go:'+page,'arrow-right','primary',disabled)
+const back=(title,page)=>btn(title,'go:'+page,'arrow-left')
+const bar=(s,r='')=>`<div class="bar"><h2>${s}</h2><div class="row">${r}</div></div>`
+const foot=(s,r)=>`<footer><div class="row">${s}</div><div class="row">${r}</div></footer>`
+const mark=(text,c='ok',n='circle-check')=>`<span class="mark ${c}">${icon(n,16)}${text}</span>`
+const warning=t=>mark(t,'warn','circle-exclamation-point')
+const tr=arr=>'<tr>'+arr.map(c=>'<td>'+c+'</td>').join('')+'</tr>'
+const table=(heads,rows,cls='')=>`<div class="table"><table class="${cls}"><thead><tr>${heads.map(s=>'<th>'+s+'</th>').join('')}</tr></thead><tbody>${rows.map(tr).join('')}</tbody></table></div>`
+const pic=(i,w=56)=>`<span class="pic" role="img" aria-label="${drafts[i]}主图" style="width:${w}px;height:${w}px;background-size:${1440*w/65}px auto;background-position:${-306*w/65}px ${-(232+i*110)*w/65}px"></span>`
+const draft=(i,w=56)=>`<div class="row">${pic(i,w)}<div><b>${draftId(i)}　${drafts[i]}</b><div class="muted">DS01 · 小太阳</div></div></div>`
+const info=(k,v)=>`<div class="bar line" style="padding:14px 0"><span class="muted">${k}</span><span>${v}</span></div>`
+const field=(s,k,val,min=1,max=1000,step=1)=>`<label class="field">${s}<input type="number" required name="${k}" value="${val}" min="${min}" max="${max}" step="${step}"></label>`
+const selection=(s,k,vals,choice)=>`<label class="field">${s}<select name="${k}">${vals.map(v=>`<option value="${v}" ${choice===v?'selected':''}>${v||'待指定'}</option>`).join('')}</select></label>`
+const warehouses=j=>['','ABC'[j]+' 主仓','ABC'[j]+' 备用仓']
+const all=indices.flatMap(i=>indices.map(j=>String(i)+j))
+const pending=()=>[...state.selected].filter(k=>!state.records[k]).sort()
+const value=k=>({...state.rules[shopOf(k)],...state.overrides[k]})
+const missing=()=>pending().filter(k=>!value(k).warehouse)
+const hasRows=()=>pending().length>0
+function summary(keys=pending()){
+ return `<b class="total">${new Set(keys.map(draftOf)).size} 份稿 · ${new Set(keys.map(shopOf)).size} 家店</b><span class="divider"></span><b class="accent">${keys.length} 条模拟任务</b>`
+}
+function product(){
+ const p=state.item
+ return bar('DS01　女童短袖 T 恤',mark('泰国 · TikTok Shop','accent','store'))+`<section class="split"><div>
+ <div class="row box">${pic(0,64)}<div><h3>童装　›　女童上衣　›　短袖 T 恤</h3><div class="muted">示例类目　·　10 色　·　7 码　·　70 个销售规格</div></div></div>
+ ${bar('类目与属性',mark('示例资料齐全'))}
+ <div class="grid">${selection('品牌','brand',['无品牌（示例）','已授权示例品牌'],p.brand)}${selection('主要材质','material',['棉','聚酯纤维'],p.material)}
+ ${field('商品默认价 · THB','price',p.price,0.01,999999,0.01)}${field('包装重量 · 克','weight',p.weight,1,100000)}</div>
+ ${bar('包装与配送')}<div class="grid">${['length','width','height'].map((k,i)=>field('包装'+'长宽高'[i]+' · 厘米',k,p[k],1,1000,0.1)).join('')}${selection('配送方式','delivery',['平台默认'])}</div>
+ </div><aside class="side"><h3>当前生效范围</h3>
+ ${info('商品','DS01')+info('适用模板','3 套')+info('泰语描述','沿用商品资料')+info('独立尺码表','已关联')+info('SKU 图','10 / 10 色')}
+ <div class="state box col"><b>选店后核对</b><p class="muted">店铺品牌资格、售价、仓库、库存和货到付款</p>${btn('查看店铺配置','go:1','store')}</div></aside></section>`+foot('本次修改只用于后续新稿，已有稿保留原值',btn('保存示例配置','product','check','primary'))
+}
+function settings(){
+ const j=state.shop,s=state.rules[j]
+ return bar('店铺库　/　泰国',mark('3 家示例店铺','accent','store'))+`<section class="split"><div>${table(['目标店铺','仓库','本款定价','操作'],shops.map((n,k)=>[`<b class="${k===j?'accent':''}">${n}</b><div class="muted">TikTok Shop · TH</div>`,state.rules[k].warehouse||warning('未指定'),state.rules[k].price+' THB',btn(j===k?'当前店铺':'查看设置','shop:'+k,'pencil','quiet',j===k)]))}
+ ${bar('本款各店差异')}<div class="box">${draft(0)}${info('商品默认价（新稿）',state.item.price+' THB')+info('当前店铺的本款价格',s.price+' THB')+info('库存来源','演示固定值 · 每个有效规格')+info('店铺状态',mark('模拟授权有效'))}</div></div>
+ <aside class="side col"><h2>${shops[j]}</h2><small>店铺默认设置</small>${selection('发货仓库','warehouse',warehouses(j),s.warehouse)}${selection('货到付款','cod',['关闭','开启'],s.cod)}
+ <h3 class="pad line">DS01 · 本款覆盖</h3>${field('每规格售价 · THB','price',s.price,.01,999999,.01)}${field('每规格可售库存','stock',s.stock,0,99999)}
+ <div class="muted">本店当前有 ${pending().filter(k=>shopOf(k)===j).length} 条待核对任务。单条已指定的仓库优先。</div></aside></section>`+
+ foot('仅更新所选店铺的演示设置',back('回到选店',3)+btn('保存并复查','settings','check','primary'))
+}
+function detail(){
+ const i=state.draft
+ const titles=['เสื้อยืดเด็กผู้หญิงแขนสั้น ลายดอกไม้ยิ้มพิมพ์หน้าและหลัง มีหลายสีให้เลือก','เสื้อยืดแขนสั้นเด็กผู้หญิง ลายดอกไม้ยิ้มทั้งด้านหน้าและด้านหลัง','เสื้อยืดเด็กผู้หญิงลายดอกไม้ยิ้ม แขนสั้นพิมพ์ลายสองด้าน']
+ return bar('DS01　女童短袖 T 恤',indices.map(j=>btn(draftId(j)+' '+drafts[j],'draft:'+j,'',j===i?'accent':'',j===i)).join(''))+`<section class="split" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr))">
+ <div class="col">${i===0?'<div class="heroPic" role="img" aria-label="白色模特主图"></div>':pic(i,220)}
+ <div class="row gap">${indices.map(j=>pic(j,58)).join('')}</div><span class="muted">三份发布稿的主图对照</span></div>
+ <div><h2>${draftId(i)}　${drafts[i]}</h2><p class="pad muted">泰语标题 · 示例</p><div class="box" lang="th" style="font-size:17px">${titles[i]}</div>
+ ${info('印花','P01 · 小太阳 · 双面')+info('销售规格','10 色 × 7 码 · 70 个规格')+info('展示图 / SKU 图',[9,5,6][i]+' 张 / 10 张')+info('详情 / 尺码表','11 张 / 1 张')+info('包装重量','180 克 → 0.18 千克')+info('稿件默认价','199 THB')+info('稿件状态',mark('可选店'))}</div></section>`+foot('当前批次　D01、D02、D03',next('选择目标店铺',3))
+}
+function check(group,text,title,cls=''){
+ const keys=group.filter(k=>!state.records[k])
+ const count=keys.filter(k=>state.selected.has(k)).length
+ return `<label class="${count?'chosen':''} ${cls}"><input type="checkbox" aria-label="${title}" data-group="${keys.join(',')}" ${count&&count===keys.length?'checked':''} ${!keys.length?'disabled':''} ${count&&count!==keys.length?'data-mixed':''}>${text}</label>`
+}
+function matrix(){
+ return bar('TikTok Shop · 泰国',btn('全选可用格','all','check')+btn('清空选择','clear'))+
+ `<section>${table([check(all,'发布稿 / 模板','全选'),...indices.map(j=>check(all.filter(k=>shopOf(k)===j),shops[j],shops[j])),'小计'],
+ indices.map(i=>[check(all.filter(k=>draftOf(k)===i),draft(i,66),draftId(i)),...indices.map(j=>{
+ const k=String(i)+j
+ return state.records[k]?btn('查看记录','record:'+k,'eye','quiet'):check([k],state.selected.has(k)?'已选':'未选',label(k))
+ }),pending().filter(k=>draftOf(k)===i).length+' 条']),'matrix')}
+ <div class="row pad muted">${icon('layers')}同店同 SKU 的多模板稿须单独核对。当前按模拟规则处理。</div>
+ <div class="row box gap">${indices.map(j=>`<span>${shops[j]}　<b>${pending().filter(k=>shopOf(k)===j).length}</b> 条</span>`).join('<span class="divider"></span>')}<span class="end">${btn('查看店铺配置','go:1','store','quiet')}</span></div></section>`+
+ foot(summary(),back('查看稿件',2)+next('预检 '+pending().length+' 条任务',4,!hasRows()))
+}
+function review(){
+ const bad=missing(),keys=pending()
+ const tip=bad.length?`<div class="row note">${icon('triangle-exclamation-point')}<b>泰国店 C 缺少仓库</b>　影响 ${bad.length} 条任务 <div class="end">${btn('维护店铺默认值','shop:'+shopOf(bad[0]),'store')}</div></div>`.replace('泰国店 C 缺少仓库',new Set(bad.map(shopOf)).size+' 家店缺少仓库'):''
+ return bar('本次上架检查',mark((keys.length-bad.length)+' 条可模拟')+(bad.length?warning(bad.length+' 条待修复'):''))+
+ `<section class="col">${tip}${table(['发布稿','目标店铺','售价 · THB','库存 / 规格','仓库','结果','操作'],keys.map(k=>{
+ const {price,stock,warehouse}=value(k)
+ return [draft(draftOf(k),46),shops[shopOf(k)],price,stock,warehouse||'未指定',warehouse?mark('已通过'):warning('缺仓库'),btn(warehouse?'单条调整':'去修复','edit:'+k,'pencil','quiet')]
+ }))}<div class="muted">已核对演示样本的商品、颜色、图片与仓库设置。真实类目和重复发布限制待妙手验证。</div></section>`+
+ foot(summary(),back('返回选店',3)+(bad.length?btn('仅保留通过的 '+(keys.length-bad.length)+' 条','exclude','check','',bad.length===keys.length):'')+next('核对提交范围',5,!!bad.length||!hasRows()))
+}
+function confirmPage(){
+ const keys=pending()
+ return bar('本批模拟清单',back('修改选择',3))+`<section class="split"><div>${table(['发布稿','目标店铺','本次售价 · THB','仓库'],keys.map(k=>[draft(draftOf(k),52),shops[shopOf(k)],value(k).price,value(k).warehouse]))}</div>
+ <aside class="side col"><h3>按店核对</h3><div class="row"><b class="count accent">${keys.length}</b> 条模拟任务</div>
+ ${indices.map(j=>info(shops[j],keys.filter(k=>shopOf(k)===j).length+' 条')).join('')}
+ ${mark('已通过样例预检')}<div class="note">离线模拟 · 不会创建妙手商品或向店铺发送数据。</div>
+ <label> <input id="ack" type="checkbox">已核对稿件、店铺和任务数</label></aside></section>`+
+ foot(summary(),back('返回预检',4)+btn('确认模拟 '+keys.length+' 条','simulate','send','primary',true))
+}
+const status={
+ success:mark('模拟成功'),fail:mark('明确失败','bad','circle-exclamation-point'),unknown:mark('待核实','warn','clock')
+}
+function results(){
+ const rows=Object.entries(state.records).sort(([a],[b])=>a.localeCompare(b))
+ const count=s=>rows.filter(([,r])=>r.s===s).length
+ return bar('本次演示记录',btn('返回选店','go:3','arrow-left'))+
+ `<section class="col"><div class="row box gap"><b>共 ${rows.length} 条</b>${mark('模拟成功 '+count('success'))+warning('待核实 '+count('unknown'))+mark('明确失败 '+count('fail'),'bad','circle-exclamation-point')}</div>
+ ${rows.length?table(['稿件','目标店铺','当前状态','最近记录','可用操作'],rows.map(([k,r])=>[draft(draftOf(k),50),shops[shopOf(k)],status[r.s],r.message,r.s==='fail'?btn('修复后重试','retry:'+k,'refresh-cw','quiet'):r.s==='unknown'?btn('核实结果','verify:'+k,'search','quiet'):btn('查看记录','record:'+k,'eye','quiet')])):'<div class="box">还没有模拟任务</div>'}</section>`+
+ foot('所有记录仅在本页内存中保存',btn('重新演示','reset','rotate-ccw'))
+}
+const pagesView=[product,settings,detail,matrix,review,confirmPage,results]
+function render(){
+ const p=state.page
+ el('app').innerHTML=`<nav><div class="row brand"><div class="logo">${icon('orbit',23)}</div><div><b>服装 POD</b><br><small>泰国工作台</small></div></div>
+ ${pages.map((v,i)=>(i===0?'<small>基础设置</small>':i===2?'<small>上架流程</small>':'')+btn(v,'go:'+i,icons[i],p===i?'sel':'',i===5&&(!hasRows()||!!missing().length)||i===4&&!hasRows())).join('')}
+ <div class="bottom">${btn('重置演示','reset','rotate-ccw')}</div></nav>
+ <main><header><h1>${pages[p]}</h1><div class="end row">${mark('离线模拟','warn','circle-exclamation-point')}<span class="divider"></span><span class="muted">泰国 · TikTok Shop</span></div></header>
+ ${state.note?'<div class="box state ok" role="status">'+state.note+'</div>':''}
+ ${pagesView[p]()}</main>`
+ document.querySelectorAll('[data-mixed]').forEach(e=>e.indeterminate=true)
+ state.note=''
+}
+function go(n){
+ state.page=n
+ render()
+ window.scrollTo(0,0)
+}
+const modal=el('modal')
+function openModal(k,op){
+ const r=state.records[k],s=r||value(k)
+ const j=shopOf(k)
+ const title={edit:'仅调整本条任务',retry:'修复仓库并重试',record:'模拟任务记录',verify:'核实模拟回执'}[op]
+ const read=op==='record'||op==='verify'
+ const choices=warehouses(j).slice(1).filter(t=>op!=='retry'||t!==s.warehouse)
+ const form=read?info('提交仓库',s.warehouse)+info('售价',s.price+' THB')+info('模拟次数',r.attempt)+info('记录',r.message)+info('模拟商品标识',r.s==='success'?'DEMO-'+k:'尚未核实'):
+ `${selection('发货仓库','warehouse',choices,s.warehouse)}${field('售价 · THB','price',s.price,0.01,999999,0.01)}${field('库存 / 规格','stock',s.stock,0,99999)}
+ <div class="muted">仅影响 ${label(k)}，不改店铺默认值、其他任务或原稿。</div>`
+ modal.innerHTML=`<div class="col"><div class="row"><h2>${title}</h2><div class="end">${warning('离线模拟')}</div></div>${draft(draftOf(k))}<b>${shops[j]} · TikTok Shop</b>${form}<div class="row end">${btn('关闭','close')}${op==='record'?'':btn(op==='retry'?'仅重试本条':op==='verify'?'模拟查到成功记录':'保存并复查','resolve:'+op+':'+k,'check','primary')}</div></div>`
+ modal.showModal()
+}
+function values(root){
+ const fields=[...root.querySelectorAll('input[name],select[name]')]
+ if(fields.some(e=>!e.reportValidity()))return null
+ return Object.fromEntries(fields.map(e=>[e.name,e.type==='number'?Number(e.value):e.value]))
+}
+document.addEventListener('change',event=>{
+ const e=event.target
+ if(e.id==='ack'){
+   document.querySelector('[data-do="simulate"]').disabled=!e.checked
+ }else if(e.dataset.group){
+   const title=e.getAttribute('aria-label')
+   for(const key of e.dataset.group.split(',')) e.checked?state.selected.add(key):state.selected.delete(key)
+   render()
+   const focus=[...document.querySelectorAll('[data-group]')].find(node=>node.getAttribute('aria-label')===title)
+   if(focus)focus.focus({preventScroll:true})
+ }
+})
+document.addEventListener('click',event=>{
+ const node=event.target.closest('[data-do]')
+ if(!node||node.disabled)return
+ const [op,key,k]=node.dataset.do.split(':')
+ if(op==='reset'){location.reload();return}
+ if(op==='go'){go(Number(key));return}
+ if(op==='shop'){state.shop=Number(key);go(1);return}
+ if(op==='draft'){state.draft=Number(key);go(2);return}
+ if(op==='close'){modal.close();return}
+ if(['retry','edit','verify','record'].includes(op)){openModal(key,op);return}
+ if(op==='all')state.selected=new Set(all.filter(v=>!state.records[v]))
+ if(op==='clear')state.selected.clear()
+ if(op==='exclude')for(const v of missing())state.selected.delete(v)
+ if(op==='product'||op==='settings'){
+   const v=values(el('app'))
+   if(!v)return
+   if(op==='product')state.item=v
+   else state.rules[state.shop]=v
+   state.note=op==='product'?'示例资料已保存，当前三份稿仍沿用生成时的资料。':'已更新'+shops[state.shop]+'的模拟设置。'
+   go(op==='product'?0:hasRows()?4:1);return
+ }
+ if(op==='resolve'){
+   const r=state.records[k]
+   if(key==='verify'){r.s='success';r.message='查询已核实 · 未重发'}
+   else{
+     const v=values(modal)
+     if(!v)return
+     if(key==='retry')Object.assign(r,v,{s:'success',message:'单条重试成功',attempt:r.attempt+1})
+     else state.overrides[k]=v
+   }
+   modal.close()
+ }
+ if(op==='simulate'){
+   if(!el('ack')?.checked||!hasRows()||missing().length)return
+   for(const v of pending()){
+     const [s,message]=v==='12'?['fail','仓库在提交时失效']:v==='20'?['unknown','回执超时，尚未核实']:['success','模拟结果已核对']
+     state.records[v]={...value(v),s,message,attempt:1}
+     state.selected.delete(v)
+   }
+   go(6);return
+ }
+ render()
+})
+render()
+</script>
+</html>

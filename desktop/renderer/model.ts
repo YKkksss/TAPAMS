@@ -26,7 +26,7 @@ export type Publication = {
   shop_name:string; platform:string; site:string; product_title:string; print_code:string; state:string; step_state:string
   progress:number; step_row_version:number; last_error:string; created_at:string; updated_at:string; row_version:number
 }
-export type Result<T> = {ok:true; value:T} | {ok:false; error:string}
+export type Result<T> = {ok:true; value:T} | {ok:false; error:string; detail?:string; code?:string}
 export type Category='print'|'garment'
 export type Source={
   id:string;name:string;revision:number;batch_id:string;captured_at:string;asset_id:string;sha256:string

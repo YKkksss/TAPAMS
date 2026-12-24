@@ -105,7 +105,9 @@ async function collectLink(){
     linkURL.value=''
     message.value='同行商品已采集并保存，可在下方商品卡片中查看。'
     await loadCollection()
-  }else error.value=result.error==='denied'?'当前账号没有同行链接采集权限。':'同行商品采集失败，请检查链接或稍后重试。'
+  }else error.value=result.error==='denied'
+    ? '当前账号没有同行链接采集权限。'
+    : (result.detail||'同行商品采集失败，请检查链接或稍后重试。')
   linkBusy.value=false
 }
 async function extractSelected(images:ReadonlyArray<SelectedImage>=selectedImages.value){

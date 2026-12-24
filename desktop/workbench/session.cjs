@@ -504,7 +504,12 @@ function createSession({origin, version, store, accountStore, deviceKey = random
     // 服务端仍会执行会话和角色权限校验。
     if (action === 'echotik') {
       return run(action,input).then(value=>({ok:true,value}),
-        error => ({ok:false,error:error instanceof Failure ? error.message : 'offline'}));
+        error => ({
+          ok:false,
+          error:error instanceof Failure ? error.message : 'offline',
+          ...(error instanceof Failure && error.detail ? {detail:error.detail} : {}),
+          ...(error instanceof Failure && error.code ? {code:error.code} : {}),
+        }));
     }
     queue = queue.then(() => run(action,input)).then(value => ({ok:true,value}),
       error => ({ok:false,error:error instanceof Failure ? error.message : 'offline'}));

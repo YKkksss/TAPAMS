@@ -14,7 +14,7 @@ const CLOTHING_TEMPLATE_DIRECTORY_RULES = Object.freeze({
   DS01: ['短袖', 't恤', 't-shirt', 'tshirt', 'tee'],
   TT02: ['圆领卫衣', '圆领', 'crewneck'],
   LM03: ['连帽卫衣', '连帽', 'hoodie'],
-  JRLM: ['加绒卫衣', '加绒', '羊羔绒', '抓绒', 'fleece'],
+  JRLM: ['连帽卫衣', '连帽', '加绒卫衣', '加绒', '羊羔绒', '抓绒', 'fleece'],
 });
 
 function templateDirectoryMatchesStyle(directory, styleCode) {
@@ -345,11 +345,13 @@ function createSession({origin, version, store, accountStore, deviceKey = random
         const items = [];
         const failures = [];
         const seen = new Set();
+        const rootName = path.basename(root);
+        const rootMatchesStyle = params.style_code && templateDirectoryMatchesStyle(rootName, params.style_code);
         for (const filePath of files) {
           const relative = path.relative(root, filePath).replaceAll(path.sep, '/');
           const fileName = path.basename(filePath);
           const relativeDirectory = path.dirname(relative) === '.' ? path.basename(root) : path.dirname(relative).split('/')[0];
-          if (params.style_code && !templateDirectoryMatchesStyle(relativeDirectory, params.style_code)) {
+          if (params.style_code && !rootMatchesStyle && !templateDirectoryMatchesStyle(relativeDirectory, params.style_code)) {
             failures.push({
               file_name: fileName,
               relative_path: relative,
@@ -422,6 +424,13 @@ function createSession({origin, version, store, accountStore, deviceKey = random
         }
       }
       return result;
+    }
+    if (action === 'catalogFile') {
+      if (!current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
+      check(valid(input?.path));
+      const asset = await current.runtime.uploadAssetPath(input.path, 'template');
+      if (!asset?.id || asset.state !== 'ready') throw new Failure('offline');
+      return asset;
     }
     if (action === 'shops') {
       check(['list','create','update','delete','sync'].includes(input?.action));

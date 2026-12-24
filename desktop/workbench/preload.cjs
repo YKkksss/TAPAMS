@@ -1,6 +1,8 @@
 const {contextBridge, ipcRenderer, webUtils} = require('electron');
 contextBridge.exposeInMainWorld('pod', {
   connect: () => ipcRenderer.invoke('pod:connect'),
+  rememberedUsername: () => ipcRenderer.invoke('pod:rememberedUsername'),
+  saveRememberedUsername: (remember, username) => ipcRenderer.invoke('pod:saveRememberedUsername',{remember,username}),
   login: data => ipcRenderer.invoke('pod:login',data),
   register: data => ipcRenderer.invoke('pod:register',data),
   file: action => ipcRenderer.invoke('pod:file',action),
@@ -23,7 +25,8 @@ contextBridge.exposeInMainWorld('pod', {
   integrations: () => ipcRenderer.invoke('pod:integrations'),
   saveIntegration: (provider, fields) => ipcRenderer.invoke('pod:saveIntegration',{provider,fields}),
   deleteIntegration: provider => ipcRenderer.invoke('pod:deleteIntegration',provider),
-  catalog: (action, params) => ipcRenderer.invoke('pod:catalog',{action,params})
+  catalog: (action, params) => ipcRenderer.invoke('pod:catalog',{action,params}),
+  catalogFile: (file, params) => ipcRenderer.invoke('pod:catalogFile',{path:webUtils.getPathForFile(file),params})
   ,shops: (action, params) => ipcRenderer.invoke('pod:shops',{action,params})
   ,publications: (action, params) => ipcRenderer.invoke('pod:publications',{action,...params})
   ,taskControl: (op, params) => ipcRenderer.invoke('pod:taskControl',{op,...params})

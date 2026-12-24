@@ -1,5 +1,6 @@
 const {app, BrowserWindow, ipcMain, dialog, safeStorage, clipboard} = require('electron');
 const {sessionStore} = require('./session-store.cjs');
+const {accountPreference} = require('./account-preference.cjs');
 const {randomUUID} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -30,6 +31,7 @@ async function start() {
     cacheOptions:{directory:app.getPath('userData'),origin,safeStorage},
     origin, version:require('../package.json').version, deviceKey,
     store:sessionStore({directory:app.getPath('userData'),origin,deviceKey,safeStorage}),
+    accountStore:accountPreference({directory:app.getPath('userData'),origin}),
     storageOrigin:process.env.TAPAMS_STORAGE_ORIGIN || 'http://107.151.245.182:19000',
     notify(message) {
       if (!contents.isDestroyed() && contents.getURL().split('#')[0] === entry) {
@@ -77,7 +79,7 @@ async function start() {
   contents.setWindowOpenHandler(() => ({action:'deny'}));
   contents.on('will-navigate', event => event.preventDefault());
   contents.session.setPermissionRequestHandler((_wc,_permission,done) => done(false));
-  for (const name of ['connect','login','register','logout','batches','file','steps','assetPreview','imageCache','source','integrations','saveIntegration','deleteIntegration','catalog','shops','publications','taskControl']) {
+  for (const name of ['connect','rememberedUsername','saveRememberedUsername','login','register','logout','batches','file','steps','assetPreview','imageCache','source','integrations','saveIntegration','deleteIntegration','catalog','catalogFile','shops','publications','taskControl']) {
     ipcMain.handle('pod:' + name, (event, input) => {
       if (event.sender !== contents || event.senderFrame !== contents.mainFrame ||
           event.senderFrame.url.split('#')[0] !== entry) return {ok:false,error:'denied'};

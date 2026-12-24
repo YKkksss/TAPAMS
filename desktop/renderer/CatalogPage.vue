@@ -83,6 +83,21 @@ const templateSets = computed(() => {
 const activeDraft = computed(() => {
   return activeTemplateDraft(state)
 })
+const visibleTemplateSets = computed(() => {
+  const sets = templateSets.value.slice()
+  const current = activeDraft.value
+  if (current?.is_new_set) {
+    sets.unshift({
+      set_key: current.set_key,
+      latest: {
+        id: 'draft', style_id: current.product_id, set_key: current.set_key, name: current.name,
+        template_version_id: 'draft', version_no: 0, row_version: 0, slots: current.slots,
+      } as CatalogTemplate,
+      versions: [], frozen: false,
+    })
+  }
+  return sets
+})
 const allowedColors = computed(() => {
   const product = productRecord.value
   if (!product) return []
@@ -103,6 +118,8 @@ const remoteError = ref('')
 const templateImporting = ref(false)
 const templateImportMessage = ref('')
 const templateImportWarnings = ref<string[]>([])
+const templateImageInput = ref<HTMLInputElement | null>(null)
+const templateImageUploading = ref(false)
 
 if (state.products.length === 0) {
   const seed = createProductInfoSeed()
@@ -283,6 +300,45 @@ function defaultTemplateRegion() {
   return []
 }
 
+function openTemplateImagePicker(): void {
+  templateImageInput.value?.click()
+}
+
+async function uploadTemplateImages(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  const editor = activeDraft.value
+  if (!editor || !files.length || templateImageUploading.value) return
+  templateImageUploading.value = true
+  templateImportWarnings.value = []
+  let uploaded = 0
+  try {
+    for (const file of files) {
+      const reply = await window.pod.catalogFile(file, {kind: 'template'})
+      if (!reply.ok || !reply.value || typeof reply.value !== 'object' || typeof (reply.value as any).id !== 'string') {
+        templateImportWarnings.value.push(`${file.name}：上传失败，请检查格式、大小和对象存储连接`)
+        continue
+      }
+      const asset = reply.value as {id: string}
+      const index = editor.slots.length
+      editor.slots.push({
+        slot_key: `uploaded-${Date.now().toString(36)}-${index}`,
+        kind: 'main',
+        base_asset_id: asset.id,
+        sort_no: index,
+        regions: [],
+      })
+      uploaded += 1
+    }
+    templateImportMessage.value = uploaded
+      ? `已上传 ${uploaded} 张模板图片，请在下方逐个设置用途、颜色、正背面和可印区域。`
+      : '没有上传模板图片。'
+  } finally {
+    templateImageUploading.value = false
+  }
+}
+
 async function importClothingTemplates(): Promise<void> {
   const product = productRecord.value
   if (!product || templateImporting.value) return
@@ -323,7 +379,8 @@ async function importClothingTemplates(): Promise<void> {
         const colorCode = colorForTemplateFile(String(asset.file_name || ''), product)
         if (!colorCode) templateImportWarnings.value.push(`${directory}/${asset.file_name} 未识别颜色，已作为通用槽位，需人工确认`)
         return {
-          slot_key: `${colorCode ? 'sku-' + templateKeyPart(colorCode) : 'main-' + index}`,
+          // 同一颜色目录通常包含多张主图，槽位键必须在套系内保持唯一。
+          slot_key: `${colorCode ? 'sku-' + templateKeyPart(colorCode) : 'main'}-${index + 1}`,
           kind: colorCode ? 'sku' : 'main',
           ...(colorCode ? {color_code: colorCode} : {}),
           base_asset_id: String(asset.asset_id),
@@ -984,14 +1041,14 @@ function variantDraftSummary(): string {
                <span v-for="(warning, index) in templateImportWarnings" :key="`template-warning-${index}`">{{ warning }}</span>
              </div>
 
-            <div v-if="!templateSets.length && !activeDraft" class="empty small-empty">
+            <div v-if="!visibleTemplateSets.length" class="empty small-empty">
               <Layers :size="34"/>
               <span>尚未维护模板</span>
               <small>点击“新增模板套系”开始配置主图 / SKU / 详情图槽位与正背可印区</small>
             </div>
 
             <div v-else class="template-sets">
-              <article v-for="set in templateSets" :key="set.set_key" class="set-card" :class="{frozen:set.frozen}">
+              <article v-for="set in visibleTemplateSets" :key="set.set_key" class="set-card" :class="{frozen:set.frozen, 'is-editing': activeDraft?.set_key===set.set_key}">
                 <div class="set-head">
                   <div>
                     <strong>{{ set.set_key }} · {{ set.latest.name }}</strong>
@@ -1021,13 +1078,12 @@ function variantDraftSummary(): string {
                     <AssetPreview v-if="slot.base_asset_id && !isLocalBaseAsset(slot.base_asset_id)" :id="slot.base_asset_id" :alt="`${set.latest.name} ${slot.color_code || ''}`" />
                   </template>
                 </div>
-              </article>
-            </div>
-
-            <form v-if="activeDraft" class="template-editor" @submit.prevent="saveTemplate('save')">
+               <form v-if="activeDraft && activeDraft.set_key===set.set_key" class="template-editor inline-template-editor" @submit.prevent="saveTemplate('save')">
               <div class="editor-head">
                 <h2>{{ activeDraft.is_new_set ? '新增模板套系' : `编辑模板套系 · ${activeDraft.set_key}` }}</h2>
                 <span v-if="activeFrozen" class="badge frozen"><Snowflake/>当前版本已冻结，直接保存会被阻止，只能另存新版本</span>
+                 <button type="button" :disabled="templateImageUploading || activeFrozen" @click="openTemplateImagePicker"><Upload/>{{ templateImageUploading ? '上传中…' : '上传模板图片' }}</button>
+                 <input ref="templateImageInput" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" multiple aria-label="选择模板图片" @change="uploadTemplateImages" />
               </div>
               <div class="form-grid">
                 <label>
@@ -1169,7 +1225,9 @@ function variantDraftSummary(): string {
                 <button type="button" @click="cancelTemplate"><X/>取消编辑</button>
                 <small v-if="activeFrozen" class="danger">当前版本已冻结：直接保存会被阻止；请使用“另存新版本”。</small>
               </div>
-            </form>
+             </form>
+               </article>
+             </div>
           </template>
         </template>
       </div>
@@ -1250,6 +1308,7 @@ function variantDraftSummary(): string {
 .template-thumbs {display:grid;grid-template-columns:repeat(6,minmax(70px,1fr));gap:8px;margin-top:12px}
 .template-thumbs .asset-preview {border:1px solid var(--line);border-radius:6px}
 .template-editor {border:1px solid var(--accent);border-radius:10px;padding:16px;background:var(--panel);margin-top:8px}
+.inline-template-editor {margin:16px -1px -1px;border-radius:0 0 9px 9px;border-left:0;border-right:0;border-bottom:0}
 .template-editor .form-grid {margin-bottom:12px}
 .required-sides {margin:6px 0 10px;font-size:13px;color:var(--muted)}
 .slots {display:grid;gap:14px;margin-top:12px}

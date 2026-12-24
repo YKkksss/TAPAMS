@@ -12,6 +12,8 @@ const items=ref<EchoTikItem[]>([])
 const strategies=ref<EchoTikStrategy[]>([])
 const run=ref<EchoTikRun>()
 const busy=ref(false)
+const linkBusy=ref(false)
+const linkURL=ref('')
 const extracting=ref(false)
 const loading=ref(false)
 const error=ref('')
@@ -26,7 +28,8 @@ let disposed=false
 
 const selectedCount=computed(()=>selectedImages.value.length)
 const imageList=(item:EchoTikItem)=>Array.isArray(item.image_urls)?item.image_urls.filter(Boolean):[]
-const boardName=(board:string)=>board==='hot_sale'?'热销榜':board==='hot_push'?'热推榜':board==='new_candidate'?'新品榜':board||'未标注榜单'
+const boardName=(board:string)=>board==='hot_sale'?'热销榜':board==='hot_push'?'热推榜':board==='new_candidate'?'新品榜':board==='link'?'同行链接':board||'未标注榜单'
+const sourceName=(item:EchoTikItem)=>item.board==='link'?'TikTok 同行链接':'EchoTik'
 const itemStatus=(item:EchoTikItem)=>item.status==='success'
   ? (imageList(item).length?'详情和图片已采集':'详情已采集，图片待下载')
   : item.status==='failed'?'采集失败':item.status
@@ -90,6 +93,21 @@ async function startCollection(){
   }
   void poll()
 }
+async function collectLink(){
+  const shareURL=linkURL.value.trim()
+  if(linkBusy.value)return
+  if(!shareURL){error.value='请先粘贴 TikTok 商品分享链接。';return}
+  linkBusy.value=true
+  error.value=''
+  message.value=''
+  const result=await window.pod.echotik('link',{share_url:shareURL})
+  if(result.ok){
+    linkURL.value=''
+    message.value='同行商品已采集并保存，可在下方商品卡片中查看。'
+    await loadCollection()
+  }else error.value=result.error==='denied'?'当前账号没有同行链接采集权限。':'同行商品采集失败，请检查链接或稍后重试。'
+  linkBusy.value=false
+}
 async function extractSelected(images:ReadonlyArray<SelectedImage>=selectedImages.value){
   if(extracting.value||!images.length)return
   extracting.value=true
@@ -113,7 +131,7 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer)})
   <section class="sourcing-page">
     <header class="page-head">
       <div><h1><ChartSpline/>选品中心</h1><p>按设置中的 EchoTik 选品策略采集商品，并从商品图片中提取印花。</p></div>
-      <button class="primary" :disabled="busy" @click="startCollection"><RefreshCw/> {{busy?'采集中…':'开始采集'}}</button>
+      <div class="head-actions"><div class="link-form"><input v-model="linkURL" type="url" inputmode="url" placeholder="粘贴 TikTok 商品分享链接" aria-label="TikTok 商品分享链接" @keyup.enter="collectLink"><button class="primary" :disabled="linkBusy||busy" @click="collectLink"><RefreshCw/> {{linkBusy?'采集中…':'采集同行商品'}}</button></div><button class="primary" :disabled="busy" @click="startCollection"><RefreshCw/> {{busy?'采集中…':'开始采集'}}</button></div>
     </header>
 
     <p v-if="error" class="notice danger" role="alert"><AlertCircle/> {{error}}</p>
@@ -146,5 +164,6 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer)})
 </template>
 
 <style scoped>
+.head-actions{display:flex;align-items:center;gap:10px;margin-left:auto;flex-wrap:wrap}.link-form{display:flex;align-items:center;gap:8px}.link-form input{width:min(290px,32vw);min-width:190px;border:1px solid var(--line);border-radius:7px;padding:9px 11px;background:var(--cockpit-input);color:inherit;font:inherit}
 .sourcing-page{min-height:65vh}.page-head,.section-head,.dialog-head,.dialog-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.page-head{border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:18px}.page-head h1,.section-head h2{display:flex;align-items:center;gap:9px;margin:0}.page-head p,.section-head p{color:var(--muted);margin:7px 0 0}.page-head button{margin-left:auto}button{font:inherit}.primary,.extract-action{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--accent);border-radius:7px;padding:9px 14px;background:var(--accent);color:var(--cockpit-bg);font-weight:650}.primary:disabled,.extract-action:disabled{opacity:.45;cursor:not-allowed}.extract-action{background:transparent;color:var(--accent)}.notice{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:7px;padding:10px 12px;margin:0 0 14px}.notice.danger,.danger-text{color:var(--cockpit-danger)}.notice.success{color:var(--accent)}.run-status{color:var(--muted);font-size:13px;margin:0 0 14px}.run-status span{color:var(--cockpit-danger)}.selection-panel{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:16px}.section-head{align-items:flex-end;border-bottom:1px solid var(--line);padding-bottom:14px}.section-head h2 small{font-size:13px;color:var(--muted);font-weight:400}.selection-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-left:auto}.view-switch{display:flex;align-items:center;gap:6px}.view-switch>span{color:var(--muted);font-size:13px;margin-right:3px}.view-switch button{border:1px solid var(--line);background:var(--cockpit-input);color:inherit;border-radius:6px;padding:7px 10px}.view-switch button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}.empty{display:grid;place-items:center;min-height:180px;color:var(--muted)}.product-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px;margin-top:16px}.product-card,.image-card{border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input);overflow:hidden;min-width:0}.product-card:hover,.image-card.selected{border-color:var(--accent)}.product-open,.image-open{display:block;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:0;cursor:pointer}.product-cover{aspect-ratio:1;background:#fff;display:grid;place-items:center;color:var(--muted);overflow:hidden}.product-cover img{width:100%;height:100%;object-fit:contain}.card-caption{padding:10px 11px;display:grid;gap:6px}.card-caption strong,.image-caption strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.meta{display:flex;gap:5px;flex-wrap:wrap;color:var(--accent);font-size:12px}.meta span:not(:last-child)::after{content:' ·';color:var(--muted)}.card-caption small,.image-caption small{color:var(--muted);font-size:12px}.image-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px;margin-top:16px}.image-group{display:contents}.image-card{position:relative}.image-card>input,.image-choice>input{position:absolute;top:9px;left:9px;z-index:2;width:18px;height:18px;accent-color:var(--accent)}.image-frame{aspect-ratio:1;background:#fff;display:grid;place-items:center;color:var(--muted);overflow:hidden}.image-frame img{width:100%;height:100%;object-fit:contain}.image-caption{display:grid;gap:5px;padding:10px 11px}.image-caption strong{font-size:13px}.detail-dialog{width:min(900px,94vw);max-height:90vh;overflow:auto;background:var(--cockpit-bg);color:inherit;border:1px solid var(--line);border-radius:8px;padding:22px}.detail-dialog::backdrop{background:#0009;backdrop-filter:blur(4px)}.dialog-head{margin-bottom:14px}.dialog-head h2{margin:0}.dialog-head button{border:0;background:transparent;color:inherit;padding:6px}.detail-summary{display:grid;gap:5px;border-bottom:1px solid var(--line);padding-bottom:12px}.detail-summary span{color:var(--muted);font-size:13px}.detail-images{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;margin:16px 0}.image-choice{position:relative;border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input);overflow:hidden;cursor:pointer}.image-choice.selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}.image-choice img{display:block;width:100%;aspect-ratio:1;object-fit:contain;background:#fff}.image-choice small{display:block;padding:7px 9px;color:var(--muted);font-size:11px}.facts{display:grid;grid-template-columns:100px 1fr;gap:8px 12px;border-top:1px solid var(--line);padding-top:14px;font-size:13px}.facts dt{color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere}.raw-detail{margin-top:14px}.raw-detail pre{max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--cockpit-input);border:1px solid var(--line);border-radius:6px;padding:10px;font-size:12px}.dialog-actions{border-top:1px solid var(--line);padding-top:14px;margin-top:16px}.dialog-actions span{color:var(--muted);font-size:13px}@media(max-width:760px){.selection-actions{width:100%;margin-left:0}.view-switch{flex:1}.view-switch button{flex:1}.extract-action{flex:1;justify-content:center}.product-grid,.image-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.detail-dialog{padding:16px}}
 </style>

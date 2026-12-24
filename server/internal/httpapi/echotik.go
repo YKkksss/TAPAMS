@@ -100,6 +100,7 @@ type echoTikCandidate struct {
 	ProductID string `json:"product_id"`
 	ProductName string `json:"product_name"`
 	Region string `json:"region"`
+	CategoryKey string `json:"category_key"`
 	Keyword string `json:"keyword"`
 	Board string `json:"board"`
 	Rank int `json:"rank_no"`
@@ -133,6 +134,96 @@ func registerEchoTik(r *gin.Engine, service *identity.Service, assetServices ...
 	if len(assetServices) > 0 && assetServices[0] != nil {
 		group.POST("/extract-ai", echoTikExtractHandler(service, assetServices[0]))
 	}
+	group.POST("/link", echoTikLinkHandler(service))
+}
+
+type echoTikLinkInput struct { ShareURL string `json:"share_url"` }
+
+func echoTikLinkHandler(service *identity.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+		defer cancel()
+		raw, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+		var in echoTikLinkInput
+		if err := decodeLimitedJSON(c, &in, 16*1024); err != nil || !validTikTokShareURL(in.ShareURL) {
+			fail(c, 400, "INVALID_ARGUMENT", "请输入有效的 TikTok 商品分享链接", "correct")
+			return
+		}
+		var output echoTikItemView
+		err := service.Authorized(ctx, raw, c.Writer.Header().Get("X-Request-ID"), "runEchoTikCollection", func(sc *identity.Scope) error {
+			vault, err := newCredentialVault(os.Getenv("TAPAMS_CREDENTIAL_KEY"))
+			if err != nil { return err }
+			credentials, err := loadEchoTikCredentials(ctx, sc, vault)
+			if err != nil { return err }
+			output, err = collectEchoTikLink(ctx, service.Pool(), sc.OrganizationID(), credentials, strings.TrimSpace(in.ShareURL))
+			return err
+		})
+		switch {
+		case err == nil:
+			c.JSON(http.StatusOK, output)
+		case errors.Is(err, identity.ErrInput):
+			fail(c, 400, "INVALID_ARGUMENT", "TikTok 链接或商品数据无效", "correct")
+		case errors.Is(err, identity.ErrDenied):
+			fail(c, 403, "FORBIDDEN", "没有同行链接采集权限", "contact_admin")
+		case errors.Is(err, identity.ErrCredential):
+			fail(c, 401, "SESSION_EXPIRED", "会话已过期", "refresh")
+		default:
+			fail(c, 503, "UPSTREAM_UNAVAILABLE", "TikTok 商品详情暂时无法采集，请稍后重试", "wait")
+		}
+	}
+}
+
+func validTikTokShareURL(raw string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" { return false }
+	host := strings.ToLower(parsed.Hostname())
+	return host == "tiktok.com" || strings.HasSuffix(host, ".tiktok.com")
+}
+
+func collectEchoTikLink(ctx context.Context, pool *pgxpool.Pool, org uuid.UUID, credentials echoTikCredentials, shareURL string) (echoTikItemView, error) {
+	productID, err := fetchEchoTikProductID(ctx, credentials, shareURL)
+	if err != nil { return echoTikItemView{}, err }
+	existing, err := findEchoTikItem(ctx, pool, org, productID)
+	if err == nil && existing.Status == "success" {
+		var existingImages []string
+		_ = json.Unmarshal(existing.ImageURLs, &existingImages)
+		if len(existingImages) > 0 { return echoTikItemViewFromRow(existing), nil }
+	}
+	detail, err := fetchEchoTikDetail(ctx, credentials, productID)
+	if err != nil { return echoTikItemView{}, err }
+	name, _ := detail["product_name"].(string)
+	region, _ := detail["region"].(string)
+	category := firstDetailString(detail, "category_l3_id", "category_l2_id", "category_id")
+	payload := make(map[string]any, len(detail)+1)
+	for key, value := range detail { payload[key] = value }
+	payload["share_url"] = shareURL
+	candidate := echoTikCandidate{ProductID: productID, ProductName: name, Region: region, CategoryKey: category, Keyword: "同行链接", Board: "link", Payload: payload}
+	images, imageErr := downloadEchoTikCovers(ctx, credentials, extractEchoTikImages(detail))
+	var lastError *string
+	if imageErr != nil { lastError = ptrString("商品详情已采集，但图片暂不可用：" + imageErr.Error()) }
+	if err := saveEchoTikItem(ctx, pool, org, candidate, "success", detail, images, lastError); err != nil { return echoTikItemView{}, err }
+	row, err := findEchoTikItem(ctx, pool, org, productID)
+	if err != nil { return echoTikItemView{}, err }
+	return echoTikItemViewFromRow(row), nil
+}
+
+func firstDetailString(detail map[string]any, keys ...string) string {
+	for _, key := range keys { if value, ok := detail[key].(string); ok && strings.TrimSpace(value) != "" { return value } }
+	return ""
+}
+
+func fetchEchoTikProductID(ctx context.Context, credentials echoTikCredentials, shareURL string) (string, error) {
+	endpoint := "https://open.echotik.live/api/v3/realtime/extract_product_id?" + url.Values{"share_url": {shareURL}}.Encode()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil { return "", err }
+	request.SetBasicAuth(credentials.Username, credentials.Password)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil { return "", err }
+	defer response.Body.Close()
+	var body struct { Code int `json:"code"`; Message string `json:"message"`; Data struct { ProductID string `json:"productId"` } `json:"data"` }
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil { return "", err }
+	if response.StatusCode >= 300 || body.Code != 0 || strings.TrimSpace(body.Data.ProductID) == "" { return "", fmt.Errorf("EchoTik 商品链接解析失败：%s", body.Message) }
+	return strings.TrimSpace(body.Data.ProductID), nil
 }
 
 type echoTikExtractInput struct {
@@ -378,7 +469,7 @@ func executeEchoTik(ctx context.Context, pool *pgxpool.Pool, org uuid.UUID, runI
 func withEchoTikTx(ctx context.Context,pool *pgxpool.Pool,org uuid.UUID,fn func(*db.Queries)error)error{tx,err:=pool.Begin(ctx);if err!=nil{return err};q:=db.New(tx);if err=q.BindOrganization(ctx,org.String());err!=nil{_ = tx.Rollback(ctx);return err};if err=fn(q);err!=nil{_ = tx.Rollback(ctx);return err};return tx.Commit(ctx)}
 
 func findEchoTikItem(ctx context.Context,pool *pgxpool.Pool,org uuid.UUID,externalID string)(db.EchoTikItemRow,error){var out db.EchoTikItemRow;err:=withEchoTikTx(ctx,pool,org,func(q *db.Queries)error{return q.FindEchoTikItemByExternalID(ctx,pgtype.UUID{Bytes:org,Valid:true},externalID,&out)});return out,err}
-func saveEchoTikItem(ctx context.Context,pool *pgxpool.Pool,org uuid.UUID,candidate echoTikCandidate,status string,detail map[string]any,images []string,lastError *string)error{payload,_:=json.Marshal(candidate.Payload);detailJSON,_:=json.Marshal(detail);imagesJSON,_:=json.Marshal(images);return withEchoTikTx(ctx,pool,org,func(q *db.Queries)error{_,err:=q.UpsertEchoTikItem(ctx,pgtype.UUID{Bytes:uuid.New(),Valid:true},pgtype.UUID{Bytes:org,Valid:true},candidate.ProductID,candidate.ProductName,candidate.Region,candidate.Keyword,candidate.Keyword,candidate.Board,status,candidate.Rank,payload,detailJSON,imagesJSON,lastError);return err})}
+func saveEchoTikItem(ctx context.Context,pool *pgxpool.Pool,org uuid.UUID,candidate echoTikCandidate,status string,detail map[string]any,images []string,lastError *string)error{payload,_:=json.Marshal(candidate.Payload);detailJSON,_:=json.Marshal(detail);imagesJSON,_:=json.Marshal(images);category:=candidate.CategoryKey;if category==""{category=candidate.Keyword};return withEchoTikTx(ctx,pool,org,func(q *db.Queries)error{_,err:=q.UpsertEchoTikItem(ctx,pgtype.UUID{Bytes:uuid.New(),Valid:true},pgtype.UUID{Bytes:org,Valid:true},candidate.ProductID,candidate.ProductName,candidate.Region,category,candidate.Keyword,candidate.Board,status,candidate.Rank,payload,detailJSON,imagesJSON,lastError);return err})}
 
 func fetchEchoTikGlobal(ctx context.Context,credentials echoTikCredentials,keyword,board string,cfg echoTikStrategyConfig)([]echoTikCandidate,error){regions:=cfg.Regions;if len(regions)==0||strings.EqualFold(regions[0],"global"){regions=echoTikRegions};type result struct{items []echoTikCandidate;err error};ch:=make(chan result,len(regions));var wg sync.WaitGroup;for _,region:=range regions{region:=region;wg.Add(1);go func(){defer wg.Done();items,err:=fetchEchoTikRegion(ctx,credentials,region,keyword,board,cfg);ch<-result{items,err}}()};wg.Wait();close(ch);merged:=map[string]echoTikCandidate{};var firstErr error;for item:=range ch{if item.err!=nil{firstErr=item.err;continue};for _,candidate:=range item.items{if _,ok:=merged[candidate.ProductID];!ok{merged[candidate.ProductID]=candidate}}};out:=make([]echoTikCandidate,0,len(merged));for _,item:=range merged{out=append(out,item)};sort.SliceStable(out,func(i,j int)bool{return numericEcho(out[j].Payload["total_sale_cnt"])-numericEcho(out[i].Payload["total_sale_cnt"])>0});if len(out)>cfg.TargetCount{out=out[:cfg.TargetCount]};if len(out)==0&&firstErr!=nil{return nil,firstErr};return out,nil}
 

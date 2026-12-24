@@ -27,6 +27,7 @@ type EchoTikRunRow struct {
 type EchoTikItemRow struct {
 	ID pgtype.UUID
 	ExternalProductID, ProductName, Region, CategoryKey, Keyword, Board, Status string
+	FailureCount int32
 	RankNo pgtype.Int4
 	Payload, Detail, ImageURLs []byte
 	LastError *string
@@ -70,30 +71,30 @@ func (q *Queries) UpdateEchoTikRun(ctx context.Context, orgID, id pgtype.UUID, s
 
 func (q *Queries) UpsertEchoTikItem(ctx context.Context, id, orgID pgtype.UUID, externalID, name, region, categoryKey, keyword, board, status string, rankNo any, payload, detail, imageURLs []byte, lastError *string) (EchoTikItemRow, error) {
 	var row EchoTikItemRow
-	err := q.db.QueryRow(ctx, `INSERT INTO app.echotik_items(id,org_id,external_product_id,product_name,region,category_key,keyword,board,rank_no,status,payload,detail,image_urls,last_error,collected_at)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,CASE WHEN $10='success' THEN clock_timestamp() ELSE NULL END)
-ON CONFLICT (org_id,provider,external_product_id) DO UPDATE SET product_name=EXCLUDED.product_name,region=EXCLUDED.region,category_key=EXCLUDED.category_key,keyword=EXCLUDED.keyword,board=EXCLUDED.board,rank_no=EXCLUDED.rank_no,payload=EXCLUDED.payload,detail=CASE WHEN EXCLUDED.status='success' THEN EXCLUDED.detail ELSE app.echotik_items.detail END,image_urls=CASE WHEN EXCLUDED.status='success' THEN EXCLUDED.image_urls ELSE app.echotik_items.image_urls END,status=EXCLUDED.status,last_error=EXCLUDED.last_error,last_seen_at=clock_timestamp(),collected_at=CASE WHEN EXCLUDED.status='success' THEN clock_timestamp() ELSE app.echotik_items.collected_at END
-RETURNING id,external_product_id,product_name,region,category_key,keyword,board,rank_no,status,payload,detail,image_urls,last_error,first_seen_at,last_seen_at,collected_at`, id,orgID,externalID,name,region,categoryKey,keyword,board,rankNo,status,payload,detail,imageURLs,lastError).Scan(&row.ID,&row.ExternalProductID,&row.ProductName,&row.Region,&row.CategoryKey,&row.Keyword,&row.Board,&row.RankNo,&row.Status,&row.Payload,&row.Detail,&row.ImageURLs,&row.LastError,&row.FirstSeenAt,&row.LastSeenAt,&row.CollectedAt)
+	err := q.db.QueryRow(ctx, `INSERT INTO app.echotik_items(id,org_id,external_product_id,product_name,region,category_key,keyword,board,rank_no,status,payload,detail,image_urls,last_error,failure_count,collected_at)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,CASE WHEN $10='failed' THEN 1 ELSE 0 END,CASE WHEN $10='success' THEN clock_timestamp() ELSE NULL END)
+ON CONFLICT (org_id,provider,external_product_id) DO UPDATE SET product_name=EXCLUDED.product_name,region=EXCLUDED.region,category_key=EXCLUDED.category_key,keyword=EXCLUDED.keyword,board=EXCLUDED.board,rank_no=EXCLUDED.rank_no,payload=EXCLUDED.payload,detail=CASE WHEN EXCLUDED.status='success' THEN EXCLUDED.detail ELSE app.echotik_items.detail END,image_urls=CASE WHEN EXCLUDED.status='success' THEN EXCLUDED.image_urls ELSE '[]'::jsonb END,status=EXCLUDED.status,last_error=EXCLUDED.last_error,failure_count=CASE WHEN EXCLUDED.status='failed' THEN LEAST(app.echotik_items.failure_count+1,3) ELSE 0 END,last_seen_at=clock_timestamp(),collected_at=CASE WHEN EXCLUDED.status='success' THEN clock_timestamp() ELSE app.echotik_items.collected_at END
+RETURNING id,external_product_id,product_name,region,category_key,keyword,board,rank_no,status,payload,detail,image_urls,last_error,failure_count,first_seen_at,last_seen_at,collected_at`, id,orgID,externalID,name,region,categoryKey,keyword,board,rankNo,status,payload,detail,imageURLs,lastError).Scan(&row.ID,&row.ExternalProductID,&row.ProductName,&row.Region,&row.CategoryKey,&row.Keyword,&row.Board,&row.RankNo,&row.Status,&row.Payload,&row.Detail,&row.ImageURLs,&row.LastError,&row.FailureCount,&row.FirstSeenAt,&row.LastSeenAt,&row.CollectedAt)
 	return row, err
 }
 
 func (q *Queries) ListEchoTikItems(ctx context.Context, orgID pgtype.UUID, limit, offset int32) ([]EchoTikItemRow, error) {
-	rows, err := q.db.Query(ctx, `SELECT id,external_product_id,product_name,region,category_key,keyword,board,rank_no,status,payload,detail,image_urls,last_error,first_seen_at,last_seen_at,collected_at FROM app.echotik_items WHERE org_id=$1 ORDER BY last_seen_at DESC,id DESC LIMIT $2 OFFSET $3`, orgID,limit,offset)
+	rows, err := q.db.Query(ctx, `SELECT id,external_product_id,product_name,region,category_key,keyword,board,rank_no,status,payload,detail,image_urls,last_error,failure_count,first_seen_at,last_seen_at,collected_at FROM app.echotik_items WHERE org_id=$1 AND status='success' ORDER BY last_seen_at DESC,id DESC LIMIT $2 OFFSET $3`, orgID,limit,offset)
 	if err != nil { return nil, err }
 	defer rows.Close()
 	result := make([]EchoTikItemRow,0)
-	for rows.Next() { var row EchoTikItemRow; if err:=rows.Scan(&row.ID,&row.ExternalProductID,&row.ProductName,&row.Region,&row.CategoryKey,&row.Keyword,&row.Board,&row.RankNo,&row.Status,&row.Payload,&row.Detail,&row.ImageURLs,&row.LastError,&row.FirstSeenAt,&row.LastSeenAt,&row.CollectedAt); err!=nil{return nil,err}; result=append(result,row) }
+	for rows.Next() { var row EchoTikItemRow; if err:=rows.Scan(&row.ID,&row.ExternalProductID,&row.ProductName,&row.Region,&row.CategoryKey,&row.Keyword,&row.Board,&row.RankNo,&row.Status,&row.Payload,&row.Detail,&row.ImageURLs,&row.LastError,&row.FailureCount,&row.FirstSeenAt,&row.LastSeenAt,&row.CollectedAt); err!=nil{return nil,err}; result=append(result,row) }
 	return result, rows.Err()
 }
 
 func (q *Queries) GetEchoTikItem(ctx context.Context, orgID, id pgtype.UUID) (EchoTikItemRow, error) {
 	var row EchoTikItemRow
-	err:=q.db.QueryRow(ctx, `SELECT id,external_product_id,product_name,region,category_key,keyword,board,rank_no,status,payload,detail,image_urls,last_error,first_seen_at,last_seen_at,collected_at FROM app.echotik_items WHERE org_id=$1 AND id=$2`,orgID,id).Scan(&row.ID,&row.ExternalProductID,&row.ProductName,&row.Region,&row.CategoryKey,&row.Keyword,&row.Board,&row.RankNo,&row.Status,&row.Payload,&row.Detail,&row.ImageURLs,&row.LastError,&row.FirstSeenAt,&row.LastSeenAt,&row.CollectedAt)
+	err:=q.db.QueryRow(ctx, `SELECT id,external_product_id,product_name,region,category_key,keyword,board,rank_no,status,payload,detail,image_urls,last_error,failure_count,first_seen_at,last_seen_at,collected_at FROM app.echotik_items WHERE org_id=$1 AND id=$2`,orgID,id).Scan(&row.ID,&row.ExternalProductID,&row.ProductName,&row.Region,&row.CategoryKey,&row.Keyword,&row.Board,&row.RankNo,&row.Status,&row.Payload,&row.Detail,&row.ImageURLs,&row.LastError,&row.FailureCount,&row.FirstSeenAt,&row.LastSeenAt,&row.CollectedAt)
 	return row,err
 }
 
 func (q *Queries) FindEchoTikItemByExternalID(ctx context.Context, orgID pgtype.UUID, externalID string, out *EchoTikItemRow) error {
-	return q.db.QueryRow(ctx, `SELECT id,external_product_id,product_name,region,category_key,keyword,board,rank_no,status,payload,detail,image_urls,last_error,first_seen_at,last_seen_at,collected_at FROM app.echotik_items WHERE org_id=$1 AND provider='echotik' AND external_product_id=$2`, orgID, externalID).Scan(&out.ID,&out.ExternalProductID,&out.ProductName,&out.Region,&out.CategoryKey,&out.Keyword,&out.Board,&out.RankNo,&out.Status,&out.Payload,&out.Detail,&out.ImageURLs,&out.LastError,&out.FirstSeenAt,&out.LastSeenAt,&out.CollectedAt)
+	return q.db.QueryRow(ctx, `SELECT id,external_product_id,product_name,region,category_key,keyword,board,rank_no,status,payload,detail,image_urls,last_error,failure_count,first_seen_at,last_seen_at,collected_at FROM app.echotik_items WHERE org_id=$1 AND provider='echotik' AND external_product_id=$2`, orgID, externalID).Scan(&out.ID,&out.ExternalProductID,&out.ProductName,&out.Region,&out.CategoryKey,&out.Keyword,&out.Board,&out.RankNo,&out.Status,&out.Payload,&out.Detail,&out.ImageURLs,&out.LastError,&out.FailureCount,&out.FirstSeenAt,&out.LastSeenAt,&out.CollectedAt)
 }
 
 func (q *Queries) GetEchoTikRun(ctx context.Context, orgID, id pgtype.UUID, out *EchoTikRunRow) error {

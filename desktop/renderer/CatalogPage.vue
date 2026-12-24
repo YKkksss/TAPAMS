@@ -240,6 +240,7 @@ async function loadRemoteCatalog(preferredId = ''): Promise<void> {
       state.product_drafts[product.id] = draftFromProduct(product)
       await loadRemoteTemplates(product)
     }
+    closeTemplateEditor(state, false)
     state.selected_key = remote.some(item => item.id === preferredId) ? preferredId : remote[0].id
     state.selected_tab = 'product'
   }
@@ -439,6 +440,8 @@ function variantGeneralErrors(): CatalogFieldError[] {
 }
 
 function chooseProduct(key: string): void {
+  // 切换商品时关闭当前编辑器，但保留草稿；不能让上一个商品的编辑器继续显示。
+  closeTemplateEditor(state, false)
   if (!selectCatalogKey(state, key)) return
   selectCatalogTab(state, 'product')
   productErrors.value = []

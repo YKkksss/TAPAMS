@@ -10,6 +10,7 @@ import (
 	"github.com/hibiken/asynq"
 
 	"tapams/server/internal/creative"
+	"tapams/server/internal/httpapi"
 	"tapams/server/internal/platform"
 	"tapams/server/internal/queue"
 )
@@ -41,7 +42,8 @@ func run() error {
 		return err
 	}
 	publisher := queue.NewPublisher(services.Postgres, services.Redis, queue.PublisherConfig{})
-	go creative.Run(ctx, services.Postgres, services.Storage)
+	// 创作队列需要读取组织内的生图凭据；仅运行模拟模式会让真实 AI 抠图永久停在等待状态。
+	go creative.RunQueue(ctx, services.Postgres, services.Storage, httpapi.StudioProvider)
 	go func() {
 		if err := publisher.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("Outbox 发布器退出", "error", err)

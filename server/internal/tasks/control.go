@@ -202,7 +202,14 @@ func Execute(ctx context.Context, sc *identity.Scope, c Command) (Receipt, error
 		if !slices.Contains(step.AllowedActions, action) {
 			return out, ErrConflict
 		}
-		n, err = q.RequeueStep(ctx, db.RequeueStepParams{OrgID: org, ID: target, RowVersion: c.Version})
+		if step.Kind == "generate" && step.Executor == "cloud" && action == "retry" {
+			// 创作步骤由 creative.RunQueue 领取 waiting_external；不能重置为 queued，
+			// 否则会被通用 Outbox 消费者判定为未注册云处理器。
+			err = q.CreativeControl(ctx, sc.OrganizationID(), uuid.UUID(batch.Bytes), true)
+			n = 1
+		} else {
+			n, err = q.RequeueStep(ctx, db.RequeueStepParams{OrgID: org, ID: target, RowVersion: c.Version})
+		}
 		if err != nil {
 			return out, err
 		}

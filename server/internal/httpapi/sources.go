@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"tapams/server/internal/creative"
 	"tapams/server/internal/identity"
 	"tapams/server/internal/sourcing"
 )
@@ -97,6 +98,8 @@ func sourceHandler(service *identity.Service, op string) gin.HandlerFunc {
 			fail(c, 404, "NOT_FOUND", "素材不存在", "correct")
 		case errors.Is(err, sourcing.ErrConflict):
 			fail(c, 409, "SOURCE_CONFLICT", "素材已变更或未完成核验", "refresh")
+		case errors.Is(err, creative.ErrExtractionInProgress):
+			fail(c, 409, "EXTRACTION_IN_PROGRESS", "当前商品已有抠图任务进行中，请等本次任务结束后再进行抠图操作。", "wait")
 		default:
 			fail(c, 503, "UPSTREAM_UNAVAILABLE", "服务暂不可用", "wait")
 		}

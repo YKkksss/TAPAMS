@@ -14,6 +14,8 @@ import (
 )
 
 var Invalid = errors.New("创作参数或参考印花无效")
+var ErrExtractionInProgress = errors.New("当前商品已有抠图任务进行中")
+var ErrExtractionAlreadySucceeded = errors.New("当前商品已有成功抠取印花记录")
 
 type Settings struct {
 	Key         uuid.UUID   `json:"request_key"`
@@ -30,6 +32,7 @@ type Settings struct {
 	Strength    int         `json:"strength"`
 	Seed        int64       `json:"seed"`
 	Transparent bool        `json:"transparent"`
+	ProductID   string      `json:"product_id,omitempty"`
 }
 
 func (s Settings) valid() bool {
@@ -128,18 +131,28 @@ func Create(ctx context.Context, sc *identity.Scope, s Settings) (uuid.UUID, err
 
 // CreateExtraction 创建独立的 AI 抠图批次。它与创作中心共用同一队列、凭据和
 // Suanzhou 请求实现，但不会进入自由生图/印花裂变的参数校验或业务分支。
-func CreateExtraction(ctx context.Context, sc *identity.Scope, source, asset uuid.UUID) (uuid.UUID, error) {
-	if source == uuid.Nil || asset == uuid.Nil {
+func CreateExtraction(ctx context.Context, sc *identity.Scope, source, asset uuid.UUID, productID string, allowDuplicate bool) (uuid.UUID, error) {
+	if source == uuid.Nil || asset == uuid.Nil || strings.TrimSpace(productID) == "" {
 		return uuid.Nil, Invalid
 	}
 	org, member := sc.OrganizationID(), sc.Account().Member
+	active, succeeded, err := sc.Queries().CreativeExtractionStatus(ctx, org, productID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if active {
+		return uuid.Nil, ErrExtractionInProgress
+	}
+	if succeeded && !allowDuplicate {
+		return uuid.Nil, ErrExtractionAlreadySucceeded
+	}
 	refImage, err := sc.Queries().FindPrimarySourceImageID(ctx, db.FindPrimarySourceImageIDParams{OrgID: pg(org), SourceID: pg(source)})
 	if err != nil {
 		return uuid.Nil, Invalid
 	}
 	refImageID := uuid.UUID(refImage.Bytes)
 	settings := Settings{
-		Key: uuid.NewSHA1(org, []byte("extract:"+source.String())), Mode: "extract", Model: "gpt-image-2", Count: 1,
+		Key: uuid.New(), ProductID: productID, Mode: "extract", Model: "gpt-image-2", Count: 1,
 		Width: 1024, Height: 1024, Strength: 0, Transparent: true,
 		Prompt: ExtractionPrompt,
 	}
@@ -155,7 +168,7 @@ func CreateExtraction(ctx context.Context, sc *identity.Scope, source, asset uui
 		Faces: []db.CreativeFace{{Side: "front", Asset: asset, Reference: &refImageID}},
 	}
 	// 使用源素材做幂等键，重复点击不会重复创建任务。
-	key := "studio:extract:" + source.String()
+	key := "studio:extract:" + source.String() + ":" + uuid.New().String()
 	created, err := sc.Queries().CreateCreative(ctx, org, member, id, key, digest[:], raw, []db.CreativeInput{input})
 	if err != nil {
 		return uuid.Nil, err

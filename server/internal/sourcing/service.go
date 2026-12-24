@@ -104,7 +104,8 @@ func ExtractAI(ctx context.Context, sc *identity.Scope, ref Ref) (uuid.UUID, err
 	if item.Category != "garment" {
 		return uuid.Nil, identity.ErrInput
 	}
-	return creative.CreateExtraction(ctx, sc, ref.ID, uuid.UUID(item.Asset.Bytes))
+	// 本地素材没有 EchoTik 商品 ID，使用来源 ID 作为稳定标识；重复成功允许再次抠取，处理中仍由创作服务拦截。
+	return creative.CreateExtraction(ctx, sc, ref.ID, uuid.UUID(item.Asset.Bytes), ref.ID.String(), true)
 }
 
 type Filter struct {

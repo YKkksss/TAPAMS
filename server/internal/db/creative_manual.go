@@ -121,6 +121,20 @@ func (q *Queries) CreateCreative(ctx context.Context, org, member, id uuid.UUID,
 	}
 	return id, nil
 }
+
+// CreativeExtractionStatus 返回某个 EchoTik 商品的抠图任务状态。
+// 处理中优先于成功，避免用户在已有任务尚未结束时再次提交。
+func (q *Queries) CreativeExtractionStatus(ctx context.Context, org uuid.UUID, productID string) (active, succeeded bool, err error) {
+	err = q.db.QueryRow(ctx, `
+SELECT
+  COALESCE(bool_or(s.state IN ('created','queued','running','waiting_external','waiting_device','uncertain')),false),
+  COALESCE(bool_or(s.state='succeeded'),false)
+FROM app.batches b
+JOIN app.steps s ON s.org_id=b.org_id AND s.batch_id=b.id
+WHERE b.org_id=$1 AND b.kind='generate' AND b.selection->>'mode'='extract'
+  AND b.selection->>'product_id'=$2`, org, productID).Scan(&active, &succeeded)
+	return
+}
 func (q *Queries) CreativeHistory(ctx context.Context, org, id uuid.UUID, before time.Time) ([]CreativeJob, error) {
 	rows, err := q.db.Query(ctx, `SELECT b.id,b.created_by,b.created_at,b.selection,b.state,
  jsonb_agg(jsonb_build_object('id',s.id,'state',s.state,'input',s.input,

@@ -251,7 +251,8 @@ func fetchEchoTikProductID(ctx context.Context, credentials echoTikCredentials, 
 }
 
 type echoTikExtractInput struct {
-	Images []echoTikExtractImage `json:"images"`
+	Images         []echoTikExtractImage `json:"images"`
+	AllowDuplicate bool                  `json:"allow_duplicate"`
 }
 
 type echoTikExtractImage struct {
@@ -290,7 +291,7 @@ func echoTikExtractHandler(service *identity.Service, assetService *assets.Servi
 				if !containsString(item.ImageURLs, image.ImageURL) {
 					return identity.ErrInput
 				}
-				id, err := createEchoTikExtraction(ctx, sc, assetService, item, image.ImageURL)
+				id, err := createEchoTikExtraction(ctx, sc, assetService, item, image.ImageURL, in.AllowDuplicate)
 				if err != nil {
 					return err
 				}
@@ -308,6 +309,10 @@ func echoTikExtractHandler(service *identity.Service, assetService *assets.Servi
 			fail(c, 403, "FORBIDDEN", "没有 AI 抠图权限", "contact_admin")
 		case errors.Is(err, identity.ErrCredential):
 			fail(c, 401, "SESSION_EXPIRED", "会话已过期", "refresh")
+		case errors.Is(err, creative.ErrExtractionInProgress):
+			fail(c, 409, "EXTRACTION_IN_PROGRESS", "当前商品已有抠图任务进行中，请等本次任务结束后再进行抠图操作。", "wait")
+		case errors.Is(err, creative.ErrExtractionAlreadySucceeded):
+			fail(c, 409, "EXTRACTION_ALREADY_SUCCEEDED", "当前商品已有成功抠取印花记录，是否再次进行抠取印花操作？", "confirm")
 		default:
 			slog.Error("EchoTik AI 抠图提交失败", "request_id", c.Writer.Header().Get("X-Request-ID"), "error_type", fmt.Sprintf("%T", err), "error", err.Error())
 			fail(c, 503, "UPSTREAM_UNAVAILABLE", "AI 抠图任务暂时无法提交，请稍后重试", "wait")
@@ -324,7 +329,7 @@ func containsString(values []string, target string) bool {
 	return false
 }
 
-func createEchoTikExtraction(ctx context.Context, sc *identity.Scope, assetService *assets.Service, item echoTikItemView, imageURL string) (uuid.UUID, error) {
+func createEchoTikExtraction(ctx context.Context, sc *identity.Scope, assetService *assets.Service, item echoTikItemView, imageURL string, allowDuplicate bool) (uuid.UUID, error) {
 	parsed, err := url.Parse(imageURL)
 	if err != nil || parsed.Scheme != "https" || parsed.Host != "echosell-images.tos-ap-southeast-1.volces.com" {
 		return uuid.Nil, identity.ErrInput
@@ -374,7 +379,7 @@ func createEchoTikExtraction(ctx context.Context, sc *identity.Scope, assetServi
 	if err != nil {
 		return uuid.Nil, err
 	}
-	return creative.CreateExtraction(ctx, sc, receipt.Item.ID, asset.ID)
+	return creative.CreateExtraction(ctx, sc, receipt.Item.ID, asset.ID, item.ExternalProductID, allowDuplicate)
 }
 
 func putEchoTikAsset(ctx context.Context, uploadURL, mimeType string, data []byte) error {

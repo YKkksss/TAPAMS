@@ -114,7 +114,12 @@ async function extractSelected(images:ReadonlyArray<SelectedImage>=selectedImage
   if(extracting.value||!images.length)return
   extracting.value=true
   error.value=''
-  const result=await window.pod.echotik('extract',{images:images.map(image=>({item_id:image.item_id,image_url:image.image_url}))})
+  const payload={images:images.map(image=>({item_id:image.item_id,image_url:image.image_url}))}
+  let result=await window.pod.echotik('extract',{...payload,allow_duplicate:false})
+  if(!result.ok&&result.code==='EXTRACTION_ALREADY_SUCCEEDED'){
+    const confirmed=window.confirm(result.detail||'当前商品已有成功抠取印花记录，是否再次进行抠取印花操作？')
+    if(confirmed) result=await window.pod.echotik('extract',{...payload,allow_duplicate:true})
+  }
   if(result.ok){
     const value=result.value as {ids?:string[];submitted?:number}
     const count=value.submitted||value.ids?.length||images.length
@@ -122,7 +127,9 @@ async function extractSelected(images:ReadonlyArray<SelectedImage>=selectedImage
     const submitted=new Set(images.map(image=>image.key))
     selectedImages.value=selectedImages.value.filter(image=>!submitted.has(image.key))
     closeDetail()
-  }else error.value=result.error==='denied'?'当前账号没有提取权限。':'AI 抠图任务提交失败，请稍后重试。'
+  }else error.value=result.error==='denied'
+    ? '当前账号没有提取权限。'
+    : (result.detail||'AI 抠图任务提交失败，请稍后重试。')
   extracting.value=false
 }
 onMounted(()=>{void loadCollection()})

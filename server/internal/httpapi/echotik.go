@@ -114,6 +114,9 @@ func defaultEchoTikConfig() echoTikStrategyConfig {
 
 func normalizeEchoTikConfig(in echoTikStrategyConfig) (echoTikStrategyConfig, error) {
 	if len(in.Regions) == 0 { in.Regions = []string{"global"} }
+	// 采集记录按商品 ID 去重是选品流程的固定规则，不能被旧配置中的 false 关闭。
+	// 即使用户没有重新保存策略，历史配置也会在本次运行时自动修正。
+	in.SkipCollected = true
 	if len(in.Keywords) == 0 || len(in.Keywords) > 20 || len(in.Boards) == 0 || len(in.Boards) > 3 { return in, identity.ErrInput }
 	if in.TargetCount < 1 || in.TargetCount > 100 { return in, identity.ErrInput }
 	if in.MaxPages < 1 || in.MaxPages > 100 { return in, identity.ErrInput }
@@ -510,7 +513,7 @@ func executeEchoTik(ctx context.Context, pool *pgxpool.Pool, org uuid.UUID, runI
 	var runError *string
 	for _,keyword:=range cfg.Keywords {for _,board:=range cfg.Boards {items,err:=fetchEchoTikGlobal(ctx,credentials,keyword,board,cfg);if err!=nil{failed++;if runError==nil{runError=ptrString(fmt.Sprintf("%s/%s：%v",keyword,board,err))};continue};products=append(products,items...)}}
 	seen:=map[string]bool{};newCount,skipCount,total:=int32(0),int32(0),int32(0)
-	for _,candidate:=range products {if seen[candidate.ProductID]{continue};seen[candidate.ProductID]=true;total++;existing,err:=findEchoTikItem(ctx,pool,org,candidate.ProductID);if err==nil&&existing.Status=="success"&&cfg.SkipCollected{var existingImages []string;_ = json.Unmarshal(existing.ImageURLs,&existingImages);if len(existingImages)>0{skipCount++;continue}};detail,err:=fetchEchoTikDetail(ctx,credentials,candidate.ProductID);if err!=nil{failed++;if runError==nil{runError=ptrString("商品详情："+err.Error())};_ = saveEchoTikItem(ctx,pool,org,candidate,"failed",nil,nil,ptrString(err.Error()));continue};images, imageErr:=downloadEchoTikCovers(ctx,credentials,extractEchoTikImages(detail));var lastError *string;if imageErr!=nil{failed++;lastError=ptrString("商品详情已采集，但图片暂不可用："+imageErr.Error());if runError==nil{runError=lastError}};if err:=saveEchoTikItem(ctx,pool,org,candidate,"success",detail,images,lastError);err!=nil{failed++;if runError==nil{runError=ptrString("保存商品："+err.Error())};continue};newCount++}
+	for _,candidate:=range products {if seen[candidate.ProductID]{continue};seen[candidate.ProductID]=true;total++;existing,err:=findEchoTikItem(ctx,pool,org,candidate.ProductID);isExisting:=err==nil;if err==nil&&existing.Status=="success"&&cfg.SkipCollected{var existingImages []string;_ = json.Unmarshal(existing.ImageURLs,&existingImages);if len(existingImages)>0{skipCount++;continue}};detail,err:=fetchEchoTikDetail(ctx,credentials,candidate.ProductID);if err!=nil{failed++;if runError==nil{runError=ptrString("商品详情："+err.Error())}; _ = saveEchoTikItem(ctx,pool,org,candidate,"failed",nil,nil,ptrString(err.Error()));continue};images, imageErr:=downloadEchoTikCovers(ctx,credentials,extractEchoTikImages(detail));var lastError *string;if imageErr!=nil{failed++;lastError=ptrString("商品详情已采集，但图片暂不可用："+imageErr.Error());if runError==nil{runError=lastError}};if err:=saveEchoTikItem(ctx,pool,org,candidate,"success",detail,images,lastError);err!=nil{failed++;if runError==nil{runError=ptrString("保存商品："+err.Error())};continue};if !isExisting {newCount++}}
 	state:="succeeded";if failed>0{state="partial_failed"};setRun(state,total,newCount,skipCount,int32(failed),runError,pgtype.Timestamptz{},pgtype.Timestamptz{Time:time.Now(),Valid:true})
 }
 

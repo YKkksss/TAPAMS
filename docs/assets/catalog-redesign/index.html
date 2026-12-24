@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>商品库与组合发布稿 · 设计评审图册</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#070d11;color:#e9f2f4;font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;display:grid;height:100dvh;grid-template-rows:auto 1fr auto}
+header,footer,.tools{display:flex;align-items:center;gap:12px}
+header,footer{padding:12px 22px;background:#10191f;border-bottom:1px solid #26343c}
+footer{border:0;border-top:1px solid #26343c}
+h1{margin:0;font-size:17px}
+select,button,a{color:inherit;font:inherit;background:#16242d;border:1px solid #36484e;border-radius:7px;padding:7px 12px;cursor:pointer;white-space:nowrap;text-decoration:none}
+:focus-visible{outline:2px solid #67ddd5;outline-offset:3px}
+button:hover:not(:disabled),a:hover{background:#1f3940}
+button:disabled{opacity:.42;cursor:default}
+.tools{margin-left:auto;gap:8px}
+#count{color:#67ddd5;font-variant-numeric:tabular-nums;min-width:55px;text-align:center}
+#frame{position:relative;min-height:0;overflow:auto;display:grid;place-items:center}
+img{position:absolute;display:block;max-width:100%;max-height:100%;cursor:zoom-in}
+#frame.big{display:block}
+.big img{position:static;max-width:none;max-height:none;cursor:zoom-out}
+small{color:#9fb2bf;font-size:12px}
+#note{color:#cad6dd}
+#next:not(:disabled){background:#67ddd5;color:#08292c;font-weight:600}
+@media(max-width:960px){header,footer{flex-wrap:wrap;gap:8px;padding:10px 12px}.tools{margin-left:0;flex-wrap:wrap}#note{width:100%;font-size:13px}header .tools{width:100%}select{flex:1;min-width:0}h1{font-size:15px}}
+@media(max-width:520px){header small{display:none}button,a,select{font-size:13px;padding:6px 9px}}
+</style>
+<header>
+<h1>商品库与组合发布稿</h1><small>产品评审稿 V2.0 · 静态示意</small>
+<div class="tools"><select id="pages" aria-label="按业务步骤跳转"></select><button id="zoom">放大</button><a id="raw" target="_blank" rel="noopener">原图</a></div>
+</header>
+<main id="frame"><img id="picture" alt=""></main>
+<footer><div id="note" aria-live="polite"></div><div class="tools"><button id="prev" title="上一张（左方向键）">上一张</button><b id="count"></b><button id="next" title="下一张（右方向键）">下一张</button></div></footer>
+<script>
+const views = [
+ ['01-library','本商品素材与展示模板','同一商品统一管理底图。每套模板可跨色挑选，图序独立。'],
+ ['02-regions','标记可印区','按照片里的衣服标区。两个区域在同一画布上，合成一张图。'],
+ ['03-builder','自由选图与主图排序','第 1 张是主图。保留 7 张贴图和 2 张原样图，支持原位替换。'],
+ ['06-prints','选择已审核印花','P01 的正面和背面算一套。跨页选择后仍可查看两面的图案。'],
+ ['07-templates','比较展示模板','用同一套印花比较 3 套模板，点开任一套可核对完整图序。'],
+ ['08-pairs','确认印花与模板组合','取消野莓花园和白底平铺这一格后，6 个组合保留 5 个。'],
+ ['04-proof','检查成图与缺色提示','棕色已有素材，尚未指定买家选色图。可先预览，补齐后再生成。'],
+ ['05-sku','补齐棕色 SKU 图','核对 3 套模板的引用范围，保存后回到夏日混色的第 3 张。'],
+ ['09-editor','微调本图 · 深色桌面','蓝色光板的正面印花缩至 92%，上移 2%。其他图片和共享模板不变。'],
+ ['16-light','微调本图 · 浅色小窗','同一张蓝色光板的 1000 × 720 小窗口方案。切换布局后保留微调。'],
+ ['10-queue','批量生成进度','3 份已生成、1 份处理中、1 份失败。修复问题后仅重试失败项。'],
+ ['11-drafts','发布稿管理','5 份稿全部完成。选中其中 3 份准备分配目标店铺。'],
+ ['12-detail','查看成品与来源','按稿号核对图片、标题、生产资料和原模板。需要调整时另存新稿。'],
+ ['13-shops','分配目标店铺','D01 选 A、B，D02 选 B、C，D03 只选 A。共 5 条模拟任务。'],
+ ['14-confirm','核对模拟提交范围','按稿和按店交叉核对数量。此处模拟规则不代表真实店铺的限制。'],
+ ['15-results','逐店核对模拟结果','D02/C 明确失败，可修复后重试。D03/A 结果未知，先核实。']
+]
+const el = id => document.getElementById(id)
+const frame=el('frame'), picture=el('picture'), pages=el('pages')
+views.forEach(([file,name],i)=>pages.add(new Option('图 '+file.slice(0,2)+'　'+name,i)))
+let pos=0
+function zoom(big){
+  frame.classList.toggle('big',big)
+  picture.style.width=big ? Math.max(picture.naturalWidth,frame.clientWidth*1.45)+'px' : ''
+  el('zoom').textContent=big?'适应窗口':'放大'
+  frame.scrollTo(0,0)
+}
+function show(index){
+  pos=Math.min(views.length-1,Math.max(0,index))
+  const [file,name,tip]=views[pos]
+  zoom(false)
+  picture.alt=name
+  picture.src=file+'.png'
+  el('raw').href=picture.src
+  el('count').textContent=(pos+1)+' / '+views.length
+  el('note').textContent=tip
+  pages.selectedIndex=pos
+  el('prev').disabled=pos===0
+  el('next').disabled=pos===views.length-1
+}
+function navigate(index){
+  if(views[index]) location.hash=views[index][0]
+}
+function openPage(){
+  show(views.findIndex(v=>v[0]===location.hash.slice(1)))
+}
+el('prev').onclick=()=>navigate(pos-1)
+el('next').onclick=()=>navigate(pos+1)
+pages.onchange=()=>navigate(pages.selectedIndex)
+el('zoom').onclick=picture.onclick=()=>zoom(!frame.classList.contains('big'))
+addEventListener('hashchange',openPage)
+addEventListener('keydown',event=>{
+  if(event.key==='Escape')zoom(false)
+  if(event.target===pages||event.altKey||event.ctrlKey||event.metaKey)return
+  if(event.key==='ArrowRight'||event.key==='ArrowLeft'){
+    event.preventDefault()
+    navigate(pos+(event.key==='ArrowRight'?1:-1))
+  }
+})
+openPage()
+</script>
+</html>

@@ -169,8 +169,28 @@ func echoTikLinkHandler(service *identity.Service) gin.HandlerFunc {
 		case errors.Is(err, identity.ErrCredential):
 			fail(c, 401, "SESSION_EXPIRED", "会话已过期", "refresh")
 		default:
-			fail(c, 503, "UPSTREAM_UNAVAILABLE", "TikTok 商品详情暂时无法采集，请稍后重试", "wait")
+			// 记录具体阶段错误，但不记录商品链接、用户名或其他凭据，便于定位 EchoTik 的业务拒绝原因。
+			slog.Error("EchoTik 同行链接采集失败",
+				"request_id", c.Writer.Header().Get("X-Request-ID"),
+				"error_type", fmt.Sprintf("%T", err),
+				"error", err,
+			)
+			fail(c, 503, "UPSTREAM_UNAVAILABLE", echoTikLinkFailureMessage(err), "wait")
 		}
+	}
+}
+
+func echoTikLinkFailureMessage(err error) string {
+	message := err.Error()
+	switch {
+	case strings.Contains(message, "商品链接解析失败"):
+		return "EchoTik 无法识别此 TikTok 商品链接，请复制商品详情页链接后重试"
+	case strings.Contains(message, "未返回商品详情"):
+		return "EchoTik 暂未收录该商品，暂时无法采集详情"
+	case strings.Contains(message, "图片"):
+		return "商品详情已找到，但图片暂不可用，请稍后重试"
+	default:
+		return "TikTok 商品详情暂时无法采集，请稍后重试"
 	}
 }
 

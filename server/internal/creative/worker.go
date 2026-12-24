@@ -283,7 +283,8 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 		out.Elapsed = time.Since(start).Milliseconds()
 		return nil
 	}
-	failed := produce() != nil
+	produceErr := produce()
+	failed := produceErr != nil
 	if parent.Err() != nil {
 		return parent.Err()
 	}
@@ -298,6 +299,9 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 		state, reason := "succeeded", ""
 		if failed {
 			state, reason = "failed", "参考图读取、生成或保存失败"
+			if produceErr != nil {
+				reason += "：" + produceErr.Error()
+			}
 			if paid {
 				w.Probe.RequestID = remote.requestID
 				if remote.reason != "" {

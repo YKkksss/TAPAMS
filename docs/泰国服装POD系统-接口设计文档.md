@@ -233,7 +233,7 @@ sequenceDiagram
 | 发布新词库版本<br>`saveRiskTerms` | `PUT /risk-terms` | 管理员 · K · V | Body `TermsIn` | 200 `Terms` | 全量新建词库版本；由检查策略选用，不改历史记录。 |
 | 执行或重新检查印花<br>`runInspection` | `POST /design-versions/{id}/inspections` | 运营 · K | Body `CheckIn` | 202 `Queued` | 后端按授权策略决定可执行的检查；已完成的付费检查不得因页面刷新再次调用。 |
 | 读取各印面检查证据<br>`listInspections` | `GET /design-versions/{id}/inspections` | 登录成员 · 分页 | 无 | 200 `InspectionPage` | 未检测、无风险命中和人工通过是不同状态。 |
-| 终审与发号<br>`reviewDesign` | `POST /design-versions/{id}/reviews` | 审核人员 · K · V | Body `ReviewIn` | 201 `Decision` | 同版只能有一个最终决定。通过时同事务发号、预留格位；驳回不发号。reserved 不是 Excel 已写完。 |
+| 终审与发号<br>`reviewDesign` | `POST /design-versions/{id}/reviews` | 审核人员 · K · V | Body `ReviewIn` | 201 `Decision` | 同版只能有一个最终决定。通过时同事务发放六位纯数字印花编码，从 `100001` 起按组织递增并预留格位；驳回不发号。reserved 不是 Excel 已写完。 |
 | 查询人工结论<br>`getReview` | `GET /design-versions/{id}/review` | 登录成员 | 无 | 200 `Review` | 没有最终决定时返回 404，最新归档进度查条目。 |
 
 ### 3.7 编码与归档

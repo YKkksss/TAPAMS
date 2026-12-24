@@ -116,7 +116,10 @@ type PrintSequenceRow struct {
 
 func (q *Queries) EnsurePrintSequence(ctx context.Context, org pgtype.UUID) (PrintSequenceRow, error) {
 	_, err := q.db.Exec(ctx, `INSERT INTO app.print_sequences(id,org_id,series_key,next_value,min_width,enabled)
-		VALUES(gen_random_uuid(),$1,'default',1,5,true) ON CONFLICT (org_id,series_key) DO NOTHING`, org)
+		VALUES(gen_random_uuid(),$1,'default',100001,6,true)
+		ON CONFLICT (org_id,series_key) DO UPDATE SET
+			next_value=GREATEST(app.print_sequences.next_value,100001),
+			min_width=GREATEST(app.print_sequences.min_width,6)`, org)
 	if err != nil {
 		return PrintSequenceRow{}, err
 	}

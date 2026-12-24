@@ -280,6 +280,9 @@ func (s *Service) Review(ctx context.Context, sc *identity.Scope, versionID uuid
 			return ReviewResult{}, ErrConflict
 		}
 		code := value.String()
+		if len(code) < 6 {
+			code = strings.Repeat("0", 6-len(code)) + code
+		}
 		if len(code) < int(sequence.MinWidth) {
 			code = strings.Repeat("0", int(sequence.MinWidth)-len(code)) + code
 		}

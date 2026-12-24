@@ -2,6 +2,8 @@
 
 **P09/P12 实施补充（迁移 00023，无新增表）：** 创作任务用 batches.selection.model 分流，steps 记录排队、结果或待核对状态。组合稿用同一 UUID 关联 compose 批次与 products，批次 selection 存提交快照，draft 步骤 input/result 存基础资料与 SKU 快照。product_images 关联私有资产、模板图位、变换与校验结果。production_skus 按组织、规格和印花编号复用，product_skus 关联各稿。独立稿不是已发布商品；发布回执属于 P13。
 
+**印花编号规则（迁移 00024）：** 生产印花编码为六位纯数字，首号为 `100001`，每个组织按发号顺序递增 1。历史 `print_codes` 已按 `issued_at、created_at、id` 的稳定顺序重排，审核重试和重新导出沿用原编号。
+
 **设计基线：** 一期采用 PostgreSQL 作为业务主库，Go API 和 Go Worker 通过 pgx、sqlc 访问，Goose 管理迁移。TypeScript Web 工作台只通过业务接口读取和提交记录；需要本机浏览器或目录能力时由受控本地执行器领取任务，不持有数据库凭据。浏览器自动化完全留在用户电脑。
 
 **账号模式（迁移 00020）：** `app.account_credentials` 以小写用户名为主键，保存 bcrypt 密码摘要和唯一的组织、成员组合，不存明文。强制行级安全，按事务内完整账号查询，仅 API 可插入和查询，Worker 不可读。迁移 00022 将唯一的 company_workspace 作为自助注册目标。无旧密码账号时建立公司，有且仅有一个旧账号组织时沿用，多个组织则中止待人工核实。成员、凭据、会话独立，业务记录以组织共享，组织间仍强制隔离。审计 actor_id 取自有效会话；操作记录通过成员关联显示名。
@@ -176,7 +178,7 @@ erDiagram
 | `risk_terms` | `rule_set_version int`、`language text`、`normalized_term text`、`action text` | `U(rule_set_version,language,normalized_term)`；词表按版保存，区分提醒与拦截，保留当时的判断依据 |
 | `inspections` | `design_version_id→design_versions`、`policy_id→inspection_policies`、`step_id→steps`、`target text`、`kind text`、`state text`、`evidence jsonb`、`finished_at timestamptz?` | `U(step_id,target,kind)`。目标 `front / back / whole`；类型 `quality / text / professional_ip`；状态 `pending / running / skipped / clear / flagged / error`。证据仅留必要片段、命中面与原因 |
 | `reviews` | `design_version_id→design_versions`、`reviewer_id→members`、`decision text`、`reason text?`、`evidence_snapshot jsonb`、`request_key text` | 只追加，`U(request_key)`、`U(design_version_id)`。`approve / reject`。记录当时可见的检查结果及策略版本，不随词库更新重算过去的决定 |
-| `print_sequences` | `series_key text`、`next_value numeric(38,0)`、`min_width smallint`、`enabled boolean` | `U(series_key)`；非负计数器，最小宽度不小于 0。仅在采用顺序发号时使用，号段及起点来自实际规则；不推定四位或五位 |
+| `print_sequences` | `series_key text`、`next_value numeric(38,0)`、`min_width smallint`、`enabled boolean` | `U(series_key)`；生产默认从 `100001` 开始，最小宽度为 6，按组织顺序递增。 |
 | `print_codes` | `code text`、`design_version_id→design_versions`、`review_id→reviews`、`sequence_id→print_sequences?`、`issued_at timestamptz`、`retired_at timestamptz?` | `U(code)`、`U(design_version_id)`、`U(review_id)`；`CHECK (code ~ '^[0-9]+$')`。编号一经使用不可转指另一张图，停用也不回收 |
 
 **写入边界：** 关闭检查或服务不可用时记录跳过、未配置或失败的原因，不产生虚假的通过记录。检查结果不代替审核。将 `reviews(org_id,id,design_version_id)` 设为唯一目标，要求 `print_codes` 的审核 ID 与印花版本成对匹配。发号事务还须核对批准结论。对同一版本只接受一份最终审核，修正图案后建立新版本重新审核。

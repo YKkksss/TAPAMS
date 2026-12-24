@@ -69,7 +69,8 @@ func (s *Services) Close() {
 }
 
 func (s *Services) Ready(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	// 对象存储偶发需要几秒完成 HeadBucket，给有限重试留出时间。
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	ready, err := db.New(s.Postgres).SchemaReady(ctx)
 	if err != nil {

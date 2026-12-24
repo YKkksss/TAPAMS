@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -285,6 +286,7 @@ func echoTikExtractHandler(service *identity.Service, assetService *assets.Servi
 		case errors.Is(err, identity.ErrCredential):
 			fail(c, 401, "SESSION_EXPIRED", "会话已过期", "refresh")
 		default:
+			slog.Error("EchoTik AI 抠图提交失败", "request_id", c.Writer.Header().Get("X-Request-ID"), "error_type", fmt.Sprintf("%T", err), "error", err.Error())
 			fail(c, 503, "UPSTREAM_UNAVAILABLE", "AI 抠图任务暂时无法提交，请稍后重试", "wait")
 		}
 	}
@@ -334,18 +336,8 @@ func createEchoTikExtraction(ctx context.Context, sc *identity.Scope, assetServi
 	if err != nil {
 		return uuid.Nil, err
 	}
-	put, err := http.NewRequestWithContext(ctx, http.MethodPut, reserved.UploadURL, bytes.NewReader(data))
-	if err != nil {
+	if err := putEchoTikAsset(ctx, reserved.UploadURL, mimeType, data); err != nil {
 		return uuid.Nil, err
-	}
-	put.Header.Set("Content-Type", mimeType)
-	putResponse, err := http.DefaultClient.Do(put)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	_ = putResponse.Body.Close()
-	if putResponse.StatusCode < 200 || putResponse.StatusCode >= 300 {
-		return uuid.Nil, fmt.Errorf("商品图片保存失败：HTTP %d", putResponse.StatusCode)
 	}
 	asset, err := assetService.Complete(ctx, sc, reserved.AssetID)
 	if err != nil {
@@ -357,6 +349,39 @@ func createEchoTikExtraction(ctx context.Context, sc *identity.Scope, assetServi
 		return uuid.Nil, err
 	}
 	return creative.CreateExtraction(ctx, sc, receipt.Item.ID, asset.ID)
+}
+
+func putEchoTikAsset(ctx context.Context, uploadURL, mimeType string, data []byte) error {
+	var last error
+	for attempt := 0; attempt < 3; attempt++ {
+		put, err := http.NewRequestWithContext(ctx, http.MethodPut, uploadURL, bytes.NewReader(data))
+		if err != nil {
+			return err
+		}
+		put.Header.Set("Content-Type", mimeType)
+		response, err := http.DefaultClient.Do(put)
+		if err == nil {
+			_ = response.Body.Close()
+			if response.StatusCode >= 200 && response.StatusCode < 300 {
+				return nil
+			}
+			last = fmt.Errorf("商品图片保存失败：HTTP %d", response.StatusCode)
+			if response.StatusCode < 500 {
+				return last
+			}
+		} else {
+			last = err
+		}
+		if attempt == 2 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * 200 * time.Millisecond):
+		}
+	}
+	return last
 }
 
 func echoTikHandler(service *identity.Service, op string) gin.HandlerFunc {

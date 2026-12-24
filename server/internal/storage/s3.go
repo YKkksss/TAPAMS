@@ -134,8 +134,10 @@ func (s *Store) EnsureBucket(ctx context.Context) error {
 }
 
 func (s *Store) Ready(ctx context.Context) error {
-	_, err := s.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(s.bucket)})
-	return err
+	return retry(ctx, func() error {
+		_, err := s.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(s.bucket)})
+		return err
+	})
 }
 
 func (s *Store) PutURL(ctx context.Context, key, contentType string, size int64) (string, time.Time, error) {
@@ -169,25 +171,55 @@ func (s *Store) GetURL(ctx context.Context, key string) (string, time.Time, erro
 }
 
 func (s *Store) Head(ctx context.Context, key string) (Object, error) {
-	result, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
-		Bucket: aws.String(s.bucket),
-		Key:    aws.String(key),
+	var object Object
+	err := retry(ctx, func() error {
+		result, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
+			Bucket: aws.String(s.bucket),
+			Key:    aws.String(key),
+		})
+		if err != nil {
+			return err
+		}
+		object = Object{ContentType: aws.ToString(result.ContentType)}
+		if result.ContentLength != nil {
+			object.Size = *result.ContentLength
+		}
+		return nil
 	})
-	if err != nil {
-		return Object{}, err
-	}
-	object := Object{ContentType: aws.ToString(result.ContentType)}
-	if result.ContentLength != nil {
-		object.Size = *result.ContentLength
-	}
-	return object, nil
+	return object, err
 }
 
 func (s *Store) Open(ctx context.Context, key string) (*s3.GetObjectOutput, error) {
-	return s.client.GetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(s.bucket),
-		Key:    aws.String(key),
+	var output *s3.GetObjectOutput
+	err := retry(ctx, func() error {
+		var err error
+		output, err = s.client.GetObject(ctx, &s3.GetObjectInput{
+			Bucket: aws.String(s.bucket),
+			Key:    aws.String(key),
+		})
+		return err
 	})
+	return output, err
+}
+
+// 雨云对象存储偶发短暂超时。只对幂等的检查和读取做有限重试，避免把慢请求无限拖长。
+func retry(ctx context.Context, operation func() error) error {
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		err = operation()
+		if err == nil {
+			return nil
+		}
+		if attempt == 2 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * 150 * time.Millisecond):
+		}
+	}
+	return err
 }
 
 func (s *Store) SavePNG(ctx context.Context, key string, data []byte) error {

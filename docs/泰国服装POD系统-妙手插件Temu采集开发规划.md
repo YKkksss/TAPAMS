@@ -444,6 +444,45 @@ queued
 - cancelled
 - cleanup_pending
 - cleanup_unknown
+- collection_box_timeout
+- detail_failed
+- image_failed
+
+### 13.1.1 单商品完成判定
+
+单商品任务采用证据驱动的状态机。每次状态变化都保存时间、商品链接、商品 ID、浏览器绑定、任务 ID、插件回执和错误信息，页面提示本身不能直接代表最终完成。
+
+```text
+queued
+→ page_ready
+→ submitted_to_plugin
+→ plugin_acknowledged
+→ waiting_collection_box
+→ collection_box_matched
+→ fetching_detail
+→ downloading_images
+→ completed
+```
+
+每个状态的完成条件如下。
+
+| 状态 | 完成证据 | 下一步 |
+| --- | --- | --- |
+| `page_ready` | Temu 商品页 URL、商品标识和页面加载状态已确认 | 提交妙手插件 |
+| `submitted_to_plugin` | 已保存提交意图、任务 ID、商品链接和浏览器信息 | 等待插件回执 |
+| `plugin_acknowledged` | 收到插件明确回执，或页面出现可识别的采集成功文案 | 查询公共采集箱 |
+| `collection_box_matched` | 通过商品 ID、来源 ID、链接、标题和时间窗口匹配到妙手记录 | 读取详情 |
+| `fetching_detail` | 妙手详情接口返回商品主体、规格和来源字段 | 下载图片 |
+| `downloading_images` | 图片下载完成并写入对象存储，记录对象键和校验结果 | 完整性检查 |
+| `completed` | 详情字段达到最低完整度，图片可读取，TAPAMS 采集记录已保存 | 允许进入选品中心 |
+
+如果插件已回执但公共采集箱暂时没有记录，任务保持 `waiting_collection_box`，按照退避间隔继续查询。超过等待上限后标记为 `collection_box_timeout`，保留原任务和单条重试入口。
+
+如果匹配到采集箱记录但详情或图片不完整，标记为 `needs_review`、`detail_failed` 或 `image_failed`，同时保留妙手记录，不把任务标记为完成，也不进入自动清理流程。
+
+商品匹配优先使用妙手或 Temu 唯一 ID。唯一 ID 不一致时，使用来源链接、商品标题、店铺信息和采集时间窗口组合匹配，并保存匹配方式和置信度。无法形成可靠匹配时标记为 `needs_review`，等待人工核对。
+
+只有 `completed` 状态才计入本次任务的成功数量。插件点击成功、页面提示成功、采集箱列表出现记录，分别属于中间证据，不能单独结束任务。
 
 ### 13.2 断线恢复
 

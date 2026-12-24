@@ -38,8 +38,16 @@ var noRedirect = &http.Client{Timeout: 8 * time.Minute, CheckRedirect: func(*htt
 var errProvider = errors.New("算舟响应未通过校验")
 const defaultImageBaseURL = "https://api.suanzhou.vip/v1"
 
-// ExtractionPrompt 是所有 AI 抠图任务共用的固定提示词，由服务端统一维护。
-const ExtractionPrompt = `从输入的服装商品图片中，完整提取所有可见的服装印花、图案、文字和装饰图形，输出仅包含印花本身的透明 PNG。保留印花的完整边缘、细线、文字、颜色、纹理、渐变、镂空和原始比例，尽可能保留原始分辨率与清晰度。移除衣服面料、褶皱、缝线、阴影、反光、模特、人体、背景和任何不属于印花的内容。不得重绘、补全、改色、简化、裁切、变形或生成任何新图案；如果印花有多个彼此分离的区域，全部保留在同一张透明图中。只返回抠出的原始印花，不要返回衣服效果图、商品图、说明文字、边框或水印。`
+// DefaultExtractionPrompt 与 DefaultVariationPrompt 是新组织尚未保存配置时的安全默认值。
+// 保存到组织配置后，创建任务会使用用户配置的版本。
+const DefaultExtractionPrompt = `从输入的服装商品图片中，完整提取所有可见的服装印花、图案、文字和装饰图形，输出仅包含印花本身的透明 PNG。保留印花的完整边缘、细线、文字、颜色、纹理、渐变、镂空和原始比例，尽可能保留原始分辨率与清晰度。移除衣服面料、褶皱、缝线、阴影、反光、模特、人体、背景和任何不属于印花的内容。不得重绘、补全、改色、简化、裁切、变形或生成任何新图案；如果印花有多个彼此分离的区域，全部保留在同一张透明图中。只返回抠出的原始印花，不要返回衣服效果图、商品图、说明文字、边框或水印。`
+const DefaultVariationPrompt = `基于参考印花进行高质量创意裂变，保留主题识别度、核心元素和适合服装印花的清晰轮廓；允许改变构图、配色、细节和装饰，但不得生成衣服、模特、样机、背景、边框或水印。输出独立、完整、适合印刷的透明 PNG 印花。`
+
+func DefaultExtractionPromptForSettings() string { return DefaultExtractionPrompt }
+func DefaultVariationPromptForSettings() string  { return DefaultVariationPrompt }
+
+// ExtractionPrompt 保留旧调用方的兼容名称。
+const ExtractionPrompt = DefaultExtractionPrompt
 
 // 只提交一次。仅在没有取得连接时，才能断定请求未送达。
 func (p *Suanzhou) generate(ctx context.Context, s Settings, prompt string, refs []image.Image) (image.Image, error) {
@@ -128,7 +136,7 @@ func (p *Suanzhou) Render(ctx context.Context, s Settings, in db.CreativeInput, 
 	}
 	out := []image.Image{}
 	for i := 0; i < max(1, len(refs)); i++ {
-		prompt := fmt.Sprintf("创作独立服装印花图案，不要衣服、模特、样机、边框或水印。第%d款，风格：%s。参考强度：%d%%。主题：%s。避免：%s。", in.Slot, s.Style, s.Strength, s.Prompt, s.Negative)
+			prompt := fmt.Sprintf("%s 创作独立服装印花图案。第%d款，风格：%s。参考强度：%d%%。主题：%s。避免：%s。", strings.TrimSpace(s.SystemPrompt), in.Slot, s.Style, s.Strength, s.Prompt, s.Negative)
 		if s.Transparent {
 			prompt += "背景必须完全透明，输出透明 PNG。"
 		}
@@ -166,7 +174,7 @@ func (p *Suanzhou) renderExtraction(ctx context.Context, s Settings, refs []imag
 		return nil, Invalid
 	}
 	p.receipts = append(p.receipts, receipt{})
-	img, err := p.generate(ctx, s, ExtractionPrompt+"背景必须完全透明，输出透明 PNG。", refs)
+	img, err := p.generate(ctx, s, strings.TrimSpace(s.Prompt)+" 背景必须完全透明，输出透明 PNG。", refs)
 	if err != nil {
 		return nil, err
 	}

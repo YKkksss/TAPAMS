@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5"
 	"strings"
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
@@ -33,10 +34,11 @@ type Settings struct {
 	Seed        int64       `json:"seed"`
 	Transparent bool        `json:"transparent"`
 	ProductID   string      `json:"product_id,omitempty"`
+	SystemPrompt string     `json:"system_prompt,omitempty"`
 }
 
 func (s Settings) valid() bool {
-	if s.Key == uuid.Nil || (s.Model != "simulation" && s.Model != "gpt-image-2" && s.Model != "gpt-image-2.5-sunburst") || s.Strength < 0 || s.Strength > 100 || s.Seed < 0 || s.Seed > 2147483647 || s.Count < 1 || s.Count > 10 || len(s.Prompt) > 6000 || len(s.Negative) > 3000 || len(s.Style) > 120 {
+	if s.Key == uuid.Nil || (s.Model != "simulation" && s.Model != "gpt-image-2" && s.Model != "gpt-image-2.5-sunburst") || s.Strength < 0 || s.Strength > 100 || s.Seed < 0 || s.Seed > 2147483647 || s.Count < 1 || s.Count > 10 || len(s.Prompt) > 6000 || len(s.SystemPrompt) > 6000 || len(s.Negative) > 3000 || len(s.Style) > 120 {
 		return false
 	}
 	long := 1280
@@ -79,6 +81,15 @@ func Create(ctx context.Context, sc *identity.Scope, s Settings) (uuid.UUID, err
 		return uuid.Nil, Invalid
 	}
 	org, q := sc.OrganizationID(), sc.Queries()
+	if s.Mode == "variation" && strings.TrimSpace(s.SystemPrompt) == "" {
+		if prompts, err := q.GetCreativePromptSettings(ctx, pg(org)); err == nil {
+			s.SystemPrompt = prompts.VariationPrompt
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, err
+		} else {
+			s.SystemPrompt = DefaultVariationPrompt
+		}
+	}
 	var inputs []db.CreativeInput
 	seen := map[uuid.UUID]bool{}
 	for _, id := range s.Versions {
@@ -154,7 +165,12 @@ func CreateExtraction(ctx context.Context, sc *identity.Scope, source, asset uui
 	settings := Settings{
 		Key: uuid.New(), ProductID: productID, Mode: "extract", Model: "gpt-image-2", Count: 1,
 		Width: 1024, Height: 1024, Strength: 0, Transparent: true,
-		Prompt: ExtractionPrompt,
+		Prompt: DefaultExtractionPrompt,
+	}
+	if prompts, e := sc.Queries().GetCreativePromptSettings(ctx, pg(org)); e == nil {
+		settings.Prompt = prompts.CutoutPrompt
+	} else if !errors.Is(e, pgx.ErrNoRows) {
+		return uuid.Nil, e
 	}
 	raw, err := json.Marshal(settings)
 	if err != nil {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, reactive, ref} from 'vue'
-import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive,FolderOpen,RotateCcw} from '@lucide/vue'
-import type {Profile,Appearance,IntegrationConfig,ImageCacheStats,ImageCacheAction} from './model'
+import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive,FolderOpen,RotateCcw,Sparkles} from '@lucide/vue'
+import type {Profile,Appearance,IntegrationConfig,ImageCacheStats,ImageCacheAction,CreativePromptSettings} from './model'
 
 const props = defineProps<{profile:Profile|null; look:Appearance}>()
 defineEmits<{change:[Partial<Appearance>]}>()
@@ -59,6 +59,26 @@ async function remove(item:IntegrationConfig) {
   } else feedback[item.provider] = '清除失败，请稍后重试。'
   saving[item.provider] = false
 }
+const prompts=reactive<CreativePromptSettings>({cutout_prompt:'',variation_prompt:''})
+const promptLoading=ref(false),promptSaving=ref(false),promptFeedback=ref(''),promptError=ref('')
+async function loadCreativePrompts() {
+  promptLoading.value=true
+  promptError.value=''
+  const result=await window.pod.creativePrompts()
+  if(result.ok){prompts.cutout_prompt=result.value.cutout_prompt;prompts.variation_prompt=result.value.variation_prompt}
+  else promptError.value='读取 AI 提示词失败，请稍后重试。'
+  promptLoading.value=false
+}
+async function saveCreativePrompts() {
+  if(!canEdit.value||promptSaving.value)return
+  if(!prompts.cutout_prompt.trim()||!prompts.variation_prompt.trim()){promptFeedback.value='两个提示词都不能为空。';return}
+  if(prompts.cutout_prompt.length>6000||prompts.variation_prompt.length>6000){promptFeedback.value='每个提示词最多 6000 个字符。';return}
+  promptSaving.value=true;promptFeedback.value='';promptError.value=''
+  const result=await window.pod.saveCreativePrompts({cutout_prompt:prompts.cutout_prompt.trim(),variation_prompt:prompts.variation_prompt.trim()})
+  if(result.ok){prompts.cutout_prompt=result.value.cutout_prompt;prompts.variation_prompt=result.value.variation_prompt;promptFeedback.value='提示词已保存，后续新任务将使用最新版本。'}
+  else promptFeedback.value=result.error==='denied'?'当前账号没有修改提示词的权限。':'保存提示词失败，请检查服务状态。'
+  promptSaving.value=false
+}
 const cache=ref<ImageCacheStats>()
 const cacheBusy=ref(false),cacheError=ref('')
 const cacheNotice=ref('')
@@ -97,7 +117,7 @@ async function manageCache(action:ImageCacheAction,limit?:number) {
   } catch { cacheError.value='本机缓存操作失败，请检查磁盘空间和目录权限。' }
   finally { movingCache.value=false; cacheBusy.value=false }
 }
-onMounted(() => { void loadIntegrations(); void manageCache('stats') })
+onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void manageCache('stats') })
 </script>
 
 <template>
@@ -142,6 +162,15 @@ onMounted(() => { void loadIntegrations(); void manageCache('stats') })
     <p v-else-if="cacheNotice" role="status">{{cacheNotice}}</p>
     <p v-if="cacheError" role="alert">{{cacheError}}</p>
   </section>
+  <section class="prompt-settings">
+    <div class="prompt-section-head"><div><h2><Sparkles/>AI 创作提示词</h2><p class="settings-help">统一管理新建任务使用的基础指令。修改后只影响后续创建的抠图和裂变任务，历史任务保持原样。</p></div><button class="tool" title="重新读取提示词" aria-label="重新读取提示词" :disabled="promptLoading||promptSaving" @click="loadCreativePrompts"><RefreshCw/></button></div>
+    <div v-if="promptLoading" class="api-loading">正在读取提示词…</div>
+    <div v-else class="prompt-grid">
+      <article class="prompt-card cutout"><div class="prompt-card-head"><div class="prompt-mark">01</div><div><h3>AI 抠图提示词</h3><p>只提取衣服上的印花，输出透明 PNG。</p></div></div><textarea v-model="prompts.cutout_prompt" :disabled="!canEdit||promptSaving" rows="8" maxlength="6000" placeholder="请输入抠图时发送给 AI 的基础提示词"/><div class="prompt-card-foot"><span>{{prompts.cutout_prompt.length}} / 6000</span><span>用于印花提取任务</span></div></article>
+      <article class="prompt-card variation"><div class="prompt-card-head"><div class="prompt-mark">02</div><div><h3>AI 印花裂变提示词</h3><p>在保留主题识别度的前提下生成新印花。</p></div></div><textarea v-model="prompts.variation_prompt" :disabled="!canEdit||promptSaving" rows="8" maxlength="6000" placeholder="请输入裂变生图时发送给 AI 的基础提示词"/><div class="prompt-card-foot"><span>{{prompts.variation_prompt.length}} / 6000</span><span>用于印花裂变任务</span></div></article>
+    </div>
+    <div class="prompt-actions"><small v-if="!canEdit" class="settings-help">当前账号可以使用提示词，但没有修改权限。</small><small v-else-if="promptFeedback" class="prompt-feedback" :class="{error:promptFeedback.includes('失败')||promptFeedback.includes('不能为空')||promptFeedback.includes('最多')||promptFeedback.includes('没有')}" role="status">{{promptFeedback}}</small><small v-if="promptError" class="prompt-feedback error" role="alert">{{promptError}}</small><button class="primary" :disabled="!canEdit||promptSaving||promptLoading" @click="saveCreativePrompts"><Save/> {{promptSaving?'保存中…':'保存提示词'}}</button></div>
+  </section>
   <section>
     <h2><KeyRound/>第三方 API 配置</h2>
     <p class="settings-help"><ShieldCheck/>凭据按公司工作空间共享，保存后只在服务端以加密密文保存；页面只显示脱敏结果。</p>
@@ -180,4 +209,20 @@ onMounted(() => { void loadIntegrations(); void manageCache('stats') })
 .cache-directory button {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .cache-directory button svg {width:16px;height:16px}
 .image-cache [role=status] {margin:10px 0 0;font-size:13px}
+.prompt-settings {border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.prompt-section-head {display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 20px;border-bottom:1px solid var(--line)}
+.prompt-section-head h2 {display:flex;align-items:center;gap:9px;margin:0}
+.prompt-section-head .settings-help {margin:8px 0 0;max-width:760px}
+.prompt-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:16px 20px}
+.prompt-card {border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input);padding:15px;display:grid;gap:13px;min-width:0}
+.prompt-card.cutout {border-top:2px solid var(--accent)}
+.prompt-card.variation {border-top:2px solid #c59bff}
+.prompt-card-head {display:flex;align-items:center;gap:11px}
+.prompt-mark {display:grid;place-items:center;width:34px;height:34px;border-radius:7px;background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.04em}
+.variation .prompt-mark {background:color-mix(in srgb,#c59bff 16%,transparent);color:#c59bff}
+.prompt-card h3 {margin:0;font-size:15px}.prompt-card-head p {margin:4px 0 0;color:var(--muted);font-size:12px}
+.prompt-card textarea {width:100%;box-sizing:border-box;resize:vertical;min-height:150px;border:1px solid var(--line);border-radius:7px;padding:11px;background:var(--cockpit-bg);color:inherit;font:inherit;line-height:1.55}
+.prompt-card textarea:focus {outline:2px solid color-mix(in srgb,var(--accent) 35%,transparent);outline-offset:1px}.prompt-card textarea:disabled {opacity:.55;cursor:not-allowed}
+.prompt-card-foot {display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:11px}.prompt-actions {display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap;padding:0 20px 17px}.prompt-actions .settings-help {margin:0}.prompt-feedback {color:var(--accent);font-size:12px}.prompt-feedback.error {color:var(--cockpit-danger)}
+@media(max-width:760px){.prompt-grid{grid-template-columns:1fr;padding:14px}.prompt-section-head{padding:15px 14px}.prompt-actions{padding:0 14px 15px;justify-content:flex-start}.prompt-actions .primary{margin-left:auto}}
 </style>

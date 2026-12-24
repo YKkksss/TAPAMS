@@ -294,6 +294,17 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       check(Array.isArray(items));
       return items;
     }
+    if (action === 'creativePrompts' && current.user.permissions.includes('getIntegrationSettings')) {
+      const prompts = await authorized('/creative-prompts');
+      check(typeof prompts?.cutout_prompt === 'string' && typeof prompts?.variation_prompt === 'string');
+      return prompts;
+    }
+    if (action === 'saveCreativePrompts' && current.user.permissions.includes('saveIntegrationSettings')) {
+      check(typeof input?.cutout_prompt === 'string' && typeof input?.variation_prompt === 'string');
+      check(input.cutout_prompt.trim().length > 0 && input.variation_prompt.trim().length > 0);
+      check(input.cutout_prompt.length <= 6000 && input.variation_prompt.length <= 6000);
+      return await authorized('/creative-prompts','PUT',{cutout_prompt:input.cutout_prompt,variation_prompt:input.variation_prompt});
+    }
     if (action === 'saveIntegration' && current.user.permissions.includes('saveIntegrationSettings')) {
       check(valid(input?.provider) && input.provider.length <= 64 && input.fields && typeof input.fields === 'object' && !Array.isArray(input.fields));
       const fields = {};

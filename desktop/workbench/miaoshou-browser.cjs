@@ -71,6 +71,29 @@ function createMiaoshouBrowser({directory}) {
       return result.json();
     }};
   }
+  async function readBrowserFlags(targets) {
+    let loggedIn = null;
+    let pluginInstalled = null;
+    const erpTarget = targets.find(item => item.type === 'page' && /^https:\/\/erp\.91miaoshou\.com\//.test(item.url || '') && item.webSocketDebuggerUrl);
+    if (erpTarget) {
+      const cdp = await import('../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs').then(module => module.connect(erpTarget.webSocketDebuggerUrl));
+      try {
+        const result = await cdp.send('Runtime.evaluate', {expression: '({title:document.title,url:location.href,body:(document.body?.innerText||\"\").slice(0,4000)})', returnByValue: true});
+        const body = String(result?.result?.value?.body || '');
+        loggedIn = /待办事项/.test(body) && /店铺授权/.test(body) && /订单/.test(body);
+      } finally { cdp.close(); }
+    }
+    const extensionTarget = targets.find(item => item.type === 'page' && item.url === 'chrome://extensions/' && item.webSocketDebuggerUrl);
+    if (extensionTarget) {
+      const cdp = await import('../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs').then(module => module.connect(extensionTarget.webSocketDebuggerUrl));
+      try {
+        const result = await cdp.send('Runtime.evaluate', {expression: `document.querySelector('extensions-manager')?.shadowRoot?.querySelector('#itemsList')?.shadowRoot?.innerHTML?.includes(${JSON.stringify(PLUGIN_ID)}) === true`, returnByValue: true});
+        pluginInstalled = result?.result?.value === true;
+      } catch { pluginInstalled = null; }
+      finally { cdp.close(); }
+    }
+    return {loggedIn, pluginInstalled};
+  }
   async function inspect({key} = {}) {
     const state = read();
     const config = state.browsers.find(item => item.key === key) || state.browsers[0];
@@ -86,18 +109,20 @@ function createMiaoshouBrowser({directory}) {
         let targets;
         try { targets = await connection.targets(); } finally { cdp.close(); }
         const erpOpen = targets.some(item => /^https:\/\/erp\.91miaoshou\.com\//.test(item.url || ''));
+        const flags = await readBrowserFlags(targets);
         return {state: info.connected ? 'available' : info.state, connected: info.connected === true, key: config.key, name: config.name,
-          connectionMode: config.connectionMode, pluginId: PLUGIN_ID, pluginInstalled: null, erpOpen,
-          loggedIn: erpOpen ? null : false, message: erpOpen ? '妙手页面已打开，账号身份待核验。' : '浏览器已连接，请打开妙手登录页面。', checkedAt: new Date().toISOString()};
+          connectionMode: config.connectionMode, pluginId: PLUGIN_ID, pluginInstalled: flags.pluginInstalled, erpOpen,
+          loggedIn: flags.loggedIn ?? (erpOpen ? null : false), message: flags.loggedIn ? '妙手工作台已登录，插件状态已核对。' : erpOpen ? '妙手页面已打开，请确认账号是否完成登录。' : '浏览器已连接，请打开妙手登录页面。', checkedAt: new Date().toISOString()};
       }
       const owner = await import('../workspace-support/auto-listing/scripts/lib/chrome-owner.mjs').then(module => module.inspectChromeOwner(config));
       if (owner !== 'owned') throw new Error(owner === 'closed' ? '独立 Chrome 尚未启动，请点击打开妙手登录。' : 'Chrome 调试端口不属于当前独立窗口。');
       const current = await endpoint(config);
       const targets = await current.targets();
       const erpOpen = targets.some(item => /^https:\/\/erp\.91miaoshou\.com\//.test(item.url || ''));
+      const flags = await readBrowserFlags(targets);
       return {state: 'available', connected: true, key: config.key, name: config.name, connectionMode: config.connectionMode,
-        debugPort: config.debugPort, pluginId: PLUGIN_ID, pluginInstalled: null, erpOpen, loggedIn: erpOpen ? null : false,
-        message: erpOpen ? '妙手页面已打开，账号身份待核验。' : '浏览器已连接，请打开妙手登录页面。', checkedAt: new Date().toISOString()};
+        debugPort: config.debugPort, pluginId: PLUGIN_ID, pluginInstalled: flags.pluginInstalled, erpOpen,
+        loggedIn: flags.loggedIn ?? (erpOpen ? null : false), message: flags.loggedIn ? '妙手工作台已登录，插件状态已核对。' : erpOpen ? '妙手页面已打开，请确认账号是否完成登录。' : '浏览器已连接，请打开妙手登录页面。', checkedAt: new Date().toISOString()};
     } catch (error) {
       return {state: 'unavailable', connected: false, key: config.key, name: config.name, connectionMode: config.connectionMode,
         debugPort: config.debugPort, pluginId: PLUGIN_ID, pluginInstalled: null, erpOpen: false, loggedIn: false,

@@ -237,6 +237,7 @@ onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void mana
         <div class="status-row"><span>连接状态</span><strong :class="miaoshouState?.connected?'status-ok':'status-muted'">{{miaoshouState?.connected?'已连接':'未检查'}}</strong></div>
         <div class="status-row"><span>妙手页面</span><strong>{{miaoshouState?.erpOpen?'已打开':'未打开'}}</strong></div>
         <div class="status-row"><span>登录状态</span><strong>{{miaoshouState?.loggedIn===true?'已登录':miaoshouState?.loggedIn===false?'未登录':'待核验'}}</strong></div>
+        <div class="status-row"><span>采集插件</span><strong>{{miaoshouState?.pluginInstalled===true?'已安装':miaoshouState?.pluginInstalled===false?'未检测到':'待检测'}}</strong></div>
         <p class="connection-note">{{miaoshouState?.message || '检查结果会显示在这里。页面打开不等于账号身份已核验。'}}</p>
         <div class="connection-actions"><button @click="openMiaoshouLogin"><ExternalLink/>打开妙手登录</button><button @click="inspectMiaoshouBrowser"><RefreshCw/>检查连接</button></div>
       </article>

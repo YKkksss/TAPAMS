@@ -321,7 +321,7 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 		if err := q.FinishCreative(parent, w, out, state, reason); err != nil {
 			return err
 		}
-		if !failed && s.Mode == "variation" {
+		if !failed && (s.Mode == "variation" || s.Mode == "extract") {
 			if _, err := q.AdoptCreative(parent, w.Org, w.Member, w.Batch, w.Step); err != nil {
 				return err
 			}

@@ -98,6 +98,7 @@ async function startCollection() {
   void poll()
 }
 function openCollection(item:EchoTikItem){collectionDetail.value=item;collectionDialog.value?.showModal()}
+function hideBrokenImage(event:Event){const image=event.currentTarget as HTMLImageElement;image.style.display='none'}
 onUnmounted(()=>{disposed=true;clearTimeout(timer);clearTimeout(collectionTimer)})
 async function upload(files?:File[]) {
   if (!enabled.value) return
@@ -180,7 +181,7 @@ async function save(items:Source[],category?:Category) {
     <p v-if="collectionError" role="alert">{{collectionError}}</p>
     <p v-if="collectionRun" role="status">任务 {{collectionRun.state==='queued'?'排队中':collectionRun.state==='running'?'进行中':collectionRun.state==='succeeded'?'已完成':collectionRun.state==='partial_failed'?'部分失败':'失败'}} · 新增 {{collectionRun.new_count}} · 跳过 {{collectionRun.skipped_count}} · 失败 {{collectionRun.failed_count}}</p>
     <div v-if="!collectionItems.length" class="collection-empty">暂无已采集商品，先在设置中保存策略后开始采集。</div>
-    <div v-else class="collection-list"><button v-for="item in collectionItems" :key="item.id" class="collection-row" @click="openCollection(item)"><img v-if="item.image_urls[0]" :src="item.image_urls[0]" alt=""><span class="collection-main"><strong>{{item.product_name || item.product_id}}</strong><small>{{item.keyword}} · {{item.board==='hot_sale'?'热销榜':item.board==='hot_push'?'热推候选':'新品候选'}} · {{item.status==='success'?'已采集':item.status}}</small></span><span class="collection-region">{{item.region || '全球'}}</span></button></div>
+    <div v-else class="collection-list"><button v-for="item in collectionItems" :key="item.id" class="collection-row" @click="openCollection(item)"><img v-if="item.image_urls[0]" :src="item.image_urls[0]" alt="" referrerpolicy="no-referrer" @error="hideBrokenImage"><span class="collection-main"><strong>{{item.product_name || item.product_id}}</strong><small>{{item.keyword}} · {{item.board==='hot_sale'?'热销榜':item.board==='hot_push'?'热推候选':'新品候选'}} · {{item.status==='success' ? (item.image_urls.length ? '详情和图片已采集' : '详情已采集，图片待下载') : item.status}}</small></span><span class="collection-region">{{item.region || '全球'}}</span></button></div>
   </section>
   <div class="row channels">
     <h2><FolderOpen/>本地素材</h2>
@@ -276,7 +277,7 @@ async function save(items:Source[],category?:Category) {
   </dialog>
   <dialog ref="collectionDialog">
     <div class="row title"><h2>商品采集详情</h2><button aria-label="关闭" @click="collectionDialog?.close()"><X/></button></div>
-    <template v-if="collectionDetail"><div class="collection-detail-images"><img v-for="url in collectionDetail.image_urls" :key="url" :src="url" alt="商品图片"></div><dl><dt>商品 ID</dt><dd>{{collectionDetail.product_id}}</dd><dt>标题</dt><dd>{{collectionDetail.product_name}}</dd><dt>关键词</dt><dd>{{collectionDetail.keyword}}</dd><dt>数据来源</dt><dd>{{collectionDetail.board==='hot_sale'?'热销榜':collectionDetail.board==='hot_push'?'热推候选':'新品候选'}} · {{collectionDetail.region||'全球'}}</dd><dt>采集状态</dt><dd>{{collectionDetail.status==='success'?'详情和图片已采集':collectionDetail.status}}</dd></dl></template>
+    <template v-if="collectionDetail"><div class="collection-detail-images"><img v-for="url in collectionDetail.image_urls" :key="url" :src="url" alt="商品图片" referrerpolicy="no-referrer" @error="hideBrokenImage"></div><dl><dt>商品 ID</dt><dd>{{collectionDetail.product_id}}</dd><dt>标题</dt><dd>{{collectionDetail.product_name}}</dd><dt>关键词</dt><dd>{{collectionDetail.keyword}}</dd><dt>数据来源</dt><dd>{{collectionDetail.board==='hot_sale'?'热销榜':collectionDetail.board==='hot_push'?'热推候选':'新品候选'}} · {{collectionDetail.region||'全球'}}</dd><dt>采集状态</dt><dd>{{collectionDetail.status==='success' ? (collectionDetail.image_urls.length ? '详情和图片已采集' : '详情已采集，图片待下载') : collectionDetail.status}}</dd></dl></template>
   </dialog>
   <section v-if="extracted?.images.length" class="extraction-result" aria-live="polite">
     <div class="row"><h3>本机提取候选</h3><small>状态：{{extracted.status}} · 需人工终审</small></div>

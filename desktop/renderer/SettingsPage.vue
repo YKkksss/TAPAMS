@@ -74,8 +74,15 @@ async function saveStrategy() {
   if(strategyBusy.value) return
   strategyBusy.value=true; strategyNotice.value=''; strategyError.value=''
   try {
+    // Electron IPC 不能直接克隆 Vue reactive 代理，先转换成普通 JSON 数据。
+    const payload = JSON.parse(JSON.stringify({
+      id: strategyDraft.id,
+      name: strategyDraft.name,
+      enabled: strategyDraft.enabled,
+      config: strategyDraft.config
+    }))
     const result=await Promise.race([
-      window.pod.echotik('saveStrategy',{id:strategyDraft.id,name:strategyDraft.name,enabled:strategyDraft.enabled,config:strategyDraft.config}),
+      window.pod.echotik('saveStrategy',payload),
       new Promise<{ok:false;error:string}>(resolve=>setTimeout(()=>resolve({ok:false,error:'timeout'}),10000))
     ])
     if(result.ok){const saved=result.value as EchoTikStrategy;const index=strategies.value.findIndex(item=>item.id===saved.id);if(index>=0) strategies.value[index]=saved; else strategies.value.unshift(saved);strategyDraft.id=saved.id;strategyNotice.value='采集策略已保存。';clearTimeout(strategyToastTimer);strategyToastTimer=setTimeout(()=>{strategyNotice.value=''},4000)} else strategyError.value=result.error==='denied'?'当前账号没有保存采集策略的权限。':result.error==='expired'||result.error==='unauthorized'?'会话已过期，请重新登录后再保存。':result.error==='timeout'?'保存请求超时，请检查服务器连接。':'保存策略失败，请检查服务状态。'

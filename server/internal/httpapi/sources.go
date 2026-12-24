@@ -30,7 +30,11 @@ func sourceHandler(service *identity.Service, op string) gin.HandlerFunc {
 		defer cancel()
 		_, token, _ := strings.Cut(c.GetHeader("Authorization"), " ")
 		var data any
-		err := service.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), op, func(sc *identity.Scope) error {
+		permission := op
+		if op == "extractAI" {
+			permission = "confirmSources"
+		}
+		err := service.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), permission, func(sc *identity.Scope) error {
 			var err error
 			switch op {
 			case "listSources":

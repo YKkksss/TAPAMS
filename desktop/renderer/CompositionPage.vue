@@ -22,6 +22,8 @@ const draftShopSelections=ref<Record<string,string[]>>({})
 const search=ref(''),draftFilter=ref<'all'|'unpublished'|'failed'|'pending'|'completed'>('all')
 const draftPublications=(draft:Draft)=>publicationRows.value.filter(row=>row.product_id===draft.id)
 const collectBoxStateLabels:Record<string,string>={submitting:'提交中',created:'已创建',failed:'失败',uncertain:'待核实'}
+const printOriginLabels:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取',ai_extraction:'商品提取'}
+const composableDesign=(design:Design):boolean=>design.origin==='uploaded'||design.origin==='generated'
 function collectBoxConfigFor(draft:Draft):Record<string,unknown>|null {
  const raw=draft.base.style.attributes?.miaoshou
  if(!raw||typeof raw!=='object'||Array.isArray(raw))return null
@@ -193,7 +195,10 @@ async function load(){
  products.value=r.value as Style[]
  const a=await window.pod.source<Design[]>('designs',{state:'approved'})
  if(!a.ok)throw Error('无法读取印花')
- prints.value=a.value.filter(p=>p.state==='approved'&&p.print_code&&p.review_decision==='approve')
+  const approved=a.value.filter(p=>p.state==='approved'&&p.print_code&&p.review_decision==='approve')
+  const blocked=approved.filter(p=>!composableDesign(p)).length
+  prints.value=approved.filter(composableDesign)
+  if(blocked) notice.value=`已排除 ${blocked} 个商品提取印花：商品提取素材仅用于查看和追溯，不可用于组合发布。`
  const valid=art.value.filter(id=>prints.value.some(p=>p.version_id===id))
  if(valid.length!==art.value.length)notice.value='部分印花已不可用，已从选择中移除。'
  art.value=valid
@@ -347,7 +352,7 @@ async function revise(d:Draft){
  <section class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div><div class="color-options"><label v-for="[code,label] in shades" :key="code" class="color-option"><input type="checkbox" v-model="colors" :value="code"><span class="color-swatch" :data-color="code"></span><span>{{label||code}}</span></label></div></section>
  <section class="selection-section"><div class="section-heading"><div><b>已审核印花</b><small>只显示可用于组合的已编号版本</small></div><button @click="art=art.length?[]:prints.map(p=>p.version_id)">{{art.length?'清空':'全选'}}</button></div>
  <p v-if="!prints.length&&!busy">暂无已通过且已编号的印花 · <a href="#/prints">印花中心</a></p>
- <div class="tiles print-tiles"><label v-for="p in prints" :key="p.version_id"><AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/><span><input type="checkbox" :value="p.version_id" v-model="art">{{p.print_code}}</span></label></div></section>
+ <div class="tiles print-tiles"><label v-for="p in prints" :key="p.version_id"><AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/><span><input type="checkbox" :value="p.version_id" v-model="art"><b>{{p.print_code}}</b><em>{{printOriginLabels[p.origin]||'其他来源'}}</em></span></label></div></section>
  <section class="selection-section"><div class="section-heading"><div><b>模板套系</b><small>选择承载印花的商品图片模板</small></div><button @click="sets=sets.length?[]:templates.map(t=>t.template_version_id)">{{sets.length?'清空':'全选'}}</button></div>
  <p v-if="!templates.length&&!busy">暂无匹配模板</p>
  <div class="tiles template-tiles"><label v-for="t in templates" :key="t.template_version_id"><AssetPreview v-if="t.slots[0]" :id="t.slots[0].base_asset_id" alt="光版"/><span><input type="checkbox" v-model="sets" :value="t.template_version_id">{{t.name}} v{{t.version_no}}</span></label></div></section>
@@ -441,7 +446,7 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
  .selection-section .tiles{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:10px;max-height:236px;padding:1px;scrollbar-width:thin}
  .selection-section .tiles label,.selection-section .tiles>div{gap:5px;padding:5px;border:1px solid transparent;border-radius:7px;background:var(--cockpit-bg);transition:border-color .15s,background .15s}
  .selection-section .tiles label:hover,.selection-section .tiles>div:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}.selection-section .tiles label:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-bg))}
- .selection-section .tiles .asset-preview{border-radius:4px;background:#fff}.selection-section .tiles label>span:last-child,.selection-section .tiles>div{font-size:11px}.selection-section .tiles label>span:last-child{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selection-section .tiles input{flex:none;margin:0}
+ .selection-section .tiles .asset-preview{border-radius:4px;background:#fff}.selection-section .tiles label>span:last-child,.selection-section .tiles>div{font-size:11px}.selection-section .tiles label>span:last-child{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selection-section .tiles label>span:last-child em{font-style:normal;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selection-section .tiles input{flex:none;margin:0}
  .combinations-section{background:var(--cockpit-bg)}.combinations-section .list{display:grid;gap:5px;max-height:190px;padding-right:2px}.combination-row{display:grid;grid-template-columns:18px minmax(0,1fr);align-items:center;gap:7px}.combination-row>input{margin:0}.combination-row>button{display:flex;align-items:center;gap:8px;min-width:0;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);text-align:left;font-size:12px}.combination-row>button:hover,.combination-row>button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.combination-row>button i{color:var(--muted);font-style:normal}.limit-note{margin:8px 0;color:#d98c62;font-size:11px}.generate-button{width:100%;margin-top:10px;padding:10px 12px}
 .editor{border-left:1px solid var(--line);padding-left:20px;min-width:0}
 .editor>label{margin:12px 0}

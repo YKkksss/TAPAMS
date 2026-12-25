@@ -83,8 +83,9 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
  JOIN app.template_versions tv ON tv.org_id=ts.org_id AND tv.set_id=ts.id
  JOIN app.print_codes pc ON pc.org_id=s.org_id AND pc.design_version_id=$4 AND pc.code=$5
  JOIN app.design_versions v ON v.org_id=pc.org_id AND v.id=pc.design_version_id
+ JOIN app.designs d ON d.org_id=v.org_id AND d.id=v.design_id
  WHERE s.org_id=$1 AND sv.id=$2 AND tv.id=$3 AND s.archived_at IS NULL AND ts.archived_at IS NULL
- AND pc.retired_at IS NULL AND v.state='approved' FOR SHARE OF sv,tv,pc,v`, org, d.Style, d.Template, d.Design, d.Code).Scan(&printID, &styleID, &mode, &snapshot)
+  AND pc.retired_at IS NULL AND v.state='approved' AND d.origin IN ('uploaded','generated') FOR SHARE OF sv,tv,pc,v`, org, d.Style, d.Template, d.Design, d.Code).Scan(&printID, &styleID, &mode, &snapshot)
 	if e != nil {
 		return e
 	}
@@ -176,9 +177,13 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
 	return e
 }
 func (q *Queries) Drafts(ctx context.Context, org uuid.UUID) ([]json.RawMessage, error) {
-	rows, err := q.db.Query(ctx, `SELECT b.selection||jsonb_build_object('base',s.input,'skus',s.result,'created_at',b.created_at)
+  rows, err := q.db.Query(ctx, `SELECT b.selection||jsonb_build_object('base',s.input,'skus',s.result,'created_at',b.created_at)
  FROM app.batches b JOIN app.steps s ON s.org_id=b.org_id AND s.batch_id=b.id AND s.step_key='draft'
- WHERE b.org_id=$1 AND b.kind='compose' AND b.request_key LIKE 'draft:%' ORDER BY b.created_at DESC`, org)
+  JOIN app.products p ON p.org_id=b.org_id AND p.batch_id=b.id
+  JOIN app.print_codes pc ON pc.org_id=p.org_id AND pc.id=p.print_code_id
+  JOIN app.design_versions dv ON dv.org_id=pc.org_id AND dv.id=pc.design_version_id
+  JOIN app.designs d ON d.org_id=dv.org_id AND d.id=dv.design_id
+  WHERE b.org_id=$1 AND b.kind='compose' AND b.request_key LIKE 'draft:%' AND d.origin IN ('uploaded','generated') ORDER BY b.created_at DESC`, org)
 	if err != nil {
 		return nil, err
 	}

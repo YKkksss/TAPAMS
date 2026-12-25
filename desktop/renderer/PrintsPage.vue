@@ -12,8 +12,8 @@ const message=ref(''),error=ref(''),saving=ref(false),deleting=ref(false)
 const jobs=computed(()=>props.profile.runtime.imports||[])
 const layout=ref<'grid'|'list'>('grid'),size=ref(238)
 const labels:Record<string,string>={candidate:'待终审',draft:'待终审',approved:'已通过',rejected:'已驳回'}
-const origins:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取'}
-const printTypes:Record<string,string>={extracted:'商品提取',generated:'AI创作'}
+const origins:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取',ai_extraction:'商品提取'}
+const printTypes:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取'}
 const title=(d:Design)=>d.label||'未命名印花'
 const formatTime=(v:string)=>new Date(v).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
 const faces=(d:Design)=>d.faces.map(f=>({id:f.art_asset_id,label:f.side==='front'?'正面':'背面'}))
@@ -49,6 +49,7 @@ const download=computed(()=>{
 })
 const canDownload=computed(()=>['assetRead','assetDownload'].every(p=>props.profile.permissions.includes(p)))
 const numbered=(item:Design)=>item.state==='approved' && item.review_decision==='approve' && /^\d+$/.test(item.print_code||'')
+const canCompose=(item:Design)=>numbered(item)&&(item.origin==='uploaded'||item.origin==='generated')
 const filtered=computed(()=>{
   const text=query.value.trim().toLowerCase()
   return designs.value.filter(d=>(!origin.value||d.origin===origin.value)
@@ -68,6 +69,7 @@ const eligible=computed(()=>visibleDesigns.value.filter(numbered))
 const selected=computed(()=>visibleDesigns.value.filter(d=>chosen.value.includes(d.version_id)))
 const variations=computed(()=>selected.value.map(d=>d.version_id))
 const numberedSelection=computed(()=>selected.value.filter(numbered).map(d=>d.version_id))
+const composableSelection=computed(()=>selected.value.filter(canCompose).map(d=>d.version_id))
 const canVary=computed(()=>variations.value.length>0&&variations.value.length<=20)
 const available=computed(()=>visibleDesigns.value.filter(d=>d.state!=='rejected'))
 const selectionLimit=100
@@ -309,7 +311,7 @@ onUnmounted(()=>{
       <strong>已选 {{chosen.length}} 套</strong>
       <button :disabled="!canVary" @click="emit('create',variations)"><Sparkles/>批量裂变{{canVary?'':'（最多 20 套）'}}</button>
       <button v-if="canVary" :disabled="saving" @click="quick">快速裂变 · 每款 5 组</button>
-      <button :disabled="!numberedSelection.length" @click="emit('compose',numberedSelection)"><Layers/>组合贴图（{{numberedSelection.length}}）</button>
+       <button :disabled="!composableSelection.length" @click="emit('compose',composableSelection)"><Layers/>组合贴图（{{composableSelection.length}}）</button>
       <button v-if="canDownload" :disabled="!numberedSelection.length||picking||download?.state==='downloading'" @click="savePrints(numberedSelection)"><Download/>下载原图（{{numberedSelection.length}}）</button>
       <button class="danger-button" :disabled="deleting" @click="deleteSelected"><Trash2/>批量删除</button>
       <button title="清空选择" aria-label="清空选择" @click="chosen=[]"><X/></button>
@@ -362,7 +364,8 @@ onUnmounted(()=>{
             <button class="outline" :disabled="reviewing" @click="openReject(d)"><X/>驳回</button>
           </template>
           <template v-else-if="numbered(d)">
-            <button class="primary" @click="emit('compose',[d.version_id])"><Layers/>组合贴图</button>
+             <button v-if="canCompose(d)" class="primary" @click="emit('compose',[d.version_id])"><Layers/>组合贴图</button>
+             <span v-else class="blocked-use">商品提取不可用于组合</span>
             <button v-if="canDownload" class="outline" title="下载原图" aria-label="下载原图" :disabled="picking||download?.state==='downloading'" @click="savePrints([d.version_id])"><Download/></button>
           </template>
           <template v-else>
@@ -477,6 +480,7 @@ select,.search {color:inherit;font:inherit}
 .badge.approved {color:#8ee5b1;background:#0e281bed}
 .badge.rejected {color:#ffaba6;background:#33181aed}
 .metadata {display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:4px 0}
+.blocked-use {display:inline-flex;align-items:center;padding:6px 9px;border:1px solid color-mix(in srgb,var(--cockpit-danger) 55%,var(--line));border-radius:6px;color:var(--cockpit-danger);font-size:12px}
 time:before {content:'·';margin-right:8px}
 .more {position:relative}
 .more>button {width:26px;height:26px;padding:0;color:var(--muted)}

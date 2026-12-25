@@ -196,7 +196,14 @@ func (q *Queries) CreatePublicationMatrix(ctx context.Context, org, member uuid.
 	requestKey := "publish:" + in.DraftID.String() + ":" + hex.EncodeToString(sum[:])
 
 	var productExists bool
-	if err = q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.products WHERE org_id=$1 AND id=$2 AND state <> 'retired')`, org, in.DraftID).Scan(&productExists); err != nil {
+ if err = q.db.QueryRow(ctx, `SELECT EXISTS(
+   SELECT 1
+   FROM app.products p
+   JOIN app.print_codes pc ON pc.org_id=p.org_id AND pc.id=p.print_code_id
+   JOIN app.design_versions dv ON dv.org_id=pc.org_id AND dv.id=pc.design_version_id
+   JOIN app.designs d ON d.org_id=dv.org_id AND d.id=dv.design_id
+   WHERE p.org_id=$1 AND p.id=$2 AND p.state <> 'retired' AND d.origin IN ('uploaded','generated')
+ )`, org, in.DraftID).Scan(&productExists); err != nil {
 		return PublicationMatrixResult{}, err
 	}
 	if !productExists {

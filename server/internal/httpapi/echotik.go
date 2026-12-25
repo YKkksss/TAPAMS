@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,6 +44,8 @@ type echoTikStrategyConfig struct {
 	SkipCollected bool `json:"skip_collected"`
 	ExcludeTerms []string `json:"exclude_terms"`
 	NewDays int `json:"new_days"`
+	ScheduleEnabled bool `json:"schedule_enabled"`
+	ScheduleIntervalMinutes int `json:"schedule_interval_minutes"`
 }
 
 type echoTikStrategyInput struct {
@@ -109,11 +112,20 @@ type echoTikCandidate struct {
 }
 
 func defaultEchoTikConfig() echoTikStrategyConfig {
-	return echoTikStrategyConfig{Regions: []string{"global"}, Keywords: []string{"圆领卫衣", "连帽卫衣", "短袖", "儿童短袖"}, Boards: []string{"hot_sale", "hot_push", "new_candidate"}, TargetCount: 10, MaxPages: 10, SkipCollected: true, ExcludeTerms: []string{"solid color", "plain", "basic", "blank"}, NewDays: 90}
+	return echoTikStrategyConfig{Regions: []string{"global"}, Keywords: []string{"圆领卫衣", "连帽卫衣", "短袖", "儿童短袖"}, Boards: []string{"hot_sale", "hot_push", "new_candidate"}, TargetCount: 10, MaxPages: 10, SkipCollected: true, ExcludeTerms: []string{"solid color", "plain", "basic", "blank"}, NewDays: 90, ScheduleIntervalMinutes: 60}
 }
 
 func normalizeEchoTikConfig(in echoTikStrategyConfig) (echoTikStrategyConfig, error) {
 	if len(in.Regions) == 0 { in.Regions = []string{"global"} }
+	allowedRegions := map[string]bool{"global":true,"US":true,"ID":true,"TH":true,"PH":true,"MY":true,"VN":true,"GB":true,"MX":true,"SG":true,"SA":true,"BR":true,"ES":true,"DE":true,"FR":true,"JP":true,"IT":true,"IE":true,"GR":true,"BE":true,"CZ":true,"PL":true,"PT":true,"AT":true,"HU":true,"NL":true}
+	regions := make([]string, 0, len(in.Regions))
+	for _, region := range in.Regions {
+		region = strings.TrimSpace(region)
+		if region == "" || !allowedRegions[region] { return in, identity.ErrInput }
+		if region == "global" { in.Regions = []string{"global"}; break }
+		if !slices.Contains(regions, region) { regions = append(regions, region) }
+	}
+	if len(in.Regions) > 1 { in.Regions = regions }
 	// 采集记录按商品 ID 去重是选品流程的固定规则，不能被旧配置中的 false 关闭。
 	// 即使用户没有重新保存策略，历史配置也会在本次运行时自动修正。
 	in.SkipCollected = true
@@ -121,6 +133,8 @@ func normalizeEchoTikConfig(in echoTikStrategyConfig) (echoTikStrategyConfig, er
 	if in.TargetCount < 1 || in.TargetCount > 100 { return in, identity.ErrInput }
 	if in.MaxPages < 1 || in.MaxPages > 100 { return in, identity.ErrInput }
 	if in.NewDays < 1 || in.NewDays > 365 { in.NewDays = 90 }
+	if in.ScheduleIntervalMinutes == 0 { in.ScheduleIntervalMinutes = 60 }
+	if in.ScheduleIntervalMinutes < 5 || in.ScheduleIntervalMinutes > 1440 { return in, identity.ErrInput }
 	allowed := map[string]bool{"hot_sale":true,"hot_push":true,"new_candidate":true}
 	for i := range in.Boards { in.Boards[i] = strings.TrimSpace(in.Boards[i]); if !allowed[in.Boards[i]] { return in, identity.ErrInput } }
 	for i := range in.Keywords { in.Keywords[i] = strings.TrimSpace(in.Keywords[i]); if in.Keywords[i] == "" { return in, identity.ErrInput } }

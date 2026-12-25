@@ -341,20 +341,20 @@ async function revise(d:Draft){
  </div>
  <p v-if="notice" role="status">{{notice}}</p><p v-if="error" role="alert">{{error}}</p>
  <template v-if="!history">
- <div class="bar"><b>基础商品</b><select :disabled="busy" v-model="styleID" @change="run(choose)"><option v-for="p in products" :key="p.id" :value="p.id">{{p.style_code}} · {{p.name}}</option></select>
- <small>{{colors.length}} 色 · {{variants.length}} 个基础 SKU</small></div>
- <div class="bar"><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button><label v-for="[code,label] in shades" :key="code"><input type="checkbox" v-model="colors" :value="code">{{label||code}}</label></div>
- <div class="layout"><div>
- <div class="bar"><b>已审核印花</b><button @click="art=art.length?[]:prints.map(p=>p.version_id)">{{art.length?'清空':'全选'}}</button></div>
+ <div class="layout"><div class="selection-panel">
+ <div class="selection-panel-head"><div><span class="section-kicker">素材组合</span><h2>选择印花与模板</h2></div><small>{{art.length}} 印花 · {{sets.length}} 模板</small></div>
+ <div class="selection-product bar"><div><b>基础商品</b><small>先确定款式和可用颜色</small></div><select :disabled="busy" v-model="styleID" @change="run(choose)"><option v-for="p in products" :key="p.id" :value="p.id">{{p.style_code}} · {{p.name}}</option></select><strong>{{colors.length}} 色 · {{variants.length}} SKU</strong></div>
+ <section class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div><div class="color-options"><label v-for="[code,label] in shades" :key="code" class="color-option"><input type="checkbox" v-model="colors" :value="code"><span class="color-swatch" :data-color="code"></span><span>{{label||code}}</span></label></div></section>
+ <section class="selection-section"><div class="section-heading"><div><b>已审核印花</b><small>只显示可用于组合的已编号版本</small></div><button @click="art=art.length?[]:prints.map(p=>p.version_id)">{{art.length?'清空':'全选'}}</button></div>
  <p v-if="!prints.length&&!busy">暂无已通过且已编号的印花 · <a href="#/prints">印花中心</a></p>
- <div class="tiles"><label v-for="p in prints" :key="p.version_id"><AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/><span><input type="checkbox" :value="p.version_id" v-model="art">{{p.print_code}}</span></label></div>
- <div class="bar"><b>模板套系</b><button @click="sets=sets.length?[]:templates.map(t=>t.template_version_id)">{{sets.length?'清空':'全选'}}</button></div>
+ <div class="tiles print-tiles"><label v-for="p in prints" :key="p.version_id"><AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/><span><input type="checkbox" :value="p.version_id" v-model="art">{{p.print_code}}</span></label></div></section>
+ <section class="selection-section"><div class="section-heading"><div><b>模板套系</b><small>选择承载印花的商品图片模板</small></div><button @click="sets=sets.length?[]:templates.map(t=>t.template_version_id)">{{sets.length?'清空':'全选'}}</button></div>
  <p v-if="!templates.length&&!busy">暂无匹配模板</p>
- <div class="tiles"><label v-for="t in templates" :key="t.template_version_id"><AssetPreview v-if="t.slots[0]" :id="t.slots[0].base_asset_id" alt="光版"/><span><input type="checkbox" v-model="sets" :value="t.template_version_id">{{t.name}} v{{t.version_no}}</span></label></div>
- <div class="bar"><b>发布组合 {{included.length}} / {{pairs.length}}</b><button @click="omit=omit.length?[]:pairs.map(p=>p.key)">{{omit.length?'全选':'清空'}}</button></div>
- <div class="list"><div class="bar" v-for="p in pairs" :key="p.key"><input type="checkbox" :checked="!omit.includes(p.key)" :aria-label="'选择 '+p.code+' '+p.name" @change="omit=omit.includes(p.key)?omit.filter(k=>k!==p.key):[...omit,p.key]"><button :aria-pressed="item?.key===p.key" @click="focus=p.key">{{p.code}} × {{p.name}}</button></div></div>
- <p v-if="included.length>100">单批最多 100 份</p>
- <button class="primary" :disabled="busy||!included.length||!variants.length||included.length>100" @click="submit(false)">生成 {{included.length}} 份发布稿</button>
+ <div class="tiles template-tiles"><label v-for="t in templates" :key="t.template_version_id"><AssetPreview v-if="t.slots[0]" :id="t.slots[0].base_asset_id" alt="光版"/><span><input type="checkbox" v-model="sets" :value="t.template_version_id">{{t.name}} v{{t.version_no}}</span></label></div></section>
+ <section class="selection-section combinations-section"><div class="section-heading"><div><b>发布组合</b><small>勾选需要生成的印花 × 模板组合</small></div><strong class="selection-count">{{included.length}} / {{pairs.length}}</strong><button @click="omit=omit.length?[]:pairs.map(p=>p.key)">{{omit.length?'全选':'清空'}}</button></div>
+ <div class="list"><div class="combination-row" v-for="p in pairs" :key="p.key"><input type="checkbox" :checked="!omit.includes(p.key)" :aria-label="'选择 '+p.code+' '+p.name" @change="omit=omit.includes(p.key)?omit.filter(k=>k!==p.key):[...omit,p.key]"><button :aria-pressed="item?.key===p.key" @click="focus=p.key"><span>{{p.code}}</span><i>×</i><span>{{p.name}}</span></button></div></div>
+ <p v-if="included.length>100" class="limit-note">单批最多 100 份</p>
+ <button class="primary generate-button" :disabled="busy||!included.length||!variants.length||included.length>100" @click="submit(false)">生成 {{included.length}} 份发布稿</button></section>
  </div>
  <div v-if="item&&edit" class="editor">
  <div class="bar"><b>{{item.code}} · {{item.name}}</b><select v-model="color"><option v-for="c in colors" :key="c">{{c}}</option></select><select v-model="side"><option v-for="s in sides" :key="s" :value="s">{{s==='front'?'正面':'背面'}}</option></select></div>
@@ -423,6 +423,26 @@ button{padding:8px 10px}
 button[aria-pressed=true],a{color:var(--accent);background:var(--cockpit-input)}
 input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--cockpit-input);color:inherit;border:1px solid var(--line);border-radius:5px;padding:8px;font:inherit}
 .layout{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(320px,1fr);gap:24px}
+ .selection-panel{overflow:hidden;border:1px solid var(--line);border-radius:10px;background:var(--cockpit-input)}
+ .selection-panel-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 18px;border-bottom:1px solid var(--line);background:var(--cockpit-panel)}
+ .selection-panel-head h2{margin:3px 0 0;font-size:17px;letter-spacing:0}
+ .selection-panel-head small{white-space:nowrap}
+ .section-kicker{display:block;color:var(--accent);font-size:11px;font-weight:600;letter-spacing:.04em}
+ .selection-product{display:grid;grid-template-columns:minmax(130px,.65fr) minmax(180px,1.35fr) auto;gap:14px;align-items:center;padding:13px 18px;border-bottom:1px solid var(--line);background:var(--cockpit-bg)}
+ .selection-product>div{display:grid;gap:3px}.selection-product select{width:100%}.selection-product>strong{font-size:12px;color:var(--accent);white-space:nowrap}
+ .selection-section{padding:14px 18px;border-bottom:1px solid var(--line)}
+ .selection-section:last-child{border-bottom:0}
+ .section-heading{display:flex;align-items:center;gap:12px;margin-bottom:11px}
+ .section-heading>div{display:grid;gap:3px;min-width:0}.section-heading b{font-size:13px}.section-heading small{font-size:11px}.section-heading button{margin-left:auto;padding:5px 8px;color:var(--muted);background:transparent;border-color:transparent;font-size:11px}.section-heading button:hover{color:var(--accent);background:var(--cockpit-bg)}
+ .selection-count{margin-left:auto;color:var(--accent);font-size:12px;font-variant-numeric:tabular-nums}.selection-count+button{margin-left:0}
+ .color-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:7px}
+ .color-option{display:flex;align-items:center;gap:7px;min-width:0;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-bg);cursor:pointer;font-size:12px;transition:border-color .15s,background .15s}
+ .color-option:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-bg));color:var(--accent)}.color-option input{margin:0}.color-swatch{width:13px;height:13px;flex:none;border:1px solid #8a969d;border-radius:50%;background:#85919a}.color-swatch[data-color*=black]{background:#17191c;border-color:#17191c}.color-swatch[data-color*=white]{background:#fff}.color-swatch[data-color*=red]{background:#d85858;border-color:#d85858}.color-swatch[data-color*=pink]{background:#e7a7b9;border-color:#e7a7b9}.color-swatch[data-color*=blue]{background:#718fb9;border-color:#718fb9}.color-swatch[data-color*=green]{background:#77a38d;border-color:#77a38d}.color-swatch[data-color*=yellow]{background:#e1bf67;border-color:#e1bf67}
+ .selection-section .tiles{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:10px;max-height:236px;padding:1px;scrollbar-width:thin}
+ .selection-section .tiles label,.selection-section .tiles>div{gap:5px;padding:5px;border:1px solid transparent;border-radius:7px;background:var(--cockpit-bg);transition:border-color .15s,background .15s}
+ .selection-section .tiles label:hover,.selection-section .tiles>div:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}.selection-section .tiles label:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-bg))}
+ .selection-section .tiles .asset-preview{border-radius:4px;background:#fff}.selection-section .tiles label>span:last-child,.selection-section .tiles>div{font-size:11px}.selection-section .tiles label>span:last-child{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selection-section .tiles input{flex:none;margin:0}
+ .combinations-section{background:var(--cockpit-bg)}.combinations-section .list{display:grid;gap:5px;max-height:190px;padding-right:2px}.combination-row{display:grid;grid-template-columns:18px minmax(0,1fr);align-items:center;gap:7px}.combination-row>input{margin:0}.combination-row>button{display:flex;align-items:center;gap:8px;min-width:0;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);text-align:left;font-size:12px}.combination-row>button:hover,.combination-row>button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.combination-row>button i{color:var(--muted);font-style:normal}.limit-note{margin:8px 0;color:#d98c62;font-size:11px}.generate-button{width:100%;margin-top:10px;padding:10px 12px}
 .editor{border-left:1px solid var(--line);padding-left:20px;min-width:0}
 .editor>label{margin:12px 0}
 .editor input:not([type=checkbox]),textarea{flex:1}
@@ -445,7 +465,7 @@ summary{cursor:pointer;display:block;padding:12px 0}
 .publish-footer{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:14px;margin-top:12px}.empty-shops{padding:24px;text-align:center}
 .publish-actions{display:flex;gap:8px;flex-wrap:wrap}.draft-pick{margin-right:auto}.preflight-list{display:grid;gap:6px;border:1px solid var(--line);padding:10px;border-radius:6px;margin-bottom:10px}.preflight-row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line)}.preflight-row:first-of-type{border-top:0}.ready{color:#21864b}.blocked{color:#bd3f3f}
 .collect-box-status{margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}.collect-box-status .bar{margin:0 0 8px}.collect-box-grid{display:grid;gap:6px}.collect-box-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line);font-size:11px}.collect-box-row:first-child{border-top:0}.collect-box-row span{min-width:190px}.collect-box-row small{color:var(--muted)}
- @media(max-width:760px){.compose-head{align-items:flex-start;flex-direction:column}.compose-head h1{font-size:25px}.workflow-steps span{display:none}.workflow-steps{gap:6px}.compose-summary{grid-template-columns:1fr 1fr}.compose-summary>div:first-child{grid-column:1/-1}.shop-choice{grid-template-columns:20px 1fr}.shop-choice small{grid-column:2}.publish-footer{align-items:flex-start;gap:12px;flex-direction:column}}
+  @media(max-width:760px){.compose-head{align-items:flex-start;flex-direction:column}.compose-head h1{font-size:25px}.workflow-steps span{display:none}.workflow-steps{gap:6px}.compose-summary{grid-template-columns:1fr 1fr}.compose-summary>div:first-child{grid-column:1/-1}.selection-panel-head{align-items:flex-start;flex-direction:column;padding:14px}.selection-product{grid-template-columns:1fr;gap:8px;padding:12px 14px}.selection-product>strong{justify-self:start}.selection-section{padding:13px 14px}.section-heading{align-items:flex-start}.shop-choice{grid-template-columns:20px 1fr}.shop-choice small{grid-column:2}.publish-footer{align-items:flex-start;gap:12px;flex-direction:column}}
 small{color:var(--muted)}
 @media(max-width:850px){.layout{grid-template-columns:1fr}.editor{border:0;padding:0}}
 </style>

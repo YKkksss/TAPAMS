@@ -32,6 +32,11 @@ const preview=ref<{url:string;original:boolean;count:number;fallback:boolean}>()
 const product=computed(()=>products.value.find(p=>p.id===styleID.value))
 const publishChecks=computed(()=>publishDrafts.value.map(d=>({draft:d,ready:Boolean(d.title_th.trim()&&d.description_th.trim()&&d.images.length&&d.skus.length)})))
 const publishReady=computed(()=>publishChecks.value.length>0&&publishChecks.value.every(item=>item.ready))
+const shopChecks=computed(()=>selectedShops.value.map(id=>{
+ const shop=shops.value.find(item=>item.id===id)
+ return {shop,ready:Boolean(shop&&shop.enabled&&!shop.removed&&shop.auth_state==='active')}
+}))
+const shopsReady=computed(()=>shopChecks.value.length>0&&shopChecks.value.every(item=>item.ready))
 const shades=computed(()=>Array.from(new Map(product.value?.variants.map(v=>[v.color_code,v.color_label])).entries()))
 const variants=computed(()=>product.value?.variants.filter(v=>colors.value.includes(v.color_code))||[])
 const active=computed(()=>props.profile.runtime.imports?.filter(j=>j.kind==='compose')||[])
@@ -110,6 +115,7 @@ async function createPublicationMatrix(){
  const rows=publishDrafts.value
  if(!rows.length||!selectedShops.value.length){error.value='请至少选择一份发布稿和一家可用店铺。';return}
  if(!publishReady.value){error.value='发布稿缺少标题、描述、商品图片或 SKU，请先回到发布稿检查。';return}
+ if(!shopsReady.value){error.value='存在未启用、已移除或未授权的目标店铺，请先修复店铺状态。';return}
  publishing.value=true;error.value=''
  try{
   let total=0;let reused=0
@@ -206,7 +212,8 @@ async function revise(d:Draft){
    <div class="bar"><b>{{platform}}</b><small>{{rows.length}} 家</small><button @click="toggleGroup(rows)">{{rows.every(s=>selectedShops.includes(s.id))?'取消全选':'全选本平台'}}</button></div>
    <label v-for="shop in rows" :key="shop.id" class="shop-choice"><input v-model="selectedShops" type="checkbox" :value="shop.id"/><span>{{shop.name}}</span><small>{{platform}} · {{shop.site}}</small></label>
   </div>
-  <div class="publish-footer"><b>已选 {{selectedShops.length }} 家店铺 · {{publishDrafts.length}} 份稿</b><div class="publish-actions"><button class="primary" :disabled="publishing||!selectedShops.length||!publishReady" @click="createPublicationMatrix"><Send :size="16"/>创建内部模拟任务 {{publishDrafts.length*selectedShops.length}}</button></div></div>
+  <div v-if="selectedShops.length" class="preflight-list"><strong>店铺预检</strong><div v-for="check in shopChecks" :key="check.shop?.id || 'missing'" class="preflight-row"><span>{{check.shop?.name || '未知店铺'}}</span><span :class="check.ready?'ready':'blocked'">{{check.ready?'已启用且授权有效':check.shop?.removed?'已移除':check.shop?.auth_state!=='active'?'未授权或授权过期':'未启用'}}</span></div></div>
+  <div class="publish-footer"><b>已选 {{selectedShops.length }} 家店铺 · {{publishDrafts.length}} 份稿</b><div class="publish-actions"><button class="primary" :disabled="publishing||!selectedShops.length||!publishReady||!shopsReady" @click="createPublicationMatrix"><Send :size="16"/>创建内部模拟任务 {{publishDrafts.length*selectedShops.length}}</button></div></div>
   <p class="muted">当前阶段只创建工作台内部模拟任务，不调用妙手采集箱、不调用商品发布接口。</p>
  </div>
  </template>

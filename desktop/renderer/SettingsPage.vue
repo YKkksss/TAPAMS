@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, onMounted, reactive, ref} from 'vue'
-import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive,FolderOpen,RotateCcw,Sparkles,AppWindow,PlugZap,Store,ExternalLink} from '@lucide/vue'
+import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive,FolderOpen,RotateCcw,Sparkles,AppWindow,PlugZap,Store,ExternalLink,ChevronDown} from '@lucide/vue'
 import type {Profile,Appearance,IntegrationConfig,ImageCacheStats,ImageCacheAction,CreativePromptSettings, MiaoshouBrowser, MiaoshouBrowserState, Shop, MiaoshouShopBinding} from './model'
 
 const props = defineProps<{profile:Profile|null; look:Appearance}>()
@@ -205,127 +205,89 @@ onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void mana
 </script>
 
 <template>
-  <section>
-    <h2><Monitor/>设备与连接</h2>
-    <dl>
-      <dt v-if="!profile">服务器</dt><dd v-if="!profile">未连接</dd>
-      <template v-if="profile">
-        <dt>本机名称</dt><dd>{{profile.label}}</dd>
-        <dt>设备状态</dt><dd>{{states[profile.state] || profile.state}}</dd>
-        <dt>最近心跳</dt><dd>{{profile.lastSeen ? new Date(profile.lastSeen).toLocaleString('zh-CN') : '未上报'}}</dd>
-        <dt>本机任务</dt><dd>{{profile.runtime.task==='running'?'执行中 '+profile.runtime.progress+'%':profile.runtime.task==='interrupted'?'执行中断，等待核对':'空闲'}}</dd>
-        <dt>客户端版本</dt><dd>{{profile.version}}</dd>
-      </template>
-    </dl>
-  </section>
-  <section class="miaoshou-settings">
-    <div class="section-head">
-      <div><h2><AppWindow/>妙手浏览器与店铺连接</h2><p class="settings-help">用于 Temu 关键词选品的本机浏览器绑定。登录信息保留在浏览器中，不会上传到服务器。</p></div>
-      <span class="integration-badge"><PlugZap/>插件 ID 已登记</span>
-    </div>
-    <div v-if="miaoshouLoading" class="api-loading">正在读取妙手浏览器配置…</div>
-    <div v-else class="miaoshou-grid">
-      <article class="connection-card">
-        <div class="connection-card-head"><div><strong>浏览器绑定</strong><small>独立 Chrome 推荐用于采集</small></div><span class="connection-index">01</span></div>
-        <label class="api-field"><span>浏览器名称</span><input v-model="miaoshouDraft.name" placeholder="例如：妙手 Temu 采集浏览器"></label>
-        <label class="api-field"><span>连接方式</span><select v-model="miaoshouDraft.connectionMode"><option value="dedicated">独立 Chrome 窗口</option><option value="existing">当前日常 Chrome</option></select></label>
-        <label v-if="miaoshouDraft.connectionMode==='dedicated'" class="api-field"><span>调试端口</span><div class="inline-field"><input v-model.number="miaoshouDraft.debugPort" type="number" min="1024" max="65535"><button class="tool" title="自动选择可用端口" aria-label="自动选择可用端口" @click="suggestMiaoshouPort"><RefreshCw/></button></div></label>
-        <p class="connection-note">{{miaoshouDraft.connectionMode==='dedicated'?'工作台会使用独立用户目录启动 Chrome，不影响日常浏览器。':'连接当前 Chrome 需要先开启远程调试，并在弹窗中允许工作台。'}}</p>
-        <div class="connection-actions"><button class="primary" :disabled="miaoshouSaving" @click="saveMiaoshouBrowser"><Save/> {{miaoshouSaving?'保存中…':'保存浏览器绑定'}}</button></div>
-      </article>
-      <article class="connection-card">
-        <div class="connection-card-head"><div><strong>妙手账号</strong><small>只检查页面和连接状态</small></div><span class="connection-index">02</span></div>
-        <div class="status-row"><span>连接状态</span><strong :class="miaoshouState?.connected?'status-ok':'status-muted'">{{miaoshouState?.connected?'已连接':'未检查'}}</strong></div>
-        <div class="status-row"><span>妙手页面</span><strong>{{miaoshouState?.erpOpen?'已打开':'未打开'}}</strong></div>
-        <div class="status-row"><span>登录状态</span><strong>{{miaoshouState?.loggedIn===true?'已登录':miaoshouState?.loggedIn===false?'未登录':'待核验'}}</strong></div>
-        <div class="status-row"><span>采集插件</span><strong>{{miaoshouState?.pluginInstalled===true?'已安装':miaoshouState?.pluginInstalled===false?'未检测到':'待检测'}}</strong></div>
-        <p class="connection-note">{{miaoshouState?.message || '检查结果会显示在这里。页面打开不等于账号身份已核验。'}}</p>
-        <div class="connection-actions"><button @click="openMiaoshouLogin"><ExternalLink/>打开妙手登录</button><button @click="inspectMiaoshouBrowser"><RefreshCw/>检查连接</button></div>
-      </article>
-      <article class="connection-card connection-card-wide">
-        <div class="connection-card-head"><div><strong>店铺绑定</strong><small>店铺数据仍保存在服务器商品库</small></div><span class="connection-index">03</span></div>
-        <div class="shop-toolbar"><button @click="syncMiaoshouShops()"><RefreshCw/>同步妙手店铺</button><span class="settings-help">支持同步已配置的虾皮、TikTok、Temu 店铺</span></div>
-        <div class="shop-bind-row">
-          <label class="api-field"><span>浏览器</span><select v-model="miaoshouBinding.browserKey"><option value="" disabled>请选择浏览器</option><option v-for="browser in miaoshouBrowsers" :key="browser.key" :value="browser.key">{{browser.name}}</option></select></label>
-          <label class="api-field"><span>妙手店铺</span><select v-model="miaoshouBinding.shopId"><option value="" disabled>请选择店铺</option><option v-for="shop in miaoshouShops.filter(item => !item.removed)" :key="shop.id" :value="shop.id">{{shop.name}} · {{shop.platform}} {{shop.site}}</option></select></label>
-          <button class="primary" @click="bindMiaoshouShop"><Store/>保存绑定</button>
+  <details class="settings-accordion" open>
+    <summary class="settings-accordion-summary"><div><h2><Monitor/>设备与连接</h2><p>查看工作台设备状态与本机图片缓存。</p></div><ChevronDown class="accordion-chevron"/></summary>
+    <div class="settings-accordion-body">
+      <div class="device-status">
+        <div class="device-status-head"><h3>工作台设备</h3><span>{{profile ? '已连接' : '未连接'}}</span></div>
+        <dl>
+          <dt v-if="!profile">服务器</dt><dd v-if="!profile">未连接</dd>
+          <template v-if="profile">
+            <dt>本机名称</dt><dd>{{profile.label}}</dd>
+            <dt>设备状态</dt><dd>{{states[profile.state] || profile.state}}</dd>
+            <dt>最近心跳</dt><dd>{{profile.lastSeen ? new Date(profile.lastSeen).toLocaleString('zh-CN') : '未上报'}}</dd>
+            <dt>本机任务</dt><dd>{{profile.runtime.task==='running'?'执行中 '+profile.runtime.progress+'%':profile.runtime.task==='interrupted'?'执行中断，等待核对':'空闲'}}</dd>
+            <dt>客户端版本</dt><dd>{{profile.version}}</dd>
+          </template>
+        </dl>
+      </div>
+      <section class="image-cache">
+        <div class="subsection-head"><div><h3><HardDrive/>本机图片缓存</h3><p>管理当前电脑上的临时图片文件，不会删除服务器原图。</p></div><button class="tool" aria-label="刷新缓存占用" title="刷新缓存占用" :disabled="cacheBusy" @click="manageCache('stats')"><RefreshCw/></button></div>
+        <div v-if="cache && !cache.unreachable" class="cache-controls">
+          <div class="cache-usage"><span>已用 {{usedSpace}} / {{cache.limit}} GB</span> <small>{{cache.count}} 个文件</small><progress :value="cache.used" :max="cache.limit*1024**3" aria-label="磁盘缓存占用"/></div>
+          <label>容量上限<select :key="String(cacheBusy)" :value="cache.limit" :disabled="cacheBusy" @change="manageCache('limit',Number(($event.target as HTMLSelectElement).value))"><option v-for="value in [1,2,5,10,20,50]" :key="value" :value="value">{{value}} GB</option></select></label>
+          <button :disabled="cacheBusy" @click="manageCache('clear')"><Trash2/>清理缓存</button>
         </div>
-        <p v-if="miaoshouBinding.browserKey && miaoshouShopBindings[miaoshouBinding.browserKey]" class="connection-note">当前已绑定店铺：{{miaoshouShops.find(item => item.id===miaoshouShopBindings[miaoshouBinding.browserKey]?.shopId)?.name || miaoshouShopBindings[miaoshouBinding.browserKey].shopId}}</p>
-        <p class="plugin-note"><PlugZap/>妙手采集插件 ID：<code>{{miaoshouPluginId}}</code>。插件安装和账号登录需要在绑定的 Chrome 中由用户完成。</p>
-      </article>
+        <div v-if="cache" class="cache-controls cache-directory"><div class="cache-path"><small>{{cache.custom?'自定义缓存目录':'默认缓存目录'}}</small><span>{{cache.directory}}</span></div><button :disabled="cacheBusy||cache.unreachable" @click="manageCache('choose')"><FolderOpen/>更改目录</button><button v-if="cache.custom" :disabled="cacheBusy" @click="manageCache(cache.unreachable?'resetUnavailable':'reset')"><RotateCcw/>恢复默认</button></div>
+        <small v-if="cache?.unreachable" role="alert">缓存目录不可用，请重新连接磁盘后刷新。</small><small v-else-if="cache && !cache.available">本机安全存储不可用，仅使用内存缓存。</small><p v-if="movingCache" role="status">正在切换目录并校验缓存，请勿退出工作台。</p><p v-else-if="cacheNotice" role="status">{{cacheNotice}}</p><p v-if="cacheError" role="alert">{{cacheError}}</p>
+      </section>
     </div>
-    <p v-if="miaoshouFeedback" class="api-feedback" role="status">{{miaoshouFeedback}}</p>
-    <p v-if="miaoshouError" class="api-feedback error" role="alert">{{miaoshouError}}</p>
-  </section>
-  <section class="image-cache">
-    <h2><HardDrive/>本机图片缓存<button class="tool" aria-label="刷新缓存占用" title="刷新缓存占用" :disabled="cacheBusy" @click="manageCache('stats')"><RefreshCw/></button></h2>
-    <div v-if="cache && !cache.unreachable" class="cache-controls">
-      <div class="cache-usage">
-        <span>已用 {{usedSpace}} / {{cache.limit}} GB</span> <small>{{cache.count}} 个文件</small>
-        <progress :value="cache.used" :max="cache.limit*1024**3" aria-label="磁盘缓存占用"/>
+  </details>
+  <details class="settings-accordion">
+    <summary class="settings-accordion-summary"><div><h2><AppWindow/>妙手浏览器与店铺连接</h2><p>绑定采集浏览器、核验妙手账号并管理店铺连接。</p></div><span class="integration-badge"><PlugZap/>插件已登记</span><ChevronDown class="accordion-chevron"/></summary>
+    <div class="settings-accordion-body">
+      <div v-if="miaoshouLoading" class="api-loading">正在读取妙手浏览器配置…</div>
+      <div v-else class="miaoshou-grid">
+        <article class="connection-card"><div class="connection-card-head"><div><strong>浏览器绑定</strong><small>独立 Chrome 推荐用于采集</small></div><span class="connection-index">01</span></div><label class="api-field"><span>浏览器名称</span><input v-model="miaoshouDraft.name" placeholder="例如：妙手 Temu 采集浏览器"></label><label class="api-field"><span>连接方式</span><select v-model="miaoshouDraft.connectionMode"><option value="dedicated">独立 Chrome 窗口</option><option value="existing">当前日常 Chrome</option></select></label><label v-if="miaoshouDraft.connectionMode==='dedicated'" class="api-field"><span>调试端口</span><div class="inline-field"><input v-model.number="miaoshouDraft.debugPort" type="number" min="1024" max="65535"><button class="tool" title="自动选择可用端口" aria-label="自动选择可用端口" @click="suggestMiaoshouPort"><RefreshCw/></button></div></label><p class="connection-note">{{miaoshouDraft.connectionMode==='dedicated'?'工作台会使用独立用户目录启动 Chrome，不影响日常浏览器。':'连接当前 Chrome 需要先开启远程调试，并在弹窗中允许工作台。'}}</p><div class="connection-actions"><button class="primary" :disabled="miaoshouSaving" @click="saveMiaoshouBrowser"><Save/> {{miaoshouSaving?'保存中…':'保存浏览器绑定'}}</button></div></article>
+        <article class="connection-card"><div class="connection-card-head"><div><strong>妙手账号</strong><small>只检查页面和连接状态</small></div><span class="connection-index">02</span></div><div class="status-row"><span>连接状态</span><strong :class="miaoshouState?.connected?'status-ok':'status-muted'">{{miaoshouState?.connected?'已连接':'未检查'}}</strong></div><div class="status-row"><span>妙手页面</span><strong>{{miaoshouState?.erpOpen?'已打开':'未打开'}}</strong></div><div class="status-row"><span>登录状态</span><strong>{{miaoshouState?.loggedIn===true?'已登录':miaoshouState?.loggedIn===false?'未登录':'待核验'}}</strong></div><div class="status-row"><span>采集插件</span><strong>{{miaoshouState?.pluginInstalled===true?'已安装':miaoshouState?.pluginInstalled===false?'未检测到':'待检测'}}</strong></div><p class="connection-note">{{miaoshouState?.message || '检查结果会显示在这里。页面打开不等于账号身份已核验。'}}</p><div class="connection-actions"><button @click="openMiaoshouLogin"><ExternalLink/>打开妙手登录</button><button @click="inspectMiaoshouBrowser"><RefreshCw/>检查连接</button></div></article>
+        <article class="connection-card connection-card-wide"><div class="connection-card-head"><div><strong>店铺绑定</strong><small>店铺数据仍保存在服务器商品库</small></div><span class="connection-index">03</span></div><div class="shop-toolbar"><button @click="syncMiaoshouShops()"><RefreshCw/>同步妙手店铺</button><span class="settings-help">支持同步已配置的虾皮、TikTok、Temu 店铺</span></div><div class="shop-bind-row"><label class="api-field"><span>浏览器</span><select v-model="miaoshouBinding.browserKey"><option value="" disabled>请选择浏览器</option><option v-for="browser in miaoshouBrowsers" :key="browser.key" :value="browser.key">{{browser.name}}</option></select></label><label class="api-field"><span>妙手店铺</span><select v-model="miaoshouBinding.shopId"><option value="" disabled>请选择店铺</option><option v-for="shop in miaoshouShops.filter(item => !item.removed)" :key="shop.id" :value="shop.id">{{shop.name}} · {{shop.platform}} {{shop.site}}</option></select></label><button class="primary" @click="bindMiaoshouShop"><Store/>保存绑定</button></div><p v-if="miaoshouBinding.browserKey && miaoshouShopBindings[miaoshouBinding.browserKey]" class="connection-note">当前已绑定店铺：{{miaoshouShops.find(item => item.id===miaoshouShopBindings[miaoshouBinding.browserKey]?.shopId)?.name || miaoshouShopBindings[miaoshouBinding.browserKey].shopId}}</p><p class="plugin-note"><PlugZap/>妙手采集插件 ID：<code>{{miaoshouPluginId}}</code>。插件安装和账号登录需要在绑定的 Chrome 中由用户完成。</p></article>
       </div>
-      <label>容量上限
-        <select :key="String(cacheBusy)" :value="cache.limit" :disabled="cacheBusy" @change="manageCache('limit',Number(($event.target as HTMLSelectElement).value))">
-          <option v-for="value in [1,2,5,10,20,50]" :key="value" :value="value">{{value}} GB</option>
-        </select>
-      </label>
-      <button :disabled="cacheBusy" @click="manageCache('clear')"><Trash2/>清理缓存</button>
+      <p v-if="miaoshouFeedback" class="api-feedback" role="status">{{miaoshouFeedback}}</p><p v-if="miaoshouError" class="api-feedback error" role="alert">{{miaoshouError}}</p>
     </div>
-    <div v-if="cache" class="cache-controls cache-directory">
-      <div class="cache-path">
-        <small>{{cache.custom?'自定义缓存目录':'默认缓存目录'}}</small>
-        <span>{{cache.directory}}</span>
-      </div>
-      <button :disabled="cacheBusy||cache.unreachable" @click="manageCache('choose')"><FolderOpen/>更改目录</button>
-      <button v-if="cache.custom" :disabled="cacheBusy" @click="manageCache(cache.unreachable?'resetUnavailable':'reset')"><RotateCcw/>恢复默认</button>
+  </details>
+  <details class="settings-accordion">
+    <summary class="settings-accordion-summary"><div><h2><Sparkles/>AI 创作提示词</h2><p>统一管理抠图与印花裂变任务使用的基础指令。</p></div><ChevronDown class="accordion-chevron"/></summary>
+    <div class="settings-accordion-body">
+      <div class="prompt-toolbar"><span>修改后只影响后续创建的任务，历史任务保持原样。</span><button class="tool" title="重新读取提示词" aria-label="重新读取提示词" :disabled="promptLoading||promptSaving" @click="loadCreativePrompts"><RefreshCw/></button></div>
+      <div v-if="promptLoading" class="api-loading">正在读取提示词…</div><div v-else class="prompt-grid"><article class="prompt-card cutout"><div class="prompt-card-head"><div class="prompt-mark">01</div><div><h3>AI 抠图提示词</h3><p>只提取衣服上的印花，输出透明 PNG。</p></div></div><textarea v-model="prompts.cutout_prompt" :disabled="!canEdit||promptSaving" rows="8" maxlength="6000" placeholder="请输入抠图时发送给 AI 的基础提示词"/><div class="prompt-card-foot"><span>{{prompts.cutout_prompt.length}} / 6000</span><span>用于印花提取任务</span></div></article><article class="prompt-card variation"><div class="prompt-card-head"><div class="prompt-mark">02</div><div><h3>AI 印花裂变提示词</h3><p>在保留主题识别度的前提下生成新印花。</p></div></div><textarea v-model="prompts.variation_prompt" :disabled="!canEdit||promptSaving" rows="8" maxlength="6000" placeholder="请输入裂变生图时发送给 AI 的基础提示词"/><div class="prompt-card-foot"><span>{{prompts.variation_prompt.length}} / 6000</span><span>用于印花裂变任务</span></div></article></div>
+      <div class="prompt-actions"><small v-if="!canEdit" class="settings-help">当前账号可以使用提示词，但没有修改权限。</small><small v-else-if="promptFeedback" class="prompt-feedback" :class="{error:promptFeedback.includes('失败')||promptFeedback.includes('不能为空')||promptFeedback.includes('最多')||promptFeedback.includes('没有')}" role="status">{{promptFeedback}}</small><small v-if="promptError" class="prompt-feedback error" role="alert">{{promptError}}</small><button class="primary" :disabled="!canEdit||promptSaving||promptLoading" @click="saveCreativePrompts"><Save/> {{promptSaving?'保存中…':'保存提示词'}}</button></div>
     </div>
-    <small v-if="cache?.unreachable" role="alert">缓存目录不可用，请重新连接磁盘后刷新。</small>
-    <small v-else-if="cache && !cache.available">本机安全存储不可用，仅使用内存缓存。</small>
-    <p v-if="movingCache" role="status">正在切换目录并校验缓存，请勿退出工作台。</p>
-    <p v-else-if="cacheNotice" role="status">{{cacheNotice}}</p>
-    <p v-if="cacheError" role="alert">{{cacheError}}</p>
-  </section>
-  <section class="prompt-settings">
-    <div class="prompt-section-head"><div><h2><Sparkles/>AI 创作提示词</h2><p class="settings-help">统一管理新建任务使用的基础指令。修改后只影响后续创建的抠图和裂变任务，历史任务保持原样。</p></div><button class="tool" title="重新读取提示词" aria-label="重新读取提示词" :disabled="promptLoading||promptSaving" @click="loadCreativePrompts"><RefreshCw/></button></div>
-    <div v-if="promptLoading" class="api-loading">正在读取提示词…</div>
-    <div v-else class="prompt-grid">
-      <article class="prompt-card cutout"><div class="prompt-card-head"><div class="prompt-mark">01</div><div><h3>AI 抠图提示词</h3><p>只提取衣服上的印花，输出透明 PNG。</p></div></div><textarea v-model="prompts.cutout_prompt" :disabled="!canEdit||promptSaving" rows="8" maxlength="6000" placeholder="请输入抠图时发送给 AI 的基础提示词"/><div class="prompt-card-foot"><span>{{prompts.cutout_prompt.length}} / 6000</span><span>用于印花提取任务</span></div></article>
-      <article class="prompt-card variation"><div class="prompt-card-head"><div class="prompt-mark">02</div><div><h3>AI 印花裂变提示词</h3><p>在保留主题识别度的前提下生成新印花。</p></div></div><textarea v-model="prompts.variation_prompt" :disabled="!canEdit||promptSaving" rows="8" maxlength="6000" placeholder="请输入裂变生图时发送给 AI 的基础提示词"/><div class="prompt-card-foot"><span>{{prompts.variation_prompt.length}} / 6000</span><span>用于印花裂变任务</span></div></article>
-    </div>
-    <div class="prompt-actions"><small v-if="!canEdit" class="settings-help">当前账号可以使用提示词，但没有修改权限。</small><small v-else-if="promptFeedback" class="prompt-feedback" :class="{error:promptFeedback.includes('失败')||promptFeedback.includes('不能为空')||promptFeedback.includes('最多')||promptFeedback.includes('没有')}" role="status">{{promptFeedback}}</small><small v-if="promptError" class="prompt-feedback error" role="alert">{{promptError}}</small><button class="primary" :disabled="!canEdit||promptSaving||promptLoading" @click="saveCreativePrompts"><Save/> {{promptSaving?'保存中…':'保存提示词'}}</button></div>
-  </section>
-  <section>
-    <h2><KeyRound/>第三方 API 配置</h2>
-    <p class="settings-help"><ShieldCheck/>凭据按公司工作空间共享，保存后只在服务端以加密密文保存；页面只显示脱敏结果。</p>
-    <div v-if="loading" class="api-loading">正在读取配置…</div>
-    <div v-else-if="loadError" class="api-error" role="alert">{{loadError}} <button class="tool" title="重新读取" aria-label="重新读取" @click="loadIntegrations"><RefreshCw/></button></div>
-    <div v-else class="api-grid">
-      <article v-for="item in integrations" :key="item.provider" class="api-card">
-        <div class="api-card-head"><div><strong>{{item.label}}</strong><small>{{item.configured ? '已配置' : '未配置'}}</small></div><span class="api-state" :data-configured="item.configured"><Check v-if="item.configured"/> {{item.configured ? '已保存' : '待填写'}}</span></div>
-        <p class="api-note">{{item.note}}</p>
-        <code v-if="item.base_url" class="api-endpoint">{{item.base_url}}</code>
-        <label v-for="field in item.credential_fields" :key="field.key" class="api-field"><span>{{fieldLabel(field.key)}}</span><input v-model="drafts[item.provider][field.key]" :type="field.secret ? 'password' : 'text'" autocomplete="off" :placeholder="fieldPlaceholder(field)"></label>
-        <div class="api-actions"><button class="primary api-save" :disabled="!canEdit || saving[item.provider]" @click="save(item)"><Save/> {{saving[item.provider] ? '保存中…' : '保存配置'}}</button><button v-if="item.configured" class="tool" title="清除共享凭据" aria-label="清除共享凭据" :disabled="!canEdit || saving[item.provider]" @click="remove(item)"><Trash2/></button></div>
-        <small v-if="feedback[item.provider]" class="api-feedback" role="status">{{feedback[item.provider]}}</small>
-      </article>
-    </div>
-    <p v-if="!canEdit" class="settings-help">当前账号可以使用已配置的服务，但没有修改共享凭据的权限。</p>
-  </section>
-  <section>
-    <h2><Palette/>外观</h2>
-    <div class="option">主题<div class="choice"><button :aria-pressed="look.theme==='dark'" @click="$emit('change',{theme:'dark'})"><Moon/>深海黑</button><button :aria-pressed="look.theme==='light'" @click="$emit('change',{theme:'light'})"><Sun/>雾光白</button></div></div>
-    <div class="option">强调色<div class="swatches"><button v-for="(name,key) in accents" :key="key" :class="key" :aria-label="name" :title="name" :aria-pressed="look.accent===key" @click="$emit('change',{accent:key})"><Check v-if="look.accent===key"/></button></div></div>
-    <label class="option">玻璃材质<input type="checkbox" :checked="look.material" @change="$emit('change',{material:!look.material})"></label>
-    <label class="option">界面动效<input type="checkbox" :checked="look.motion" @change="$emit('change',{motion:!look.motion})"></label>
-  </section>
+  </details>
+  <details class="settings-accordion">
+    <summary class="settings-accordion-summary"><div><h2><KeyRound/>第三方 API 配置</h2><p>管理 EchoTik、妙手 ERP、AI 服务等共享凭据。</p></div><ChevronDown class="accordion-chevron"/></summary>
+    <div class="settings-accordion-body"><p class="settings-help"><ShieldCheck/>凭据按公司工作空间共享，保存后只在服务端以加密密文保存；页面只显示脱敏结果。</p><div v-if="loading" class="api-loading">正在读取配置…</div><div v-else-if="loadError" class="api-error" role="alert">{{loadError}} <button class="tool" title="重新读取" aria-label="重新读取" @click="loadIntegrations"><RefreshCw/></button></div><div v-else class="api-grid"><article v-for="item in integrations" :key="item.provider" class="api-card"><div class="api-card-head"><div><strong>{{item.label}}</strong><small>{{item.configured ? '已配置' : '未配置'}}</small></div><span class="api-state" :data-configured="item.configured"><Check v-if="item.configured"/> {{item.configured ? '已保存' : '待填写'}}</span></div><p class="api-note">{{item.note}}</p><code v-if="item.base_url" class="api-endpoint">{{item.base_url}}</code><label v-for="field in item.credential_fields" :key="field.key" class="api-field"><span>{{fieldLabel(field.key)}}</span><input v-model="drafts[item.provider][field.key]" :type="field.secret ? 'password' : 'text'" autocomplete="off" :placeholder="fieldPlaceholder(field)"></label><div class="api-actions"><button class="primary api-save" :disabled="!canEdit || saving[item.provider]" @click="save(item)"><Save/> {{saving[item.provider] ? '保存中…' : '保存配置'}}</button><button v-if="item.configured" class="tool" title="清除共享凭据" aria-label="清除共享凭据" :disabled="!canEdit || saving[item.provider]" @click="remove(item)"><Trash2/></button></div><small v-if="feedback[item.provider]" class="api-feedback" role="status">{{feedback[item.provider]}}</small></article></div><p v-if="!canEdit" class="settings-help">当前账号可以使用已配置的服务，但没有修改共享凭据的权限。</p></div>
+  </details>
+  <details class="settings-accordion">
+    <summary class="settings-accordion-summary"><div><h2><Palette/>外观设置</h2><p>调整主题、强调色、玻璃材质和界面动效。</p></div><ChevronDown class="accordion-chevron"/></summary>
+    <div class="settings-accordion-body"><div class="option">主题<div class="choice"><button :aria-pressed="look.theme==='dark'" @click="$emit('change',{theme:'dark'})"><Moon/>深海黑</button><button :aria-pressed="look.theme==='light'" @click="$emit('change',{theme:'light'})"><Sun/>雾光白</button></div></div><div class="option">强调色<div class="swatches"><button v-for="(name,key) in accents" :key="key" :class="key" :aria-label="name" :title="name" :aria-pressed="look.accent===key" @click="$emit('change',{accent:key})"><Check v-if="look.accent===key"/></button></div></div><label class="option">玻璃材质<input type="checkbox" :checked="look.material" @change="$emit('change',{material:!look.material})"></label><label class="option">界面动效<input type="checkbox" :checked="look.motion" @change="$emit('change',{motion:!look.motion})"></label></div>
+  </details>
 </template>
 
 <style scoped>
+.settings-accordion {border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden;margin:0 0 14px}
+.settings-accordion-summary {display:flex;align-items:center;gap:16px;padding:18px 20px;border:0;background:transparent;color:inherit;cursor:pointer;list-style:none}
+.settings-accordion-summary::-webkit-details-marker {display:none}
+.settings-accordion-summary>div {min-width:0;flex:1}
+.settings-accordion-summary h2 {display:flex;align-items:center;gap:9px;margin:0;font-size:17px}
+.settings-accordion-summary p {margin:5px 0 0;color:var(--muted);font-size:12px}
+.settings-accordion-summary .accordion-chevron {width:18px;height:18px;color:var(--muted);transition:transform .18s ease}
+.settings-accordion[open] .settings-accordion-summary .accordion-chevron {transform:rotate(180deg);color:var(--accent)}
+.settings-accordion-summary:hover {background:color-mix(in srgb,var(--cockpit-hover) 55%,transparent)}
+.settings-accordion-body {border-top:1px solid var(--line);padding:0 20px 20px}
+.settings-accordion-body>section {border-top:1px solid var(--line);padding:20px 0 0;margin:20px 0 0}
+.device-status {padding-top:20px}
+.device-status-head,.subsection-head {display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.device-status-head h3,.subsection-head h3 {display:flex;align-items:center;gap:8px;margin:0;font-size:14px}
+.device-status-head>span {border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:999px;padding:3px 9px;color:var(--accent);font-size:11px}
+.device-status dl {margin-top:14px}
+.subsection-head p {margin:4px 0 0;color:var(--muted);font-size:12px}
+.subsection-head .tool {flex:none}
+.prompt-toolbar {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 0 0;color:var(--muted);font-size:12px}
 .miaoshou-settings {border:1px solid var(--line);background:var(--panel);border-radius:8px;overflow:hidden}
 .section-head {display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 20px;border-bottom:1px solid var(--line)}
 .section-head h2 {display:flex;align-items:center;gap:9px;margin:0}.section-head .settings-help {margin:8px 0 0;max-width:760px}
 .integration-badge {display:inline-flex;align-items:center;gap:6px;color:var(--accent);font-size:12px;white-space:nowrap}.integration-badge svg,.plugin-note svg {width:15px;height:15px}
-.miaoshou-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:16px 20px}
+.miaoshou-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:20px 0 0}
 .connection-card {border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input);padding:16px;display:grid;gap:13px;min-width:0}
 .connection-card-wide {grid-column:1 / -1}.connection-card-head {display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.connection-card-head strong{display:block;font-size:15px}.connection-card-head small{display:block;margin-top:4px;color:var(--muted);font-size:12px}.connection-index{display:grid;place-items:center;width:28px;height:28px;border-radius:7px;background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent);font-weight:700;font-size:12px}
 .connection-card .api-field {margin:0}.connection-card .api-field select,.connection-card .api-field input {width:100%;box-sizing:border-box;background:var(--cockpit-bg);color:inherit;border:1px solid var(--line);border-radius:7px;padding:10px 11px;font:inherit}.connection-card .api-field select:focus,.connection-card .api-field input:focus {outline:2px solid color-mix(in srgb,var(--accent) 35%,transparent);outline-offset:1px}
@@ -347,7 +309,7 @@ onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void mana
 .prompt-section-head {display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 20px;border-bottom:1px solid var(--line)}
 .prompt-section-head h2 {display:flex;align-items:center;gap:9px;margin:0}
 .prompt-section-head .settings-help {margin:8px 0 0;max-width:760px}
-.prompt-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:16px 20px}
+.prompt-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:16px 0}
 .prompt-card {border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input);padding:15px;display:grid;gap:13px;min-width:0}
 .prompt-card.cutout {border-top:2px solid var(--accent)}
 .prompt-card.variation {border-top:2px solid #c59bff}
@@ -357,7 +319,8 @@ onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void mana
 .prompt-card h3 {margin:0;font-size:15px}.prompt-card-head p {margin:4px 0 0;color:var(--muted);font-size:12px}
 .prompt-card textarea {width:100%;box-sizing:border-box;resize:vertical;min-height:150px;border:1px solid var(--line);border-radius:7px;padding:11px;background:var(--cockpit-bg);color:inherit;font:inherit;line-height:1.55}
 .prompt-card textarea:focus {outline:2px solid color-mix(in srgb,var(--accent) 35%,transparent);outline-offset:1px}.prompt-card textarea:disabled {opacity:.55;cursor:not-allowed}
-.prompt-card-foot {display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:11px}.prompt-actions {display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap;padding:0 20px 17px}.prompt-actions .settings-help {margin:0}.prompt-feedback {color:var(--accent);font-size:12px}.prompt-feedback.error {color:var(--cockpit-danger)}
+.prompt-card-foot {display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:11px}.prompt-actions {display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap;padding:0 0 0}.prompt-actions .settings-help {margin:0}.prompt-feedback {color:var(--accent);font-size:12px}.prompt-feedback.error {color:var(--cockpit-danger)}
 @media(max-width:760px){.prompt-grid{grid-template-columns:1fr;padding:14px}.prompt-section-head{padding:15px 14px}.prompt-actions{padding:0 14px 15px;justify-content:flex-start}.prompt-actions .primary{margin-left:auto}}
 @media(max-width:760px){.miaoshou-grid{grid-template-columns:1fr;padding:14px}.section-head{padding:15px 14px}.connection-card-wide{grid-column:auto}.shop-bind-row{grid-template-columns:1fr}.integration-badge{display:none}}
+@media(max-width:760px){.settings-accordion-summary{padding:15px 14px}.settings-accordion-body{padding:0 14px 15px}.settings-accordion-summary h2{font-size:15px}.prompt-toolbar{padding-top:14px}}
 </style>

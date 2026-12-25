@@ -2,7 +2,7 @@
 body {font-size:14px;line-height:1.6}
 #app {--accent:var(--cockpit-accent);--line:var(--cockpit-line);--muted:var(--cockpit-muted);--panel:var(--cockpit-panel);--soft:var(--cockpit-soft)}
 button,input {font:inherit;color:inherit}
-button {display:inline-flex;align-items:center;justify-content:center;gap:8px;border:none;background:transparent;border-radius:9px;cursor:pointer}
+button {display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);background:var(--cockpit-input);border-radius:9px;cursor:pointer}
 button:disabled {opacity:.56;cursor:default}
 body[data-motion=on] button {transition:background-color .15s,color .15s}
 button:not(:disabled):hover,summary:hover {background-color:var(--cockpit-hover)}

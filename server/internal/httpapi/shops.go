@@ -205,16 +205,19 @@ func shopHandler(auth *identity.Service, op string) gin.HandlerFunc {
 				for _, target := range shopTargetsFromRequest(in.Platform,in.Site) {
 					remote, callErr := client.ListShops(ctx, target.Platform, target.Site); if callErr != nil { lastRemoteErr = callErr; warnings = append(warnings, target.Platform+" "+target.Site+" 暂时无法读取"); continue }
 					targetCount++
+					// 同一轮同步必须使用同一个时间戳；否则先写入的店铺会因为早于后续
+					// MarkMissingSyncedShops 的 time.Now()，被本轮同步立即误标为 revoked。
+					syncedAt := time.Now().UTC()
 					selected := make([]db.SyncedShop, 0, len(remote))
 					for _, item := range remote {
 						platform, site := strings.TrimSpace(item.Platform), strings.TrimSpace(item.Site); if platform == "" { platform = target.Platform }; if site == "" { site = target.Site }
 						if _, ok := local[shopKey(platform,site,item.ExternalID)]; ok {
-							selected = append(selected, db.SyncedShop{IntegrationID: integrationID, Platform: platform, Site: site, ExternalID: item.ExternalID, Name: item.Name, AuthState: normalizeShopState(item.Status), AuthExpiresAt: item.ExpiresAt, LastSyncedAt: timePtr(time.Now())})
+							selected = append(selected, db.SyncedShop{IntegrationID: integrationID, Platform: platform, Site: site, ExternalID: item.ExternalID, Name: item.Name, AuthState: normalizeShopState(item.Status), AuthExpiresAt: item.ExpiresAt, LastSyncedAt: timePtr(syncedAt)})
 						}
 						candidates = append(candidates, shopCandidateFromRemote(item,target,local))
 					}
 					if len(selected) > 0 { n, upsertErr := sc.Queries().UpsertSyncedShops(ctx,org,selected); if upsertErr != nil { return upsertErr }; refreshed += n }
-					syncedAt := time.Now(); if markErr := sc.Queries().MarkMissingSyncedShops(ctx,org,integrationID,target.Platform,target.Site,syncedAt); markErr != nil { return markErr }
+					if markErr := sc.Queries().MarkMissingSyncedShops(ctx,org,integrationID,target.Platform,target.Site,syncedAt); markErr != nil { return markErr }
 				}
 				if targetCount == 0 && lastRemoteErr != nil { return lastRemoteErr }
 				output = gin.H{"candidates": candidates, "count": len(candidates), "refreshed": refreshed, "targets": targetCount, "warnings": warnings, "synced_at": time.Now()}

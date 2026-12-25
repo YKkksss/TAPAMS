@@ -120,7 +120,7 @@ declare global {
       miaoshouCollectBoxDetail(params:{detail_id:number;shop_id:number}):Promise<Result<unknown>>
       publications(action:'list'|'get'|'history'|'matrix'|'retry'|'collectBox'|'collectBoxList',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[];version?:number;reason?:string;config?:Record<string,unknown>}):Promise<Result<Publication[]|Publication|PublicationHistory|CollectBoxItem[]|CollectBoxItem|{batch_id:string;publication_ids:string[];count:number;reused:boolean}|{items:CollectBoxItem[];count:number}|{id:string;state:string}>>
       taskControl(op:'cancelBatch'|'retryStep'|'resumeStep',params:{id:string;version:number;reason?:string}):Promise<Result<unknown>>
-      miaoshouBrowser(action:'list'|'save'|'suggestPort'|'inspect'|'openLogin'|'bindShop'|'openTemu'|'readCollectionBox',params?:Record<string,unknown>):Promise<Result<{browsers:MiaoshouBrowser[];shopBindings:Record<string,MiaoshouShopBinding>;pluginId:string}|MiaoshouBrowser|MiaoshouBrowserState|{debugPort:number}|{opened:boolean;message:string}|MiaoshouShopBinding|{readOnly:boolean;response:unknown}>>
+      miaoshouBrowser(action:'list'|'save'|'suggestPort'|'inspect'|'openLogin'|'bindShop'|'openTemu'|'readCollectionBox'|'startTemuCollection'|'temuCollectionStatus'|'stopTemuCollection',params?:Record<string,unknown>):Promise<Result<{browsers:MiaoshouBrowser[];shopBindings:Record<string,MiaoshouShopBinding>;pluginId:string}|MiaoshouBrowser|MiaoshouBrowserState|{debugPort:number}|{opened:boolean;message:string}|MiaoshouShopBinding|{readOnly:boolean;response:unknown}|{id:string;state:string;message?:string;submitted?:number;skipped?:number;failed?:number}>>
     }
     WorkspaceAppearance:{current:Appearance; update(data:Partial<Appearance>):void}
   }

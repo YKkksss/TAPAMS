@@ -10,6 +10,7 @@ const trim = value => typeof value === 'string' ? value.trim() : '';
 function createMiaoshouBrowser({directory}) {
   const file = path.join(directory, 'miaoshou-browser.json');
   const defaultProfile = path.join(directory, 'miaoshou-chrome');
+  const temuJobs = new Map();
 
   function read() {
     try {
@@ -211,6 +212,59 @@ function createMiaoshouBrowser({directory}) {
       return {readOnly:true,endpoint,request, response:value.body};
     } finally { page.close(); browser.cdp.close(); }
   }
+  async function startTemuCollection({key, keyword, limit = 5} = {}) {
+    const config = configuredBrowser(key);
+    const text = trim(keyword);
+    const requested = Number(limit);
+    if (!text || text.length > 200) throw new Error('请输入 Temu 搜索关键词。');
+    if (!Number.isInteger(requested) || requested < 1 || requested > 30) throw new Error('自动采集数量应为 1—30。');
+    const running = [...temuJobs.values()].find(item => ['starting', 'running'].includes(item.state));
+    if (running) throw new Error('已有一个 Temu 自动采集任务正在运行。');
+    const id = `miaoshou-temu-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const job = {id, key: config.key, keyword: text, limit: requested, state: 'starting', total: 0, submitted: 0, skipped: 0, failed: 0, rows: [], message: '正在启动 Temu 自动采集。', createdAt: new Date().toISOString()};
+    temuJobs.set(id, job);
+    void (async () => {
+      try {
+        const {createTemuFrontBrowser} = await import('../src/temu-front-browser.mjs');
+        const {runTemuPluginCollection} = await import('../src/temu-plugin-automation.mjs');
+        const front = createTemuFrontBrowser({WORKBENCH_ADAPTER_ROOT: path.join(__dirname, '../workspace-support/auto-listing/scripts')});
+        job.state = 'running';
+        job.message = '正在读取 Temu 搜索结果。';
+        const result = await runTemuPluginCollection({
+          front,
+          browserConfig: config,
+          keyword: text,
+          limit: requested,
+          stopRequested: () => job.stopRequested === true,
+          captchaPreflight: () => ({allowed: false, message: 'Temu 出现验证码，请在绑定浏览器中完成验证后再继续。'}),
+          onProgress: value => Object.assign(job, value)
+        });
+        Object.assign(job, result);
+      } catch (error) {
+        job.state = 'failed';
+        job.message = error?.message || 'Temu 自动采集失败。';
+        job.finishedAt = new Date().toISOString();
+      }
+    })();
+    return {...job};
+  }
+  function temuCollectionStatus({id} = {}) {
+    if (id) {
+      const job = temuJobs.get(String(id));
+      if (!job) throw new Error('Temu 自动采集任务不存在。');
+      return {...job, rows: job.rows?.map(row => ({...row})) || []};
+    }
+    const jobs = [...temuJobs.values()].slice(-20).reverse().map(job => ({...job, rows: job.rows?.map(row => ({...row})) || []}));
+    return {jobs, active: jobs.find(job => ['starting', 'running'].includes(job.state)) || null};
+  }
+  function stopTemuCollection({id} = {}) {
+    const job = temuJobs.get(String(id));
+    if (!job) throw new Error('Temu 自动采集任务不存在。');
+    if (['completed', 'failed', 'stopped'].includes(job.state)) return {...job};
+    job.stopRequested = true;
+    job.message = '正在停止自动采集，当前商品核对完成后停止。';
+    return {...job};
+  }
   return {
     async run(action, input = {}) {
       if (action === 'list') {
@@ -240,6 +294,9 @@ function createMiaoshouBrowser({directory}) {
       if (action === 'openLogin') return openLogin(input);
       if (action === 'openTemu') return openTemu(input);
       if (action === 'readCollectionBox') return readCollectionBox(input);
+      if (action === 'startTemuCollection') return startTemuCollection(input);
+      if (action === 'temuCollectionStatus') return temuCollectionStatus(input);
+      if (action === 'stopTemuCollection') return stopTemuCollection(input);
       throw new Error('不支持的妙手浏览器操作。');
     }
   };

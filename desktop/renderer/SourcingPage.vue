@@ -47,6 +47,7 @@ const temuBrowsers=ref<MiaoshouBrowser[]>([])
 const temuBusy=ref(false)
 const temuFeedback=ref('')
 const temuRun=ref<{id:string;state:string}>()
+const temuAutomationJob=ref<{id:string;state:string;message?:string;submitted?:number;skipped?:number;failed?:number}>()
 const sourceTab=ref<'echotik'|'temu'>('echotik')
 const canSaveStrategy=computed(()=>props.profile.permissions.includes('saveEchoTikStrategy'))
 const boardOptions=[['hot_sale','热销榜'],['hot_push','热推榜'],['new_candidate','新品榜']] as const
@@ -67,9 +68,17 @@ const strategyExcludeSummary=computed(()=>{
   return terms.length?terms.join('、'):'不排除标题词'
 })
 let timer:ReturnType<typeof setTimeout>|undefined
+let temuAutomationTimer:ReturnType<typeof setInterval>|undefined
 let disposed=false
 
 const selectedCount=computed(()=>selectedImages.value.length)
+function temuRunState(state:string){
+  if(state==='completed')return 'succeeded'
+  if(state==='failed')return 'failed'
+  if(state==='stopped')return 'cancelled'
+  if(['waiting-verification','waiting-plugin','waiting-login','waiting-network','paused'].includes(state))return 'paused'
+  return 'page_ready'
+}
 const imageList=(item:EchoTikItem)=>Array.isArray(item.image_urls)?item.image_urls.filter(Boolean):[]
 const temuImageList=(item:TemuItem)=>Array.isArray(item.image_urls)?item.image_urls.filter(Boolean):[]
 const boardName=(board:string)=>board==='hot_sale'?'热销榜':board==='hot_push'?'热推榜':board==='new_candidate'?'新品榜':board==='link'?'同行链接':board||'未标注榜单'
@@ -263,12 +272,40 @@ async function startTemuRun(){
     const created=await window.pod.temu('createRun',{browser_key:temuBrowserKey.value,keyword:temuKeyword.value,region:temuRegion.value,target_count:5})
     if(!created.ok)throw new Error(created.detail||created.error||'创建 Temu 采集任务失败')
     temuRun.value=created.value as {id:string;state:string}
-    const opened=await window.pod.miaoshouBrowser('openTemu',{key:temuBrowserKey.value,keyword:temuKeyword.value})
-    if(!opened.ok)throw new Error(opened.error||'无法打开 Temu 页面')
+    const started=await window.pod.miaoshouBrowser('startTemuCollection',{key:temuBrowserKey.value,keyword:temuKeyword.value,limit:5})
+    if(!started.ok)throw new Error(started.error||'无法启动 Temu 自动采集')
+    temuAutomationJob.value=started.value as {id:string;state:string;message?:string}
     const updated=await window.pod.temu('updateRun',{id:temuRun.value.id,state:'page_ready',total_count:0,new_count:0,skipped_count:0,failed_count:0})
     if(updated.ok)temuRun.value=updated.value as {id:string;state:string}
-    temuFeedback.value='任务已登记，Temu 页面已打开。请按商品逐个点击妙手插件，完成后回收公共采集箱。'
+    temuFeedback.value='已启动自动采集：系统会在绑定浏览器中搜索商品、点击妙手插件并等待回执。'
+    if(temuAutomationTimer)clearInterval(temuAutomationTimer)
+    temuAutomationTimer=setInterval(()=>{void pollTemuAutomation()},1000)
   }catch(error){temuFeedback.value=error instanceof Error?error.message:'Temu 采集任务创建失败。'}finally{temuBusy.value=false}
+}
+async function pollTemuAutomation(){
+  const id=temuAutomationJob.value?.id
+  if(!id)return
+  const result=await window.pod.miaoshouBrowser('temuCollectionStatus',{id})
+  if(!result.ok){temuFeedback.value=result.error||'自动采集状态读取失败。';return}
+  const job=result.value as {id:string;state:string;message?:string;submitted?:number;skipped?:number;failed?:number}
+  temuAutomationJob.value=job
+  temuFeedback.value=job.message||'自动采集处理中…'
+  if(!['completed','failed','paused','waiting-verification','waiting-plugin','waiting-login','waiting-network','stopped'].includes(job.state))return
+  if(temuAutomationTimer){clearInterval(temuAutomationTimer);temuAutomationTimer=undefined}
+  if(job.state==='completed'){
+    temuFeedback.value='浏览器采集完成，正在自动回收妙手公共采集箱…'
+    await syncTemuCollection()
+  }else if(temuRun.value){
+    const updated=await window.pod.temu('updateRun',{id:temuRun.value.id,state:temuRunState(job.state),total_count:Number(job.submitted||0)+Number(job.skipped||0)+Number(job.failed||0),new_count:Number(job.submitted||0),skipped_count:Number(job.skipped||0),failed_count:Number(job.failed||0),last_error:job.message||''})
+    if(updated.ok)temuRun.value=updated.value as {id:string;state:string}
+  }
+}
+async function stopTemuRun(){
+  const id=temuAutomationJob.value?.id
+  if(!id)return
+  const result=await window.pod.miaoshouBrowser('stopTemuCollection',{id})
+  if(result.ok)temuFeedback.value='已发出停止请求，当前商品处理完成后会停止。'
+  else temuFeedback.value=result.error||'停止自动采集失败。'
 }
 async function syncTemuCollection(){
   if(temuBusy.value)return
@@ -287,7 +324,7 @@ async function syncTemuCollection(){
   }catch(error){temuFeedback.value=error instanceof Error?error.message:'读取公共采集箱失败。'}finally{temuBusy.value=false}
 }
 onMounted(()=>{void loadCollection();void loadTemu()})
-onUnmounted(()=>{disposed=true;clearTimeout(timer);if(scheduleTimer)clearInterval(scheduleTimer)})
+onUnmounted(()=>{disposed=true;clearTimeout(timer);if(scheduleTimer)clearInterval(scheduleTimer);if(temuAutomationTimer)clearInterval(temuAutomationTimer)})
 </script>
 
 <template>
@@ -301,8 +338,8 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer);if(scheduleTimer)clearInterva
       <button type="button" role="tab" :aria-selected="sourceTab==='temu'" :class="{active:sourceTab==='temu'}" @click="sourceTab='temu'">Temu 妙手采集</button>
     </div>
     <section v-if="sourceTab==='temu'" class="temu-panel" aria-labelledby="temu-title">
-      <div class="temu-panel-head"><div><h2 id="temu-title">Temu 妙手采集</h2><p>在绑定的独立 Chrome 中完成插件采集；回收公共采集箱由服务器直接调用妙手官方 API。</p></div><span class="temu-count">{{temuItems.length}} 条已入库</span></div>
-      <div class="temu-controls"><label class="temu-keyword-field">关键词<input v-model="temuKeyword" placeholder="短袖、卫衣" /></label><label class="temu-browser-field">浏览器<select v-model="temuBrowserKey"><option value="">选择妙手浏览器</option><option v-for="browser in temuBrowsers" :key="browser.key" :value="browser.key">{{browser.name}}</option></select></label><div class="temu-actions"><button class="primary" :disabled="temuBusy" @click="startTemuRun"><RefreshCw/>{{temuBusy?'登记中…':'开始 Temu 采集'}}</button><button class="temu-secondary" :disabled="temuBusy" @click="openTemuSearch"><RefreshCw/>打开 Temu</button><button class="primary" :disabled="temuBusy" @click="syncTemuCollection"><RefreshCw/>{{temuBusy?'核对中…':'回收公共采集箱'}}</button></div></div>
+      <div class="temu-panel-head"><div><h2 id="temu-title">Temu 妙手采集</h2><p>在绑定的独立 Chrome 中自动搜索商品、点击妙手插件并等待回执；完成后由服务器只读回收公共采集箱。</p></div><span class="temu-count">{{temuItems.length}} 条已入库</span></div>
+      <div class="temu-controls"><label class="temu-keyword-field">关键词<input v-model="temuKeyword" placeholder="短袖、卫衣" /></label><label class="temu-browser-field">浏览器<select v-model="temuBrowserKey"><option value="">选择妙手浏览器</option><option v-for="browser in temuBrowsers" :key="browser.key" :value="browser.key">{{browser.name}}</option></select></label><div class="temu-actions"><button class="primary" :disabled="temuBusy||['starting','running'].includes(temuAutomationJob?.state||'')" @click="startTemuRun"><RefreshCw/>{{temuBusy?'启动中…':'自动采集 Temu'}}</button><button v-if="['starting','running'].includes(temuAutomationJob?.state||'')" class="temu-secondary" @click="stopTemuRun">停止自动采集</button><button class="temu-secondary" :disabled="temuBusy" @click="openTemuSearch"><RefreshCw/>打开 Temu</button><button class="primary" :disabled="temuBusy||['starting','running'].includes(temuAutomationJob?.state||'')" @click="syncTemuCollection"><RefreshCw/>{{temuBusy?'核对中…':'回收公共采集箱'}}</button></div></div>
       <p v-if="temuFeedback" class="temu-feedback" role="status">{{temuFeedback}}</p>
       <section class="selection-panel temu-selection-panel" aria-labelledby="temu-selection-title">
         <div class="section-head">

@@ -57,7 +57,7 @@ function readSearchProductAction({keyword,goodsId,point}){
     const value=new URL(anchor.href),id=value.pathname.match(/-g-(\d{6,32})\.html$/)?.[1]||(value.pathname==='/goods.html'?value.searchParams.get('goods_id'):null);
     return value.protocol==='https:'&&['www.temu.com','temu.com'].includes(value.hostname)&&!value.username&&!value.password&&!value.port&&id===goodsId;
   });
-  const safeHit=hit=>hit&&!hit.closest('button,[role="button"],input,select,textarea')&&!/采到店小秘|采集到店小秘|开始采集/.test(hit.innerText||hit.textContent||'');
+  const safeHit=hit=>hit&&!hit.closest('button,[role="button"],input,select,textarea')&&!/采到店小秘|采集到店小秘|采到妙手|采集到妙手|开始采集|采集商品|加入采集箱/.test(hit.innerText||hit.textContent||'');
   if(point){
     const hit=document.elementFromPoint(point.x,point.y),anchor=safeHit(hit)&&links.find(link=>link.contains(hit));
     return anchor?{status:'ready',point,sourceUrl:anchor.href}:{status:'blocked'};
@@ -112,10 +112,10 @@ export function readTemuPage(){
   const actions=all('button,[role="button"],input[type="button"]');
   const fixedPanels=all('div,section,aside,dialog,[role="dialog"]').filter(el=>{
     const panelText=(el.innerText||el.textContent||'').trim();
-    return panelText.length<1500&&panelText.includes('采集到店小秘')&&getComputedStyle(el).position==='fixed';
+    return panelText.length<1500&&/采集到(?:店小秘|妙手)|开始采集|采集商品|加入采集箱/.test(panelText)&&getComputedStyle(el).position==='fixed';
   });
   const pluginText=fixedPanels.length===1?(fixedPanels[0].innerText||fixedPanels[0].textContent||''):'';
-  const duplicateText=text=>/(?:该|此)?(?:产品|商品)在店小秘已有采集记录/.test(text)||/^(?:该|此)?(?:产品|商品)(?:已经|已)采集(?:过)?[。！!\s]*$/.test(text.trim());
+  const duplicateText=text=>/(?:该|此)?(?:产品|商品)在(?:店小秘|妙手)已有采集记录/.test(text)||/^(?:该|此)?(?:产品|商品)(?:已经|已)采集(?:过)?[。！!\s]*$/.test(text.trim())||/(?:商品|产品)已存在采集箱/.test(text);
   const repeatAction=fixedPanels.length===1&&[...fixedPanels[0].querySelectorAll('*')].some(el=>visible(el)&&label(el)==='重复采集');
   const panelStatus=repeatAction||duplicateText(pluginText)?'duplicate':/采集成功/.test(pluginText)?'success':/采集失败/.test(pluginText)?'failed':/正在采集|采集中/.test(pluginText)?'pending':null;
   const toastText=el=>(el.innerText||el.textContent||'').replace(/\s+/g,' ').trim();
@@ -149,22 +149,22 @@ export function readTemuPage(){
   // Only plugin panels or visible dialogs can report a duplicate; product copy
   // and recommendations with the same words must not skip a product.
   const duplicateNotices=all('[role="dialog"],.ant-modal,.el-message-box,.layui-layer,[role="alert"],[role="status"]').filter(el=>{
-    const content=toastText(el);return content.length<800&&/(?:产品|商品)在店小秘已有采集记录/.test(content);
+    const content=toastText(el);return content.length<800&&/(?:产品|商品)在(?:店小秘|妙手)已有采集记录/.test(content);
   }).filter(el=>!fixedPanels.some(panel=>panel.contains(el)));
   const duplicateLeaves=duplicateNotices.filter(el=>!duplicateNotices.some(other=>other!==el&&el.contains(other)));
   if(duplicateLeaves.length===1)pluginReceipts.push(receipt(duplicateLeaves[0],'duplicate-dialog','duplicate',toastText(duplicateLeaves[0])));
   const pluginStatus=duplicateLeaves.length===1?'duplicate':toasts.length===1?'success':panelStatus;
   // The global plugin panel has one native action; its title and product hover clones are not actions.
-  const candidates=fixedPanels.length?actions.filter(el=>label(el)==='开始采集'&&fixedPanels.some(panel=>panel.contains(el))):actions.filter(el=>{
-    if(!/^(开始采集|采到店小秘|采集到店小秘)$/.test(label(el)))return false;
+  const candidates=fixedPanels.length?actions.filter(el=>/^(开始采集|采到店小秘|采集到店小秘|采到妙手|采集到妙手|采集商品|加入采集箱)$/.test(label(el))&&fixedPanels.some(panel=>panel.contains(el))):actions.filter(el=>{
+    if(!/^(开始采集|采到店小秘|采集到店小秘|采到妙手|采集到妙手|采集商品|加入采集箱)$/.test(label(el)))return false;
     for(let parent=el,depth=0;parent&&parent!==document.body&&parent!==document.documentElement&&depth<6;parent=parent.parentElement,depth++){
       const context=parent.innerText||parent.textContent||'';
-      if(/dianxiaomi|dxm|xiaomi/i.test(parent.id+' '+parent.className)||(context.length<1500&&/店小秘/.test(context)))return true;
+      if(/dianxiaomi|dxm|xiaomi|miaoshou|ecofkipcicjifkppbgnkaghcfofmpkia/i.test(parent.id+' '+parent.className)||(context.length<1500&&/店小秘|妙手/.test(context)))return true;
     }
     return false;
   });
-  const pluginAccount=all('[id*="dianxiaomi"],[id*="dxm"],[class*="dianxiaomi"],[class*="dxm"]').some(el=>/请先登录|登录店小秘|log in/i.test(el.innerText||''));
-  if(pluginAccount)return {status:'waiting-plugin',message:'店小秘插件需要登录，请在同一浏览器登录绑定账号后继续。',url:location.href};
+  const pluginAccount=all('[id*="dianxiaomi"],[id*="dxm"],[class*="dianxiaomi"],[class*="dxm"],[id*="miaoshou"],[class*="miaoshou"]').some(el=>/请先登录|登录(?:店小秘|妙手)|log in/i.test(el.innerText||''));
+  if(pluginAccount)return {status:'waiting-plugin',message:'妙手采集插件需要登录，请在同一浏览器登录绑定账号后继续。',url:location.href};
   const autoClaim=all('label').some(el=>/自动认领/.test(el.textContent)&&el.querySelector('input[type="checkbox"]')?.checked);
   if(autoClaim)return {status:'waiting-plugin',message:'插件开启了自动认领，请关闭后继续。本任务只采集到通用采集箱。',url:location.href};
   let button=null;
@@ -491,7 +491,7 @@ export function createTemuFrontBrowser(configuration={},transport,{captchaClient
         const staleReceipts=new Set((checked.pluginReceipts||[]).map(item=>item.key));
         let dialogResult=null,dialogTask=null;
         const offDialog=page.on?.('Page.javascriptDialogOpening',event=>{
-          const matches=['confirm','alert'].includes(event.type)&&/^(?:该|此)?(?:产品|商品)在店小秘已有采集记录[，,。.!！?\s]*(?:是否继续采集[？?]?)?$/.test(String(event.message||'').trim())&&(!event.url||productIdentity(event.url)===args.goodsId);
+          const matches=['confirm','alert'].includes(event.type)&&/^(?:该|此)?(?:产品|商品)在(?:店小秘|妙手)已有采集记录[，,。.!！?\s]*(?:是否继续采集[？?]?)?$/.test(String(event.message||'').trim())&&(!event.url||productIdentity(event.url)===args.goodsId);
           if(!matches){dialogResult={status:'needs-review',message:'采集出现无法确认的浏览器弹窗，已保留现场。'};return;}
           // Decline only the known duplicate confirmation. Never accept a second
           // collection; dismissing it releases the page so the next item can run.

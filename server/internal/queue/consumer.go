@@ -118,6 +118,9 @@ func Recover(ctx context.Context, pool *pgxpool.Pool) error {
 	var first error
 	for _, org := range orgs {
 		err := within(ctx, pool, org, func(q *db.Queries) error {
+			if err := q.RepairCompletedInspectionBatches(ctx, org); err != nil {
+				return err
+			}
 			if err := q.RepairOutbox(ctx, org); err != nil {
 				return err
 			}

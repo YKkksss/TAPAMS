@@ -274,9 +274,10 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       return page.items.map(({id,kind,state,created_at,row_version,step_counts}) => {
         check([id,kind,state].every(valid) && Number.isFinite(Date.parse(created_at)));
         const counts = {};
-        for (const key of ['total','succeeded','failed','uncertain','cancelled','pending']) {
-          check(Number.isSafeInteger(step_counts?.[key]) && step_counts[key] >= 0);
-          counts[key] = step_counts[key];
+        for (const key of ['total','succeeded','failed','uncertain','cancelled','pending','queued','running','waiting_human','waiting_device','waiting_external','blocked']) {
+          const value = step_counts?.[key] ?? 0;
+          check(Number.isSafeInteger(value) && value >= 0);
+          counts[key] = value;
         }
         check(Number.isSafeInteger(row_version) && row_version > 0);
         return {id,kind,state,created_at,row_version,counts};

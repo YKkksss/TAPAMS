@@ -31,6 +31,13 @@ type Counts struct {
 	Pending   int64 `json:"pending"`
 	Uncertain int64 `json:"uncertain"`
 	Cancelled int64 `json:"cancelled"`
+	// 保留未完成步骤的细分状态，任务列表可以区分“正在执行”和“等待人工”。
+	Queued          int64 `json:"queued"`
+	Running         int64 `json:"running"`
+	WaitingHuman    int64 `json:"waiting_human"`
+	WaitingDevice   int64 `json:"waiting_device"`
+	WaitingExternal int64 `json:"waiting_external"`
+	Blocked         int64 `json:"blocked"`
 }
 type Batch struct {
 	ID           uuid.UUID  `json:"id"`
@@ -49,7 +56,18 @@ func counts(data []byte) Counts {
 	if len(data) > 0 {
 		_ = json.Unmarshal(data, &states)
 	}
-	c := Counts{Succeeded: states["succeeded"] + states["published"], Failed: states["failed"], Uncertain: states["uncertain"], Cancelled: states["cancelled"]}
+	c := Counts{
+		Succeeded:       states["succeeded"] + states["published"],
+		Failed:          states["failed"],
+		Uncertain:       states["uncertain"],
+		Cancelled:       states["cancelled"],
+		Queued:          states["queued"],
+		Running:         states["running"],
+		WaitingHuman:    states["waiting_human"],
+		WaitingDevice:   states["waiting_device"],
+		WaitingExternal: states["waiting_external"],
+		Blocked:         states["blocked"],
+	}
 	for _, n := range states {
 		c.Total += n
 	}

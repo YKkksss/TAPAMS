@@ -297,6 +297,10 @@ func (s *Service) Review(ctx context.Context, sc *identity.Scope, versionID uuid
 		}
 		result.PrintCode = code
 	}
+	completion, _ := json.Marshal(map[string]any{"decision": in.Decision, "inspection_state": inspectionStates})
+	if err := sc.Queries().CompleteInspectionBatch(ctx, org, pgtype.UUID{Bytes: batchID, Valid: true}, pgtype.UUID{Bytes: stepID, Valid: true}, completion); err != nil {
+		return ReviewResult{}, err
+	}
 	if err := sc.Audit(ctx, "design."+in.Decision, "design_version", versionID, snapshot); err != nil {
 		return ReviewResult{}, err
 	}

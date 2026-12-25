@@ -18,7 +18,7 @@ export type Profile = {
 export type Batch = {
   id:string; kind:string; mode?:string; state:string; created_at:string
   row_version:number
-  counts:Record<'total'|'succeeded'|'pending'|'cancelled'|'failed'|'uncertain',number>
+  counts:Record<'total'|'succeeded'|'pending'|'cancelled'|'failed'|'uncertain'|'queued'|'running'|'waiting_human'|'waiting_device'|'waiting_external'|'blocked',number>
 }
 export type Shop = {id:string;platform:string;site:string;external_shop_id:string;name:string;enabled:boolean;removed:boolean;auth_state:string;auth_expires_at?:string;last_synced_at?:string;sync_stale?:boolean;provider?:string;row_version:number;created_at?:string;updated_at?:string}
 export type ShopCandidate = {platform:string;site:string;external_shop_id:string;name:string;auth_state:string;auth_expires_at?:string;last_auth_at?:string;selected:boolean;removed:boolean;local_id?:string;row_version?:number}

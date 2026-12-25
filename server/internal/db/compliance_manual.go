@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -73,6 +74,45 @@ func (q *Queries) CreateInspectionBatchStep(ctx context.Context, org, member, ba
 	}
 	_, err := q.db.Exec(ctx, `INSERT INTO app.steps(id,org_id,batch_id,step_key,kind,executor,state,input)
 		VALUES($1,$2,$3,'compliance-review','inspect','human','waiting_human',$4)`, stepID, org, batchID, input)
+	return err
+}
+
+// CompleteInspectionBatch 在审核事务成功后收尾同步创建的审核任务。
+func (q *Queries) CompleteInspectionBatch(ctx context.Context, org, batchID, stepID pgtype.UUID, result json.RawMessage) error {
+	stepTag, err := q.db.Exec(ctx, `UPDATE app.steps
+		SET state='succeeded',progress=100,result=$4,last_error=NULL,updated_at=clock_timestamp(),row_version=row_version+1
+		WHERE org_id=$1 AND id=$2 AND batch_id=$3 AND state='waiting_human'`, org, stepID, batchID, result)
+	if err != nil {
+		return err
+	}
+	if stepTag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
+	_, err = q.db.Exec(ctx, `UPDATE app.batches
+		SET state='succeeded',finished_at=clock_timestamp(),updated_at=clock_timestamp(),row_version=row_version+1
+		WHERE org_id=$1 AND id=$2 AND state='running'`, org, batchID)
+	return err
+}
+
+// RepairCompletedInspectionBatches 收尾历史上已经生成审核结果但未更新任务状态的批次。
+// 仅匹配同组织、同 request_key 且已有 reviews 的审核批次，不触碰真正等待人工的记录。
+func (q *Queries) RepairCompletedInspectionBatches(ctx context.Context, org pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, `WITH reviewed AS (
+		SELECT b.id,b.org_id
+		FROM app.batches b
+		JOIN app.reviews r ON r.org_id=b.org_id AND r.request_key=b.request_key
+		WHERE b.org_id=$1 AND b.kind='inspect' AND b.state='running'
+	)
+	UPDATE app.steps s SET state='succeeded',progress=100,last_error=NULL,updated_at=clock_timestamp(),row_version=s.row_version+1
+	FROM reviewed b
+	WHERE s.org_id=b.org_id AND s.batch_id=b.id AND s.kind='inspect' AND s.state='waiting_human'`, org)
+	if err != nil {
+		return err
+	}
+	_, err = q.db.Exec(ctx, `UPDATE app.batches b SET state='succeeded',finished_at=clock_timestamp(),updated_at=clock_timestamp(),row_version=b.row_version+1
+	WHERE b.org_id=$1 AND b.kind='inspect' AND b.state='running'
+	  AND EXISTS (SELECT 1 FROM app.reviews r WHERE r.org_id=b.org_id AND r.request_key=b.request_key)
+	  AND NOT EXISTS (SELECT 1 FROM app.steps s WHERE s.org_id=b.org_id AND s.batch_id=b.id AND s.state NOT IN ('succeeded','failed','cancelled'))`, org)
 	return err
 }
 

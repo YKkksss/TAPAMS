@@ -8163,7 +8163,13 @@
           "published",
           "failed",
           "uncertain",
-          "cancelled"
+          "cancelled",
+          "queued",
+          "running",
+          "waiting_human",
+          "waiting_device",
+          "waiting_external",
+          "blocked"
         ]
       },
       "GenerationState": {
@@ -12570,7 +12576,13 @@
           "failed",
           "pending",
           "uncertain",
-          "cancelled"
+          "cancelled",
+          "queued",
+          "running",
+          "waiting_human",
+          "waiting_device",
+          "waiting_external",
+          "blocked"
         ],
         "properties": {
           "total": {
@@ -12594,6 +12606,30 @@
             "minimum": 0
           },
           "cancelled": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "queued": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "running": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waiting_human": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waiting_device": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waiting_external": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blocked": {
             "type": "integer",
             "minimum": 0
           }

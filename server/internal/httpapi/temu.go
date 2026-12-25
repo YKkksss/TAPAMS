@@ -19,19 +19,43 @@ import (
 )
 
 type temuRunView struct {
-	ID, BrowserKey, Keyword, Region, State string
-	TargetCount, TotalCount, NewCount, SkippedCount, FailedCount int32
-	LastError, CreatedAt, StartedAt, FinishedAt string
+	ID string `json:"id"`
+	BrowserKey string `json:"browser_key"`
+	Keyword string `json:"keyword"`
+	Region string `json:"region"`
+	State string `json:"state"`
+	TargetCount int32 `json:"target_count"`
+	TotalCount int32 `json:"total_count"`
+	NewCount int32 `json:"new_count"`
+	SkippedCount int32 `json:"skipped_count"`
+	FailedCount int32 `json:"failed_count"`
+	LastError string `json:"last_error,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
+	FinishedAt string `json:"finished_at,omitempty"`
 }
 
 type temuItemView struct {
-	ID, Platform, Channel, SourceItemID, Title, SourceURL, Region, Keyword, CollectionBoxDetailID, Status, MatchMethod string
-	MatchConfidence *float64
-	Payload, Detail json.RawMessage
-	ImageURLs []string
-	LastError string
-	FailureCount int32
-	FirstSeenAt, LastSeenAt, CollectedAt string
+	ID string `json:"id"`
+	Platform string `json:"platform"`
+	Channel string `json:"channel"`
+	SourceItemID string `json:"source_item_id"`
+	Title string `json:"title"`
+	SourceURL string `json:"source_url"`
+	Region string `json:"region"`
+	Keyword string `json:"keyword"`
+	CollectionBoxDetailID string `json:"collection_box_detail_id"`
+	Status string `json:"status"`
+	MatchMethod string `json:"match_method"`
+	MatchConfidence *float64 `json:"match_confidence"`
+	Payload json.RawMessage `json:"payload"`
+	Detail json.RawMessage `json:"detail"`
+	ImageURLs []string `json:"image_urls"`
+	LastError string `json:"last_error,omitempty"`
+	FailureCount int32 `json:"failure_count"`
+	FirstSeenAt string `json:"first_seen_at,omitempty"`
+	LastSeenAt string `json:"last_seen_at,omitempty"`
+	CollectedAt string `json:"collected_at,omitempty"`
 	Created bool `json:"created"`
 }
 

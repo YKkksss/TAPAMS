@@ -223,12 +223,12 @@ function review(){
 }
 function confirmPage(){
  const keys=pending()
- return bar('本批模拟清单',back('修改选择',3))+`<section class="split"><div>${table(['发布稿','目标店铺','本次售价 · THB','仓库'],keys.map(k=>[draft(draftOf(k),52),shops[shopOf(k)],value(k).price,value(k).warehouse]))}</div>
+ return bar('创建上架商品',back('修改选择',3))+`<section class="split"><div>${table(['发布稿','目标店铺','本次售价 · THB','仓库'],keys.map(k=>[draft(draftOf(k),52),shops[shopOf(k)],value(k).price,value(k).warehouse]))}</div>
  <aside class="side col"><h3>按店核对</h3><div class="row"><b class="count accent">${keys.length}</b> 条模拟任务</div>
  ${indices.map(j=>info(shops[j],keys.filter(k=>shopOf(k)===j).length+' 条')).join('')}
  ${mark('已通过样例预检')}<div class="note">离线模拟 · 不会创建妙手商品或向店铺发送数据。</div>
  <label> <input id="ack" type="checkbox">已核对稿件、店铺和任务数</label></aside></section>`+
- foot(summary(),back('返回预检',4)+btn('确认模拟 '+keys.length+' 条','simulate','send','primary',true))
+ foot(summary(),back('返回预检',4)+btn('创建上架商品（模拟） '+keys.length+' 条','simulate','send','primary',true))
 }
 const status={
  success:mark('模拟成功'),fail:mark('明确失败','bad','circle-exclamation-point'),unknown:mark('待核实','warn','clock')

@@ -18,7 +18,7 @@
 
 桌面端在已登录妙手页面上下文调用：
 
-- `POST /open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_list`
-- `POST /open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_detail`
+- `POST /api/move/common_collect_box/searchDetailList`
+- `GET /api/move/common_collect_box/getEditCommonBoxDetail?detailId={id}`
 
-浏览器上下文自动携带 Cookie；TAPAMS 不读取、持久化或输出 Cookie。当前实现仅查询 `noClaimed` 列表和详情，不调用 `446814584` 删除接口，也不调用认领、编辑、发布接口。
+浏览器上下文自动携带 Cookie；TAPAMS 不读取、持久化或输出 Cookie。当前实现仅查询 `noClaimed` 列表和详情，不调用删除接口，也不调用认领、编辑、发布接口。妙手网页接口返回列表时使用顶层 `detailList`，不是开放平台文档示例中的 `data.detailList`，前端兼容两种结构。

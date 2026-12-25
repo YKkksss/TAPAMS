@@ -177,13 +177,28 @@ function createMiaoshouBrowser({directory}) {
     if (!target) { browser.cdp.close(); throw new Error('请先在独立浏览器中打开已登录的妙手页面。'); }
     const page = await import('../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs').then(module => module.connect(target.webSocketDebuggerUrl));
     try {
-      const endpoint = detailId ? '/open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_detail' : '/open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_list';
-      const body = detailId ? {commonCollectBoxDetailId: Number(detailId)} : {pageNo:Number(pageNo),pageSize:Math.min(Math.max(Number(pageSize)||50,1),500),filter:{tabPaneName:'noClaimed',...(trim(sourceItemId)?{sourceItemIdKeyword:trim(sourceItemId)}:{})}};
-      const expression = `(async()=>{const r=await fetch(${JSON.stringify(endpoint)},{method:'POST',headers:{'Content-Type':'application/json','x-enable-debug':'1'},body:${JSON.stringify(JSON.stringify(body))}});return {status:r.status,body:await r.json()};})()`;
+      // 妙手网页当前实际使用同源内部只读接口；开放平台文档路径在网页登录上下文中会返回 HTML 页面。
+      const endpoint = detailId
+        ? `/api/move/common_collect_box/getEditCommonBoxDetail?detailId=${encodeURIComponent(String(detailId))}`
+        : '/api/move/common_collect_box/searchDetailList';
+      const size = Math.min(Math.max(Number(pageSize) || 50, 1), 500);
+      const request = detailId
+        ? {method: 'GET', headers: {Accept: 'application/json'}}
+        : (() => {
+            const params = new URLSearchParams({
+              pageNo: String(Math.max(Number(pageNo) || 1, 1)),
+              pageSize: String(size),
+              'filter[tabPaneName]': 'noClaimed',
+              'filter[skuItemNumRp]': 'eq'
+            });
+            if (trim(sourceItemId)) params.set('filter[sourceItemIdKeyword]', trim(sourceItemId));
+            return {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json'}, body: params.toString()};
+          })();
+      const expression = `(async()=>{const r=await fetch(${JSON.stringify(endpoint)},${JSON.stringify(request)});const text=await r.text();let body;try{body=JSON.parse(text)}catch{throw new Error('妙手返回了非 JSON 数据。')}return {status:r.status,body};})()`;
       const result = await page.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
       const value = result?.result?.value;
       if (!value || value.status >= 400) throw new Error('妙手公共采集箱读取失败。');
-      return {readOnly:true,endpoint,request:body,response:value.body};
+      return {readOnly:true,endpoint,request, response:value.body};
     } finally { page.close(); browser.cdp.close(); }
   }
   return {

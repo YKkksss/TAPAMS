@@ -2,6 +2,7 @@
 import {computed,onMounted,onUnmounted,ref} from 'vue'
 import {AlertCircle,ChartSpline,Check,RefreshCw,Sparkles,X,Save,SlidersHorizontal} from '@lucide/vue'
 import type {Profile,EchoTikStrategy,EchoTikRun,EchoTikItem,TemuItem,MiaoshouBrowser} from './model'
+import {readCollectionList} from './temu-response.js'
 
 const props=defineProps<{profile:Profile}>()
 
@@ -218,7 +219,6 @@ async function startTemuRun(){
     temuFeedback.value='任务已登记，Temu 页面已打开。请按商品逐个点击妙手插件，完成后回收公共采集箱。'
   }catch(error){temuFeedback.value=error instanceof Error?error.message:'Temu 采集任务创建失败。'}finally{temuBusy.value=false}
 }
-function readCollectionList(value:unknown){return (((value as {data?:{detailList?:unknown[]}})?.data?.detailList)||[]) as Record<string,unknown>[]}
 async function syncTemuCollection(){
   if(temuBusy.value)return
   if(!temuBrowserKey.value){temuFeedback.value='请先在设置中绑定妙手浏览器。';return}

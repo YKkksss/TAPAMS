@@ -19,6 +19,16 @@ function mime(data) {
 }
 
 async function normalizeImage(data) {
+  if (data.length >= 54 && data.toString('ascii', 0, 2) === 'BM') {
+    try {
+      const converted = await bmpToPng(data);
+      return {data:converted, mime_type:'image/png'};
+    } catch {
+      const formatError = Error('unsupported_format');
+      formatError.code = 'unsupported_format';
+      throw formatError;
+    }
+  }
   try {
     return {data, mime_type:mime(data)};
   } catch (error) {
@@ -42,6 +52,40 @@ async function normalizeImage(data) {
       throw formatError;
     }
   }
+}
+
+async function bmpToPng(data) {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const dibSize = view.getUint32(14, true);
+  if (dibSize < 40) throw Error('unsupported_bmp_header');
+  const width = view.getInt32(18, true);
+  const rawHeight = view.getInt32(22, true);
+  const planes = view.getUint16(26, true);
+  const bits = view.getUint16(28, true);
+  const compression = view.getUint32(30, true);
+  const pixelOffset = view.getUint32(10, true);
+  if (width <= 0 || rawHeight === 0 || planes !== 1 || compression !== 0 || ![24,32].includes(bits)) {
+    throw Error('unsupported_bmp_variant');
+  }
+  const height = Math.abs(rawHeight);
+  const rowSize = Math.ceil(width * bits / 32) * 4;
+  if (pixelOffset + rowSize * height > data.length || width * height > 32000000) {
+    throw Error('invalid_bmp_size');
+  }
+  const pixels = Buffer.alloc(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const sourceY = rawHeight > 0 ? height - 1 - y : y;
+    const row = pixelOffset + sourceY * rowSize;
+    for (let x = 0; x < width; x++) {
+      const source = row + x * (bits / 8);
+      const target = (y * width + x) * 4;
+      pixels[target] = data[source + 2];
+      pixels[target + 1] = data[source + 1];
+      pixels[target + 2] = data[source];
+      pixels[target + 3] = bits === 32 ? data[source + 3] : 255;
+    }
+  }
+  return sharp(pixels, {raw:{width, height, channels:4}}).png().toBuffer();
 }
 
 function createFiles({api, signal, dialogs, update, storageOrigin, transport = fetch, source}) {

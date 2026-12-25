@@ -99,3 +99,17 @@ test('AVIF 图片上传前转换为 PNG',async t=>{
   assert.equal(model.meta.mime_type,'image/png')
   assert.equal(states.at(-1).state,'ready')
 })
+test('24 位 BMP 图片上传前转换为 PNG',async t=>{
+  const {transfer,model,source,states}=await setup(t)
+  const width=2, height=2, rowSize=8, pixelOffset=54
+  const bmp=Buffer.alloc(pixelOffset+rowSize*height)
+  bmp.write('BM',0,'ascii'); bmp.writeUInt32LE(bmp.length,2); bmp.writeUInt32LE(pixelOffset,10)
+  bmp.writeUInt32LE(40,14); bmp.writeInt32LE(width,18); bmp.writeInt32LE(height,22)
+  bmp.writeUInt16LE(1,26); bmp.writeUInt16LE(24,28); bmp.writeUInt32LE(0,30)
+  for(let offset=pixelOffset;offset<bmp.length;offset+=3){bmp[offset]=0x40;bmp[offset+1]=0x80;bmp[offset+2]=0xc0}
+  await fs.writeFile(source,bmp)
+  const result=await transfer.uploadPath(source,'source')
+  assert.equal(result.state,'ready')
+  assert.equal(model.meta.mime_type,'image/png')
+  assert.equal(states.at(-1).state,'ready')
+})

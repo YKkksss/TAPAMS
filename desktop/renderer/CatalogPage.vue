@@ -109,6 +109,9 @@ const productMaterials = computed<ProductMaterial[]>(() => {
       kind: item.kind,
       ...(typeof item.color_code === 'string' && item.color_code ? {color_code: item.color_code} : {}),
       ...(item.side === 'front' || item.side === 'back' || item.side === 'pair' || item.side === 'unknown' ? {side: item.side} : {}),
+      processing: item.processing === 'print' || item.processing === 'original' || item.processing === 'pending'
+        ? item.processing
+        : item.kind === 'size' || item.kind === 'detail' ? 'original' : 'pending',
       sort_no: Number.isInteger(item.sort_no) ? item.sort_no : index,
     })).sort((a, b) => a.sort_no - b.sort_no)
   }
@@ -118,6 +121,7 @@ const productMaterials = computed<ProductMaterial[]>(() => {
     kind: item.kind === 'detail' ? 'detail' : item.kind === 'sku' ? 'blank' : 'model',
     ...(item.color && item.color !== '通用' ? {color_code: item.color} : {}),
     side: 'unknown' as const,
+    processing: item.kind === 'detail' ? 'original' : 'pending',
     sort_no: index,
   }))
 })
@@ -401,6 +405,7 @@ async function uploadProductMaterials(event: Event): Promise<void> {
         kind: materialKind.value,
         ...(guessedColor ? {color_code: guessedColor} : {}),
         side: materialSide.value,
+        processing: materialKind.value === 'size' || materialKind.value === 'detail' ? 'original' : 'pending',
         sort_no: materials.length,
       })
     }
@@ -413,12 +418,13 @@ async function uploadProductMaterials(event: Event): Promise<void> {
   }
 }
 
-async function updateMaterial(index: number, field: 'kind' | 'color_code' | 'side', value: string): Promise<void> {
+async function updateMaterial(index: number, field: 'kind' | 'color_code' | 'side' | 'processing', value: string): Promise<void> {
   const materials = materialListForEdit()
   const item = materials[index]
   if (!item) return
   if (field === 'kind' && ['model', 'blank', 'size', 'detail'].includes(value)) item.kind = value as ProductMaterialKind
   else if (field === 'side' && ['front', 'back', 'pair', 'unknown'].includes(value)) item.side = value as ProductMaterial['side']
+  else if (field === 'processing' && ['print', 'original', 'pending'].includes(value)) item.processing = value as ProductMaterial['processing']
   else if (field === 'color_code') {
     if (value.trim()) item.color_code = value.trim()
     else delete item.color_code
@@ -1393,13 +1399,16 @@ function variantDraftSummary(): string {
               <div v-else class="asset-library-grid">
                 <article v-for="(asset, assetIndex) in productMaterials" :key="asset.asset_id" class="asset-library-card">
                   <AssetPreview :id="asset.asset_id" :alt="`${materialKindLabel(asset.kind)} ${asset.file_name}`" />
-                  <div><strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong><small>{{ asset.file_name }} · {{ asset.side === 'front' ? '正面' : asset.side === 'back' ? '背面' : asset.side === 'pair' ? '正背同框' : '未指定面别' }}</small></div>
+                  <div><strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong><small>{{ asset.file_name }} · {{ asset.side === 'front' ? '正面' : asset.side === 'back' ? '背面' : asset.side === 'pair' ? '正背同框' : '未指定面别' }} · {{ asset.processing === 'original' ? '原样保留' : asset.processing === 'print' ? '需要贴图' : '待确认' }}</small></div>
                   <div class="asset-library-card-actions">
                     <select :value="asset.kind" :aria-label="`${asset.file_name} 素材类型`" @change="updateMaterial(assetIndex, 'kind', inputValue($event))">
                       <option value="model">模特图</option><option value="blank">光板图</option><option value="size">尺码图</option><option value="detail">详情图</option>
                     </select>
                     <select :value="asset.side || 'unknown'" :aria-label="`${asset.file_name} 素材面别`" @change="updateMaterial(assetIndex, 'side', inputValue($event))">
                       <option value="unknown">未指定面别</option><option value="front">正面</option><option value="back">背面</option><option value="pair">正背同框</option>
+                    </select>
+                    <select :value="asset.processing || 'pending'" :aria-label="`${asset.file_name} 处理方式`" @change="updateMaterial(assetIndex, 'processing', inputValue($event))">
+                      <option value="pending">待确认</option><option value="print">需要贴图</option><option value="original">原样保留</option>
                     </select>
                     <button type="button" class="icon-button" title="移除商品素材" :aria-label="`移除 ${asset.file_name}`" @click="removeMaterial(assetIndex)"><Trash2/></button>
                   </div>

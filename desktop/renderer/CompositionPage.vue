@@ -5,7 +5,7 @@ import AssetPreview from './AssetPreview.vue'
 import type {Design,Profile,Shop} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
 type Style={id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
-type Template={name:string;template_version_id:string;version_no:number;slots:{base_asset_id:string;color_code?:string}[]}
+type Template={name:string;template_version_id:string;version_no:number;slots:{base_asset_id:string;color_code?:string;kind?:string;processing?:'print'|'original'|'pending';side?:string}[]}
 type ProductDetail={title:string;description:string;asset_ids:string[]}
 type SizeChart={rows:{size:string;chest:string;length:string}[]}
 type Draft={id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{name:string;template_name:string;template_version:number;style:{price:number;currency:string;weight_g:number}};images:{asset_id:string;kind:string;color_code:string;transform:{side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:{sku:string}[]}
@@ -91,7 +91,9 @@ async function choose(){
  if(!styleID.value)return
  const r=await window.pod.catalog('listTemplates',{id:styleID.value})
  if(!r.ok||!Array.isArray(r.value))throw Error('无法读取商品模板')
- templates.value=r.value as Template[]
+  const materials=Array.isArray(product.value?.attributes?.product_materials)?product.value?.attributes?.product_materials as Array<Record<string,unknown>>:[]
+  const modes=new Map(materials.filter(item=>typeof item.asset_id==='string').map(item=>[String(item.asset_id),item.processing==='original'||item.processing==='print'?item.processing:'pending']))
+  templates.value=(r.value as Template[]).map(template=>({...template,slots:template.slots.map(slot=>({...slot,processing:(modes.get(slot.base_asset_id)||(slot.kind==='detail'?'original':'print')) as Template['slots'][number]['processing']}))}))
  sets.value=templates.value.slice(0,1).map(t=>t.template_version_id)
 }
 async function load(){

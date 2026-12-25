@@ -33,6 +33,13 @@ function plan(template,design,colors,adjust){
  const images=[]
  for(const slot of template.slots){
  if(slot.color_code&&!colors.includes(slot.color_code))continue
+  if(slot.processing==='original'){
+   const face=design.faces.find(item=>!slot.side||slot.side==='pair'||item.side===slot.side)||design.faces[0]
+   const transform={x:.5,y:.5,width:1,height:1,angle:0,side:face?.side||'front',original:true,adjustment:{original:true,x:0,y:0,scale:100}}
+   const keys=slot.color_code?[slot.color_code]:slot.kind==='sku'?colors:['']
+   for(const color of keys)images.push({slot,face,transforms:[],transform,kind:slot.kind,color,original:true})
+   continue
+  }
  for(const face of design.faces){
  const transforms=layout(slot,face,adjust)
  if(!transforms.length)continue
@@ -62,6 +69,7 @@ async function render(base,art,t){
  const transforms=Array.isArray(t)?t:[t]
  const layers=[]
  for(const transform of transforms){
+  if(!art)break
   const resized=await sharp(art,settings).resize(Math.round(transform.width*1000),Math.round(transform.height*1000),{fit:'inside'}).png().toBuffer()
   const {data,info}=await sharp(resized).rotate(transform.angle,{background:'#00000000'}).png().toBuffer({resolveWithObject:true})
   if(info.width>1000||info.height>1000)throw Error('bounds')
@@ -151,7 +159,7 @@ function createComposition(options,jobs,publish){
  for(let i=draft.images.length;i<items.length;i++){
  stop.throwIfAborted()
  const item=items[i]
-  const data=await render(await read(item.slot.base_asset_id,stop),await read(item.face.art_asset_id,stop),item.transforms||item.transform)
+  const data=await render(await read(item.slot.base_asset_id,stop),item.original?null:await read(item.face.art_asset_id,stop),item.transforms||item.transform)
  stop.throwIfAborted()
  const asset_id=await save(data,item.kind,stop)
  draft.images.push({slot_id:item.slot.id,asset_id,kind:item.kind,color_code:item.color,transform:item.transform})
@@ -228,7 +236,7 @@ function createComposition(options,jobs,publish){
  try{items=plan(template,design,colors,pair.adjust||adjust)}catch{return {error:'coverage'}}
  if(input.op==='preview'){
  const item=items.find(i=>i.color===input.color&&i.face.side===input.side)||items[0]
-  const data=await render(await read(item.slot.base_asset_id,signal),await read(item.face.art_asset_id,signal),item.transforms||item.transform)
+  const data=await render(await read(item.slot.base_asset_id,signal),item.original?null:await read(item.face.art_asset_id,signal),item.transforms||item.transform)
  return {url:'data:image/jpeg;base64,'+data.toString('base64'),count:items.length,original:item.transform.original,fallback:items.some(i=>i.transform.fallback)}
  }
  if(input.op!=='create')throw Error('invalid')

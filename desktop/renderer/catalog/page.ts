@@ -132,6 +132,7 @@ export type ProductMaterial = {
   kind: ProductMaterialKind
   color_code?: string
   side?: 'front' | 'back' | 'pair' | 'unknown'
+  processing?: 'print' | 'original' | 'pending'
   sort_no: number
 }
 

@@ -34,6 +34,17 @@ test('同一底图的同一面多个可印区合成为一张图', {timeout:10000
  assert.ok(pixel(700,300)>180)
 })
 
+test('原样保留素材不读取印花并直接输出底图', {timeout:10000}, async()=>{
+ const originalSlot={...slot,processing:'original',regions:[]}
+ const items=plan({...templates[0],slots:[originalSlot]},designs[0],['black'],adjust)
+ assert.equal(items[0].original,true)
+ assert.deepEqual(items[0].transforms,[])
+ const base=await sharp({create:{width:100,height:100,channels:3,background:'#00aa00'}}).png().toBuffer()
+ const output=await render(base,null,[])
+ const pixel=await sharp(output).extract({left:500,top:500,width:1,height:1}).raw().toBuffer()
+ assert.ok(pixel[1]>120)
+})
+
 test('两印花三套模板减一组，按原位置合成、独立上传保存并导出', {timeout:20000},async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-p12-'))
  t.after(()=>fs.rm(dir,{recursive:true,force:true}))

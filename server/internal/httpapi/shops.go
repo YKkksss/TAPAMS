@@ -100,7 +100,7 @@ func miaoshouCollectBoxDetailHandler(auth *identity.Service) gin.HandlerFunc {
 		shopID, shopErr := strconv.ParseInt(strings.TrimSpace(c.Param("shop_id")), 10, 64)
 		if detailErr != nil || shopErr != nil || detailID <= 0 || shopID <= 0 { fail(c, 400, "INVALID_ARGUMENT", "采集箱详情编号无效", "correct"); return }
 		var output any
-		err = auth.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "listCatalog", func(sc *identity.Scope) error {
+		err := auth.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "listCatalog", func(sc *identity.Scope) error {
 			client, clientErr := miaoshouClient(ctx, sc)
 			if clientErr != nil { return clientErr }
 			data, callErr := client.GetShopCollectItemInfo(ctx, detailID, shopID)

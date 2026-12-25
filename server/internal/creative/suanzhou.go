@@ -36,6 +36,8 @@ type Suanzhou struct {
 
 var noRedirect = &http.Client{Timeout: 8 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 var errProvider = errors.New("算舟响应未通过校验")
+var ErrProviderCredential = errors.New("AI 生图凭据不可用")
+var ErrInvalidSettings = errors.New("创作参数无效")
 const defaultImageBaseURL = "https://api.suanzhou.vip/v1"
 
 // DefaultExtractionPrompt 与 DefaultVariationPrompt 是新组织尚未保存配置时的安全默认值。
@@ -128,8 +130,11 @@ func (p *Suanzhou) generate(ctx context.Context, s Settings, prompt string, refs
 	return p.response(ctx, s, resp, &p.receipts[len(p.receipts)-1], true)
 }
 func (p *Suanzhou) Render(ctx context.Context, s Settings, in db.CreativeInput, refs []image.Image) ([]image.Image, error) {
-	if p.Key == "" || s.Model == "simulation" || !s.valid() {
-		return nil, Invalid
+	if strings.TrimSpace(p.Key) == "" {
+		return nil, ErrProviderCredential
+	}
+	if s.Model == "simulation" || !s.valid() {
+		return nil, ErrInvalidSettings
 	}
 	if s.Mode == "extract" {
 		return p.renderExtraction(ctx, s, refs)
@@ -171,7 +176,7 @@ func (p *Suanzhou) Render(ctx context.Context, s Settings, in db.CreativeInput, 
 // 回执和错误处理，但不会改变自由生图/单张裂变/批量裂变的提示词与参数逻辑。
 func (p *Suanzhou) renderExtraction(ctx context.Context, s Settings, refs []image.Image) ([]image.Image, error) {
 	if len(refs) != 1 {
-		return nil, Invalid
+		return nil, ErrInvalidSettings
 	}
 	p.receipts = append(p.receipts, receipt{})
 	img, err := p.generate(ctx, s, strings.TrimSpace(s.Prompt)+" 背景必须完全透明，输出透明 PNG。", refs)

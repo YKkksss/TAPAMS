@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"tapams/server/internal/db"
 )
 
@@ -158,5 +159,19 @@ func TestSuanzhouRejected(t *testing.T) {
 	}
 	if _, err := p.generate(context.Background(), Settings{}, "", nil); err == nil || p.Submitted || !strings.Contains(p.reason, "401") {
 		t.Fatal("拒绝应可辨识")
+	}
+}
+
+func TestSuanzhouRenderReportsLocalValidationCause(t *testing.T) {
+	valid := Settings{Key: uuid.New(), Mode: "variation", Model: "gpt-image-2", Count: 5, Width: 1024, Height: 1024, Prompt: "测试", SystemPrompt: "测试"}
+	missingCredential := Suanzhou{}
+	if _, err := missingCredential.Render(context.Background(), valid, db.CreativeInput{Slot: 1}, []image.Image{image.NewRGBA(image.Rect(0, 0, 2, 2))}); !errors.Is(err, ErrProviderCredential) {
+		t.Fatalf("凭据缺失应返回明确错误：%v", err)
+	}
+	invalid := valid
+	invalid.Count = 1
+	configured := Suanzhou{Key: "dummy"}
+	if _, err := configured.Render(context.Background(), invalid, db.CreativeInput{Slot: 1}, []image.Image{image.NewRGBA(image.Rect(0, 0, 2, 2))}); !errors.Is(err, ErrInvalidSettings) {
+		t.Fatalf("参数无效应返回明确错误：%v", err)
 	}
 }

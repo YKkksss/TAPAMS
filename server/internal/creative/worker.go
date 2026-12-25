@@ -17,6 +17,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"strings"
 	"tapams/server/internal/db"
 	"tapams/server/internal/storage"
 	"time"
@@ -26,11 +27,12 @@ import (
 type Provider interface {
 	Render(context.Context, Settings, db.CreativeInput, []image.Image) ([]image.Image, error)
 }
+var ErrReferenceAsset = errors.New("参考图资产不可读")
 type Simulation struct{}
 
 func (Simulation) Render(ctx context.Context, s Settings, in db.CreativeInput, refs []image.Image) ([]image.Image, error) {
 	if s.Model != "simulation" || !s.valid() {
-		return nil, Invalid
+		return nil, ErrInvalidSettings
 	}
 	raw, _ := json.Marshal([]interface{}{s.Prompt, s.Negative, s.Style, s.Seed, in.Slot})
 	digest := sha256.Sum256(raw)
@@ -102,6 +104,7 @@ func RunQueue(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, cre
 				org := uuid.UUID(o.Bytes)
 				var w db.CreativeWork
 				var provider Provider = Simulation{}
+				claimed := false
 				err = within(ctx, pool, org, func(q *db.Queries) error {
 					if credential != nil {
 						batch, err := q.ExpirePaidCreative(ctx, org)
@@ -111,12 +114,17 @@ func RunQueue(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, cre
 						if !errors.Is(err, pgx.ErrNoRows) {
 							return err
 						}
+						// 凭据不可用时不要领取 waiting_external 任务。否则任务会被标记为
+						// running，再以“参数无效”失败，用户只能看到误导性的错误。
+						provider = credential(ctx, q, org)
+						remote, ok := provider.(*Suanzhou)
+						if !ok || remote == nil || strings.TrimSpace(remote.Key) == "" {
+							return nil
+						}
 					}
 					var e error
 					w, e = q.TakeCreative(ctx, org, credential != nil)
-					if e == nil && credential != nil {
-						provider = credential(ctx, q, org)
-					}
+					claimed = e == nil && w.Step != uuid.Nil
 					return e
 				})
 				if errors.Is(err, pgx.ErrNoRows) {
@@ -126,10 +134,10 @@ func RunQueue(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, cre
 				if err != nil {
 					break
 				}
-				worked = true
-				if w.Step == uuid.Nil {
+				if !claimed {
 					continue
 				}
+				worked = true
 				err = execute(ctx, pool, store, provider, w)
 				if err != nil {
 					break
@@ -156,7 +164,7 @@ func readRef(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, org,
 		return e
 	})
 	if err != nil || row.State != "ready" || row.SizeBytes.Int64 > 32<<20 {
-		return nil, Invalid
+		return nil, ErrReferenceAsset
 	}
 	obj, err := store.Open(ctx, row.ObjectKey)
 	if err != nil {
@@ -166,11 +174,11 @@ func readRef(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, org,
 	data, err := io.ReadAll(io.LimitReader(obj.Body, row.SizeBytes.Int64+1))
 	sum := sha256.Sum256(data)
 	if err != nil || !bytes.Equal(sum[:], row.Sha256) {
-		return nil, Invalid
+		return nil, ErrReferenceAsset
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 32000000/cfg.Height {
-		return nil, Invalid
+		return nil, ErrReferenceAsset
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	return img, err

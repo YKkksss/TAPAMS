@@ -18,6 +18,8 @@ import (
 
 const DefaultBaseURL = "https://openapi-erp.91miaoshou.com"
 const shopListPath = "/open/v1/product/shop/shop/get_shop_list"
+const commonCollectBoxListPath = "/open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_list"
+const commonCollectBoxDetailPath = "/open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_detail"
 
 var ErrUnavailable = errors.New("妙手店铺接口暂不可用")
 
@@ -36,6 +38,11 @@ type Shop struct {
 	Status     string
 	ExpiresAt  *time.Time
 	LastAuthAt *time.Time
+}
+
+type CommonCollectBoxPage struct {
+	DetailList []json.RawMessage
+	Total      int
 }
 
 type listRequest struct {
@@ -98,6 +105,67 @@ func (c Client) ListShops(ctx context.Context, platform, site string) ([]Shop, e
 		if len(decoded.Data.ShopList) < 100 || len(result)==before { break }
 	}
 	return result, nil
+}
+
+// ListCommonCollectBox 只读取妙手公共采集箱，不执行认领、编辑或删除。
+func (c Client) ListCommonCollectBox(ctx context.Context, pageNo, pageSize int, tabPaneName, sourceItemID string) (CommonCollectBoxPage, error) {
+	if pageNo < 1 || pageSize < 1 || pageSize > 500 || strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" {
+		return CommonCollectBoxPage{}, ErrUnavailable
+	}
+	filter := map[string]string{}
+	if strings.TrimSpace(tabPaneName) != "" { filter["tabPaneName"] = strings.TrimSpace(tabPaneName) }
+	if strings.TrimSpace(sourceItemID) != "" { filter["sourceItemIdKeyword"] = strings.TrimSpace(sourceItemID) }
+	payload := map[string]any{"pageNo": pageNo, "pageSize": pageSize}
+	if len(filter) > 0 { payload["filter"] = filter }
+	var response struct {
+		Result string `json:"result"`
+		Code   string `json:"code"`
+		Data   struct {
+			DetailList []json.RawMessage `json:"detailList"`
+			Total      int               `json:"total"`
+		} `json:"data"`
+	}
+	if err := c.doSignedJSON(ctx, commonCollectBoxListPath, payload, &response); err != nil { return CommonCollectBoxPage{}, err }
+	return CommonCollectBoxPage{DetailList: response.Data.DetailList, Total: response.Data.Total}, nil
+}
+
+// GetCommonCollectBoxDetail 只读取一条公共采集箱详情。
+func (c Client) GetCommonCollectBoxDetail(ctx context.Context, detailID string) (json.RawMessage, error) {
+	detailID = strings.TrimSpace(detailID)
+	if detailID == "" || strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" { return nil, ErrUnavailable }
+	var response struct {
+		Result string `json:"result"`
+		Code   string `json:"code"`
+		Data   json.RawMessage `json:"data"`
+	}
+	if err := c.doSignedJSON(ctx, commonCollectBoxDetailPath, map[string]string{"commonCollectBoxDetailId": detailID}, &response); err != nil { return nil, err }
+	if len(response.Data) == 0 || !json.Valid(response.Data) { return nil, errors.New("妙手详情响应无效") }
+	return response.Data, nil
+}
+
+func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, output any) error {
+	if c.BaseURL == "" { c.BaseURL = DefaultBaseURL }
+	if c.HTTP == nil { c.HTTP = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }} }
+	body, err := json.Marshal(payload)
+	if err != nil { return ErrUnavailable }
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	signature := sign(c.AppSecret, apiPath, timestamp, c.AppKey, body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+apiPath, bytes.NewReader(body))
+	if err != nil { return ErrUnavailable }
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-app-key", c.AppKey)
+	req.Header.Set("x-timestamp", timestamp)
+	req.Header.Set("x-sign", signature)
+	resp, err := c.HTTP.Do(req)
+	if err != nil { return ErrUnavailable }
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil || resp.StatusCode != http.StatusOK { return ErrUnavailable }
+	if err := json.Unmarshal(data, output); err != nil { return ErrUnavailable }
+	var envelope struct { Result string `json:"result"`; Code string `json:"code"`; Reason string `json:"reason"` }
+	if err := json.Unmarshal(data, &envelope); err != nil { return ErrUnavailable }
+	if !success(envelope.Result, envelope.Code) { return fmt.Errorf("妙手接口返回错误: %s", safeCode(first(envelope.Code, envelope.Reason))) }
+	return nil
 }
 
 func sign(secret, path, timestamp, key string, body []byte) string {

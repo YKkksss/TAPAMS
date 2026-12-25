@@ -78,7 +78,7 @@ declare global {
       creativePrompts():Promise<Result<CreativePromptSettings>>
       saveCreativePrompts(prompts:Pick<CreativePromptSettings,'cutout_prompt'|'variation_prompt'>):Promise<Result<CreativePromptSettings>>
       echotik(action:'strategies'|'saveStrategy'|'createRun'|'getRun'|'items'|'item'|'extract'|'link',params?:unknown):Promise<Result<unknown>>
-      temu(action:'items'|'item'|'createRun'|'getRun'|'updateRun'|'saveItem',params?:unknown):Promise<Result<unknown>>
+      temu(action:'items'|'item'|'createRun'|'getRun'|'updateRun'|'saveItem'|'recover',params?:unknown):Promise<Result<unknown>>
       saveIntegration(provider:string,fields:Record<string,string>):Promise<Result<IntegrationConfig>>
       deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
       catalog(action:string,params?:unknown):Promise<Result<unknown>>

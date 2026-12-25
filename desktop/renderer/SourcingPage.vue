@@ -2,7 +2,7 @@
 import {computed,onMounted,onUnmounted,ref} from 'vue'
 import {AlertCircle,ChartSpline,Check,RefreshCw,Sparkles,X,Save,SlidersHorizontal} from '@lucide/vue'
 import type {Profile,EchoTikStrategy,EchoTikRun,EchoTikItem,TemuItem,MiaoshouBrowser} from './model'
-import {collectTemuImageUrls,normalizeTemuItem,readCollectionList} from './temu-response.js'
+import {normalizeTemuItem} from './temu-response.js'
 
 const props=defineProps<{profile:Profile}>()
 
@@ -249,34 +249,15 @@ async function startTemuRun(){
 }
 async function syncTemuCollection(){
   if(temuBusy.value)return
-  if(!temuBrowserKey.value){temuFeedback.value='请先在设置中绑定妙手浏览器。';return}
   temuBusy.value=true;temuFeedback.value='正在只读核对妙手公共采集箱…'
   try{
-    let saved=0,skipped=0,total=0,pageNo=1
-    while(saved<5&&pageNo<=10){
-    const box=await window.pod.miaoshouBrowser('readCollectionBox',{key:temuBrowserKey.value,pageNo,pageSize:50})
-    if(!box.ok)throw new Error(box.error||'读取公共采集箱失败')
-    const rows=readCollectionList((box.value as {response?:unknown}).response);if(!rows.length)break
-    total+=rows.length
-    for(const row of rows){
-      const source=Array.isArray(row.sourceList)?(row.sourceList[0] as Record<string,unknown>|undefined):undefined
-      const sourceID=String(source?.sourceItemId||row.itemNum||row.commonCollectBoxDetailId||'').trim()
-      if(!sourceID)continue
-      let detail:unknown={}
-      const detailID=String(row.commonCollectBoxDetailId||'')
-      if(detailID){const result=await window.pod.miaoshouBrowser('readCollectionBox',{key:temuBrowserKey.value,detailId:detailID});if(result.ok)detail=(result.value as {response?:unknown}).response}
-      const urls=collectTemuImageUrls([detail,row.thumbnail,row.listThumbnail]);
-      const status=String(row.status||'').toLowerCase().includes('fail')?'needs_review':'completed'
-      const savedResult=await window.pod.temu('saveItem',{source_item_id:sourceID,title:String(row.title||''),source_url:String(source?.sourceItemUrl||''),region:temuRegion.value,keyword:temuKeyword.value,collection_box_detail_id:detailID,status,match_method:'source_item_id',match_confidence:1,payload:row,detail,image_urls:[...new Set(urls)].slice(0,50),last_error:status==='needs_review'?String(row.reason||'妙手返回采集失败'):''})
-      if(savedResult.ok){if((savedResult.value as TemuItem).created)saved++;else skipped++}
-      if(saved>=5)break
-    }
-    if(rows.length<50)break
-    pageNo++
-    }
+    const recovered=await window.pod.temu('recover',{keyword:temuKeyword.value,region:temuRegion.value,target_count:5})
+    if(!recovered.ok)throw new Error(recovered.detail||recovered.error||'读取公共采集箱失败')
+    const summary=recovered.value as {new_count?:number;skipped_count?:number;failed_count?:number;total_scanned?:number}
+    const saved=Number(summary.new_count||0), skipped=Number(summary.skipped_count||0), total=Number(summary.total_scanned||0)
     if(temuRun.value){
-      const state=saved?'succeeded':'collection_box_timeout'
-      const updated=await window.pod.temu('updateRun',{id:temuRun.value.id,state,total_count:total,new_count:saved,skipped_count:skipped,failed_count:saved?0:total})
+      const state=saved?'succeeded':(Number(summary.failed_count||0)>0?'partial_failed':'collection_box_timeout')
+      const updated=await window.pod.temu('updateRun',{id:temuRun.value.id,state,total_count:total,new_count:saved,skipped_count:skipped,failed_count:Number(summary.failed_count||0)})
       if(updated.ok)temuRun.value=updated.value as {id:string;state:string}
     }
     await loadTemu();temuFeedback.value=`已从公共采集箱核对 ${saved} 条新增商品，跳过 ${skipped} 条已采集记录（只读）。`
@@ -297,7 +278,7 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer);if(scheduleTimer)clearInterva
       <button type="button" role="tab" :aria-selected="sourceTab==='temu'" :class="{active:sourceTab==='temu'}" @click="sourceTab='temu'">Temu 妙手采集</button>
     </div>
     <section v-if="sourceTab==='temu'" class="temu-panel" aria-labelledby="temu-title">
-      <div class="temu-panel-head"><div><h2 id="temu-title">Temu 妙手采集</h2><p>在绑定的独立 Chrome 中完成插件采集，再只读回收公共采集箱数据。</p></div><span class="temu-count">{{temuItems.length}} 条已入库</span></div>
+      <div class="temu-panel-head"><div><h2 id="temu-title">Temu 妙手采集</h2><p>在绑定的独立 Chrome 中完成插件采集；回收公共采集箱由服务器直接调用妙手官方 API。</p></div><span class="temu-count">{{temuItems.length}} 条已入库</span></div>
       <div class="temu-controls"><label class="temu-keyword-field">关键词<input v-model="temuKeyword" placeholder="短袖、卫衣" /></label><label class="temu-browser-field">浏览器<select v-model="temuBrowserKey"><option value="">选择妙手浏览器</option><option v-for="browser in temuBrowsers" :key="browser.key" :value="browser.key">{{browser.name}}</option></select></label><div class="temu-actions"><button class="primary" :disabled="temuBusy" @click="startTemuRun"><RefreshCw/>{{temuBusy?'登记中…':'开始 Temu 采集'}}</button><button class="temu-secondary" :disabled="temuBusy" @click="openTemuSearch"><RefreshCw/>打开 Temu</button><button class="primary" :disabled="temuBusy" @click="syncTemuCollection"><RefreshCw/>{{temuBusy?'核对中…':'回收公共采集箱'}}</button></div></div>
       <p v-if="temuFeedback" class="temu-feedback" role="status">{{temuFeedback}}</p>
       <div v-if="temuItems.length" class="temu-grid">

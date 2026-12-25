@@ -91,7 +91,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
     if (options.key) headers['Idempotency-Key'] = options.key;
     if (options.ifMatch) headers['If-Match'] = options.ifMatch;
     const signals = options.signal ? [options.signal] : [];
-    if (!options.stream) signals.push(AbortSignal.timeout(path.startsWith('/assets/') ? 35000 : 8000));
+    if (!options.stream) signals.push(AbortSignal.timeout(path === '/temu/recover' ? 120000 : path.startsWith('/assets/') ? 35000 : 8000));
     const started = performance.now();
     const response = await transport(origin + '/api/v1' + path, {
       method, headers, body: JSON.stringify(body), redirect:'error', signal:AbortSignal.any(signals)
@@ -335,12 +335,13 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       return await authorized('/echotik/items?limit=' + encodeURIComponent(String(params.limit || 40)) + '&offset=' + encodeURIComponent(String(params.offset || 0)));
     }
     if (action === 'temu') {
-      check(['items','item','createRun','getRun','updateRun','saveItem'].includes(input?.action));
+      check(['items','item','createRun','getRun','updateRun','saveItem','recover'].includes(input?.action));
       const params = input.params && typeof input.params === 'object' && !Array.isArray(input.params) ? input.params : {};
       if (input.action === 'items') return await authorized('/temu/items?limit=' + encodeURIComponent(String(params.limit || 40)) + '&offset=' + encodeURIComponent(String(params.offset || 0)));
       if (input.action === 'item') { check(valid(params.id)); return await authorized('/temu/items/' + encodeURIComponent(params.id)); }
       if (input.action === 'createRun') return await authorized('/temu/runs','POST',params,{key:randomUUID()});
       if (input.action === 'saveItem') return await authorized('/temu/items','POST',params,{key:randomUUID()});
+      if (input.action === 'recover') return await authorized('/temu/recover','POST',params,{key:randomUUID(),timeoutMs:120000});
       if (input.action === 'updateRun') { check(valid(params.id)); return await authorized('/temu/runs/' + encodeURIComponent(params.id),'PATCH',params,{key:randomUUID()}); }
       check(valid(params.id)); return await authorized('/temu/runs/' + encodeURIComponent(params.id));
     }

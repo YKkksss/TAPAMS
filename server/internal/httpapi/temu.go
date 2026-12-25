@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"tapams/server/internal/assets"
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
+	"tapams/server/internal/miaoshou"
 )
 
 type temuRunView struct {
@@ -94,11 +96,25 @@ type temuItemInput struct {
 	LastError string `json:"last_error"`
 }
 
+type temuRecoverInput struct {
+	Keyword    string `json:"keyword"`
+	Region     string `json:"region"`
+	TargetCount int32 `json:"target_count"`
+}
+
+type temuRecoverView struct {
+	TotalScanned int32 `json:"total_scanned"`
+	NewCount     int32 `json:"new_count"`
+	SkippedCount int32 `json:"skipped_count"`
+	FailedCount  int32 `json:"failed_count"`
+}
+
 func registerTemu(r *gin.Engine, service *identity.Service, assetService *assets.Service) {
 	group := r.Group("/api/v1/temu")
 	group.GET("/items", temuHandler(service, assetService, "listItems"))
 	group.GET("/items/:id", temuHandler(service, assetService, "getItem"))
 	group.POST("/items", temuHandler(service, assetService, "saveItem"))
+	group.POST("/recover", temuHandler(service, assetService, "recover"))
 	group.POST("/runs", temuHandler(service, assetService, "createRun"))
 	group.GET("/runs/:id", temuHandler(service, assetService, "getRun"))
 	group.PATCH("/runs/:id", temuHandler(service, assetService, "updateRun"))
@@ -106,10 +122,12 @@ func registerTemu(r *gin.Engine, service *identity.Service, assetService *assets
 
 func temuHandler(service *identity.Service, assetService *assets.Service, op string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+		timeout := 60 * time.Second
+		if op == "recover" { timeout = 120 * time.Second }
+		ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 		defer cancel()
 		raw, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
-		permission := map[string]string{"listItems":"listTemuItems", "getItem":"getTemuItem", "saveItem":"saveTemuCollection", "createRun":"runTemuCollection", "getRun":"getTemuRun", "updateRun":"runTemuCollection"}[op]
+		permission := map[string]string{"listItems":"listTemuItems", "getItem":"getTemuItem", "saveItem":"saveTemuCollection", "recover":"runTemuCollection", "createRun":"runTemuCollection", "getRun":"getTemuRun", "updateRun":"runTemuCollection"}[op]
 		var output any
 		err := service.Authorized(ctx, raw, c.Writer.Header().Get("X-Request-ID"), permission, func(sc *identity.Scope) error {
 			var err error
@@ -117,6 +135,7 @@ func temuHandler(service *identity.Service, assetService *assets.Service, op str
 			case "listItems": output, err = listTemuItems(ctx, sc, assetService, c)
 			case "getItem": output, err = getTemuItem(ctx, sc, assetService, c.Param("id"))
 			case "saveItem": output, err = saveTemuItem(c, ctx, sc, assetService)
+			case "recover": output, err = recoverTemuCollection(c, ctx, sc, assetService)
 			case "createRun": output, err = createTemuRun(c, ctx, sc)
 			case "getRun": output, err = getTemuRun(ctx, sc, c.Param("id"))
 			case "updateRun": output, err = updateTemuRun(c, ctx, sc, c.Param("id"))
@@ -128,6 +147,8 @@ func temuHandler(service *identity.Service, assetService *assets.Service, op str
 		case errors.Is(err, identity.ErrInput): fail(c, 400, "INVALID_ARGUMENT", "Temu 采集参数无效", "correct")
 		case errors.Is(err, identity.ErrCredential): fail(c, 401, "SESSION_EXPIRED", "会话已过期", "refresh")
 		case errors.Is(err, identity.ErrDenied): fail(c, 403, "FORBIDDEN", "没有 Temu 采集权限", "contact_admin")
+		case errors.Is(err, ErrMiaoshouNotConfigured): fail(c, 409, "MIAOSHOU_NOT_CONFIGURED", "请先配置妙手 AppKey 和 AppSecret", "settings")
+		case errors.Is(err, miaoshou.ErrUnavailable): fail(c, 503, "MIAOSHOU_UNAVAILABLE", "妙手公共采集箱接口暂不可用，请稍后重试", "wait")
 		case errors.Is(err, pgx.ErrNoRows): fail(c, 404, "NOT_FOUND", "Temu 采集记录不存在", "correct")
 		default: fail(c, 503, "UPSTREAM_UNAVAILABLE", "Temu 采集记录服务暂不可用", "wait")
 		}
@@ -174,6 +195,144 @@ func saveTemuItem(c *gin.Context, ctx context.Context, sc *identity.Scope, asset
 	}
 	row,err:=sc.Queries().UpsertTemuItem(ctx,pgtype.UUID{Bytes:id,Valid:true},pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},strings.TrimSpace(in.SourceItemID),strings.TrimSpace(in.Title),strings.TrimSpace(in.SourceURL),strings.TrimSpace(in.Region),strings.TrimSpace(in.Keyword),strings.TrimSpace(in.CollectionBoxDetailID),in.Status,strings.TrimSpace(in.MatchMethod),in.MatchConfidence,parseJSON(in.Payload,[]byte("{}")),parseJSON(in.Detail,[]byte("{}")),mustJSONImages(imageKeys),optionalError(in.LastError));if err!=nil{return temuItemView{},err};return temuItemViewFromRow(ctx,sc,assetService,row)
 }
+
+func recoverTemuCollection(c *gin.Context, ctx context.Context, sc *identity.Scope, assetService *assets.Service) (temuRecoverView, error) {
+	var in temuRecoverInput
+	if c.ShouldBindJSON(&in) != nil { return temuRecoverView{}, identity.ErrInput }
+	if in.TargetCount == 0 { in.TargetCount = 5 }
+	if in.TargetCount < 1 || in.TargetCount > 100 { return temuRecoverView{}, identity.ErrInput }
+	client, err := configuredMiaoshouClient(ctx, sc)
+	if err != nil { return temuRecoverView{}, err }
+	result := temuRecoverView{}
+	for pageNo := 1; pageNo <= 100 && result.NewCount < in.TargetCount; pageNo++ {
+		page, err := client.ListCommonCollectBox(ctx, pageNo, 50, "noClaimed", "")
+		if err != nil { return temuRecoverView{}, err }
+		if len(page.DetailList) == 0 { break }
+		for _, raw := range page.DetailList {
+			result.TotalScanned++
+			row := decodeTemuCollectionRow(raw)
+			if row.sourceItemID == "" { result.FailedCount++; continue }
+			existing, existingErr := sc.Queries().GetTemuItemBySourceID(ctx, pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, row.sourceItemID)
+			if existingErr == nil && (existing.Status == "completed" || existing.FailureCount >= 3) {
+				result.SkippedCount++
+				continue
+			}
+			if existingErr != nil && !errors.Is(existingErr, pgx.ErrNoRows) { return temuRecoverView{}, existingErr }
+			status := "completed"
+			lastError := ""
+			detail := json.RawMessage(`{}`)
+			imageURLs := append([]string{}, row.imageURLs...)
+			if row.detailID == "" {
+				status, lastError = "failed", "妙手公共采集箱记录缺少详情 ID"
+			} else if detail, detailErr := client.GetCommonCollectBoxDetail(ctx, row.detailID); detailErr != nil {
+				status, lastError = "failed", "读取妙手商品详情失败："+detailErr.Error()
+			} else {
+				detail = detail
+				imageURLs = append(imageURLs, collectTemuImageURLs(detail)...)
+			}
+			imageURLs = uniqueStrings(imageURLs)
+			imageKeys, imageErr := persistTemuImages(ctx, sc, assetService, imageURLs)
+			if imageErr != nil {
+				status = "needs_review"
+				lastError = "图片保存到对象存储失败：" + imageErr.Error()
+			} else if status == "completed" && len(imageKeys) == 0 {
+				status = "needs_review"
+				lastError = "妙手商品详情未返回可用图片"
+			}
+			payload := parseJSON(raw, []byte(`{}`))
+			_, saveErr := sc.Queries().UpsertTemuItem(ctx, pgtype.UUID{Bytes: uuid.New(), Valid: true}, pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, row.sourceItemID, row.title, row.sourceURL, strings.TrimSpace(in.Region), strings.TrimSpace(in.Keyword), row.detailID, status, "source_item_id", floatPtr(1), payload, parseJSON(detail, []byte(`{}`)), mustJSONImages(imageKeys), optionalError(lastError))
+			if saveErr != nil { return temuRecoverView{}, saveErr }
+			if status == "failed" || status == "needs_review" { result.FailedCount++ } else { result.NewCount++ }
+			if result.NewCount >= in.TargetCount { break }
+		}
+		if len(page.DetailList) < 50 { break }
+	}
+	return result, nil
+}
+
+func configuredMiaoshouClient(ctx context.Context, sc *identity.Scope) (miaoshou.Client, error) {
+	vault, err := newCredentialVault(os.Getenv("TAPAMS_CREDENTIAL_KEY"))
+	if err != nil { return miaoshou.Client{}, err }
+	rows, err := sc.Queries().ListIntegrationCredentials(ctx, pgUUID(sc.OrganizationID()))
+	if err != nil { return miaoshou.Client{}, err }
+	for _, row := range rows {
+		if row.Provider != "miaoshou" || row.State != "active" || len(row.CredentialCiphertext) == 0 { continue }
+		fields, openErr := vault.open(row.CredentialCiphertext)
+		if openErr != nil { return miaoshou.Client{}, openErr }
+		if strings.TrimSpace(fields["app_key"]) == "" || strings.TrimSpace(fields["app_secret"]) == "" { return miaoshou.Client{}, ErrMiaoshouNotConfigured }
+		return miaoshou.Client{AppKey: fields["app_key"], AppSecret: fields["app_secret"]}, nil
+	}
+	return miaoshou.Client{}, ErrMiaoshouNotConfigured
+}
+
+type temuCollectionRow struct {
+	detailID     string
+	sourceItemID string
+	title        string
+	sourceURL    string
+	imageURLs    []string
+}
+
+func decodeTemuCollectionRow(raw json.RawMessage) temuCollectionRow {
+	var value map[string]any
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.UseNumber()
+	if decoder.Decode(&value) != nil { return temuCollectionRow{} }
+	row := temuCollectionRow{
+		detailID: firstJSONText(value["commonCollectBoxDetailId"]),
+		title: firstJSONText(value["title"]),
+		sourceURL: "",
+		imageURLs: uniqueStrings([]string{firstJSONText(value["thumbnail"]), firstJSONText(value["listThumbnail"])}),
+	}
+	if sourceList, ok := value["sourceList"].([]any); ok && len(sourceList) > 0 {
+		if source, ok := sourceList[0].(map[string]any); ok {
+			row.sourceItemID = firstJSONText(source["sourceItemId"])
+			row.sourceURL = firstJSONText(source["sourceItemUrl"])
+		}
+	}
+	if row.sourceItemID == "" { row.sourceItemID = firstJSONText(value["itemNum"]) }
+	return row
+}
+
+func collectTemuImageURLs(raw json.RawMessage) []string {
+	var value any
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.UseNumber()
+	if decoder.Decode(&value) != nil { return nil }
+	result := make([]string, 0)
+	var walk func(any, string)
+	walk = func(node any, key string) {
+		switch item := node.(type) {
+		case string:
+			lower := strings.ToLower(key)
+			if strings.Contains(lower, "img") || strings.Contains(lower, "thumbnail") || lower == "image" { result = append(result, item) }
+		case []any:
+			for _, child := range item { walk(child, key) }
+		case map[string]any:
+			for childKey, child := range item { walk(child, childKey) }
+		}
+	}
+	walk(value, "")
+	return uniqueStrings(result)
+}
+
+func firstJSONText(value any) string {
+	switch item := value.(type) {
+	case string: return strings.TrimSpace(item)
+	case json.Number: return item.String()
+	case float64: return strconv.FormatInt(int64(item), 10)
+	default: return ""
+	}
+}
+
+func uniqueStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values { value = strings.TrimSpace(value); if value == "" { continue }; if _, ok := seen[value]; ok { continue }; seen[value] = struct{}{}; result = append(result, value) }
+	return result
+}
+
+func floatPtr(value float64) *float64 { return &value }
 
 func persistTemuImages(ctx context.Context, sc *identity.Scope, assetService *assets.Service, values []string) ([]string, error) {
 	if assetService == nil { return values, nil }

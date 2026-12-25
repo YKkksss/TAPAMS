@@ -45,7 +45,7 @@ ssh -t root@191.40.41.139 "bash /opt/tapams/docker/miaoshou-secrets.sh --fill"
 
 [初始化脚本](miaoshou-secrets.sh) 在服务器上依赖 `flock` 和 `setfacl`。部署时执行 `--init`，仅补齐缺失文件并设置权限，不覆盖已有内容。`--fill` 仅在两份文件均为空时允许填写。若提示已有内容，先核实是否已填写或上次写入中断，不要删除文件重试。
 
-服务器的 `docker/secrets/miaoshou_app_key` 和 `docker/secrets/miaoshou_app_secret` 是受权限保护的明文文件，部署账号可读写。Compose 仅向 Worker 只读挂载，`MIAOSHOU_APP_KEY_FILE` 和 `MIAOSHOU_APP_SECRET_FILE` 只保存容器内的文件路径。写入成功不代表妙手鉴权通过，当前 Worker 尚未实现妙手客户端。
+服务器的 `docker/secrets/miaoshou_app_key` 和 `docker/secrets/miaoshou_app_secret` 是受权限保护的明文文件，部署账号可读写。Compose 仅向 Worker 只读挂载，`MIAOSHOU_APP_KEY_FILE` 和 `MIAOSHOU_APP_SECRET_FILE` 只保存容器内的文件路径。公共采集箱回收使用设置中按组织加密保存的妙手凭据，由 API 服务直接签名调用；写入密钥文件本身不代表业务组织已完成鉴权配置。
 
 ## 雨云对象存储
 

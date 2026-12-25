@@ -72,7 +72,7 @@ ecofkipcicjifkppbgnkaghcfofmpkia
 
 列表接口支持 `tabPaneName` 和 `sourceItemIdKeyword` 过滤。详情接口使用 `commonCollectBoxDetailId`。删除接口使用 `commonCollectBoxDetailIds`，单次最多 200 个 ID。
 
-当前保存的公共采集箱接口示例使用 `Cookie` 和 `x-gwms-account-id`。现有 TAPAMS 妙手店铺客户端使用 AppKey、AppSecret、时间戳和签名。两种鉴权方式是否适用于同一接口，必须在开发阶段 0 先验证，不能直接假定 AppKey 可以调用公共采集箱接口。
+当前保存的公共采集箱接口示例使用 `Cookie` 和 `x-gwms-account-id`。经 2026-12-25 在服务器上使用现有妙手 AppKey/AppSecret、时间戳和签名验证，`446814582` 列表和 `446814583` 详情均返回 HTTP 200、`result=success`，可以由后端直接只读回收。因此浏览器仅用于 Temu 登录和妙手插件采集，不再作为公共采集箱回收依赖。
 
 ## 4. 现有代码和可复用范围
 
@@ -274,9 +274,9 @@ ecofkipcicjifkppbgnkaghcfofmpkia
 
 ### 8.4 鉴权验证
 
-开发阶段 0 必须验证公共采集箱接口是否支持现有妙手 AppKey/AppSecret 签名。
+开发阶段 0 已完成：公共采集箱接口支持现有妙手 AppKey/AppSecret 签名。
 
-- 如果支持，服务端通过妙手 API 读取列表和详情。
+- 服务端通过妙手 API 读取列表和详情，按 `sourceItemId` 去重，下载图片后写入 TAPAMS 对象存储。
 - 如果只接受 Cookie 和账号头，桌面端使用已登录妙手浏览器读取，或者由妙手提供对应开放平台权限后再接入服务端。
 - 未确认鉴权方式前，不在代码中写死一种请求方式作为最终方案。
 

@@ -24,6 +24,29 @@ func TestListShopsSignsAndPaginates(t *testing.T){
  shops,err:=(Client{AppKey:"ak-test",AppSecret:"secret",BaseURL:server.URL}).ListShops(context.Background(),"pddkj","PDDKJ")
  if err!=nil||len(shops)!=1||shops[0].ExternalID!="123"||calls!=1{t.Fatalf("结果不符: %v %#v calls=%d",err,shops,calls)}
 }
+
+func TestCommonCollectBoxReadOnlyEndpoints(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("x-app-key") != "ak-test" || r.Header.Get("x-sign") == "" || r.Header.Get("x-timestamp") == "" {
+			t.Fatal("公共采集箱请求缺少签名头")
+		}
+		if r.URL.Path == commonCollectBoxListPath {
+			_, _ = w.Write([]byte(`{"result":"success","code":"success","data":{"detailList":[{"commonCollectBoxDetailId":123,"title":"测试","sourceList":[{"sourceItemId":"source-1"}]}],"total":1}}`))
+			return
+		}
+		if r.URL.Path == commonCollectBoxDetailPath {
+			_, _ = w.Write([]byte(`{"result":"success","code":"success","data":{"editCommonCollectBoxDetail":{"imgUrls":["https://img.example/a.jpg"]}}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	client := Client{AppKey: "ak-test", AppSecret: "secret", BaseURL: server.URL}
+	page, err := client.ListCommonCollectBox(context.Background(), 1, 50, "noClaimed", "")
+	if err != nil || len(page.DetailList) != 1 || page.Total != 1 { t.Fatalf("列表读取失败: %#v %#v", page, err) }
+	detail, err := client.GetCommonCollectBoxDetail(context.Background(), "123")
+	if err != nil || !strings.Contains(string(detail), "imgUrls") { t.Fatalf("详情读取失败: %s %v", detail, err) }
+}
 func TestListShopsDoesNotExposeProviderBody(t *testing.T){
  server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.WriteHeader(401);_,_=w.Write([]byte(`{"message":"ak-test secret"}`))}))
  defer server.Close()

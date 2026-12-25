@@ -337,6 +337,23 @@ test('AC03 槽位重复、底图缺失、可印区越界/缺面、SKU 缺色阻�
   assert.equal(product.templates.length, 1)
 })
 
+test('AC03 展示模板最多选择 9 张图片', () => {
+  const slot = (index) => ({
+    slot_key: `image-${index}`,
+    kind: 'main',
+    base_asset_id: LOCAL_BASE_ASSETS[0].id,
+    sort_no: index,
+    regions: [{side: 'front', placement: {x: 0.1, y: 0.1, width: 0.8, height: 0.8, rotation_deg: 0}}],
+  })
+  const result = validateTemplateWrite({set_key: 'nine', name: '九张展示图', slots: Array.from({length: 10}, (_, index) => slot(index))}, {
+    allowedColorCodes: ['black'],
+    baseAssetIds: [LOCAL_BASE_ASSETS[0].id],
+    requiredSides: ['front'],
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.issues.some(issue => issue.code === 'TOO_MANY_SLOTS' && issue.path === 'slots'), true)
+})
+
 test('AC03 可编辑版本更新后冻结，冻结版本直接修改被阻止，另存新版本保留旧版本', () => {
   const {state, product} = savedProductState()
   const initial = openTemplateEditor(state, rules, product.id, null)

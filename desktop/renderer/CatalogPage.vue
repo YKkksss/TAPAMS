@@ -9,7 +9,7 @@ import {precheckFields} from './catalog/fields'
 import {validateTemplateWrite} from './catalog/templates'
 import {captureTemplateEditBase, decideTemplateEdit, pickLatestTemplateVersion} from './catalog/versions'
 import {createProductInfoSeed, importedProductsToRecords, parseProductInfoWorkbook} from './catalog/product-info'
-import type {CatalogFieldError, CatalogRules, ProductRecord, TemplateDraft} from './catalog/page'
+import type {CatalogFieldError, CatalogRules, ProductMaterial, ProductMaterialKind, ProductRecord, TemplateDraft} from './catalog/page'
 import type {Template as CatalogTemplate} from './catalog/versions'
 import {
   LOCAL_BASE_ASSETS,
@@ -83,7 +83,7 @@ const templateSets = computed(() => {
   const product = productRecord.value
   return product ? listTemplateSets(product, rules) : []
 })
-const productAssets = computed(() => {
+const legacyProductAssets = computed(() => {
   const seen = new Set<string>()
   const assets: Array<{id:string;color:string;kind:string;name:string}> = []
   for (const set of templateSets.value) {
@@ -94,6 +94,32 @@ const productAssets = computed(() => {
     }
   }
   return assets
+})
+const productMaterials = computed<ProductMaterial[]>(() => {
+  const raw = draft.value?.attributes?.product_materials
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is ProductMaterial => {
+      if (!item || typeof item !== 'object') return false
+      const value = item as Record<string, unknown>
+      return typeof value.asset_id === 'string' && value.asset_id.trim() !== ''
+        && ['model', 'blank', 'size', 'detail'].includes(String(value.kind))
+    }).map((item, index) => ({
+      asset_id: item.asset_id,
+      file_name: typeof item.file_name === 'string' ? item.file_name : '商品素材',
+      kind: item.kind,
+      ...(typeof item.color_code === 'string' && item.color_code ? {color_code: item.color_code} : {}),
+      ...(item.side === 'front' || item.side === 'back' || item.side === 'pair' || item.side === 'unknown' ? {side: item.side} : {}),
+      sort_no: Number.isInteger(item.sort_no) ? item.sort_no : index,
+    })).sort((a, b) => a.sort_no - b.sort_no)
+  }
+  return legacyProductAssets.value.map((item, index) => ({
+    asset_id: item.id,
+    file_name: item.name,
+    kind: item.kind === 'detail' ? 'detail' : item.kind === 'sku' ? 'blank' : 'model',
+    ...(item.color && item.color !== '通用' ? {color_code: item.color} : {}),
+    side: 'unknown' as const,
+    sort_no: index,
+  }))
 })
 const activeDraft = computed(() => {
   return activeTemplateDraft(state)
@@ -135,6 +161,11 @@ const templateImportMessage = ref('')
 const templateImportWarnings = ref<string[]>([])
 const templateImageInput = ref<HTMLInputElement | null>(null)
 const templateImageUploading = ref(false)
+const materialImageInput = ref<HTMLInputElement | null>(null)
+const materialUploading = ref(false)
+const materialKind = ref<ProductMaterialKind>('model')
+const materialSide = ref<'front' | 'back' | 'pair' | 'unknown'>('unknown')
+const materialColor = ref('')
 const miaoshouConfigText = ref('')
 type RegionHandle = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 type RegionDrag = {
@@ -325,6 +356,77 @@ function defaultTemplateRegion() {
 
 function openTemplateImagePicker(): void {
   templateImageInput.value?.click()
+}
+
+function openMaterialImagePicker(): void {
+  materialImageInput.value?.click()
+}
+
+function materialKindLabel(kind: ProductMaterialKind): string {
+  return ({model: '模特图', blank: '光板图', size: '尺码图', detail: '详情图'})[kind]
+}
+
+function materialListForEdit(): ProductMaterial[] {
+  return productMaterials.value.map((item, index) => ({...item, sort_no: index}))
+}
+
+async function saveMaterialList(materials: ProductMaterial[]): Promise<void> {
+  if (!productRecord.value) return
+  draft.value.attributes.product_materials = materials.map((item, index) => ({...item, sort_no: index}))
+  await saveProduct()
+}
+
+async function uploadProductMaterials(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  if (!productRecord.value || !files.length || materialUploading.value) return
+  materialUploading.value = true
+  const materials = materialListForEdit()
+  try {
+    for (const file of files) {
+      const reply = await window.pod.catalogFile(file, {kind: 'template'})
+      if (!reply.ok || !reply.value || typeof reply.value !== 'object' || typeof (reply.value as any).id !== 'string') {
+        templateImportWarnings.value.push(`${file.name}：素材上传失败，请检查格式、大小和对象存储连接`)
+        continue
+      }
+      const guessedColor = materialColor.value.trim() || colorForTemplateFile(file.name, productRecord.value)
+      materials.push({
+        asset_id: String((reply.value as any).id),
+        file_name: file.name,
+        kind: materialKind.value,
+        ...(guessedColor ? {color_code: guessedColor} : {}),
+        side: materialSide.value,
+        sort_no: materials.length,
+      })
+    }
+    if (materials.length !== productMaterials.value.length) {
+      await saveMaterialList(materials)
+      templateMessage.value = '商品素材已保存，可在下方模板中任意选图。'
+    }
+  } finally {
+    materialUploading.value = false
+  }
+}
+
+async function updateMaterial(index: number, field: 'kind' | 'color_code' | 'side', value: string): Promise<void> {
+  const materials = materialListForEdit()
+  const item = materials[index]
+  if (!item) return
+  if (field === 'kind' && ['model', 'blank', 'size', 'detail'].includes(value)) item.kind = value as ProductMaterialKind
+  else if (field === 'side' && ['front', 'back', 'pair', 'unknown'].includes(value)) item.side = value as ProductMaterial['side']
+  else if (field === 'color_code') {
+    if (value.trim()) item.color_code = value.trim()
+    else delete item.color_code
+  }
+  await saveMaterialList(materials)
+}
+
+async function removeMaterial(index: number): Promise<void> {
+  const item = productMaterials.value[index]
+  if (!item || !window.confirm(`确定从商品素材中移除“${item.file_name}”吗？历史发布稿不会受影响。`)) return
+  const materials = materialListForEdit().filter((_, itemIndex) => itemIndex !== index)
+  await saveMaterialList(materials)
 }
 
 async function uploadTemplateImages(event: Event): Promise<void> {
@@ -1213,14 +1315,40 @@ function variantDraftSummary(): string {
           <template v-else>
             <section class="asset-library" aria-labelledby="product-assets-title">
               <div class="asset-library-head">
-                <div><h3 id="product-assets-title">本商品素材</h3><small>模板底图、各色图和详情图统一从这里查看；点击新增模板可继续上传图片。</small></div>
-                <span class="badge">{{ productAssets.length }} 张素材</span>
+                <div><h3 id="product-assets-title">本商品素材</h3><small>这款商品可复用的模特图、光板图、尺码图和详情图统一放在这里；模板只负责选图和排序。</small></div>
+                <div class="asset-library-actions">
+                  <select v-model="materialKind" aria-label="上传素材类型">
+                    <option value="model">模特图</option>
+                    <option value="blank">光板图</option>
+                    <option value="size">尺码图</option>
+                    <option value="detail">详情图</option>
+                  </select>
+                  <select v-model="materialSide" aria-label="上传素材面别">
+                    <option value="unknown">未指定面别</option>
+                    <option value="front">正面</option>
+                    <option value="back">背面</option>
+                    <option value="pair">正背同框</option>
+                  </select>
+                  <input v-model="materialColor" placeholder="颜色编码（可选）" aria-label="上传素材颜色编码" />
+                  <button type="button" :disabled="materialUploading" @click="openMaterialImagePicker"><Upload/>{{ materialUploading ? '上传中…' : '上传商品素材' }}</button>
+                  <input ref="materialImageInput" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" multiple aria-label="选择商品素材" @change="uploadProductMaterials" />
+                </div>
+                <span class="badge">{{ productMaterials.length }} 张素材</span>
               </div>
-              <div v-if="!productAssets.length" class="asset-library-empty">暂无已上传素材。先新增模板套系，再上传本商品图片。</div>
+              <div v-if="!productMaterials.length" class="asset-library-empty">暂无商品素材。先上传模特图、光板图或尺码图，再创建展示模板。</div>
               <div v-else class="asset-library-grid">
-                <article v-for="asset in productAssets" :key="asset.id" class="asset-library-card">
-                  <AssetPreview :id="asset.id" :alt="`${asset.name} ${asset.color}`" />
-                  <div><strong>{{ asset.color }}</strong><small>{{ asset.kind }} · {{ asset.name }}</small></div>
+                <article v-for="(asset, assetIndex) in productMaterials" :key="asset.asset_id" class="asset-library-card">
+                  <AssetPreview :id="asset.asset_id" :alt="`${materialKindLabel(asset.kind)} ${asset.file_name}`" />
+                  <div><strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong><small>{{ asset.file_name }} · {{ asset.side === 'front' ? '正面' : asset.side === 'back' ? '背面' : asset.side === 'pair' ? '正背同框' : '未指定面别' }}</small></div>
+                  <div class="asset-library-card-actions">
+                    <select :value="asset.kind" :aria-label="`${asset.file_name} 素材类型`" @change="updateMaterial(assetIndex, 'kind', inputValue($event))">
+                      <option value="model">模特图</option><option value="blank">光板图</option><option value="size">尺码图</option><option value="detail">详情图</option>
+                    </select>
+                    <select :value="asset.side || 'unknown'" :aria-label="`${asset.file_name} 素材面别`" @change="updateMaterial(assetIndex, 'side', inputValue($event))">
+                      <option value="unknown">未指定面别</option><option value="front">正面</option><option value="back">背面</option><option value="pair">正背同框</option>
+                    </select>
+                    <button type="button" class="icon-button" title="移除商品素材" :aria-label="`移除 ${asset.file_name}`" @click="removeMaterial(assetIndex)"><Trash2/></button>
+                  </div>
                 </article>
               </div>
             </section>
@@ -1333,6 +1461,7 @@ function variantDraftSummary(): string {
                       <select v-model="slot.base_asset_id" :aria-label="`槽位 ${slotIndex + 1} 底图`">
                         <option value="">请选择底图</option>
                         <option v-if="slot.base_asset_id && !isLocalBaseAsset(slot.base_asset_id)" :value="slot.base_asset_id">已上传底图 · {{ slot.color_code || '通用' }}</option>
+                        <option v-for="asset in productMaterials" :key="`material-${asset.asset_id}`" :value="asset.asset_id">{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }} · {{ asset.file_name }}</option>
                         <option v-for="asset in LOCAL_BASE_ASSETS" :key="asset.id" :value="asset.id">{{ asset.label }}</option>
                       </select>
                       <small v-for="(error, n) in slotErrors(slotIndex).filter(item => item.field===`slots[${slotIndex}].base_asset_id`)" :key="n" class="field-error">{{ error.message }}</small>
@@ -1444,6 +1573,7 @@ function variantDraftSummary(): string {
 .asset-library-head {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
 .asset-library-head h3 {margin:0 0 4px;font-size:15px}
 .asset-library-head small,.asset-library-card small {display:block;color:var(--muted);font-size:12px}
+.asset-library-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}.asset-library-actions input,.asset-library-actions select {max-width:150px}.asset-library-card-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}.asset-library-card-actions select {min-width:92px;padding:5px;font-size:12px}
 .asset-library-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
 .asset-library-card {border:1px solid var(--line);border-radius:7px;overflow:hidden;background:var(--cockpit-input)}
 .asset-library-card .asset-preview {aspect-ratio:1;background:#fff}

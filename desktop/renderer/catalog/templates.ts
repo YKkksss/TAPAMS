@@ -65,6 +65,7 @@ export type TemplateIssueCode =
   | 'UNKNOWN_COLOR'
   | 'MISSING_COLOR'
   | 'EMPTY_SLOTS'
+  | 'TOO_MANY_SLOTS'
   | 'EMPTY_REGIONS'
   | 'DUPLICATE_SLOT_KEY'
   | 'DUPLICATE_REGION_SIDE'
@@ -575,6 +576,8 @@ export function validateTemplateWrite(
     addIssue(issues, 'INVALID_TYPE', 'slots', 'slots 必须为数组');
   } else if (rawSlotsValue.length === 0) {
     addIssue(issues, 'EMPTY_SLOTS', 'slots', '至少需要一个模板槽位');
+  } else if (rawSlotsValue.length > 9) {
+    addIssue(issues, 'TOO_MANY_SLOTS', 'slots', '展示模板最多选择 9 张图片');
   } else {
     const rawSlots = rawSlotsValue;
     const validated: TemplateSlotIn[] = [];

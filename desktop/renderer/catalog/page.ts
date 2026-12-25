@@ -124,6 +124,17 @@ export type ProductDraft = {
   }>
 }
 
+export type ProductMaterialKind = 'model' | 'blank' | 'size' | 'detail'
+
+export type ProductMaterial = {
+  asset_id: string
+  file_name: string
+  kind: ProductMaterialKind
+  color_code?: string
+  side?: 'front' | 'back' | 'pair' | 'unknown'
+  sort_no: number
+}
+
 export type ProductRecord = {
   id: string
   style_code: string

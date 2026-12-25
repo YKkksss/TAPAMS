@@ -141,19 +141,27 @@ function createMiaoshouBrowser({directory}) {
       return {opened: true, targetId: result.targetId, message: '妙手登录页面已打开，请在浏览器中完成登录。'};
     } finally { browser.close(); }
   }
-  async function connectConfig(config) {
+  async function connectConfig(config, {ensureErp = false} = {}) {
     if (config.connectionMode === 'existing') {
       const mod = await import('../workspace-support/auto-listing/scripts/lib/chrome-existing.mjs');
       const connection = await mod.connectExistingChrome(config);
-      return {connection, cdp: await import('../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs').then(module => module.connect(connection.ws)), targets: await connection.targets()};
+      const cdp = await import('../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs').then(module => module.connect(connection.ws));
+      let targets = await connection.targets();
+      if (ensureErp && !targets.some(item => item.type === 'page' && /^https:\/\/erp\.91miaoshou\.com\//.test(item.url || ''))) {
+        await cdp.send('Target.createTarget', {url: LOGIN_URL});
+        targets = await connection.targets();
+      }
+      return {connection, cdp, targets};
     }
-    const current = await endpoint(config);
-    const targets = await current.targets();
-    const owner = await import('../workspace-support/auto-listing/scripts/lib/chrome-owner.mjs').then(module => module.inspectChromeOwner(config));
-    if (owner !== 'owned') throw new Error(owner === 'closed' ? '独立 Chrome 尚未启动，请先打开妙手登录。' : 'Chrome 调试端口不属于当前独立窗口。');
     const info = await import('../workspace-support/auto-listing/scripts/lib/chrome-cdp.mjs');
-    const connection = await info.chromeConnection(config);
-    return {connection, cdp: await import('../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs').then(module => module.connect(connection.ws)), targets};
+    const connection = await info.openChrome(config);
+    const cdp = await import('../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs').then(module => module.connect(connection.ws));
+    let targets = await connection.targets();
+    if (ensureErp && !targets.some(item => item.type === 'page' && /^https:\/\/erp\.91miaoshou\.com\//.test(item.url || ''))) {
+      await cdp.send('Target.createTarget', {url: LOGIN_URL});
+      targets = await connection.targets();
+    }
+    return {connection, cdp, targets};
   }
   function configuredBrowser(key) {
     const state = read();
@@ -172,7 +180,7 @@ function createMiaoshouBrowser({directory}) {
   }
   async function readCollectionBox({key, detailId, sourceItemId, pageNo = 1, pageSize = 50} = {}) {
     const config = configuredBrowser(key);
-    const browser = await connectConfig(config);
+    const browser = await connectConfig(config, {ensureErp: true});
     const target = browser.targets.find(item => item.type === 'page' && /^https:\/\/erp\.91miaoshou\.com\//.test(item.url || '') && item.webSocketDebuggerUrl);
     if (!target) { browser.cdp.close(); throw new Error('请先在独立浏览器中打开已登录的妙手页面。'); }
     const page = await import('../workspace-support/auto-listing/scripts/lib/bit-cdp.mjs').then(module => module.connect(target.webSocketDebuggerUrl));
@@ -194,10 +202,12 @@ function createMiaoshouBrowser({directory}) {
             if (trim(sourceItemId)) params.set('filter[sourceItemIdKeyword]', trim(sourceItemId));
             return {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json'}, body: params.toString()};
           })();
-      const expression = `(async()=>{const r=await fetch(${JSON.stringify(endpoint)},${JSON.stringify(request)});const text=await r.text();let body;try{body=JSON.parse(text)}catch{throw new Error('妙手返回了非 JSON 数据。')}return {status:r.status,body};})()`;
+      const expression = `(async()=>{const r=await fetch(${JSON.stringify(endpoint)},${JSON.stringify(request)});const text=await r.text();if(!r.ok)return {status:r.status,error:'妙手公共采集箱接口返回 HTTP '+r.status};let body;try{body=JSON.parse(text)}catch{return {status:r.status,error:'妙手页面尚未完成登录或会话已过期，请在自动打开的妙手页面中登录后重试。'}}return {status:r.status,body};})()`;
       const result = await page.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
       const value = result?.result?.value;
-      if (!value || value.status >= 400) throw new Error('妙手公共采集箱读取失败。');
+      if (!value) throw new Error('妙手公共采集箱读取失败。');
+      if (value.error) throw new Error(value.error);
+      if (value.status >= 400) throw new Error('妙手公共采集箱读取失败。');
       return {readOnly:true,endpoint,request, response:value.body};
     } finally { page.close(); browser.cdp.close(); }
   }

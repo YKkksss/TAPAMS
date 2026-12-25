@@ -164,8 +164,8 @@ function submit(check:boolean){
  void run(async()=>{
  const id=seq,rows=check?[item.value]:included.value
  if(!check&&rows.some(r=>!r.title.trim()||!r.description.trim()))throw Error('请填写泰语标题与描述。')
-  const output=await api<{error?:string;url:string;count:number;original:boolean;fallback:boolean}>(check?'preview':'create',{style:styleID.value,version:product.value?.style_version_id,pairs:rows,colors:colors.value,adjust:rows[0].adjust,color:color.value,side:side.value,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart})
- if(output.error)throw Error('选中颜色缺少对应面别的模板图位，请调整颜色或模板。')
+  const output=await api<{error?:string;missing?:string[];url:string;count:number;original:boolean;fallback:boolean}>(check?'preview':'create',{style:styleID.value,version:product.value?.style_version_id,pairs:rows,colors:colors.value,adjust:rows[0].adjust,color:color.value,side:side.value,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart})
+  if(output.error)throw Error(output.missing?.length?`缺少可印区域：${output.missing.join('、')}`:'选中颜色缺少对应面别的模板图位，请调整颜色或模板。')
  if(check){if(id===seq)preview.value=output}
   else {notice.value='已提交 '+output.count+' 份发布稿，进度见任务中心。';omit.value=pairs.value.map(p=>p.key)}
  })

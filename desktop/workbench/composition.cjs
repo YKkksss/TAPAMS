@@ -50,7 +50,7 @@ function plan(template,design,colors,adjust){
  for(const color of colors)for(const face of design.faces){
  if(images.some(i=>i.kind==='sku'&&i.color===color&&i.face.side===face.side))continue
  const match=images.find(i=>i.color===color&&i.face.side===face.side)
- if(!match)throw Error('coverage')
+  if(!match){const error=Error('coverage');error.missing=[`${color} / ${face.side}`];throw error}
  images.push({...match,kind:'sku',transform:{...match.transform,fallback:true},transforms:match.transforms.map(transform=>({...transform,fallback:true}))})
  }
  for(const kind of ['main','detail'])if(!images.some(i=>i.kind===kind)){
@@ -233,7 +233,7 @@ function createComposition(options,jobs,publish){
  const template=templates.find(t=>t.template_version_id===pair.template)
  if(!design||!template)throw Error('invalid')
  let items
- try{items=plan(template,design,colors,pair.adjust||adjust)}catch{return {error:'coverage'}}
+  try{items=plan(template,design,colors,pair.adjust||adjust)}catch(error){return {error:'coverage',missing:Array.isArray(error?.missing)?error.missing:[]}}
  if(input.op==='preview'){
  const item=items.find(i=>i.color===input.color&&i.face.side===input.side)||items[0]
   const data=await render(await read(item.slot.base_asset_id,signal),item.original?null:await read(item.face.art_asset_id,signal),item.transforms||item.transform)

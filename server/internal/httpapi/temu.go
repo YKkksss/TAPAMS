@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -160,7 +162,8 @@ func temuExtractHandler(service *identity.Service, assetService *assets.Service)
 				if !containsTemuImageURL(item.ImageURLs, image.ImageURL) {
 					return identity.ErrInput
 				}
-				id, err := createSourceExtraction(ctx, sc, assetService, itemID, item.Title, item.SourceItemID, image.ImageURL, in.AllowDuplicate, func(parsed *url.URL) bool {
+				extractionURL := temuExtractionImageURL(item, image.ImageURL)
+				id, err := createSourceExtraction(ctx, sc, assetService, itemID, item.Title, item.SourceItemID, extractionURL, in.AllowDuplicate, func(parsed *url.URL) bool {
 					return strings.HasSuffix(parsed.Host, ".rains3.com") || strings.HasSuffix(parsed.Host, ".kwcdn.com")
 				})
 				if err != nil {
@@ -189,6 +192,71 @@ func temuExtractHandler(service *identity.Service, assetService *assets.Service)
 			fail(c, 503, "UPSTREAM_UNAVAILABLE", "AI 抠图任务暂时无法提交，请稍后重试", "wait")
 		}
 	}
+}
+
+// temuExtractionImageURL 将已经迁移到对象存储的历史 AVIF 图片回溯到原始
+// kwcdn 地址。对象键由原始地址 SHA-256 生成，因此可以精确匹配选中的图片，
+// 不会把一件商品的其他图片误当成当前选择。
+func temuExtractionImageURL(item temuItemView, selected string) string {
+	parsed, err := url.Parse(strings.TrimSpace(selected))
+	if err != nil || parsed.Host == "" {
+		return selected
+	}
+	keyHash := strings.TrimPrefix(pathBase(parsed.Path), "/")
+	if len(keyHash) != sha256.Size*2 {
+		return normalizeTemuCDNURL(selected)
+	}
+	for _, candidate := range temuImageURLCandidates(item.Payload, item.Detail) {
+		for _, value := range []string{candidate, normalizeTemuCDNURL(candidate)} {
+			digest := sha256.Sum256([]byte(value))
+			if hex.EncodeToString(digest[:]) == keyHash {
+				return normalizeTemuCDNURL(candidate)
+			}
+		}
+	}
+	return normalizeTemuCDNURL(selected)
+}
+
+func temuImageURLCandidates(values ...json.RawMessage) []string {
+	seen := map[string]bool{}
+	result := make([]string, 0)
+	var walk func(any)
+	walk = func(value any) {
+		switch item := value.(type) {
+		case string:
+			parsed, err := url.Parse(strings.TrimSpace(item))
+			if err == nil && parsed.Scheme == "https" && (parsed.Hostname() == "img.kwcdn.com" || strings.HasSuffix(parsed.Hostname(), ".kwcdn.com")) && !seen[item] {
+				seen[item] = true
+				result = append(result, item)
+			}
+		case []any:
+			for _, child := range item { walk(child) }
+		case map[string]any:
+			for _, child := range item { walk(child) }
+		}
+	}
+	for _, raw := range values {
+		var decoded any
+		if json.Unmarshal(raw, &decoded) == nil { walk(decoded) }
+	}
+	return result
+}
+
+func normalizeTemuCDNURL(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil { return raw }
+	host := strings.ToLower(parsed.Hostname())
+	if host == "img.kwcdn.com" || strings.HasSuffix(host, ".kwcdn.com") {
+		parsed.RawQuery = ""
+		parsed.ForceQuery = false
+	}
+	return parsed.String()
+}
+
+func pathBase(value string) string {
+	value = strings.TrimRight(value, "/")
+	if index := strings.LastIndexByte(value, '/'); index >= 0 { return value[index+1:] }
+	return value
 }
 
 // containsTemuImageURL 忽略对象存储预签名 URL 的查询参数，只比较图片的来源域名和路径。

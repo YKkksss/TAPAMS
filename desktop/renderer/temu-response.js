@@ -37,6 +37,10 @@ export function normalizeTemuItem(value) {
   const storedImages = Array.isArray(item.image_urls)
     ? item.image_urls.filter(image => typeof image === 'string' && /^https?:\/\//i.test(image.trim())).map(image => image.trim())
     : [];
-  const imageUrls = [...new Set([...storedImages, ...collectTemuImageUrls([item.detail, item.payload])])];
+  // 后端已经返回对象存储签名地址时，只使用这组地址。详情里的旧 CDN 地址
+  // 可能已过期或被防盗链拦截，混入后会造成重复图片和首图加载失败。
+  const imageUrls = storedImages.length
+    ? [...new Set(storedImages)]
+    : collectTemuImageUrls([item.detail, item.payload]);
   return {...item, image_urls: imageUrls};
 }

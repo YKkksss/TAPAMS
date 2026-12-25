@@ -160,7 +160,7 @@ export type CatalogState = {
   products: ProductRecord[]
   product_drafts: Record<string, ProductDraft>
   selected_key: string
-  selected_tab: 'product' | 'template' | 'publish'
+  selected_tab: 'product' | 'template' | 'detail' | 'size' | 'publish'
   template_drafts: Record<string, TemplateDraft>
   active_template_key: string | null
 }
@@ -391,7 +391,7 @@ function isValidCatalogState(value: unknown): value is CatalogState {
   if (!isRecord(value.product_drafts)) return false
   if (!Object.values(value.product_drafts).every(isProductDraft)) return false
   if (typeof value.selected_key !== 'string') return false
-  if (value.selected_tab !== 'product' && value.selected_tab !== 'template' && value.selected_tab !== 'publish') return false
+  if (typeof value.selected_tab !== 'string' || !['product', 'template', 'detail', 'size', 'publish'].includes(value.selected_tab)) return false
   if (!isRecord(value.template_drafts)) return false
   if (!Object.values(value.template_drafts).every(isTemplateDraft)) return false
   if (value.active_template_key !== null && typeof value.active_template_key !== 'string') return false
@@ -468,8 +468,8 @@ export function selectCatalogKey(state: CatalogState, key: string): boolean {
   return true
 }
 
-export function selectCatalogTab(state: CatalogState, tab: 'product' | 'template' | 'publish'): boolean {
-  if ((tab === 'template' || tab === 'publish') && !selectedProduct(state)) return false
+export function selectCatalogTab(state: CatalogState, tab: 'product' | 'template' | 'detail' | 'size' | 'publish'): boolean {
+  if (tab !== 'product' && !selectedProduct(state)) return false
   state.selected_tab = tab
   return true
 }

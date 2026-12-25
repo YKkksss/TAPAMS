@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
-import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload} from '@lucide/vue'
+import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload,FileText,Ruler} from '@lucide/vue'
 import type {Profile} from './model'
 import AssetPreview from './AssetPreview.vue'
 import {validateStyleBase, switchStyleContext} from './catalog/style'
@@ -167,6 +167,10 @@ const materialKind = ref<ProductMaterialKind>('model')
 const materialSide = ref<'front' | 'back' | 'pair' | 'unknown'>('unknown')
 const materialColor = ref('')
 const miaoshouConfigText = ref('')
+const detailTitle = ref('')
+const detailDescription = ref('')
+const detailAssetIDs = ref<string[]>([])
+const sizeChartText = ref('')
 type RegionHandle = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 type RegionDrag = {
   slotIndex: number; regionIndex: number; handle: RegionHandle
@@ -633,6 +637,7 @@ function chooseProduct(key: string): void {
   templateMessage.value = ''
   canReloadTemplate.value = false
   syncMiaoshouConfigText()
+  syncDetailAndSizeText()
 }
 function newProduct(): void {
   startNewProduct(state)
@@ -643,6 +648,7 @@ function newProduct(): void {
   templateMessage.value = ''
   canReloadTemplate.value = false
   syncMiaoshouConfigText()
+  syncDetailAndSizeText()
 }
 
 function syncMiaoshouConfigText(): void {
@@ -667,6 +673,32 @@ function applyMiaoshouConfigText(): boolean {
   } catch {
     productMessage.value = '妙手采集箱配置必须是有效的 JSON 对象。'
     return false
+  }
+}
+
+function syncDetailAndSizeText(): void {
+  const detail = draft.value?.attributes?.product_detail
+  detailTitle.value = detail && typeof detail === 'object' && !Array.isArray(detail) && typeof (detail as any).title === 'string' ? (detail as any).title : ''
+  detailDescription.value = detail && typeof detail === 'object' && !Array.isArray(detail) && typeof (detail as any).description === 'string' ? (detail as any).description : ''
+  detailAssetIDs.value = detail && typeof detail === 'object' && !Array.isArray(detail) && Array.isArray((detail as any).asset_ids)
+    ? (detail as any).asset_ids.filter((id: unknown): id is string => typeof id === 'string')
+    : []
+  const chart = draft.value?.attributes?.size_chart
+  sizeChartText.value = chart && typeof chart === 'object' && !Array.isArray(chart) && Array.isArray((chart as any).rows)
+    ? (chart as any).rows.map((row: any) => [row.size || '', row.chest || '', row.length || ''].join(' | ')).join('\n')
+    : ''
+}
+
+function applyDetailAndSizeText(): void {
+  if (activeTab.value === 'detail') {
+    draft.value.attributes.product_detail = {title: detailTitle.value.trim(), description: detailDescription.value.trim(), asset_ids: detailAssetIDs.value}
+  }
+  if (activeTab.value === 'size') {
+    const rows = sizeChartText.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+      const [size = '', chest = '', length = ''] = line.split('|').map(value => value.trim())
+      return {size, chest, length}
+    }).filter(row => row.size)
+    draft.value.attributes.size_chart = {rows}
   }
 }
 
@@ -711,7 +743,7 @@ async function importProductWorkbook(event: Event): Promise<void> {
     importing.value = false
   }
 }
-function switchTab(tab: 'product' | 'template' | 'publish'): void {
+function switchTab(tab: 'product' | 'template' | 'detail' | 'size' | 'publish'): void {
   if (!selectCatalogTab(state, tab)) {
     productMessage.value = '请先保存商品，再维护模板。'
     return
@@ -719,6 +751,7 @@ function switchTab(tab: 'product' | 'template' | 'publish'): void {
   normalizeTemplateDraft(activeDraft.value)
   productMessage.value = ''
   if (tab === 'publish') syncMiaoshouConfigText()
+  if (tab === 'detail' || tab === 'size') syncDetailAndSizeText()
 }
 function changeContext(field: 'platform' | 'site' | 'category_id' | 'schema_version', event: Event): void {
   applyProductContext(state, rules, state.selected_key, {[field]: inputValue(event)})
@@ -726,6 +759,7 @@ function changeContext(field: 'platform' | 'site' | 'category_id' | 'schema_vers
 }
 async function saveProduct(): Promise<void> {
   if (!applyMiaoshouConfigText()) return
+  applyDetailAndSizeText()
   const result = saveProductDraft(state, rules)
   if (!result.ok) {
     productErrors.value = result.errors
@@ -1098,6 +1132,8 @@ function variantDraftSummary(): string {
             :title="!productRecord ? '请先保存商品' : '维护本商品图片、可印区和展示模板'"
             @click="switchTab('template')"
           ><Layers/>图片与模板</button>
+          <button type="button" :aria-pressed="activeTab==='detail'" :disabled="!productRecord" :title="!productRecord ? '请先保存商品' : '维护商品描述和详情素材'" @click="switchTab('detail')"><FileText/>详情</button>
+          <button type="button" :aria-pressed="activeTab==='size'" :disabled="!productRecord" :title="!productRecord ? '请先保存商品' : '维护可复用尺码表'" @click="switchTab('size')"><Ruler/>尺码</button>
           <button
             type="button"
             :aria-pressed="activeTab==='publish'"
@@ -1257,6 +1293,24 @@ function variantDraftSummary(): string {
               <button type="button" @click="cancelProduct"><RotateCcw/>取消编辑</button>
               <small v-if="draft.variants.length" :class="{danger:previewInvalid()}">保存前将同时校验款式基础资料、组合规则和字段字典</small>
             </div>
+          </form>
+        </template>
+
+        <template v-else-if="activeTab==='detail'">
+          <div class="editor-head"><h2><FileText/>商品详情</h2><small>{{ productRecord?.style_code }} · 描述和详情素材会随商品版本保存</small></div>
+          <form class="product-form" @submit.prevent="saveProduct">
+            <fieldset class="form-block"><legend>详情文案</legend><div class="form-grid"><label><span>详情标题</span><input v-model="detailTitle" maxlength="255" placeholder="例如 女童纯棉短袖印花 T 恤" /></label><label class="json-field"><span>商品详情描述</span><textarea v-model="detailDescription" rows="8" maxlength="10000" placeholder="填写面料、版型、洗护和注意事项。"></textarea></label></div></fieldset>
+            <fieldset class="form-block"><legend>详情素材</legend><div v-if="!productMaterials.length" class="asset-library-empty">暂无商品素材，请先到“图片与模板”上传详情图。</div><div v-else class="material-picker"><label v-for="asset in productMaterials" :key="asset.asset_id" class="material-choice"><input type="checkbox" v-model="detailAssetIDs" :value="asset.asset_id" /><AssetPreview :id="asset.asset_id" :alt="asset.file_name" /><span>{{ materialKindLabel(asset.kind) }} · {{ asset.file_name }}</span></label></div></fieldset>
+            <div class="form-actions"><button type="submit" class="primary"><Save/>保存商品详情</button><button type="button" @click="switchTab('template')"><RotateCcw/>返回图片与模板</button></div>
+          </form>
+        </template>
+
+        <template v-else-if="activeTab==='size'">
+          <div class="editor-head"><h2><Ruler/>尺码表</h2><small>{{ productRecord?.style_code }} · 同款默认复用，跨款不会自动同步</small></div>
+          <form class="product-form" @submit.prevent="saveProduct">
+            <fieldset class="form-block"><legend>尺码数据</legend><label class="json-field"><span>每行一条，格式：尺码 | 胸围 | 衣长</span><textarea v-model="sizeChartText" rows="12" placeholder="100 | 64 | 42&#10;110 | 68 | 45&#10;120 | 72 | 48"></textarea><small>系统按分隔符保存为结构化尺码表，空行会忽略。发布稿可继承这份同款尺码表。</small></label></fieldset>
+            <fieldset class="form-block"><legend>尺码图素材</legend><div class="material-picker"><label v-for="asset in productMaterials.filter(item=>item.kind==='size')" :key="asset.asset_id" class="material-choice"><AssetPreview :id="asset.asset_id" :alt="asset.file_name" /><span>{{asset.file_name}}</span></label><small v-if="!productMaterials.some(item=>item.kind==='size')">暂无尺码图，请先到“图片与模板”上传。</small></div></fieldset>
+            <div class="form-actions"><button type="submit" class="primary"><Save/>保存尺码表</button><button type="button" @click="switchTab('template')"><RotateCcw/>返回图片与模板</button></div>
           </form>
         </template>
 
@@ -1617,6 +1671,7 @@ function variantDraftSummary(): string {
 .form-block legend small {font-weight:400}
 .form-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px 14px}
 .json-field {display:grid;gap:8px}.json-field textarea {width:100%;font-family:Consolas,'Courier New',monospace;line-height:1.45;resize:vertical}
+.material-picker {display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.material-choice {display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);cursor:pointer}.material-choice .asset-preview {aspect-ratio:1;background:#fff}.material-choice span {font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .attributes-grid {grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
 .field-error {color:var(--cockpit-danger);font-size:12px;line-height:1.45}
 .row-error {grid-column:1/-1}

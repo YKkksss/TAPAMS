@@ -521,7 +521,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
         check(input.config && typeof input.config === 'object' && !Array.isArray(input.config));
         return await authorized('/publications/collect-box','POST',{draft_id:input.draft_id,shop_ids:ids,config:input.config});
       }
-      return await authorized('/publications/matrix','POST',{draft_id:input.draft_id,shop_ids:ids,simulation:input.simulation===true});
+      return await authorized('/publications/matrix','POST',{draft_id:input.draft_id,shop_ids:ids});
     }
     throw new Failure('denied');
   }

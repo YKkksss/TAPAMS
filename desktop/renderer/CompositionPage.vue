@@ -2,7 +2,7 @@
 import {computed,onMounted,ref,watch} from 'vue'
 import {Layers,Download,RefreshCw,Image,RotateCcw,Send,Search,Store,CheckSquare} from '@lucide/vue'
 import AssetPreview from './AssetPreview.vue'
-import type {Design,Profile,Shop} from './model'
+import type {Design,Profile,Publication,Shop} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
 type Style={id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
 type Template={name:string;template_version_id:string;version_no:number;slots:{base_asset_id:string;color_code?:string;kind?:string;processing?:'print'|'original'|'pending';side?:string}[]}
@@ -15,11 +15,21 @@ const props=defineProps<{profile:Profile;initial:string[]}>()
 const emit=defineEmits<{consumed:[]}>()
 const history=ref(false),busy=ref(false),notice=ref(''),error=ref('')
 const products=ref<Style[]>([]),styleID=ref(''),templates=ref<Template[]>([]),prints=ref<Design[]>([]),drafts=ref<Draft[]>([])
-const shops=ref<Shop[]>([]),publishDrafts=ref<Draft[]>([]),selectedDraftIDs=ref<string[]>([]),shopSearch=ref(''),selectedShops=ref<string[]>([]),publishing=ref(false)
-const search=ref('')
+const shops=ref<Shop[]>([]),publicationRows=ref<Publication[]>([]),publishDrafts=ref<Draft[]>([]),selectedDraftIDs=ref<string[]>([]),shopSearch=ref(''),selectedShops=ref<string[]>([]),publishing=ref(false)
+const search=ref(''),draftFilter=ref<'all'|'unpublished'|'failed'|'pending'|'completed'>('all')
+const draftPublications=(draft:Draft)=>publicationRows.value.filter(row=>row.product_id===draft.id)
+const draftResult=(draft:Draft)=>{
+ const rows=draftPublications(draft)
+ if(!rows.length)return 'unpublished'
+ if(rows.some(row=>['failed','uncertain'].includes(row.state)))return 'failed'
+ if(rows.every(row=>row.state==='published'))return 'completed'
+ return 'pending'
+}
 const matches=computed(()=>drafts.value.filter(d=>{
  const term=search.value.trim()
- return !term||d.id.startsWith(term)||d.print_code===term||d.base.name.includes(term)||d.skus.some(s=>s.sku===term)
+ const rows=draftPublications(d)
+ const searchable=[d.id,d.print_code,d.base.name,d.title_th,d.description_th,d.base.template_name,...d.skus.map(s=>s.sku),...rows.map(row=>row.shop_name)]
+ return (!term||searchable.some(value=>value?.toLowerCase().includes(term.toLowerCase())))&&(draftFilter.value==='all'||draftResult(d)===draftFilter.value)
 }))
 const shopGroups=computed(()=>{
  const keyword=shopSearch.value.trim().toLowerCase()
@@ -104,6 +114,8 @@ async function load(){
   const shopReply=await window.pod.shops('list',{})
   if(!shopReply.ok||!Array.isArray(shopReply.value))throw Error('无法读取店铺库')
   shops.value=shopReply.value as Shop[]
+   const publicationReply=await window.pod.publications('list',{})
+   if(publicationReply.ok&&Array.isArray(publicationReply.value))publicationRows.value=publicationReply.value as Publication[]
   return
  }
  const r=await window.pod.catalog('listStyles',{})
@@ -209,12 +221,13 @@ async function revise(d:Draft){
  </div><div v-else class="preview">尚未选择组合</div></div>
  </template>
  <template v-else>
- <div class="bar"><input type="search" v-model="search" placeholder="完整 SKU、印花编号、商品或稿号" aria-label="查找发布稿" size="34"><small>{{matches.length}} 份 · 已选 {{selectedDraftIDs.length}} 份</small><button :disabled="busy||!selectedDraftIDs.length" @click="openSelectedPublish"><Store :size="16"/>批量选择店铺</button><a href="#/inbox">打开任务中心</a></div>
+ <div class="bar"><input type="search" v-model="search" placeholder="完整 SKU、印花编号、商品、店铺或稿号" aria-label="查找发布稿" size="34"><select v-model="draftFilter" aria-label="发布稿结果筛选"><option value="all">全部结果</option><option value="unpublished">未投店</option><option value="pending">进行中</option><option value="failed">失败或待核实</option><option value="completed">已完成</option></select><small>{{matches.length}} 份 · 已选 {{selectedDraftIDs.length}} 份</small><button :disabled="busy||!selectedDraftIDs.length" @click="openSelectedPublish"><Store :size="16"/>批量选择店铺</button><a href="#/inbox">打开任务中心</a></div>
  <p v-if="!matches.length&&!busy">{{search?'没有匹配的发布稿':'暂无发布稿'}}</p>
  <details v-for="d in matches" :key="d.id" class="draft">
  <summary>{{d.base.name}} · {{d.print_code}} · {{d.base.template_name}} v{{d.base.template_version}} · 稿号 {{d.id.slice(0,8)}} · {{d.skus.length}} SKU</summary>
  <div class="bar"><label class="draft-pick"><input type="checkbox" :checked="selectedDraftIDs.includes(d.id)" @change="toggleDraftSelection(d.id)"/>加入批量投店</label><b>{{d.title_th}}</b><button :disabled="busy" @click="run(()=>revise(d))"><Layers :size="16"/>微调另存</button><button :disabled="busy" @click="run(()=>download(d.id))"><Download :size="16"/>导出资料包</button><button class="primary" :disabled="busy||publishing" @click="openPublish(d)"><Send :size="16"/>选择店铺并投递</button></div>
  <p>{{d.description_th}}</p><small>{{d.base.style.price}} {{d.base.style.currency}} · {{d.base.style.weight_g}} g</small>
+ <div class="draft-meta"><span>详情：{{d.product_detail?.title||'未维护'}}</span><span>尺码：{{d.size_chart?.rows?.length||0}} 行</span><span>投店：{{draftPublications(d).length?`${draftPublications(d).filter(row=>row.state==='published').length}/${draftPublications(d).length} 已完成`:'未投店'}}</span></div>
  <div class="draft-meta"><span>详情：{{d.product_detail?.title||'未维护'}}</span><span>尺码：{{d.size_chart?.rows?.length||0}} 行</span></div>
  <div class="tiles"><div v-for="img in d.images" :key="img.asset_id"><AssetPreview :id="img.asset_id" alt="发布图片"/>{{img.kind==='main'?'主图':img.kind==='detail'?'详情':'SKU'}} {{img.color_code}} {{img.transform.side==='front'?'正面':'背面'}}{{img.transform.fallback?' · 复用':''}}</div></div>
  <p>{{d.skus.map(s=>s.sku).join(' · ')}}</p></details>
@@ -258,6 +271,7 @@ summary{cursor:pointer;display:block;padding:12px 0}
 .publish-panel{margin:18px 0;padding:18px;border:1px solid var(--line);background:var(--cockpit-input);border-radius:8px}
 .publish-panel .bar>div{display:grid;gap:4px}.publish-panel .bar>div b{display:flex;align-items:center;gap:8px}.publish-panel .bar>button:last-child{margin-left:auto}
 .publish-panel .muted,.publish-panel small,.empty-shops{color:var(--muted)}
+.draft-meta{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:6px 0}
 .search{display:flex;align-items:center;gap:6px;flex:1;min-width:220px}.search input{flex:1}
 .shop-group{border-top:1px solid var(--line);padding:10px 0}.shop-group .bar{padding:4px 0}.shop-group .bar button{margin-left:auto}
 .shop-choice{display:grid;grid-template-columns:20px minmax(120px,1fr) auto;gap:8px;padding:9px 8px;border-radius:5px}.shop-choice:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}.shop-choice small{justify-self:end}

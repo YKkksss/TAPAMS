@@ -136,6 +136,50 @@ export type ProductMaterial = {
   sort_no: number
 }
 
+/**
+ * 从历史模板槽位补建商品素材清单。
+ *
+ * 早期版本只保存了模板槽位，没有保存独立的 product_materials；该函数只做
+ * 兼容迁移，不修改模板，也不删除任何素材。相同资产在多个模板中被引用时只保留一条。
+ */
+export function deriveProductMaterialsFromTemplates(templates: readonly Template[]): ProductMaterial[] {
+  const seen = new Set<string>()
+  const materials: ProductMaterial[] = []
+  for (const template of templates) {
+    for (const slot of template.slots) {
+      const assetId = typeof slot.base_asset_id === 'string' ? slot.base_asset_id.trim() : ''
+      if (!assetId || seen.has(assetId)) continue
+      seen.add(assetId)
+      materials.push({
+        asset_id: assetId,
+        file_name: template.name || '商品素材',
+        kind: slot.kind === 'detail' ? 'detail' : slot.kind === 'sku' ? 'blank' : 'model',
+        ...(slot.color_code ? {color_code: slot.color_code} : {}),
+        side: 'unknown',
+        processing: slot.kind === 'detail' ? 'original' : 'pending',
+        sort_no: materials.length,
+      })
+    }
+  }
+  return materials
+}
+
+/** 合并素材登记，按资产 ID 去重，并重新计算排序号。 */
+export function mergeProductMaterials(
+  current: readonly ProductMaterial[],
+  additions: readonly ProductMaterial[],
+): ProductMaterial[] {
+  const merged: ProductMaterial[] = []
+  const seen = new Set<string>()
+  for (const item of [...current, ...additions]) {
+    const assetId = typeof item.asset_id === 'string' ? item.asset_id.trim() : ''
+    if (!assetId || seen.has(assetId)) continue
+    seen.add(assetId)
+    merged.push({...item, asset_id: assetId, sort_no: merged.length})
+  }
+  return merged
+}
+
 export type ProductRecord = {
   id: string
   style_code: string

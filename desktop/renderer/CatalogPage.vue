@@ -32,6 +32,8 @@ import {
   removeTemplateSlot,
   removeVariantRow,
   resetProductDraft,
+  deriveProductMaterialsFromTemplates,
+  mergeProductMaterials,
   saveCatalogState,
   saveProductDraft,
   saveTemplateDraft,
@@ -84,16 +86,7 @@ const templateSets = computed(() => {
   return product ? listTemplateSets(product, rules) : []
 })
 const legacyProductAssets = computed(() => {
-  const seen = new Set<string>()
-  const assets: Array<{id:string;color:string;kind:string;name:string}> = []
-  for (const set of templateSets.value) {
-    for (const slot of set.latest.slots) {
-      if (!slot.base_asset_id || seen.has(slot.base_asset_id)) continue
-      seen.add(slot.base_asset_id)
-      assets.push({id:slot.base_asset_id,color:slot.color_code || '通用',kind:slot.kind,name:set.latest.name})
-    }
-  }
-  return assets
+  return deriveProductMaterialsFromTemplates(templateSets.value.map(set => set.latest))
 })
 const productMaterials = computed<ProductMaterial[]>(() => {
   const raw = draft.value?.attributes?.product_materials
@@ -115,15 +108,7 @@ const productMaterials = computed<ProductMaterial[]>(() => {
       sort_no: Number.isInteger(item.sort_no) ? item.sort_no : index,
     })).sort((a, b) => a.sort_no - b.sort_no)
   }
-  return legacyProductAssets.value.map((item, index) => ({
-    asset_id: item.id,
-    file_name: item.name,
-    kind: item.kind === 'detail' ? 'detail' : item.kind === 'sku' ? 'blank' : 'model',
-    ...(item.color && item.color !== '通用' ? {color_code: item.color} : {}),
-    side: 'unknown' as const,
-    processing: item.kind === 'detail' ? 'original' : 'pending',
-    sort_no: index,
-  }))
+  return legacyProductAssets.value
 })
 const activeDraft = computed(() => {
   return activeTemplateDraft(state)
@@ -378,10 +363,10 @@ function materialListForEdit(): ProductMaterial[] {
   return productMaterials.value.map((item, index) => ({...item, sort_no: index}))
 }
 
-async function saveMaterialList(materials: ProductMaterial[]): Promise<void> {
-  if (!productRecord.value) return
+async function saveMaterialList(materials: ProductMaterial[]): Promise<boolean> {
+  if (!productRecord.value) return false
   draft.value.attributes.product_materials = materials.map((item, index) => ({...item, sort_no: index}))
-  await saveProduct()
+  return saveProduct()
 }
 
 async function uploadProductMaterials(event: Event): Promise<void> {
@@ -410,8 +395,8 @@ async function uploadProductMaterials(event: Event): Promise<void> {
       })
     }
     if (materials.length !== productMaterials.value.length) {
-      await saveMaterialList(materials)
-      templateMessage.value = '商品素材已保存，可在下方模板中任意选图。'
+      if (await saveMaterialList(materials)) templateMessage.value = '商品素材已保存，可在下方模板中任意选图。'
+      else templateImportWarnings.value.push('商品素材已上传，但独立登记保存失败，请修复商品字段后重试。')
     }
   } finally {
     materialUploading.value = false
@@ -448,6 +433,8 @@ async function uploadTemplateImages(event: Event): Promise<void> {
   templateImageUploading.value = true
   templateImportWarnings.value = []
   let uploaded = 0
+  const materials = materialListForEdit()
+  const knownMaterialIDs = new Set(materials.map(item => item.asset_id))
   try {
     for (const file of files) {
       const reply = await window.pod.catalogFile(file, {kind: 'template'})
@@ -464,7 +451,23 @@ async function uploadTemplateImages(event: Event): Promise<void> {
         sort_no: index,
         regions: [],
       })
+      if (!knownMaterialIDs.has(asset.id)) {
+        const guessedColor = colorForTemplateFile(file.name, productRecord.value!)
+        materials.push({
+          asset_id: asset.id,
+          file_name: file.name,
+          kind: 'model',
+          ...(guessedColor ? {color_code: guessedColor} : {}),
+          side: 'unknown',
+          processing: 'pending',
+          sort_no: materials.length,
+        })
+        knownMaterialIDs.add(asset.id)
+      }
       uploaded += 1
+    }
+    if (uploaded && !await saveMaterialList(materials)) {
+      templateImportWarnings.value.push('模板图片已加入编辑器，但商品素材独立登记保存失败，请修复商品字段后重试。')
     }
     templateImportMessage.value = uploaded
       ? `已上传 ${uploaded} 张模板图片，请在下方逐个设置用途、颜色、正背面和可印区域。`
@@ -508,6 +511,23 @@ async function importClothingTemplates(): Promise<void> {
       list.push(item)
       groups.set(directory, list)
     }
+    const importedMaterials: ProductMaterial[] = items
+      .map((item): ProductMaterial | null => {
+        const assetID = String(item.asset_id || '').trim()
+        if (!assetID) return null
+        const fileName = String(item.file_name || '商品素材')
+        const colorCode = colorForTemplateFile(fileName, product)
+        return {
+          asset_id: assetID,
+          file_name: fileName,
+          kind: 'model' as const,
+          ...(colorCode ? {color_code: colorCode} : {}),
+          side: 'unknown' as const,
+          processing: 'pending' as const,
+          sort_no: 0,
+        }
+      })
+      .filter((item): item is ProductMaterial => item !== null)
     let created = 0
     for (const [directory, assets] of groups) {
       const slots = assets.map((asset, index) => {
@@ -541,6 +561,12 @@ async function importClothingTemplates(): Promise<void> {
         continue
       }
       created += 1
+    }
+    if (importedMaterials.length) {
+      const mergedMaterials = mergeProductMaterials(materialListForEdit(), importedMaterials)
+      if (!await saveMaterialList(mergedMaterials)) {
+        templateImportWarnings.value.push('模板已创建，但商品素材独立登记保存失败，请修复商品字段后重试。')
+      }
     }
     await loadRemoteCatalog(product.id)
     state.selected_tab = 'template'
@@ -763,15 +789,15 @@ function changeContext(field: 'platform' | 'site' | 'category_id' | 'schema_vers
   applyProductContext(state, rules, state.selected_key, {[field]: inputValue(event)})
   productErrors.value = []
 }
-async function saveProduct(): Promise<void> {
-  if (!applyMiaoshouConfigText()) return
+async function saveProduct(): Promise<boolean> {
+  if (!applyMiaoshouConfigText()) return false
   applyDetailAndSizeText()
   const result = saveProductDraft(state, rules)
   if (!result.ok) {
     productErrors.value = result.errors
     productWarnings.value = result.warnings
     productMessage.value = ''
-    return
+    return false
   }
   productErrors.value = []
   productWarnings.value = result.warnings
@@ -781,7 +807,7 @@ async function saveProduct(): Promise<void> {
   remoteSyncing.value = false
   if (!remote) {
     remoteError.value = '服务器保存失败，当前商品仍保留在本地草稿中。'
-    return
+    return false
   }
   if (remote.id !== result.product.id) {
     const index = state.products.findIndex(item => item.id === result.product.id)
@@ -795,6 +821,7 @@ async function saveProduct(): Promise<void> {
     if (index >= 0) state.products[index] = remote
   }
   productMessage.value = `已保存到服务器：${remote.style_code} · ${remote.name}`
+  return true
 }
 function cancelProduct(): void {
   const wasNew = isNew.value
@@ -939,19 +966,30 @@ async function unfreezeTemplate(setKey: string): Promise<void> {
   templateErrors.value = []
   templateMessage.value = `已解除模板套系 ${setKey} 当前版本的冻结`
 }
+async function ensureIndependentProductMaterials(): Promise<boolean> {
+  if (Array.isArray(draft.value.attributes.product_materials)) return true
+  // 历史商品可能只有模板槽位。先把槽位引用升级为独立素材登记，再允许删除模板。
+  const materials = productMaterials.value.map((item, index) => ({...item, sort_no: index}))
+  draft.value.attributes.product_materials = materials
+  return saveProduct()
+}
 async function deleteTemplate(setKey: string): Promise<void> {
   const product = productRecord.value
   if (!product) return
   const latest = rules.pickLatestTemplateVersion(product.templates, product.id, setKey)
   if (!latest) return
-  if (!window.confirm(`确定删除模板套系“${setKey}”吗？删除后将从商品库隐藏。`)) return
+  if (!window.confirm(`确定删除模板套系“${setKey}”吗？只删除模板，商品素材和历史发布稿会保留。`)) return
+  if (!await ensureIndependentProductMaterials()) {
+    templateErrors.value = [{field: 'template', code: 'MATERIAL_DETACH_FAILED', message: '模板删除已停止：商品素材独立登记保存失败，请修复商品字段或服务器连接后重试。'}]
+    return
+  }
   const remoteReply = await window.pod.catalog('archiveTemplate', {id: latest.id})
   if (!remoteReply.ok) {
     templateErrors.value = [{field: 'template', code: 'REMOTE_DELETE_FAILED', message: '删除模板失败，请重试。'}]
     return
   }
   if (activeDraft.value?.set_key === setKey) closeTemplateEditor(state, true)
-  await loadRemoteTemplates(product)
+  await loadRemoteTemplates(productRecord.value || product)
   templateErrors.value = []
   templateMessage.value = `已删除模板套系 ${setKey}`
 }

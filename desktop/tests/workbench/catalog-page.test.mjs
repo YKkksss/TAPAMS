@@ -21,10 +21,12 @@ import {
   applyProductContext,
   closeTemplateEditor,
   createMemoryStorage,
+  deriveProductMaterialsFromTemplates,
   draftFromProduct,
   freezeTemplateVersion,
   listTemplateSets,
   loadCatalogState,
+  mergeProductMaterials,
   openTemplateEditor,
   reloadTemplateDraft,
   removeTemplateRegion,
@@ -88,6 +90,30 @@ function savedProductState() {
   assert.equal(result.ok, true, JSON.stringify(result))
   return {storage, state, product: result.product}
 }
+
+test('模板删除只移除模板引用：历史槽位素材先独立登记，模板清空后素材仍保留', () => {
+  const template = {
+    id: 'template-1',
+    style_id: 'style-1',
+    set_key: 'black',
+    name: '黑色短袖',
+    template_version_id: 'version-1',
+    version_no: 1,
+    row_version: 1,
+    slots: [
+      {slot_key: 'front', kind: 'main', color_code: 'black', base_asset_id: 'asset-front', sort_no: 0, regions: []},
+      {slot_key: 'back', kind: 'main', color_code: 'black', base_asset_id: 'asset-back', sort_no: 1, regions: []},
+      {slot_key: 'front-copy', kind: 'main', color_code: 'black', base_asset_id: 'asset-front', sort_no: 2, regions: []},
+    ],
+  }
+  const independent = deriveProductMaterialsFromTemplates([template])
+  assert.deepEqual(independent.map(item => item.asset_id), ['asset-front', 'asset-back'])
+  assert.equal(independent[0].kind, 'model')
+
+  const afterTemplateArchive = mergeProductMaterials(independent, [])
+  assert.deepEqual(afterTemplateArchive.map(item => item.asset_id), ['asset-front', 'asset-back'])
+  assert.deepEqual(deriveProductMaterialsFromTemplates([]), [], '删除模板后不应再依赖模板反推素材')
+})
 
 test('AC01 空状态可进入商品库并新建商品，有效商品保存后显示服装编码并可重开', () => {
   const storage = createMemoryStorage()

@@ -15,7 +15,6 @@ const labels:Record<string,string>={candidate:'待终审',draft:'待终审',appr
 const origins:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取'}
 const printTypes:Record<string,string>={extracted:'商品提取',generated:'AI创作'}
 const title=(d:Design)=>d.label||'未命名印花'
-const simulated=(d:Design)=>d.faces.some(f=>f.quality?.simulation)
 const formatTime=(v:string)=>new Date(v).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
 const faces=(d:Design)=>d.faces.map(f=>({id:f.art_asset_id,label:f.side==='front'?'正面':'背面'}))
 const printGroup=ref('')
@@ -119,7 +118,8 @@ async function quick(){
   error.value=''
   if(lastQuick!==versions.join()){lastQuick=versions.join();quickKey=crypto.randomUUID()}
   try{
-    const result=await source<{id:string}>('studio',{op:'create',body:{mode:'variation',request_key:quickKey,model:'simulation',versions,count:5,width:1024,height:1024,transparent:true,strength:60,style:'保持原风格'}})
+    if(!window.confirm('将使用算舟真实生成 5 组印花，可能产生费用。确认继续？'))return
+    const result=await source<{id:string}>('studio',{op:'create',body:{mode:'variation',request_key:quickKey,model:'gpt-image-2',versions,count:5,width:1024,height:1024,transparent:true,strength:60,style:'保持原风格'}})
     if(result.ok)emit('batch',result.value.id)
     else error.value='提交未确认，请先核对生成历史。'
   }finally{saving.value=false}
@@ -308,7 +308,7 @@ onUnmounted(()=>{
     <div v-if="chosen.length" class="row batch">
       <strong>已选 {{chosen.length}} 套</strong>
       <button :disabled="!canVary" @click="emit('create',variations)"><Sparkles/>批量裂变{{canVary?'':'（最多 20 套）'}}</button>
-      <button v-if="canVary" :disabled="saving" @click="quick">快速模拟 · 每款 5 组</button>
+      <button v-if="canVary" :disabled="saving" @click="quick">快速裂变 · 每款 5 组</button>
       <button :disabled="!numberedSelection.length" @click="emit('compose',numberedSelection)"><Layers/>组合贴图（{{numberedSelection.length}}）</button>
       <button v-if="canDownload" :disabled="!numberedSelection.length||picking||download?.state==='downloading'" @click="savePrints(numberedSelection)"><Download/>下载原图（{{numberedSelection.length}}）</button>
       <button class="danger-button" :disabled="deleting" @click="deleteSelected"><Trash2/>批量删除</button>
@@ -333,7 +333,7 @@ onUnmounted(()=>{
       <MediaCard v-for="d in visibleDesigns" :key="d.version_id" class="design-card"
         :title="title(d)" :images="faces(d)" :list="layout==='list'" :selectable="d.state!=='rejected'"
         :selected="chosen.includes(d.version_id)" @select="toggle(d)" @open="open(d,$event)">
-        <template #status><span class="badge" :class="d.state">{{simulated(d)?'模拟样图':labels[d.state]}}</span></template>
+        <template #status><span class="badge" :class="d.state">{{labels[d.state]}}</span></template>
         <template v-if="d.state!=='rejected'" #tools>
           <button title="AI 裂变" aria-label="AI 裂变" @click="emit('create',[d.version_id])"><Sparkles/></button>
         </template>
@@ -357,7 +357,7 @@ onUnmounted(()=>{
         </button>
         <p v-else-if="d.state==='rejected'&&d.review_reason" class="reason" :title="d.review_reason">驳回理由：{{d.review_reason}}</p>
         <template #actions>
-          <template v-if="d.state==='candidate'&&!simulated(d)">
+          <template v-if="d.state==='candidate'">
             <button class="primary" :disabled="reviewing" @click="reviewDesign(d,'approve')"><Check/>通过并发号</button>
             <button class="outline" :disabled="reviewing" @click="openReject(d)"><X/>驳回</button>
           </template>

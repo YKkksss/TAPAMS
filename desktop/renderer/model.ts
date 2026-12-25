@@ -88,7 +88,7 @@ declare global {
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
       catalogFile(file:File,params?:unknown):Promise<Result<unknown>>
       shops(action:'list'|'create'|'update'|'delete'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|{id:string;removed:boolean;count?:number;platform?:string;site?:string}>>
-      publications(action:'list'|'get'|'matrix'|'retry'|'collectBox'|'collectBoxList',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[];simulation?:boolean;version?:number;reason?:string;config?:Record<string,unknown>}):Promise<Result<Publication[]|Publication|CollectBoxItem[]|CollectBoxItem|{batch_id:string;publication_ids:string[];count:number;reused:boolean}|{items:CollectBoxItem[];count:number}|{id:string;state:string}>>
+      publications(action:'list'|'get'|'matrix'|'retry'|'collectBox'|'collectBoxList',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[];version?:number;reason?:string;config?:Record<string,unknown>}):Promise<Result<Publication[]|Publication|CollectBoxItem[]|CollectBoxItem|{batch_id:string;publication_ids:string[];count:number;reused:boolean}|{items:CollectBoxItem[];count:number}|{id:string;state:string}>>
       taskControl(op:'cancelBatch'|'retryStep'|'resumeStep',params:{id:string;version:number;reason?:string}):Promise<Result<unknown>>
       miaoshouBrowser(action:'list'|'save'|'suggestPort'|'inspect'|'openLogin'|'bindShop'|'openTemu'|'readCollectionBox',params?:Record<string,unknown>):Promise<Result<{browsers:MiaoshouBrowser[];shopBindings:Record<string,MiaoshouShopBinding>;pluginId:string}|MiaoshouBrowser|MiaoshouBrowserState|{debugPort:number}|{opened:boolean;message:string}|MiaoshouShopBinding|{readOnly:boolean;response:unknown}>>
     }

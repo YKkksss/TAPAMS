@@ -42,7 +42,7 @@ func run() error {
 		return err
 	}
 	publisher := queue.NewPublisher(services.Postgres, services.Redis, queue.PublisherConfig{})
-	// 创作队列需要读取组织内的生图凭据；仅运行模拟模式会让真实 AI 抠图永久停在等待状态。
+	// 创作队列统一读取组织内的真实生图凭据。
 	go creative.RunQueue(ctx, services.Postgres, services.Storage, httpapi.StudioProvider)
 	go func() {
 		if err := publisher.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {

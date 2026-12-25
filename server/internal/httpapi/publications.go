@@ -19,7 +19,6 @@ import (
 type publicationMatrixInput struct {
 	DraftID string   `json:"draft_id"`
 	ShopIDs []string `json:"shop_ids"`
-	Simulation bool  `json:"simulation"`
 }
 
 type publicationRetryInput struct {
@@ -136,7 +135,7 @@ func registerPublications(r *gin.Engine, service *identity.Service, assetService
 		}
 		var result db.PublicationMatrixResult
 		err = service.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "confirmSources", func(sc *identity.Scope) error {
-			result, err = sc.Queries().CreatePublicationMatrix(ctx, sc.OrganizationID(), sc.Account().Member, db.PublicationMatrixRequest{DraftID: draftID, ShopIDs: shopIDs, Simulation: input.Simulation})
+			result, err = sc.Queries().CreatePublicationMatrix(ctx, sc.OrganizationID(), sc.Account().Member, db.PublicationMatrixRequest{DraftID: draftID, ShopIDs: shopIDs})
 			return err
 		})
 		if err == nil {

@@ -218,25 +218,25 @@ func (q *Queries) ExpirePaidCreative(ctx context.Context, org uuid.UUID) (uuid.U
 	err := q.db.QueryRow(ctx, `WITH stale AS (
  SELECT s.id FROM app.steps s JOIN app.batches b ON b.org_id=s.org_id AND b.id=s.batch_id
  WHERE s.org_id=$1 AND s.kind='generate' AND s.step_key LIKE 'studio:%'
- AND b.selection->>'model'<>'simulation' AND s.state='running' AND s.updated_at<now()-interval '25 minutes'
+ AND s.state='running' AND s.updated_at<now()-interval '25 minutes'
  ORDER BY s.updated_at FOR UPDATE OF s SKIP LOCKED LIMIT 1)
  UPDATE app.steps s SET state='uncertain',last_error='执行中断，请核对算舟生成结果和扣费，禁止自动重发',
  updated_at=now(),row_version=row_version+1 FROM stale WHERE s.id=stale.id RETURNING s.batch_id`, org).Scan(&batch)
 	return batch, err
 }
 
-func (q *Queries) TakeCreative(ctx context.Context, org uuid.UUID, paid bool) (CreativeWork, error) {
+func (q *Queries) TakeCreative(ctx context.Context, org uuid.UUID) (CreativeWork, error) {
 	w := CreativeWork{Org: org}
-	// 只有零费用模拟任务允许超时回收。未知的付费结果必须人工核对。
+	// 真实生图任务超时后进入待核对，避免在无法确认供应商结果时自动重发。
 	err := q.db.QueryRow(ctx, `WITH next AS (
  SELECT s.id,b.selection,b.created_by FROM app.steps s JOIN app.batches b ON b.org_id=s.org_id AND b.id=s.batch_id
- WHERE s.org_id=$1 AND s.kind='generate' AND s.step_key LIKE 'studio:%' AND (b.selection->>'model'<>'simulation')=$2
- AND ((s.state='waiting_external' AND s.result IS NULL) OR (NOT $2 AND s.state='running' AND s.updated_at<now()-interval '5 minutes')
- OR ($2 AND s.state='uncertain' AND s.result ? 'cipher' AND s.result @> '{"scheduled":true}' AND s.run_after<=now()))
+ WHERE s.org_id=$1 AND s.kind='generate' AND s.step_key LIKE 'studio:%'
+ AND ((s.state='waiting_external' AND s.result IS NULL)
+ OR (s.state='uncertain' AND s.result ? 'cipher' AND s.result @> '{"scheduled":true}' AND s.run_after<=now()))
  ORDER BY (s.state='uncertain') DESC,s.created_at,s.id FOR UPDATE OF s SKIP LOCKED LIMIT 1)
  UPDATE app.steps s SET state='running',updated_at=now(),row_version=s.row_version+1,progress=5,
  result=s.result-'scheduled'::text
- FROM next WHERE s.id=next.id AND s.org_id=$1 RETURNING s.batch_id,s.id,s.input,s.row_version,next.selection,next.created_by,s.result`, org, paid).Scan(&w.Batch, &w.Step, &w.Input, &w.Epoch, &w.Settings, &w.Member, &w.Probe)
+	 FROM next WHERE s.id=next.id AND s.org_id=$1 RETURNING s.batch_id,s.id,s.input,s.row_version,next.selection,next.created_by,s.result`, org).Scan(&w.Batch, &w.Step, &w.Input, &w.Epoch, &w.Settings, &w.Member, &w.Probe)
 	return w, err
 }
 func (q *Queries) CheckpointCreative(ctx context.Context, w CreativeWork, probe CreativeProbe) error {
@@ -289,8 +289,8 @@ func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uu
 	if len(out.Faces) == 0 || (in.Mode == "pair" && len(out.Faces) != 2) {
 		return uuid.Nil, errors.New("候选不完整")
 	}
-	var simulated, extracted bool
-	if err = q.db.QueryRow(ctx, `SELECT selection->>'model'='simulation', selection->>'mode'='extract' FROM app.batches WHERE org_id=$1 AND id=$2`, org, batch).Scan(&simulated, &extracted); err != nil {
+	var extracted bool
+	if err = q.db.QueryRow(ctx, `SELECT selection->>'mode'='extract' FROM app.batches WHERE org_id=$1 AND id=$2`, org, batch).Scan(&extracted); err != nil {
 		return uuid.Nil, err
 	}
 	if in.Source == nil {
@@ -307,9 +307,6 @@ func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uu
 	}
 	version, design := uuid.New(), uuid.New()
 	label := "AI 创作 · "
-	if simulated {
-		label = "模拟创作 · "
-	}
 	designOrigin := "generated"
 	if extracted {
 		label = "AI 抠图 · "
@@ -325,7 +322,7 @@ func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uu
 	}
 	for _, f := range out.Faces {
 		_, err = q.db.Exec(ctx, `INSERT INTO app.design_faces(id,org_id,design_version_id,side,art_asset_id,reference_image_id,placement,quality)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, uuid.New(), org, version, f.Side, f.Asset, f.Reference, f.Placement, map[string]interface{}{"batch_id": batch, "parent_version_id": in.Version, "slot": in.Slot, "simulation": simulated})
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, uuid.New(), org, version, f.Side, f.Asset, f.Reference, f.Placement, map[string]interface{}{"batch_id": batch, "parent_version_id": in.Version, "slot": in.Slot})
 		if err != nil {
 			return uuid.Nil, err
 		}

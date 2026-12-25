@@ -73,7 +73,7 @@ func registerCreative(r *gin.Engine, service *identity.Service) {
 					if decodeAssetJSON(c, &in) != nil {
 						return creative.Invalid
 					}
-					if in.Model != "simulation" && StudioCredential(ctx, q, org) == "" {
+					if StudioCredential(ctx, q, org) == "" {
 						return creative.Invalid
 					}
 					saved, err := creative.Create(ctx, sc, in)

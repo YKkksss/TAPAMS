@@ -330,7 +330,7 @@ func Confirm(ctx context.Context, sc *identity.Scope, in Confirmation) (Result, 
 				return out, e
 			}
 			if in.Generate && n > 0 {
-				_, e = creative.Create(ctx, sc, creative.Settings{Key: uuid.UUID(intent.ID.Bytes), Mode: "variation", Model: "simulation", Versions: []uuid.UUID{version}, Count: int(in.Count), Width: 1024, Height: 1024, Strength: 60, Transparent: true})
+				_, e = creative.Create(ctx, sc, creative.Settings{Key: uuid.UUID(intent.ID.Bytes), Mode: "variation", Model: "gpt-image-2", Versions: []uuid.UUID{version}, Count: int(in.Count), Width: 1024, Height: 1024, Strength: 60, Transparent: true})
 				if e != nil {
 					return out, e
 				}

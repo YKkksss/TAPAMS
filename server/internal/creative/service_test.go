@@ -1,15 +1,13 @@
 package creative
 
 import (
-	"context"
 	"github.com/google/uuid"
-	"image"
 	"tapams/server/internal/db"
 	"testing"
 )
 
 func TestCreative(t *testing.T) {
-	s := Settings{Key: uuid.New(), Mode: "variation", Model: "simulation", Count: 5, Width: 1024, Height: 1024, Versions: []uuid.UUID{uuid.New()}, Transparent: true}
+	s := Settings{Key: uuid.New(), Mode: "variation", Model: "gpt-image-2", Count: 5, Width: 1024, Height: 1024, Versions: []uuid.UUID{uuid.New()}, Transparent: true}
 	for _, n := range []int{1, 4, 5, 10, 11} {
 		s.Count = n
 		if s.valid() != (n >= 5 && n <= 10) {
@@ -23,13 +21,9 @@ func TestCreative(t *testing.T) {
 	}
 	s.Mode = "free"
 	s.Versions = nil
-	s.Prompt = "模拟"
-	imgs, err := (Simulation{}).Render(context.Background(), s, db.CreativeInput{Slot: 1}, nil)
-	if err != nil || len(imgs) != 1 || imgs[0].Bounds() != image.Rect(0, 0, 1024, 1024) {
-		t.Fatal("生成异常")
-	}
-	if _, _, _, a := imgs[0].At(0, 0).RGBA(); a != 0 {
-		t.Fatal("背景不透明")
+	s.Prompt = "真实服装印花"
+	if !s.valid() {
+		t.Fatal("真实模型参数不应被拒绝")
 	}
 	s.Model = "not-configured"
 	if s.valid() {

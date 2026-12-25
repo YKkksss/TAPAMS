@@ -48,7 +48,7 @@ func TestCreativeProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := q.TakeCreative(ctx, org, true)
+	w, err := q.TakeCreative(ctx, org)
 	if err != nil || w.Probe != nil {
 		t.Fatal("首次领取", err)
 	}
@@ -60,13 +60,13 @@ func TestCreativeProbe(t *testing.T) {
 	if err = q.FinishCreative(ctx, w, nil, "uncertain", "等待"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = q.TakeCreative(ctx, org, true); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err = q.TakeCreative(ctx, org); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("未到时间不能回查", err)
 	}
 	if _, err = tx.Exec(ctx, "UPDATE app.steps SET run_after=now() WHERE id=$1", w.Step); err != nil {
 		t.Fatal(err)
 	}
-	w, err = q.TakeCreative(ctx, org, true)
+	w, err = q.TakeCreative(ctx, org)
 	if err != nil || w.Probe == nil || w.Probe.Scheduled {
 		t.Fatal("自动回查", err)
 	}
@@ -90,7 +90,7 @@ func TestCreativeProbe(t *testing.T) {
 	if err = q.RecheckCreative(ctx, org, batch); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("禁止重复回查", err)
 	}
-	w, err = q.TakeCreative(ctx, org, true)
+	w, err = q.TakeCreative(ctx, org)
 	if err != nil || w.Probe == nil || string(w.Probe.Cipher) != "test" {
 		t.Fatal("手动回查", err)
 	}

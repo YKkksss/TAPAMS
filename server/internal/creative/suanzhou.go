@@ -133,7 +133,7 @@ func (p *Suanzhou) Render(ctx context.Context, s Settings, in db.CreativeInput, 
 	if strings.TrimSpace(p.Key) == "" {
 		return nil, ErrProviderCredential
 	}
-	if s.Model == "simulation" || !s.valid() {
+	if !s.valid() {
 		return nil, ErrInvalidSettings
 	}
 	if s.Mode == "extract" {

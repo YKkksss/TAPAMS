@@ -11,78 +11,21 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "golang.org/x/image/webp"
 	"image"
-	"image/color"
 	_ "image/jpeg"
 	"image/png"
 	"io"
 	"log/slog"
-	"math"
 	"strings"
 	"tapams/server/internal/db"
 	"tapams/server/internal/storage"
 	"time"
 )
 
-// 同一候选共享参数和配色；模拟器仅做图形样本和参考图换色，不执行语义生图。
+// 创作 Worker 统一调用真实生图服务，并负责结果入库与回执恢复。
 type Provider interface {
 	Render(context.Context, Settings, db.CreativeInput, []image.Image) ([]image.Image, error)
 }
 var ErrReferenceAsset = errors.New("参考图资产不可读")
-type Simulation struct{}
-
-func (Simulation) Render(ctx context.Context, s Settings, in db.CreativeInput, refs []image.Image) ([]image.Image, error) {
-	if s.Model != "simulation" || !s.valid() {
-		return nil, ErrInvalidSettings
-	}
-	raw, _ := json.Marshal([]interface{}{s.Prompt, s.Negative, s.Style, s.Seed, in.Slot})
-	digest := sha256.Sum256(raw)
-	tint := color.NRGBA{digest[0], digest[1], digest[2], 255}
-	out := []image.Image{}
-	if len(refs) == 0 {
-		refs = []image.Image{nil}
-	}
-	for _, ref := range refs {
-		img := image.NewNRGBA(image.Rect(0, 0, s.Width, s.Height))
-		scale := 1.0
-		if ref != nil {
-			scale = math.Min(float64(s.Width)/float64(ref.Bounds().Dx()), float64(s.Height)/float64(ref.Bounds().Dy()))
-		}
-		for y := 0; y < s.Height; y++ {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			for x := 0; x < s.Width; x++ {
-				dx, dy := x-s.Width/2, y-s.Height/2
-				c := color.NRGBA{}
-				if ref != nil {
-					px, py := int(float64(dx)/scale)+ref.Bounds().Dx()/2, int(float64(dy)/scale)+ref.Bounds().Dy()/2
-					if image.Pt(px, py).In(ref.Bounds()) {
-						c = color.NRGBAModel.Convert(ref.At(px, py)).(color.NRGBA)
-						blend := func(a, b uint8) uint8 { return uint8((int(a)*s.Strength + int(b)*(100-s.Strength)) / 100) }
-						c.R, c.G, c.B = blend(c.R, tint.R), blend(c.G, tint.G), blend(c.B, tint.B)
-					}
-				} else {
-					r := math.Hypot(float64(dx), float64(dy))
-					a := math.Atan2(float64(dy), float64(dx))
-					wave := math.Cos(a * float64(4+digest[3]%7))
-					if r < 310+wave*110 && r > 70+wave*20 {
-						c = tint
-						if int(r+wave*40)%86 < 23 {
-							c = color.NRGBA{255 - tint.R, 255 - tint.G, 255 - tint.B, 255}
-						}
-					}
-				}
-				if !s.Transparent && c.A == 0 {
-					c = color.NRGBA{255, 255, 255, 255}
-				}
-				img.SetNRGBA(x, y, c)
-			}
-		}
-		out = append(out, img)
-	}
-	return out, nil
-}
-
 func within(ctx context.Context, pool *pgxpool.Pool, org uuid.UUID, fn func(*db.Queries) error) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		q := db.New(tx)
@@ -92,10 +35,10 @@ func within(ctx context.Context, pool *pgxpool.Pool, org uuid.UUID, fn func(*db.
 		return fn(q)
 	})
 }
-func Run(ctx context.Context, pool *pgxpool.Pool, store *storage.Store) {
-	RunQueue(ctx, pool, store, nil)
-}
 func RunQueue(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, credential func(context.Context, *db.Queries, uuid.UUID) *Suanzhou) {
+	if credential == nil {
+		return
+	}
 	for ctx.Err() == nil {
 		orgs, err := db.New(pool).RuntimeOrganizations(ctx)
 		worked := false
@@ -103,7 +46,7 @@ func RunQueue(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, cre
 			for _, o := range orgs {
 				org := uuid.UUID(o.Bytes)
 				var w db.CreativeWork
-				var provider Provider = Simulation{}
+				var provider Provider
 				claimed := false
 				err = within(ctx, pool, org, func(q *db.Queries) error {
 					if credential != nil {
@@ -123,7 +66,7 @@ func RunQueue(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, cre
 						}
 					}
 					var e error
-					w, e = q.TakeCreative(ctx, org, credential != nil)
+					w, e = q.TakeCreative(ctx, org)
 					claimed = e == nil && w.Step != uuid.Nil
 					return e
 				})

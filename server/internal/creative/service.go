@@ -38,13 +38,10 @@ type Settings struct {
 }
 
 func (s Settings) valid() bool {
-	if s.Key == uuid.Nil || (s.Model != "simulation" && s.Model != "gpt-image-2" && s.Model != "gpt-image-2.5-sunburst") || s.Strength < 0 || s.Strength > 100 || s.Seed < 0 || s.Seed > 2147483647 || s.Count < 1 || s.Count > 10 || len(s.Prompt) > 6000 || len(s.SystemPrompt) > 6000 || len(s.Negative) > 3000 || len(s.Style) > 120 {
+	if s.Key == uuid.Nil || (s.Model != "gpt-image-2" && s.Model != "gpt-image-2.5-sunburst") || s.Strength < 0 || s.Strength > 100 || s.Seed < 0 || s.Seed > 2147483647 || s.Count < 1 || s.Count > 10 || len(s.Prompt) > 6000 || len(s.SystemPrompt) > 6000 || len(s.Negative) > 3000 || len(s.Style) > 120 {
 		return false
 	}
-	long := 1280
-	if s.Model != "simulation" {
-		long = 1536
-	}
+	long := 1536
 	if !(s.Width == 1024 && (s.Height == 1024 || s.Height == long) || s.Width == long && s.Height == 1024) {
 		return false
 	}

@@ -19,7 +19,6 @@ import (
 type PublicationMatrixRequest struct {
 	DraftID uuid.UUID   `json:"draft_id"`
 	ShopIDs []uuid.UUID `json:"shop_ids"`
-	Simulation bool     `json:"simulation"`
 }
 
 type PublicationMatrixResult struct {
@@ -113,7 +112,6 @@ func (q *Queries) CreatePublicationMatrix(ctx context.Context, org, member uuid.
 
 	batchID := uuid.New()
 	mode := "prepared"
-	if in.Simulation { mode = "simulation" }
 	selection, _ := json.Marshal(map[string]any{"draft_id": in.DraftID, "shop_ids": shopIDs, "mode": mode})
 	if _, err = q.db.Exec(ctx, `INSERT INTO app.batches(id,org_id,kind,request_key,request_hash,created_by,selection,state) VALUES($1,$2,'publish',$3,$4,$5,$6,'created')`, batchID, org, requestKey, sum[:], member, selection); err != nil {
 		return PublicationMatrixResult{}, err
@@ -123,7 +121,6 @@ func (q *Queries) CreatePublicationMatrix(ctx context.Context, org, member uuid.
 		stepID, publicationID := uuid.New(), uuid.New()
 		input, _ := json.Marshal(map[string]any{"draft_id": in.DraftID, "shop_id": shopID, "mode": mode, "real_publish": false})
 		executor, state := "human", "waiting_human"
-		if in.Simulation { executor, state = "simulation", "queued" }
 		if _, err = q.db.Exec(ctx, `INSERT INTO app.steps(id,org_id,batch_id,step_key,kind,executor,shop_id,state,input,progress) VALUES($1,$2,$3,$4,'publish',$5,$6,$7,$8,0)`, stepID, org, batchID, "shop-"+shopID.String(), executor, shopID, state, input); err != nil {
 			return PublicationMatrixResult{}, err
 		}
@@ -134,39 +131,7 @@ func (q *Queries) CreatePublicationMatrix(ctx context.Context, org, member uuid.
 		result.PublicationIDs = append(result.PublicationIDs, publicationID)
 	}
 	result.Count = len(result.PublicationIDs)
-	if in.Simulation {
-		if err = q.simulatePublicationMatrix(ctx, org, batchID, shopSnapshots); err != nil { return PublicationMatrixResult{}, err }
-	}
 	return result, nil
-}
-
-// simulatePublicationMatrix 只写入 TAPAMS 内部模拟回执，绝不调用平台或妙手接口。
-// 为了让核心流程可重复验收，名称或外部 ID 含有“模拟失败”/FAIL- 的店铺会得到可重现的失败结果。
-func (q *Queries) simulatePublicationMatrix(ctx context.Context, org, batchID uuid.UUID, shops map[uuid.UUID]map[string]any) error {
-	for shopID, snapshot := range shops {
-		name, _ := snapshot["name"].(string)
-		externalID, _ := snapshot["external_shop_id"].(string)
-		failed := strings.Contains(name, "模拟失败") || strings.HasPrefix(strings.ToUpper(externalID), "FAIL-")
-		var state, pubState, reason string
-		var result []byte
-		if failed {
-			state, pubState, reason = "failed", "failed", "模拟发布失败：店铺标识命中失败样本，请检查店铺资料后重试"
-			result = []byte(`{"simulated":true,"receipt_id":"SIM-FAILED"}`)
-		} else {
-			state, pubState = "succeeded", "published"
-			result = []byte(`{"simulated":true}`)
-		}
-		if _, err := q.db.Exec(ctx, `
-			UPDATE app.steps SET state=$3,last_error=NULLIF($4,''),result=$5,progress=100,finished_at=clock_timestamp(),updated_at=clock_timestamp(),row_version=row_version+1
-			WHERE org_id=$1 AND batch_id=$2 AND shop_id=$6 AND kind='publish'`, org, batchID, state, reason, result, shopID); err != nil { return err }
-		if _, err := q.db.Exec(ctx, `
-			UPDATE app.publications SET state=$3,updated_at=clock_timestamp(),row_version=row_version+1
-			WHERE org_id=$1 AND batch_id=$2 AND shop_id=$4`, org, batchID, pubState, shopID); err != nil { return err }
-	}
-	_, err := q.db.Exec(ctx, `
-		UPDATE app.batches SET state=CASE WHEN EXISTS (SELECT 1 FROM app.publications WHERE org_id=$1 AND batch_id=$2 AND state='failed') THEN 'partial_failed' ELSE 'succeeded' END,
-		finished_at=clock_timestamp(),updated_at=clock_timestamp(),row_version=row_version+1 WHERE org_id=$1 AND id=$2`, org, batchID)
-	return err
 }
 
 func (q *Queries) publicationIDs(ctx context.Context, org, batchID uuid.UUID) ([]uuid.UUID, error) {

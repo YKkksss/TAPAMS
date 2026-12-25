@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +35,69 @@ func registerShops(r *gin.Engine, service *identity.Service) {
 	r.PUT("/api/v1/shops/:id", shopHandler(service, "update"))
 	r.DELETE("/api/v1/shops/:id", shopHandler(service, "delete"))
 	r.POST("/api/v1/shops/sync", shopHandler(service, "sync"))
+	r.GET("/api/v1/miaoshou/category-metadata", miaoshouMetadataHandler(service))
+	r.GET("/api/v1/miaoshou/collect-box/:detail_id/shop/:shop_id", miaoshouCollectBoxDetailHandler(service))
+}
+
+func miaoshouMetadataHandler(auth *identity.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+		defer cancel()
+		_, token, ok := strings.Cut(c.GetHeader("Authorization"), " ")
+		if !ok || token == "" { fail(c, 401, "SESSION_EXPIRED", "会话无效或已过期", "refresh"); return }
+		cid, err := strconv.ParseInt(strings.TrimSpace(c.Query("cid")), 10, 64)
+		if err != nil || cid <= 0 || strings.TrimSpace(c.Query("site")) == "" { fail(c, 400, "INVALID_ARGUMENT", "类目参数无效", "correct"); return }
+		shopIDs := make([]int64, 0)
+		for _, raw := range strings.Split(c.Query("shop_ids"), ",") {
+			if strings.TrimSpace(raw) == "" { continue }
+			id, parseErr := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+			if parseErr != nil || id <= 0 || len(shopIDs) >= 100 { fail(c, 400, "INVALID_ARGUMENT", "店铺编号无效", "correct"); return }
+			shopIDs = append(shopIDs, id)
+		}
+		if len(shopIDs) == 0 { fail(c, 400, "INVALID_ARGUMENT", "至少提供一个妙手店铺编号", "correct"); return }
+		var output any
+		err = auth.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "listCatalog", func(sc *identity.Scope) error {
+			client, clientErr := miaoshouClient(ctx, sc)
+			if clientErr != nil { return clientErr }
+			data, callErr := client.GetCategoryMetadata(ctx, c.Query("site"), cid, shopIDs)
+			if callErr != nil { return callErr }
+			return json.Unmarshal(data, &output)
+		})
+		if err == nil { c.JSON(http.StatusOK, output); return }
+		writeMiaoshouReadError(c, err)
+	}
+}
+
+func miaoshouCollectBoxDetailHandler(auth *identity.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+		defer cancel()
+		_, token, ok := strings.Cut(c.GetHeader("Authorization"), " ")
+		if !ok || token == "" { fail(c, 401, "SESSION_EXPIRED", "会话无效或已过期", "refresh"); return }
+		detailID, detailErr := strconv.ParseInt(strings.TrimSpace(c.Param("detail_id")), 10, 64)
+		shopID, shopErr := strconv.ParseInt(strings.TrimSpace(c.Param("shop_id")), 10, 64)
+		if detailErr != nil || shopErr != nil || detailID <= 0 || shopID <= 0 { fail(c, 400, "INVALID_ARGUMENT", "采集箱详情编号无效", "correct"); return }
+		var output any
+		err = auth.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "listCatalog", func(sc *identity.Scope) error {
+			client, clientErr := miaoshouClient(ctx, sc)
+			if clientErr != nil { return clientErr }
+			data, callErr := client.GetShopCollectItemInfo(ctx, detailID, shopID)
+			if callErr != nil { return callErr }
+			return json.Unmarshal(data, &output)
+		})
+		if err == nil { c.JSON(http.StatusOK, output); return }
+		writeMiaoshouReadError(c, err)
+	}
+}
+
+func writeMiaoshouReadError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, identity.ErrCredential): fail(c, 401, "SESSION_EXPIRED", "会话无效或已过期", "refresh")
+	case errors.Is(err, identity.ErrDenied): fail(c, 403, "FORBIDDEN", "当前账号不能读取妙手资料", "contact_admin")
+	case errors.Is(err, ErrMiaoshouNotConfigured): fail(c, 409, "MIAOSHOU_NOT_CONFIGURED", "请先配置妙手 AppKey 和 AppSecret", "settings")
+	case errors.Is(err, miaoshou.ErrUnavailable): fail(c, 503, "MIAOSHOU_UNAVAILABLE", "妙手只读接口暂不可用", "wait")
+	default: fail(c, 502, "MIAOSHOU_READ_FAILED", "妙手只读接口返回异常", "reconcile")
+	}
 }
 
 func shopHandler(auth *identity.Service, op string) gin.HandlerFunc {

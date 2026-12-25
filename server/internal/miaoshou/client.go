@@ -21,6 +21,8 @@ const shopListPath = "/open/v1/product/shop/shop/get_shop_list"
 const commonCollectBoxListPath = "/open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_list"
 const commonCollectBoxDetailPath = "/open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_detail"
 const createCollectBoxItemPath = "/open/v1/product/collect_box/tiktok/collect_box/create_collect_box_item"
+const categoryMetadataPath = "/open/v1/product/collect_box/tiktok/collect_box/get_category_metadata"
+const shopCollectItemInfoPath = "/open/v1/product/collect_box/tiktok/collect_box/get_shop_collect_item_info"
 
 var ErrUnavailable = errors.New("妙手店铺接口暂不可用")
 
@@ -238,6 +240,46 @@ func (c Client) GetCommonCollectBoxDetail(ctx context.Context, detailID string) 
 	}
 	if err := c.doSignedJSON(ctx, commonCollectBoxDetailPath, map[string]string{"commonCollectBoxDetailId": detailID}, &response); err != nil { return nil, err }
 	if len(response.Data) == 0 || !json.Valid(response.Data) { return nil, errors.New("妙手详情响应无效") }
+	return response.Data, nil
+}
+
+// GetCategoryMetadata 只读取妙手 TK 类目元数据，返回真实的销售属性、商品属性和类目必填规则。
+func (c Client) GetCategoryMetadata(ctx context.Context, site string, cid int64, shopIDs []int64) (json.RawMessage, error) {
+	site = strings.TrimSpace(site)
+	if site == "" || cid <= 0 || len(shopIDs) == 0 || len(shopIDs) > 100 || strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" {
+		return nil, ErrUnavailable
+	}
+	payload := map[string]any{"site": site, "cid": cid, "shopIds": shopIDs}
+	var response struct {
+		Result string          `json:"result"`
+		Code   string          `json:"code"`
+		Data   json.RawMessage `json:"data"`
+	}
+	if err := c.doSignedJSON(ctx, categoryMetadataPath, payload, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Data) == 0 || !json.Valid(response.Data) {
+		return nil, errors.New("妙手类目属性响应无效")
+	}
+	return response.Data, nil
+}
+
+// GetShopCollectItemInfo 只读取指定店铺下采集箱商品详情，不执行认领、编辑或发布。
+func (c Client) GetShopCollectItemInfo(ctx context.Context, detailID, shopID int64) (json.RawMessage, error) {
+	if detailID <= 0 || shopID <= 0 || strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" {
+		return nil, ErrUnavailable
+	}
+	var response struct {
+		Result string          `json:"result"`
+		Code   string          `json:"code"`
+		Data   json.RawMessage `json:"data"`
+	}
+	if err := c.doSignedJSON(ctx, shopCollectItemInfoPath, map[string]any{"detailId": detailID, "shopId": shopID}, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Data) == 0 || !json.Valid(response.Data) {
+		return nil, errors.New("妙手采集箱店铺详情响应无效")
+	}
 	return response.Data, nil
 }
 

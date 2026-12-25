@@ -48,6 +48,33 @@ func TestCommonCollectBoxReadOnlyEndpoints(t *testing.T) {
 	if err != nil || !strings.Contains(string(detail), "imgUrls") { t.Fatalf("详情读取失败: %s %v", detail, err) }
 }
 
+func TestCategoryMetadataAndShopCollectDetailAreReadOnlySignedCalls(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("x-app-key") != "ak-test" || r.Header.Get("x-sign") == "" {
+			t.Fatal("妙手只读接口缺少签名头")
+		}
+		if r.URL.Path == categoryMetadataPath {
+			var body struct { Site string `json:"site"`; CID int64 `json:"cid"`; ShopIDs []int64 `json:"shopIds"` }
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Site != "TH" || body.CID != 12345 || len(body.ShopIDs) != 1 || body.ShopIDs[0] != 9001 { t.Fatal("类目属性请求参数错误") }
+			_, _ = w.Write([]byte(`{"result":"success","code":"success","data":{"categoryMetadata":{"categorySaleAttrList":[{"attrId":"color"}],"categoryProductAttrList":[{"attrId":"material"}]}}}`))
+			return
+		}
+		if r.URL.Path == shopCollectItemInfoPath {
+			var body struct { DetailID int64 `json:"detailId"`; ShopID int64 `json:"shopId"` }
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.DetailID != 777 || body.ShopID != 9001 { t.Fatal("采集箱详情请求参数错误") }
+			_, _ = w.Write([]byte(`{"result":"success","code":"success","data":{"shopCollectItemInfo":{"detailId":777,"shopId":9001}}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	client := Client{AppKey: "ak-test", AppSecret: "secret", BaseURL: server.URL}
+	metadata, err := client.GetCategoryMetadata(context.Background(), "TH", 12345, []int64{9001})
+	if err != nil || !strings.Contains(string(metadata), "categorySaleAttrList") { t.Fatalf("类目元数据读取失败: %s %v", metadata, err) }
+	detail, err := client.GetShopCollectItemInfo(context.Background(), 777, 9001)
+	if err != nil || !strings.Contains(string(detail), "shopCollectItemInfo") { t.Fatalf("采集箱店铺详情读取失败: %s %v", detail, err) }
+}
+
 func TestCreateCollectBoxProductSignsAndReadsDetailID(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != createCollectBoxItemPath || r.Header.Get("x-app-key") != "ak-test" || r.Header.Get("x-sign") == "" || r.Header.Get("x-timestamp") == "" {

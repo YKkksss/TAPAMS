@@ -335,10 +335,11 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       return await authorized('/echotik/items?limit=' + encodeURIComponent(String(params.limit || 40)) + '&offset=' + encodeURIComponent(String(params.offset || 0)));
     }
     if (action === 'temu') {
-      check(['items','item','createRun','getRun','updateRun','saveItem','recover'].includes(input?.action));
+      check(['items','item','createRun','getRun','updateRun','saveItem','recover','extract'].includes(input?.action));
       const params = input.params && typeof input.params === 'object' && !Array.isArray(input.params) ? input.params : {};
       if (input.action === 'items') return await authorized('/temu/items?limit=' + encodeURIComponent(String(params.limit || 40)) + '&offset=' + encodeURIComponent(String(params.offset || 0)));
       if (input.action === 'item') { check(valid(params.id)); return await authorized('/temu/items/' + encodeURIComponent(params.id)); }
+      if (input.action === 'extract') return await authorized('/temu/extract-ai','POST',params,{key:randomUUID()});
       if (input.action === 'createRun') return await authorized('/temu/runs','POST',params,{key:randomUUID()});
       if (input.action === 'saveItem') return await authorized('/temu/items','POST',params,{key:randomUUID()});
       if (input.action === 'recover') return await authorized('/temu/recover','POST',params,{key:randomUUID(),timeoutMs:120000});
@@ -487,6 +488,17 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       else if(op==='update'){check(valid(params.id));path+='/'+encodeURIComponent(params.id);method='PUT';body=params.body;}
       else if(op==='delete'){check(valid(params.id));path+='/'+encodeURIComponent(params.id);method='DELETE';body=undefined;}
       return await authorized(path,method,body);
+    }
+    if (action === 'miaoshouCategoryMetadata') {
+      if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
+      check(typeof input?.site === 'string' && input.site.trim() && Number.isSafeInteger(input.cid) && input.cid > 0 && Array.isArray(input.shop_ids) && input.shop_ids.length > 0);
+      const ids = input.shop_ids.map(id => { check(Number.isSafeInteger(id) && id > 0); return id; });
+      return await authorized('/miaoshou/category-metadata?site=' + encodeURIComponent(input.site.trim()) + '&cid=' + input.cid + '&shop_ids=' + ids.join(','));
+    }
+    if (action === 'miaoshouCollectBoxDetail') {
+      if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
+      check(Number.isSafeInteger(input?.detail_id) && input.detail_id > 0 && Number.isSafeInteger(input?.shop_id) && input.shop_id > 0);
+      return await authorized('/miaoshou/collect-box/' + input.detail_id + '/shop/' + input.shop_id);
     }
     if (action === 'publications') {
       check(['list','get','history','attempts','receipts','matrix','retry','collectBox','collectBoxList'].includes(input?.action));

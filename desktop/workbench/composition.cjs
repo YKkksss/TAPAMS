@@ -7,6 +7,12 @@ const {uuid}=require('./executor.cjs')
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(v,b))
 const box=v=>v && [v.x,v.y,v.width,v.height].every(Number.isFinite) && v.width>0 && v.height>0 && v.x>=0 && v.y>=0 && v.x+v.width<=1.001 && v.y+v.height<=1.001
+function imageExtension(data){
+ if(data?.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')))return 'png'
+ if(data?.subarray(0,2).equals(Buffer.from('ffd8','hex')))return 'jpg'
+ if(data?.subarray(0,4).toString('ascii')==='RIFF'&&data.subarray(8,12).toString('ascii')==='WEBP')return 'webp'
+ return 'bin'
+}
 function layout(slot,face,adjust){
  const raw=slot.regions?.placements||slot.regions
  const region=Array.isArray(raw)?raw.find(r=>r.side===face.side):null
@@ -82,8 +88,9 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
  const detailRows=[]
  for(const [i,id] of detailAssets.entries()){
   signal?.throwIfAborted()
-  const file='detail-'+(i+1)+'.jpg'
-  await fs.writeFile(path.join(destination,file),await read(id),{flag:'wx'})
+  const data=await read(id)
+  const file='detail-'+(i+1)+'.'+imageExtension(data)
+  await fs.writeFile(path.join(destination,file),data,{flag:'wx'})
   detailRows.push({文件:file,类型:'商品详情素材',颜色:'',面别:''})
   onProgress(78+Math.round(((i+1)/Math.max(detailAssets.length,1))*10))
  }

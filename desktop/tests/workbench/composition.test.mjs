@@ -74,7 +74,7 @@ test('两印花三套模板减一组，按原位置合成、独立上传保存�
  assert.equal(xlsx.utils.sheet_to_json(book.Sheets.SKU)[0].SKU,sku)
  assert.equal(xlsx.utils.sheet_to_json(book.Sheets['图片']).length,4)
  assert.equal(xlsx.utils.sheet_to_json(book.Sheets['详情尺码']).length,3)
- assert.deepEqual(await fs.readFile(path.join(folder,'detail-1.jpg')),files.get(detailAssetID))
+ assert.deepEqual(await fs.readFile(path.join(folder,'detail-1.png')),files.get(detailAssetID))
  assert.deepEqual(await fs.readFile(path.join(folder,'sku-1.jpg')),img)
 })
 

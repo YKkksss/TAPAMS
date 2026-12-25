@@ -35,6 +35,17 @@ export type PublicationReceiptHistory = {
   platform_item_id:string; reason_code:string; reason_text:string; observed_at:string
 }
 export type PublicationHistory = {publication_id:string; attempts:PublicationAttemptHistory[]; receipts:PublicationReceiptHistory[]}
+export type MiaoshouCategoryAttributeValue = {id:string; name:string; valueNameAlias?:string}
+export type MiaoshouCategoryAttribute = {
+  attrId:string; name:string; attributeNameAlias?:string; attributeType?:number
+  isMandatory?:boolean; isMultipleSelected?:boolean; isCustomized?:boolean
+  values?:MiaoshouCategoryAttributeValue[]
+}
+export type MiaoshouCategoryMetadata = {
+  categoryConfig?:Record<string, unknown>
+  categorySaleAttrList?:MiaoshouCategoryAttribute[]
+  categoryProductAttrList?:MiaoshouCategoryAttribute[]
+}
 export type CollectBoxItem = {
   id:string; draft_id:string; shop_id:string; state:'submitting'|'created'|'failed'|'uncertain'; detail_id:string; last_error:string
   created_at?:string; updated_at?:string; row_version?:number

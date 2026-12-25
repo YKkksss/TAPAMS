@@ -2,13 +2,13 @@
 import {computed,onMounted,ref,watch} from 'vue'
 import {Layers,Download,RefreshCw,Image,RotateCcw,Send,Search,Store,CheckSquare} from '@lucide/vue'
 import AssetPreview from './AssetPreview.vue'
-import type {Design,Profile,Publication,Shop} from './model'
+import type {CollectBoxItem,Design,Profile,Publication,Shop} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
 type Style={id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
 type Template={name:string;template_version_id:string;version_no:number;slots:{slot_key:string;base_asset_id:string;color_code?:string;kind?:string;processing?:'print'|'original'|'pending';side?:string}[]}
 type ProductDetail={title:string;description:string;asset_ids:string[]}
 type SizeChart={rows:{size:string;chest:string;length:string}[]}
-type Draft={id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{name:string;template_name:string;template_version:number;style:{price:number;currency:string;weight_g:number}};images:{asset_id:string;kind:string;color_code:string;transform:{side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:{sku:string}[]}
+type Draft={id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{name:string;template_name:string;template_version:number;style:{price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{asset_id:string;kind:string;color_code:string;transform:{side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:{sku:string}[]}
 type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
 type RegionAdjustment={slot_key:string;side:'front'|'back';color_code?:string;placement:Placement}
 type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number};adjustments:RegionAdjustment[]}
@@ -17,10 +17,25 @@ const props=defineProps<{profile:Profile;initial:string[]}>()
 const emit=defineEmits<{consumed:[]}>()
 const history=ref(false),busy=ref(false),notice=ref(''),error=ref('')
 const products=ref<Style[]>([]),styleID=ref(''),templates=ref<Template[]>([]),prints=ref<Design[]>([]),drafts=ref<Draft[]>([])
-const shops=ref<Shop[]>([]),publicationRows=ref<Publication[]>([]),publishDrafts=ref<Draft[]>([]),selectedDraftIDs=ref<string[]>([]),shopSearch=ref(''),selectedShops=ref<string[]>([]),publishing=ref(false)
+const shops=ref<Shop[]>([]),publicationRows=ref<Publication[]>([]),collectBoxItems=ref<CollectBoxItem[]>([]),publishDrafts=ref<Draft[]>([]),selectedDraftIDs=ref<string[]>([]),shopSearch=ref(''),selectedShops=ref<string[]>([]),publishing=ref(false)
 const draftShopSelections=ref<Record<string,string[]>>({})
 const search=ref(''),draftFilter=ref<'all'|'unpublished'|'failed'|'pending'|'completed'>('all')
 const draftPublications=(draft:Draft)=>publicationRows.value.filter(row=>row.product_id===draft.id)
+const collectBoxStateLabels:Record<string,string>={submitting:'提交中',created:'已创建',failed:'失败',uncertain:'待核实'}
+function collectBoxConfigFor(draft:Draft):Record<string,unknown>|null {
+ const raw=draft.base.style.attributes?.miaoshou
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))return null
+ return {...raw as Record<string,unknown>,title:draft.title_th,notes:draft.description_th,weight:Number(draft.base.style.weight_g||0)/1000}
+}
+function collectBoxConfigMessage(draft:Draft):string {
+ const config=collectBoxConfigFor(draft)
+ if(!config)return '未保存妙手配置'
+ const missing=['cid','packageLength','packageWidth','packageHeight','skuPropertyList','skuMap'].filter(key=>{
+  const value=config[key]
+  return value===undefined||value===null||value===''||(Array.isArray(value)&&!value.length)||(typeof value==='object'&&!Array.isArray(value)&&!Object.keys(value as Record<string,unknown>).length)
+ })
+ return missing.length?`缺少${missing.join('、')}`:'配置完整'
+}
 const draftResult=(draft:Draft)=>{
  const rows=draftPublications(draft)
  if(!rows.length)return 'unpublished'
@@ -85,6 +100,8 @@ function draftCheckMessage(d:Draft): string {
 }
 const publishChecks=computed(()=>publishDrafts.value.map(d=>({draft:d,ready:draftCheckMessage(d)==='资料完整',message:draftCheckMessage(d)})))
 const publishReady=computed(()=>publishChecks.value.length>0&&publishChecks.value.every(item=>item.ready))
+const collectBoxChecks=computed(()=>publishDrafts.value.map(draft=>({draft,ready:collectBoxConfigMessage(draft)==='配置完整',message:collectBoxConfigMessage(draft)})))
+const collectBoxReady=computed(()=>collectBoxChecks.value.length>0&&collectBoxChecks.value.every(item=>item.ready))
 const shopChecks=computed(()=>selectedPublishShopIDs.value.map(id=>{
  const shop=shops.value.find(item=>item.id===id)
  return {shop,ready:Boolean(shop&&shop.enabled&&!shop.removed&&shop.auth_state==='active')}
@@ -123,6 +140,16 @@ function resetRegionAdjustments():void {
  if(!item.value||!edit.value)return
  edit.value.adjustments=defaultRegionAdjustments(item.value.template)
 }
+function copyRegionAdjustment(index:number, scope:'same-side'|'all'):void {
+ if(!edit.value)return
+ const source=edit.value.adjustments[index]
+ if(!source)return
+ const targets=edit.value.adjustments.filter((region, targetIndex)=>targetIndex!==index&&(scope==='all'||region.side===source.side))
+ if(!targets.length){notice.value='没有找到可复制的其他可印区。';return}
+ const placement={...source.placement}
+ targets.forEach(target=>{target.placement={...placement}})
+ notice.value=`已复制到 ${targets.length} 个${scope==='all'?'可印区':'同面可印区'}，请检查不同版型的边界。`
+}
 function regionDisplay(region:RegionAdjustment):string {
  return `${region.slot_key} · ${region.side==='front'?'正面':'背面'}${region.color_code?` · ${region.color_code}`:''}`
 }
@@ -157,6 +184,8 @@ async function load(){
   shops.value=shopReply.value as Shop[]
    const publicationReply=await window.pod.publications('list',{})
    if(publicationReply.ok&&Array.isArray(publicationReply.value))publicationRows.value=publicationReply.value as Publication[]
+   const collectBoxReply=await window.pod.publications('collectBoxList',{})
+   if(collectBoxReply.ok){const value=collectBoxReply.value as {items?:CollectBoxItem[]};collectBoxItems.value=Array.isArray(value.items)?value.items:[]}
   return
  }
  const r=await window.pod.catalog('listStyles',{})
@@ -234,6 +263,26 @@ async function createPublicationMatrix(){
   notice.value=reused?`已处理 ${total} 条投店任务，其中 ${reused} 条已存在。`:`已创建 ${total} 条投店任务，可在任务中心查看进度。`
    const submitted=new Set(targets.map(item=>item.draft.id));selectedDraftIDs.value=selectedDraftIDs.value.filter(id=>!submitted.has(id));publishDrafts.value=[];selectedShops.value=[];draftShopSelections.value={}
  }catch(e){error.value=e instanceof Error?e.message:'投店任务创建失败'}finally{publishing.value=false}
+}
+async function submitToMiaoshouCollectBox(){
+ const rows=publishDrafts.value
+ const targets=rows.map(draft=>({draft,shopIDs:draftShopSelections.value[draft.id]||[]})).filter(item=>item.shopIDs.length)
+ if(!rows.length||!targets.length){error.value='请至少为一份发布稿选择一家可用店铺。';return}
+ if(!publishReady.value){error.value='发布稿资料不完整，请先补齐标题、描述、商品图片、详情描述、尺码表和 SKU。';return}
+ if(!collectBoxReady.value){error.value='存在发布稿没有完整的妙手采集箱配置，请先在商品库发布配置中读取并核对真实类目属性、SKU 属性和 SKU 映射。';return}
+ if(!shopsReady.value){error.value='存在未启用、已移除或未授权的目标店铺，请先修复店铺状态。';return}
+ if(!window.confirm(`将 ${targets.reduce((count,item)=>count+item.shopIDs.length,0)} 条商品提交到妙手采集箱？此操作会调用妙手创建接口，但不会直接上架。`))return
+ publishing.value=true;error.value=''
+ try{
+  let total=0
+  for(const {draft,shopIDs} of targets){
+   const reply=await window.pod.publications('collectBox',{draft_id:draft.id,shop_ids:shopIDs,config:collectBoxConfigFor(draft)||{}})
+   if(!reply.ok)throw Error(`稿件 ${draft.id.slice(0,8)} 采集箱提交失败，请检查妙手授权和字段。`)
+   const value=reply.value as {count?:number;items?:unknown[]};total+=value.count??value.items?.length??0
+  }
+  notice.value=`已向妙手采集箱提交 ${total} 条记录；请在任务中心或采集箱列表核对状态。`
+  await load()
+ }catch(e){error.value=e instanceof Error?e.message:'妙手采集箱提交失败'}finally{publishing.value=false}
 }
 onMounted(()=>{emit('consumed');void run(load)})
 function switchTab(value:boolean){
@@ -318,8 +367,8 @@ async function revise(d:Draft){
   <section v-if="edit.adjustments.length" class="region-adjustments" aria-label="逐区微调">
    <div class="line"><b>逐区微调</b><button type="button" class="link-button" @click="resetRegionAdjustments"><RotateCcw :size="14"/>恢复模板默认</button></div>
    <small>只影响选中的槽位、面别和颜色，不会改动商品模板源文件。</small>
-   <div v-for="region in edit.adjustments" :key="`${region.slot_key}-${region.side}-${region.color_code||''}`" class="region-adjustment">
-    <strong>{{regionDisplay(region)}}</strong>
+    <div v-for="(region, regionIndex) in edit.adjustments" :key="`${region.slot_key}-${region.side}-${region.color_code||''}`" class="region-adjustment">
+    <div class="region-adjustment-head"><strong>{{regionDisplay(region)}}</strong><div class="region-adjustment-actions"><button type="button" class="link-button" title="复制到同一面别的区域" @click="copyRegionAdjustment(regionIndex,'same-side')">复制同面</button><button type="button" class="link-button" title="复制到当前模板全部区域" @click="copyRegionAdjustment(regionIndex,'all')">复制全部</button></div></div>
     <div class="region-number-grid"><label>X<input v-model.number="region.placement.x" type="number" min="0" max="1" step="0.01"></label><label>Y<input v-model.number="region.placement.y" type="number" min="0" max="1" step="0.01"></label><label>宽<input v-model.number="region.placement.width" type="number" min="0.01" max="1" step="0.01"></label><label>高<input v-model.number="region.placement.height" type="number" min="0.01" max="1" step="0.01"></label><label>旋转<input v-model.number="region.placement.rotation_deg" type="number" min="-180" max="180" step="1"></label></div>
    </div>
   </section>
@@ -331,6 +380,7 @@ async function revise(d:Draft){
  <template v-else>
  <div class="bar"><input type="search" v-model="search" placeholder="完整 SKU、印花编号、商品、店铺或稿号" aria-label="查找发布稿" size="34"><select v-model="draftFilter" aria-label="发布稿结果筛选"><option value="all">全部结果</option><option value="unpublished">未投店</option><option value="pending">进行中</option><option value="failed">失败或待核实</option><option value="completed">已完成</option></select><small>{{matches.length}} 份 · 已选 {{selectedDraftIDs.length}} 份</small><button :disabled="busy||!selectedDraftIDs.length" @click="openSelectedPublish"><Store :size="16"/>批量选择店铺</button><a href="#/inbox">打开任务中心</a></div>
  <p v-if="!matches.length&&!busy">{{search?'没有匹配的发布稿':'暂无发布稿'}}</p>
+ <section v-if="collectBoxItems.length" class="collect-box-status" aria-label="妙手采集箱记录"><div class="bar"><b>妙手采集箱记录</b><small>最近 {{collectBoxItems.length}} 条</small></div><div class="collect-box-grid"><div v-for="item in collectBoxItems.slice(0,20)" :key="item.id" class="collect-box-row"><span>{{item.draft_id.slice(0,8)}} · 店铺 {{item.shop_id.slice(0,8)}}</span><strong :class="{ready:item.state==='created',blocked:['failed','uncertain'].includes(item.state)}">{{collectBoxStateLabels[item.state]||item.state}}</strong><small v-if="item.detail_id">详情 {{item.detail_id}}</small><small v-if="item.last_error" class="blocked">{{item.last_error}}</small></div></div></section>
  <details v-for="d in matches" :key="d.id" class="draft">
  <summary>{{d.base.name}} · {{d.print_code}} · {{d.base.template_name}} v{{d.base.template_version}} · 稿号 {{d.id.slice(0,8)}} · {{d.skus.length}} SKU</summary>
  <div class="bar"><label class="draft-pick"><input type="checkbox" :checked="selectedDraftIDs.includes(d.id)" @change="toggleDraftSelection(d.id)"/>加入批量投店</label><b>{{d.title_th}}</b><button :disabled="busy" @click="run(()=>revise(d))"><Layers :size="16"/>微调另存</button><button :disabled="busy" @click="run(()=>download(d.id))"><Download :size="16"/>导出资料包</button><button class="primary" :disabled="busy||publishing" @click="openPublish(d)"><Send :size="16"/>选择店铺并投递</button></div>
@@ -353,7 +403,8 @@ async function revise(d:Draft){
     </div>
    </div>
    <div v-if="selectedPublishShopIDs.length" class="preflight-list"><strong>店铺预检</strong><div v-for="check in shopChecks" :key="check.shop?.id || 'missing'" class="preflight-row"><span>{{check.shop?.name || '未知店铺'}}</span><span :class="check.ready?'ready':'blocked'">{{check.ready?'已启用且授权有效':check.shop?.removed?'已移除':check.shop?.auth_state!=='active'?'未授权或授权过期':'未启用'}}</span></div></div>
-   <div class="publish-footer"><b>已选 {{selectedPublishShopIDs.length}} 家店铺 · {{matrixTaskCount}} 条任务</b><div class="publish-actions"><button class="primary" :disabled="publishing||!matrixTaskCount||!publishReady||!shopsReady" @click="createPublicationMatrix"><Send :size="16"/>创建投店任务 {{matrixTaskCount}}</button></div></div>
+   <div class="preflight-list"><strong>妙手采集箱预检</strong><div v-for="check in collectBoxChecks" :key="`collect-${check.draft.id}`" class="preflight-row"><span>{{check.draft.base.name}} · {{check.draft.print_code}}</span><span :class="check.ready?'ready':'blocked'">{{check.message}}</span></div></div>
+   <div class="publish-footer"><b>已选 {{selectedPublishShopIDs.length}} 家店铺 · {{matrixTaskCount}} 条任务</b><div class="publish-actions"><button class="primary" :disabled="publishing||!matrixTaskCount||!publishReady||!shopsReady" @click="createPublicationMatrix"><Send :size="16"/>创建投店任务 {{matrixTaskCount}}</button><button :disabled="publishing||!matrixTaskCount||!collectBoxReady||!publishReady||!shopsReady" @click="submitToMiaoshouCollectBox"><Store :size="16"/>提交到妙手采集箱</button></div></div>
   <p class="muted">任务将进入真实投店流程，执行前请确认店铺授权、商品资料和发布参数。</p>
  </div>
  </template>
@@ -375,7 +426,7 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
 .editor{border-left:1px solid var(--line);padding-left:20px;min-width:0}
 .editor>label{margin:12px 0}
 .editor input:not([type=checkbox]),textarea{flex:1}
- .region-adjustments{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:12px 0;margin:14px 0}.region-adjustments .line{display:flex;align-items:center;justify-content:space-between;gap:10px}.region-adjustment{display:grid;gap:8px;border-top:1px solid var(--line);padding:10px 0}.region-adjustment:first-of-type{margin-top:8px}.region-number-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.region-number-grid label{display:grid;gap:4px;color:var(--muted);font-size:11px}.region-number-grid input{width:100%;padding:6px;font-size:12px}.link-button{display:inline-flex;align-items:center;gap:4px}
+ .region-adjustments{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:12px 0;margin:14px 0}.region-adjustments .line{display:flex;align-items:center;justify-content:space-between;gap:10px}.region-adjustment{display:grid;gap:8px;border-top:1px solid var(--line);padding:10px 0}.region-adjustment:first-of-type{margin-top:8px}.region-adjustment-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.region-adjustment-actions{display:flex;gap:8px;flex-wrap:wrap}.region-number-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.region-number-grid label{display:grid;gap:4px;color:var(--muted);font-size:11px}.region-number-grid input{width:100%;padding:6px;font-size:12px}.link-button{display:inline-flex;align-items:center;gap:4px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(116px,1fr));gap:12px;overflow:auto;max-height:310px}
 .tiles label,.tiles>div{align-content:start;display:grid;gap:6px;cursor:pointer}
 .tiles label:has(:checked){color:var(--accent)}
@@ -393,6 +444,7 @@ summary{cursor:pointer;display:block;padding:12px 0}
 .shop-choice{display:grid;grid-template-columns:20px minmax(120px,1fr) auto;gap:8px;padding:9px 8px;border-radius:5px}.shop-choice:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}.shop-choice small{justify-self:end}
 .publish-footer{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:14px;margin-top:12px}.empty-shops{padding:24px;text-align:center}
 .publish-actions{display:flex;gap:8px;flex-wrap:wrap}.draft-pick{margin-right:auto}.preflight-list{display:grid;gap:6px;border:1px solid var(--line);padding:10px;border-radius:6px;margin-bottom:10px}.preflight-row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line)}.preflight-row:first-of-type{border-top:0}.ready{color:#21864b}.blocked{color:#bd3f3f}
+.collect-box-status{margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}.collect-box-status .bar{margin:0 0 8px}.collect-box-grid{display:grid;gap:6px}.collect-box-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line);font-size:11px}.collect-box-row:first-child{border-top:0}.collect-box-row span{min-width:190px}.collect-box-row small{color:var(--muted)}
  @media(max-width:760px){.compose-head{align-items:flex-start;flex-direction:column}.compose-head h1{font-size:25px}.workflow-steps span{display:none}.workflow-steps{gap:6px}.compose-summary{grid-template-columns:1fr 1fr}.compose-summary>div:first-child{grid-column:1/-1}.shop-choice{grid-template-columns:20px 1fr}.shop-choice small{grid-column:2}.publish-footer{align-items:flex-start;gap:12px;flex-direction:column}}
 small{color:var(--muted)}
 @media(max-width:850px){.layout{grid-template-columns:1fr}.editor{border:0;padding:0}}

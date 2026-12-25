@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
 import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload,FileText,Ruler} from '@lucide/vue'
-import type {Profile} from './model'
+import type {MiaoshouCategoryAttribute, MiaoshouCategoryMetadata, Profile} from './model'
 import AssetPreview from './AssetPreview.vue'
 import {validateStyleBase, switchStyleContext} from './catalog/style'
 import {garmentCodeFor, resolveSelectedVariants} from './catalog/variants'
@@ -166,6 +166,12 @@ const materialKind = ref<ProductMaterialKind>('model')
 const materialSide = ref<'front' | 'back' | 'pair' | 'unknown'>('unknown')
 const materialColor = ref('')
 const miaoshouConfigText = ref('')
+const miaoshouMetadata = ref<MiaoshouCategoryMetadata | null>(null)
+const miaoshouMetadataBusy = ref(false)
+const miaoshouMetadataError = ref('')
+const miaoshouMetadataShopIDs = ref('')
+const miaoshouSaleSelections = reactive<Record<string, string[]>>({})
+const miaoshouProductSelections = reactive<Record<string, string[]>>({})
 const detailTitle = ref('')
 const detailDescription = ref('')
 const detailAssetIDs = ref<string[]>([])
@@ -678,6 +684,9 @@ function chooseProduct(key: string): void {
   templateErrors.value = []
   templateMessage.value = ''
   canReloadTemplate.value = false
+  miaoshouMetadata.value = null
+  miaoshouMetadataError.value = ''
+  clearMiaoshouMetadataSelections()
   syncMiaoshouConfigText()
   syncDetailAndSizeText()
 }
@@ -689,6 +698,9 @@ function newProduct(): void {
   templateErrors.value = []
   templateMessage.value = ''
   canReloadTemplate.value = false
+  miaoshouMetadata.value = null
+  miaoshouMetadataError.value = ''
+  clearMiaoshouMetadataSelections()
   syncMiaoshouConfigText()
   syncDetailAndSizeText()
 }
@@ -716,6 +728,107 @@ function applyMiaoshouConfigText(): boolean {
     productMessage.value = '妙手采集箱配置必须是有效的 JSON 对象。'
     return false
   }
+}
+
+function unwrapMiaoshouMetadata(value: unknown): MiaoshouCategoryMetadata {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const root = value as Record<string, unknown>
+  const data = root.data && typeof root.data === 'object' && !Array.isArray(root.data) ? root.data as Record<string, unknown> : root
+  const metadata = data.categoryMetadata && typeof data.categoryMetadata === 'object' && !Array.isArray(data.categoryMetadata)
+    ? data.categoryMetadata as Record<string, unknown>
+    : data
+  return {
+    categoryConfig: metadata.categoryConfig && typeof metadata.categoryConfig === 'object' && !Array.isArray(metadata.categoryConfig) ? metadata.categoryConfig as Record<string, unknown> : undefined,
+    categorySaleAttrList: Array.isArray(metadata.categorySaleAttrList) ? metadata.categorySaleAttrList as MiaoshouCategoryAttribute[] : [],
+    categoryProductAttrList: Array.isArray(metadata.categoryProductAttrList) ? metadata.categoryProductAttrList as MiaoshouCategoryAttribute[] : [],
+  }
+}
+
+function metadataAttributeName(attribute: MiaoshouCategoryAttribute): string {
+  return attribute.attributeNameAlias || attribute.name || attribute.attrId
+}
+
+function metadataSelection(kind: 'sale' | 'product', attrID: string): string[] {
+  const map = kind === 'sale' ? miaoshouSaleSelections : miaoshouProductSelections
+  return map[attrID] || []
+}
+
+function toggleMetadataSelection(kind: 'sale' | 'product', attrID: string, valueID: string, checked: boolean): void {
+  const map = kind === 'sale' ? miaoshouSaleSelections : miaoshouProductSelections
+  const values = map[attrID] ? [...map[attrID]] : []
+  if (checked && !values.includes(valueID)) values.push(valueID)
+  if (!checked) map[attrID] = values.filter(value => value !== valueID)
+  else map[attrID] = values
+}
+
+function clearMiaoshouMetadataSelections(): void {
+  for (const key of Object.keys(miaoshouSaleSelections)) delete miaoshouSaleSelections[key]
+  for (const key of Object.keys(miaoshouProductSelections)) delete miaoshouProductSelections[key]
+}
+
+async function loadMiaoshouMetadata(): Promise<void> {
+  miaoshouMetadataError.value = ''
+  const cid = Number(String(draft.value?.category_id || '').trim())
+  const shopIDs = miaoshouMetadataShopIDs.value.split(/[,，\s]+/).map(value => Number(value)).filter(value => Number.isInteger(value) && value > 0)
+  if (!draft.value?.site.trim() || !Number.isInteger(cid) || cid <= 0 || !shopIDs.length) {
+    miaoshouMetadataError.value = '请先填写站点、数字类目 ID 和至少一个妙手店铺 ID。'
+    return
+  }
+  miaoshouMetadataBusy.value = true
+  try {
+    const reply = await window.pod.miaoshouCategoryMetadata({site: draft.value.site.trim(), cid, shop_ids: shopIDs})
+    if (!reply.ok) throw new Error(reply.error || '读取失败')
+    miaoshouMetadata.value = unwrapMiaoshouMetadata(reply.value)
+    clearMiaoshouMetadataSelections()
+    miaoshouMetadataError.value = ''
+  } catch (error) {
+    miaoshouMetadataError.value = error instanceof Error ? error.message : '妙手类目属性读取失败，请检查授权和参数。'
+  } finally {
+    miaoshouMetadataBusy.value = false
+  }
+}
+
+function selectedMetadataValues(kind: 'sale' | 'product', attribute: MiaoshouCategoryAttribute): Array<{id:string;name:string}> {
+  const selected = new Set(metadataSelection(kind, attribute.attrId))
+  return (attribute.values || []).filter(value => selected.has(value.id)).map(value => ({id: value.id, name: value.name || value.valueNameAlias || value.id}))
+}
+
+function applyMiaoshouMetadata(): void {
+  if (!miaoshouMetadata.value) return
+  let config: Record<string, unknown> = {}
+  const raw = miaoshouConfigText.value.trim()
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('对象')
+      config = parsed as Record<string, unknown>
+    } catch {
+      miaoshouMetadataError.value = '请先修正采集箱 JSON，再应用类目属性。'
+      return
+    }
+  }
+  const sale = (miaoshouMetadata.value.categorySaleAttrList || []).map(attribute => ({
+    attrName: metadataAttributeName(attribute),
+    attrId: attribute.attrId,
+    attrValueList: selectedMetadataValues('sale', attribute).map(value => ({attrValueId: value.id, attrValue: value.name})),
+  })).filter(attribute => attribute.attrValueList.length)
+  const product = (miaoshouMetadata.value.categoryProductAttrList || []).map(attribute => ({
+    attributeId: attribute.attrId,
+    attributeName: attribute.name || attribute.attrId,
+    attributeNameAlias: attribute.attributeNameAlias || '',
+    attributeValues: selectedMetadataValues('product', attribute).map(value => ({valueId: value.id, valueName: value.name})),
+  })).filter(attribute => attribute.attributeValues.length)
+  config.skuPropertyList = sale
+  config.productAttributes = product
+  if (!config.cid && /^\d+$/.test(String(draft.value.category_id).trim())) config.cid = String(draft.value.category_id).trim()
+  draft.value.attributes.miaoshou_metadata = {
+    source: 'miaoshou', fetched_at: new Date().toISOString(), site: draft.value.site.trim(), cid: String(draft.value.category_id).trim(), shop_ids: miaoshouMetadataShopIDs.value.split(/[,，\s]+/).filter(Boolean),
+    category_config: miaoshouMetadata.value.categoryConfig || {}, category_sale_attr_count: miaoshouMetadata.value.categorySaleAttrList?.length || 0, category_product_attr_count: miaoshouMetadata.value.categoryProductAttrList?.length || 0,
+    raw: miaoshouMetadata.value,
+  }
+  miaoshouConfigText.value = JSON.stringify(config, null, 2)
+  miaoshouMetadataError.value = ''
+  productMessage.value = '已将当前选择写入妙手采集箱 JSON，请继续核对 SKU、包装尺寸和仓库映射。'
 }
 
 function syncDetailAndSizeText(): void {
@@ -798,6 +911,11 @@ function switchTab(tab: 'product' | 'template' | 'detail' | 'size' | 'publish'):
 function changeContext(field: 'platform' | 'site' | 'category_id' | 'schema_version', event: Event): void {
   applyProductContext(state, rules, state.selected_key, {[field]: inputValue(event)})
   productErrors.value = []
+  if (field === 'site' || field === 'category_id') {
+    miaoshouMetadata.value = null
+    miaoshouMetadataError.value = ''
+    clearMiaoshouMetadataSelections()
+  }
 }
 async function saveProduct(): Promise<boolean> {
   if (!applyMiaoshouConfigText()) return false
@@ -1422,6 +1540,29 @@ function variantDraftSummary(): string {
                 <label><span>重量（克）</span><input v-model.number="draft.weight_g" type="number" min="1" step="1" /></label>
               </div>
             </fieldset>
+            <fieldset class="form-block miaoshou-metadata-block">
+              <legend>妙手真实类目属性</legend>
+              <div class="metadata-toolbar">
+                <label><span>妙手店铺 ID</span><input v-model="miaoshouMetadataShopIDs" placeholder="例如 10001,10002" aria-label="妙手店铺 ID" /></label>
+                <button type="button" :disabled="miaoshouMetadataBusy" @click="loadMiaoshouMetadata"><RefreshCw :class="{spin:miaoshouMetadataBusy}"/> {{ miaoshouMetadataBusy ? '读取中…' : '读取妙手类目属性' }}</button>
+              </div>
+              <p v-if="miaoshouMetadataError" class="field-error" role="alert">{{ miaoshouMetadataError }}</p>
+              <div v-if="miaoshouMetadata" class="metadata-result">
+                <div class="metadata-summary"><strong>已读取真实字段</strong><span>销售属性 {{ miaoshouMetadata.categorySaleAttrList?.length || 0 }} 项</span><span>商品属性 {{ miaoshouMetadata.categoryProductAttrList?.length || 0 }} 项</span><span>类目规则 {{ miaoshouMetadata.categoryConfig ? '已返回' : '未返回' }}</span></div>
+                <div v-for="kind in (['sale','product'] as const)" :key="kind" class="metadata-group">
+                  <h4>{{ kind === 'sale' ? '销售属性（用于 SKU 属性）' : '商品属性（用于商品详情）' }}</h4>
+                  <div v-for="attribute in (kind === 'sale' ? miaoshouMetadata.categorySaleAttrList : miaoshouMetadata.categoryProductAttrList) || []" :key="`${kind}-${attribute.attrId}`" class="metadata-attribute">
+                    <div class="metadata-attribute-head"><strong>{{ metadataAttributeName(attribute) }}</strong><small>{{ attribute.attrId }} · {{ attribute.isMandatory ? '必填' : '可选' }}{{ attribute.isMultipleSelected ? ' · 可多选' : '' }}</small></div>
+                    <div v-if="attribute.values?.length" class="metadata-options">
+                      <label v-for="value in attribute.values" :key="value.id"><input type="checkbox" :checked="metadataSelection(kind, attribute.attrId).includes(value.id)" @change="toggleMetadataSelection(kind, attribute.attrId, value.id, eventChecked($event))" />{{ value.name || value.valueNameAlias || value.id }}</label>
+                    </div>
+                    <small v-else class="metadata-empty">该属性由妙手要求自定义填写，当前未返回可选值。</small>
+                  </div>
+                </div>
+                <button type="button" class="secondary" @click="applyMiaoshouMetadata"><Check/>将已选择的值写入采集箱 JSON</button>
+              </div>
+              <small>只读取妙手返回的真实 ID 和名称；系统不会自动猜测类目或属性值。读取结果会记录来源、时间和原始摘要，供后续核对。</small>
+            </fieldset>
             <fieldset class="form-block">
               <legend>妙手 TK 采集箱配置</legend>
               <label class="json-field">
@@ -1771,6 +1912,8 @@ function variantDraftSummary(): string {
 .material-picker {display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.material-choice {display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);cursor:pointer}.material-choice .asset-preview {aspect-ratio:1;background:#fff}.material-choice span {font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .attributes-grid {grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
 .field-error {color:var(--cockpit-danger);font-size:12px;line-height:1.45}
+.metadata-toolbar{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}.metadata-toolbar label{display:grid;gap:6px;min-width:220px;flex:1}.metadata-toolbar button{height:34px;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:6px;padding:0 11px;color:var(--cockpit-text);background:var(--cockpit-input)}.metadata-toolbar button:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}.metadata-toolbar button:disabled{opacity:.65}.metadata-toolbar .spin{animation:catalog-spin .9s linear infinite}.metadata-result{display:grid;gap:12px;margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input)}.metadata-summary{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12px}.metadata-summary span{color:var(--muted)}.metadata-group{display:grid;gap:8px}.metadata-group h4{margin:0;font-size:12px}.metadata-attribute{padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}.metadata-attribute-head{display:flex;align-items:baseline;gap:9px;justify-content:space-between}.metadata-attribute-head small{color:var(--muted);font-size:10px}.metadata-options{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.metadata-options label{display:inline-flex;align-items:center;gap:5px;font-size:11px}.metadata-empty{display:block;margin-top:7px;color:var(--muted);font-size:11px}.metadata-result .secondary{justify-self:start;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:6px;padding:7px 10px;color:var(--cockpit-text);background:var(--panel)}.metadata-result .secondary:hover{border-color:var(--accent);color:var(--accent)}
+@keyframes catalog-spin{to{transform:rotate(360deg)}}
 .row-error {grid-column:1/-1}
 .variant-row {display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(150px,auto);gap:10px;align-items:end;border-top:1px solid var(--line);padding:12px 0}
 .variant-row:first-of-type {border-top:none}

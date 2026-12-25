@@ -13,7 +13,7 @@ const jobs=computed(()=>props.profile.runtime.imports||[])
 const layout=ref<'grid'|'list'>('grid'),size=ref(238)
 const labels:Record<string,string>={candidate:'待终审',draft:'待终审',approved:'已通过',rejected:'已驳回'}
 const origins:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取'}
-const tabs=[['','全部'],['candidate','待终审'],['approved','已通过'],['rejected','已驳回']]
+const printTypes:Record<string,string>={extracted:'商品提取',generated:'AI创作'}
 const title=(d:Design)=>d.label||'未命名印花'
 const simulated=(d:Design)=>d.faces.some(f=>f.quality?.simulation)
 const formatTime=(v:string)=>new Date(v).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
@@ -57,7 +57,6 @@ const filtered=computed(()=>{
     && (!faceFilter.value||d.face_mode===faceFilter.value)
     && (!text||d.print_code?.includes(text)||title(d).toLowerCase().includes(text)))
 })
-const counts=computed(()=>Object.fromEntries(tabs.map(([key])=>[key,key?filtered.value.filter(d=>d.state===key).length:filtered.value.length])))
 const visibleDesigns=computed(()=>{
   const result=filtered.value.filter(d=>!designState.value||d.state===designState.value)
   if(order.value==='recent') return result
@@ -254,7 +253,8 @@ onUnmounted(()=>{
     </div>
     <div class="row filters">
       <label class="search"><Search :size="16"/><input v-model="query" type="search" placeholder="搜索印花名称或编号" aria-label="搜索印花编号或名称"></label>
-      <select v-model="origin" aria-label="印花来源"><option value="">全部来源</option><option v-for="(label,key) in origins" :key="key" :value="key">{{label}}</option></select>
+      <label class="filter-select"><span>印花类型</span><select v-model="origin" aria-label="印花类型"><option value="">全部</option><option v-for="(label,key) in printTypes" :key="key" :value="key">{{label}}</option></select></label>
+      <label class="filter-select"><span>审核状态</span><select v-model="designState" aria-label="审核状态"><option value="">全部</option><option value="candidate">待终审</option><option value="approved">已通过</option><option value="rejected">已驳回</option></select></label>
       <select v-model="faceFilter" aria-label="印花面别">
         <option value="">全部面别</option><option value="front">仅正面</option><option value="back">仅背面</option><option value="pair">正背双面</option>
       </select>
@@ -269,10 +269,7 @@ onUnmounted(()=>{
         </div>
       </div>
     </div>
-    <nav class="row statuses" aria-label="印花状态">
-      <button v-for="[key,label] in tabs" :key="key" :aria-pressed="designState===key" @click="designState=key">{{label}}<span>{{counts[key]}}</span></button>
-      <button v-if="lineage" @click="lineage=''"><GitBranch/>来源与衍生<X/></button>
-    </nav>
+    <div v-if="lineage" class="row lineage-filter"><button @click="lineage=''"><GitBranch/>来源与衍生<X/></button></div>
     <div v-if="chosen.length" class="row batch">
       <strong>已选 {{chosen.length}} 套</strong>
       <button :disabled="!canVary" @click="emit('create',variations)"><Sparkles/>批量裂变{{canVary?'':'（最多 20 套）'}}</button>
@@ -402,7 +399,7 @@ onUnmounted(()=>{
 
 <style scoped>
 .library {container:library / inline-size;font-size:13px;padding-top:20px}
-.row,.policy label,.segment,.search,.badge,h4 {display:flex;align-items:center;gap:8px}
+.row,.policy label,.segment,.search,.filter-select,.badge,h4 {display:flex;align-items:center;gap:8px}
 .row {flex-wrap:wrap}
 button,select,.search {border-radius:6px;height:35px;padding:0 12px}
 .library button {font-weight:500;gap:6px;white-space:nowrap}
@@ -411,6 +408,8 @@ button,select,.search {border-radius:6px;height:35px;padding:0 12px}
 .primary:not(:disabled):hover {filter:brightness(1.08)}
 .outline,.segment,select,.search {border:1px solid var(--line);background:var(--cockpit-input)}
 select,.search {color:inherit;font:inherit}
+.filter-select {color:var(--muted);font-size:12px;white-space:nowrap}
+.filter-select select {color:var(--cockpit-text,inherit)}
 .search {color:var(--muted);flex:1;max-width:330px;min-width:190px}
 .search input {width:100%;min-width:0;outline:none;border:none;color:var(--cockpit-text,inherit);background:none}
 .policy,.view {margin-left:auto;gap:18px}
@@ -420,14 +419,11 @@ select,.search {color:inherit;font:inherit}
 .policy input:before {content:'';position:absolute;top:3px;left:3px;width:10px;height:10px;background:var(--cockpit-bg);border-radius:50%}
 .policy input:checked:before {left:15px}
 .filters {margin:18px 0 8px;gap:10px}
+.lineage-filter {margin:-2px 0 14px}
 .view input {width:88px;accent-color:var(--accent);cursor:pointer}
 .segment {gap:1px;padding:2px;border-radius:7px}
 .segment button {padding:0 9px;color:var(--muted);height:29px;border-radius:4px}
 .segment button[aria-pressed=true] {background:var(--soft);color:var(--accent)}
-.statuses {border-bottom:1px solid var(--line);gap:24px;margin-bottom:18px}
-.statuses button {padding:0 2px;height:44px;border-radius:0;color:var(--muted);border-bottom:2px solid transparent}
-.statuses button[aria-pressed=true] {border-color:var(--accent);color:var(--accent)}
-.statuses span {font-size:12px;font-variant-numeric:tabular-nums}
 .batch {position:sticky;top:6px;z-index:5;padding:6px 10px 6px 15px;background:var(--panel);border:1px solid var(--accent);border-radius:8px;margin-bottom:14px;box-shadow:0 4px 18px #0002}
 .batch strong,a,.print-code,.facts button {color:var(--accent)}
 .batch button:last-child {margin-left:auto}
@@ -479,7 +475,6 @@ dialog::backdrop {background:#0009;backdrop-filter:blur(5px)}
 .facts>button {white-space:normal;max-width:100%;height:auto;padding:6px 0}
 @container library (max-width:740px) {
  .policy,.view {margin-left:0;gap:10px}
- .statuses {gap:12px}
  .filters {gap:6px}
  .filters select {padding:0 5px}
  .search {max-width:none}

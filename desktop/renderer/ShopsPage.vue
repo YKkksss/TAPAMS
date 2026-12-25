@@ -20,8 +20,9 @@ const hasStaleSync=computed(()=>shops.value.some(item=>item.sync_stale||!item.la
 function candidateKey(item:Pick<ShopCandidate,'platform'|'site'|'external_shop_id'>){return `${item.platform}\u0000${item.site}\u0000${item.external_shop_id}`}
 function toggleCandidate(item:ShopCandidate){const key=candidateKey(item);selectedKeys.value=selectedKeys.value.includes(key)?selectedKeys.value.filter(value=>value!==key):[...selectedKeys.value,key]}
 function formatDate(value?:string){if(!value)return '未同步'; const date=new Date(value); return Number.isNaN(date.getTime())?'未知':date.toLocaleString('zh-CN',{hour12:false})}
-function authLabel(state:string){const value=state.toLowerCase(); return value==='active'?'已授权':value==='expired'?'已过期':value==='revoked'?'已失效':'待确认'}
-function authClass(state:string){const value=state.toLowerCase(); return value==='active'?'good':value==='expired'||value==='revoked'?'bad':'pending'}
+function hasFutureExpiry(expiresAt?:string):boolean { if(!expiresAt)return false; const time=Date.parse(expiresAt); return Number.isFinite(time)&&time>Date.now() }
+function authLabel(state:string,expiresAt?:string){const value=state.toLowerCase(); if((value==='expired'||value==='revoked')&&hasFutureExpiry(expiresAt))return '状态异常，待核实'; return value==='active'?'已授权':value==='expired'?'已过期':value==='revoked'?'已失效':'待确认'}
+function authClass(state:string,expiresAt?:string){const value=state.toLowerCase(); if((value==='expired'||value==='revoked')&&hasFutureExpiry(expiresAt))return 'pending'; return value==='active'?'good':value==='expired'||value==='revoked'?'bad':'pending'}
 function bindingLabel(shop:Shop){return Object.values(browserBindings.value).some(item=>item.shopId===shop.id)?'已绑定浏览器':'未绑定浏览器'}
 function bindingClass(shop:Shop){return bindingLabel(shop)==='已绑定浏览器'?'good':'pending'}
 function startEdit(shop:Shop){editor.value=shop;draft.value={name:shop.name,enabled:shop.enabled};dialogOpen.value=true;error.value='';notice.value=''}
@@ -82,7 +83,7 @@ onMounted(()=>void load())
    <div v-for="shop in visible" :key="shop.id" class="shop-row" :class="{removed:shop.removed}">
     <div><strong>{{shop.name}}</strong><small>外部店号：<code>{{shop.external_shop_id}}</code></small></div>
     <div><b>{{shop.platform}}</b><small>{{shop.site}}</small></div>
-    <div><span class="status" :class="authClass(shop.auth_state)">{{authLabel(shop.auth_state)}}</span><small>到期：{{formatDate(shop.auth_expires_at)}}</small></div>
+    <div><span class="status" :class="authClass(shop.auth_state,shop.auth_expires_at)">{{authLabel(shop.auth_state,shop.auth_expires_at)}}</span><small>到期：{{formatDate(shop.auth_expires_at)}}</small></div>
     <div><span :class="shop.sync_stale?'status bad':'status good'">{{shop.sync_stale?'已过期':'已同步'}}</span><small>{{formatDate(shop.last_synced_at)}}</small></div>
     <div><span class="status" :class="bindingClass(shop)">{{bindingLabel(shop)}}</span><small>需浏览器操作时使用</small></div>
     <div class="row-actions"><button class="tool" title="编辑本地资料" :aria-label="`编辑 ${shop.name}`" :disabled="shop.removed" @click="startEdit(shop)"><Save/></button><button v-if="shop.removed" class="tool" title="恢复到店铺库" :aria-label="`恢复 ${shop.name}`" @click="restore(shop)"><RotateCcw/></button><button v-else class="tool danger" title="从本工作台移除" :aria-label="`移除 ${shop.name}`" @click="remove(shop)"><Trash2/></button></div>

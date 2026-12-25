@@ -64,6 +64,23 @@ RETURNING id,strategy_id,config,state,total_count,new_count,skipped_count,failed
 	return row, err
 }
 
+func (q *Queries) LockEchoTikStrategy(ctx context.Context, strategyID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 39131))`, strategyID)
+	return err
+}
+
+func (q *Queries) GetActiveEchoTikRun(ctx context.Context, orgID, strategyID pgtype.UUID) (EchoTikRunRow, error) {
+	var row EchoTikRunRow
+	err := q.db.QueryRow(ctx, `
+		SELECT id,strategy_id,config,state,total_count,new_count,skipped_count,failed_count,last_error,created_at,started_at,finished_at
+		FROM app.echotik_collection_runs
+		WHERE org_id=$1 AND strategy_id=$2 AND state IN ('queued','running')
+		ORDER BY created_at DESC,id DESC LIMIT 1`, orgID, strategyID).Scan(
+		&row.ID, &row.StrategyID, &row.Config, &row.State, &row.TotalCount, &row.NewCount,
+		&row.SkippedCount, &row.FailedCount, &row.LastError, &row.CreatedAt, &row.StartedAt, &row.FinishedAt)
+	return row, err
+}
+
 func (q *Queries) UpdateEchoTikRun(ctx context.Context, orgID, id pgtype.UUID, state string, total, fresh, skipped, failed int32, lastError *string, started, finished pgtype.Timestamptz) error {
 	_, err := q.db.Exec(ctx, `UPDATE app.echotik_collection_runs SET state=$3,total_count=$4,new_count=$5,skipped_count=$6,failed_count=$7,last_error=$8,started_at=COALESCE($9,started_at),finished_at=$10,updated_at=clock_timestamp(),row_version=row_version+1 WHERE org_id=$1 AND id=$2`, orgID,id,state,total,fresh,skipped,failed,lastError,started,finished)
 	return err

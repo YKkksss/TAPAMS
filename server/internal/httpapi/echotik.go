@@ -495,6 +495,8 @@ func createEchoTikRun(c *gin.Context, ctx context.Context, sc *identity.Scope, s
 	var in echoTikRunInput
 	if err:=c.ShouldBindJSON(&in); err!=nil{return echoTikRunView{},identity.ErrInput}
 	strategyID,err:=uuid.Parse(in.StrategyID); if err!=nil||strategyID==uuid.Nil{return echoTikRunView{},identity.ErrInput}
+	if err:=sc.Queries().LockEchoTikStrategy(ctx,pgtype.UUID{Bytes:strategyID,Valid:true});err!=nil{return echoTikRunView{},err}
+	if active,activeErr:=sc.Queries().GetActiveEchoTikRun(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},pgtype.UUID{Bytes:strategyID,Valid:true});activeErr==nil{return echoTikRunViewFromRow(active),nil}else if !errors.Is(activeErr,pgx.ErrNoRows){return echoTikRunView{},activeErr}
 	rows,err:=sc.Queries().ListEchoTikStrategies(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true}); if err!=nil{return echoTikRunView{},err}
 	var strategy db.EchoTikStrategyRow
 	for _,row:=range rows {if row.ID.Bytes==strategyID {strategy=row;break}}
@@ -510,7 +512,11 @@ func createEchoTikRun(c *gin.Context, ctx context.Context, sc *identity.Scope, s
 }
 
 func loadEchoTikCredentials(ctx context.Context, sc *identity.Scope, vault *credentialVault) (echoTikCredentials,error) {
-	rows,err:=sc.Queries().ListIntegrationCredentials(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true});if err!=nil{return echoTikCredentials{},err}
+	return loadEchoTikCredentialsFromQueries(ctx, sc.Queries(), pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true}, vault)
+}
+
+func loadEchoTikCredentialsFromQueries(ctx context.Context, queries *db.Queries, orgID pgtype.UUID, vault *credentialVault) (echoTikCredentials,error) {
+	rows,err:=queries.ListIntegrationCredentials(ctx,orgID);if err!=nil{return echoTikCredentials{},err}
 	for _,row:=range rows {if row.Provider!="echotik"||len(row.CredentialCiphertext)==0{continue};fields,err:=vault.open(row.CredentialCiphertext);if err!=nil{return echoTikCredentials{},err};if strings.TrimSpace(fields["username"])==""||strings.TrimSpace(fields["password"])==""{return echoTikCredentials{},identity.ErrInput};return echoTikCredentials{fields["username"],fields["password"]},nil}
 	return echoTikCredentials{},identity.ErrInput
 }

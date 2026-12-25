@@ -111,12 +111,8 @@ function toggleRegion(region:string){
   strategyRegions.value=next.includes(region)?next.filter(item=>item!==region):[...next,region]
   if(!strategyRegions.value.length)strategyRegions.value=['global']
 }
-let scheduleTimer:ReturnType<typeof setInterval>|undefined
 function resetEchoTikSchedule(){
-  if(scheduleTimer)clearInterval(scheduleTimer)
-  scheduleTimer=undefined
-  if(!strategyScheduleEnabled.value||!Number.isFinite(strategyScheduleInterval.value)||strategyScheduleInterval.value<5)return
-  scheduleTimer=setInterval(()=>{if(!busy.value)void startCollection()},strategyScheduleInterval.value*60*1000)
+  // EchoTik 定时任务由服务器 Worker 执行；前端只展示策略状态，不再发起定时采集。
 }
 async function saveStrategy(){
   if(!canSaveStrategy.value||strategySaving.value)return
@@ -324,7 +320,7 @@ async function syncTemuCollection(){
   }catch(error){temuFeedback.value=error instanceof Error?error.message:'读取公共采集箱失败。'}finally{temuBusy.value=false}
 }
 onMounted(()=>{void loadCollection();void loadTemu()})
-onUnmounted(()=>{disposed=true;clearTimeout(timer);if(scheduleTimer)clearInterval(scheduleTimer);if(temuAutomationTimer)clearInterval(temuAutomationTimer)})
+onUnmounted(()=>{disposed=true;clearTimeout(timer);if(temuAutomationTimer)clearInterval(temuAutomationTimer)})
 </script>
 
 <template>
@@ -409,7 +405,7 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer);if(scheduleTimer)clearInterva
         </div>
         <div class="strategy-toolbar">
           <small v-if="!canSaveStrategy" class="strategy-help">当前账号没有修改选品策略的权限。</small>
-          <small v-else class="strategy-help">已采集商品会自动跳过，失败记录可在后续任务中重试；定时任务在工作台运行期间执行。</small>
+          <small v-else class="strategy-help">已采集商品会自动跳过，失败记录可在后续任务中重试；定时任务由服务器后台执行，关闭工作台后仍会继续。</small>
           <button class="primary strategy-save" type="submit" :disabled="!canSaveStrategy||strategySaving"><Save/> {{strategySaving?'保存中…':'保存策略'}}</button>
         </div>
       </form>

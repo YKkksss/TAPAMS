@@ -49,6 +49,11 @@ func run() error {
 			slog.Error("Outbox 发布器退出", "error", err)
 		}
 	}()
+	go func() {
+		if err := httpapi.RunEchoTikScheduler(ctx, services.Postgres); err != nil && !errors.Is(err, context.Canceled) {
+			slog.Error("EchoTik 定时调度器退出", "error", err)
+		}
+	}()
 	server := asynq.NewServerFromRedisClient(services.Redis, asynq.Config{
 		Concurrency: concurrency, Queues: map[string]int{"tapams": 1},
 	})

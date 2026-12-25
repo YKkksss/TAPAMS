@@ -126,7 +126,7 @@ function createSourcing(options) {
     }
     if (!selected.length) return {status:'skipped',complete:false,images:[]};
     const key='extract-'+randomUUID();
-    const task={key,name:selected.length===1?'AI 抠图 · '+selected[0].name:'AI 抠图 · '+selected.length+' 张服装素材',state:'extracting',progress:1,category:'garment',kind:'extract',generationIds:[],extractInput:{items:input.items.map(item=>({id:item.id,revision:item.revision})),face_mode:input.face_mode||'front'}};
+    const task={key,name:selected.length===1?'AI 抠取印花 · '+selected[0].name:'AI 抠取印花 · '+selected.length+' 张服装素材',state:'extracting',progress:1,category:'garment',kind:'extract',generationIds:[],extractInput:{items:input.items.map(item=>({id:item.id,revision:item.revision})),face_mode:input.face_mode||'front'}};
     task.controller=new AbortController();
     const taskSignal=AbortSignal.any([signal,task.controller.signal]);
     jobs.push(task);

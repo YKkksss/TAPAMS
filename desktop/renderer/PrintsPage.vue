@@ -165,8 +165,9 @@ async function reviewDesign(item:Design, decision:'approve'|'reject') {
   try {
     const reply=await window.pod.source<{print_code?:string}>('reviewDesign',{id:item.version_id,body:{decision,reason,request_key:`desktop-${item.version_id}-${decision}`}})
     if (!reply.ok) {
-      if (decision==='reject') rejectError.value=describe(reply.error)
-      else error.value=describe(reply.error)
+      const reason=describe(reply.code||reply.error)
+      if (decision==='reject') rejectError.value=reason
+      else error.value=reason
       return
     }
     if (decision==='reject') rejectDialog.value?.close()

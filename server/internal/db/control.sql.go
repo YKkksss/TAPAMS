@@ -12,7 +12,7 @@ import (
 )
 
 const batchSnapshots = `-- name: BatchSnapshots :many
-SELECT b.id,b.kind,b.state,b.created_at,b.finished_at,b.row_version,
+SELECT b.id,b.kind,b.state,b.selection->>'mode' AS mode,b.created_at,b.finished_at,b.row_version,
  (SELECT jsonb_object_agg(c.state,c.n) FROM
     (SELECT s.state,count(*) n FROM app.steps s WHERE s.org_id=b.org_id AND s.batch_id=b.id GROUP BY s.state) c)::jsonb AS steps,
  (SELECT jsonb_object_agg(d.state,d.n) FROM
@@ -39,6 +39,7 @@ type BatchSnapshotsRow struct {
 	ID           pgtype.UUID
 	Kind         string
 	State        string
+	Mode         string
 	CreatedAt    pgtype.Timestamptz
 	FinishedAt   pgtype.Timestamptz
 	RowVersion   int64
@@ -67,6 +68,7 @@ func (q *Queries) BatchSnapshots(ctx context.Context, arg BatchSnapshotsParams) 
 			&i.ID,
 			&i.Kind,
 			&i.State,
+			&i.Mode,
 			&i.CreatedAt,
 			&i.FinishedAt,
 			&i.RowVersion,

@@ -15,7 +15,9 @@ const attention=computed(()=>props.rows.filter(row=>row.counts.uncertain||row.co
 const shownLocal=computed(()=>filter.value?localAttention.value:localTasks.value)
 const shownRemote=computed(()=>filter.value?attention.value:props.rows)
 const totalAttention=computed(()=>localAttention.value.length+attention.value.length)
-const localKind=(task:{kind?:string;category?:string})=>task.kind==='compose'?'组合贴图':task.kind==='export'?'资料导出':task.kind==='download'?'印花下载':task.kind==='extract'?'印花提取':task.kind==='upload'?'文件上传':task.category==='garment'?'本地处理':'本机任务'
+const localKind=(task:{kind?:string;category?:string})=>task.kind==='compose'?'组合贴图':task.kind==='export'?'资料导出':task.kind==='download'?'印花下载':task.kind==='extract'?'AI 抠取印花':task.kind==='upload'?'文件上传':task.category==='garment'?'本地处理':'本机任务'
+const remoteKind=(row:Batch)=>row.kind==='generate'&&row.mode==='extract'?'AI 抠取印花':kinds[row.kind]||row.kind
+const remoteStepKind=(row:Batch,kind:string)=>row.kind==='generate'&&row.mode==='extract'&&kind==='generate'?'AI 抠取印花':kinds[kind]||kind
 const localStatus=(task:{state:string;error?:string})=>task.error||(task.state==='composing'?'合成中':task.state==='savingDraft'?'保存发布稿':states[task.state]||task.state)
 const publicationStates:Record<string,string>={queued:'待处理',submitting:'提交中',accepted:'已受理',reviewing:'核对中',published:'已发布',failed:'失败',uncertain:'待核实',cancelled:'已取消'}
 const visiblePublications=computed(()=>publications.value.filter(row=>{
@@ -112,11 +114,11 @@ watch(()=>props.rows,()=>{if(props.rows.some(row=>row.kind==='publish'))void loa
     <div v-if="!shownRemote.length" class="task-empty"><Inbox :size="26"/>{{busy?'正在读取批次…':error?'批次数据暂不可用':filter?'暂无待处理批次':'暂无服务端批次'}}</div>
     <div v-else class="remote-list">
       <details v-for="row in shownRemote" :key="row.id" :open="expanded===row.id">
-        <summary @click.prevent="expanded=expanded===row.id?'':row.id"><span><b>{{kinds[row.kind]||row.kind}}</b><small>{{new Date(row.created_at).toLocaleString('zh-CN')}}</small></span><span class="progress">{{row.counts.succeeded}} / {{row.counts.total}} 步</span><span :class="{danger:row.counts.failed||row.counts.uncertain}">{{row.counts.uncertain?'待核实':states[row.state]||row.state}}</span><ChevronDown/></summary>
+        <summary @click.prevent="expanded=expanded===row.id?'':row.id"><span><b>{{remoteKind(row)}}</b><small>{{new Date(row.created_at).toLocaleString('zh-CN')}}</small></span><span class="progress">{{row.counts.succeeded}} / {{row.counts.total}} 步</span><span :class="{danger:row.counts.failed||row.counts.uncertain}">{{row.counts.uncertain?'待核实':states[row.state]||row.state}}</span><ChevronDown/></summary>
          <p>批次编号：{{row.id}}</p><p>待处理 {{row.counts.pending}}　待核实 {{row.counts.uncertain}}　失败 {{row.counts.failed}}　已取消 {{row.counts.cancelled}}</p>
          <button v-if="['created','running'].includes(row.state)" class="task-control" title="取消整个批次" @click="cancelBatch(row)"><X :size="15"/>取消批次</button>
         <button v-if="row.kind==='generate'" @click="$emit('batch',row.id)">查看生成结果</button>
-         <template v-if="canRead&&expanded===row.id"><p v-if="!detail">{{failed?'步骤暂不可用':'正在读取步骤…'}}</p><div v-for="step in detail?.rows" :key="step.id" class="step-row"><p>{{kinds[step.kind]||step.kind}} · {{phases[step.state]||states[step.state]||step.state}} · {{step.progress}}%</p><p v-if="step.error" class="danger step-error">失败原因：{{step.error}}</p><div class="step-actions"><button v-if="step.allowed_actions?.includes('retry')" title="重试步骤" @click="controlStep(step,'retryStep')"><RotateCcw :size="15"/>重试</button><button v-if="step.allowed_actions?.includes('resume')" title="恢复步骤" @click="controlStep(step,'resumeStep')"><RefreshCw :size="15"/>恢复</button></div></div><p v-if="detail?.more">仅显示最近 100 个步骤</p></template>
+         <template v-if="canRead&&expanded===row.id"><p v-if="!detail">{{failed?'步骤暂不可用':'正在读取步骤…'}}</p><div v-for="step in detail?.rows" :key="step.id" class="step-row"><p>{{remoteStepKind(row,step.kind)}} · {{phases[step.state]||states[step.state]||step.state}} · {{step.progress}}%</p><p v-if="step.error" class="danger step-error">失败原因：{{step.error}}</p><div class="step-actions"><button v-if="step.allowed_actions?.includes('retry')" title="重试步骤" @click="controlStep(step,'retryStep')"><RotateCcw :size="15"/>重试</button><button v-if="step.allowed_actions?.includes('resume')" title="恢复步骤" @click="controlStep(step,'resumeStep')"><RefreshCw :size="15"/>恢复</button></div></div><p v-if="detail?.more">仅显示最近 100 个步骤</p></template>
       </details>
     </div>
   </section>

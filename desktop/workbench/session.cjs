@@ -534,7 +534,9 @@ function createSession({origin, version, store, accountStore, deviceKey = random
         }));
     }
     queue = queue.then(() => run(action,input)).then(value => ({ok:true,value}),
-      error => ({ok:false,error:error instanceof Failure ? error.message : 'offline'}));
+      error => ({ok:false,error:error instanceof Failure ? error.message : 'offline',
+        ...(action === 'source' && input?.action === 'reviewDesign' && error instanceof Failure && error.code ? {code:error.code} : {}),
+        ...(action === 'source' && input?.action === 'reviewDesign' && error instanceof Failure && error.detail ? {detail:error.detail} : {})}));
     return queue;
   }
   call.close = () => clear(current);

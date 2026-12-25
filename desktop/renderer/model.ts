@@ -16,7 +16,7 @@ export type Profile = {
   permissions:string[]; label:string; state:string; lastSeen?:string; version:string
 }
 export type Batch = {
-  id:string; kind:string; state:string; created_at:string
+  id:string; kind:string; mode?:string; state:string; created_at:string
   row_version:number
   counts:Record<'total'|'succeeded'|'pending'|'cancelled'|'failed'|'uncertain',number>
 }

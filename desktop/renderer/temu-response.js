@@ -33,6 +33,10 @@ export function collectTemuImageUrls(value, output = [], key = '') {
 /** @param {unknown} value @returns {Record<string, unknown> & {image_urls: string[]}} */
 export function normalizeTemuItem(value) {
   const item = value && typeof value === 'object' ? value : {};
-  const imageUrls = collectTemuImageUrls([item.image_urls, item.detail, item.payload]);
+  // 后端会把对象存储图片转换成签名 URL，这类 URL 不一定带图片后缀或 CDN 域名，不能再按来源域名过滤。
+  const storedImages = Array.isArray(item.image_urls)
+    ? item.image_urls.filter(image => typeof image === 'string' && /^https?:\/\//i.test(image.trim())).map(image => image.trim())
+    : [];
+  const imageUrls = [...new Set([...storedImages, ...collectTemuImageUrls([item.detail, item.payload])])];
   return {...item, image_urls: imageUrls};
 }

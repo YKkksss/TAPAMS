@@ -36,6 +36,7 @@ type Batch struct {
 	ID           uuid.UUID  `json:"id"`
 	Kind         string     `json:"kind"`
 	State        string     `json:"state"`
+	Mode         string     `json:"mode,omitempty"`
 	Steps        Counts     `json:"step_counts"`
 	Publications Counts     `json:"publication_counts"`
 	Created      time.Time  `json:"created_at"`
@@ -105,7 +106,7 @@ func Read(ctx context.Context, sc *identity.Scope, op string, id uuid.UUID, f Fi
 			page.Next = sc.TaskCursor(filter, prev.CreatedAt.Time, prev.ID.Bytes)
 			break
 		}
-		b := Batch{ID: row.ID.Bytes, Kind: row.Kind, State: row.State, Created: row.CreatedAt.Time.UTC(), Version: row.RowVersion, Steps: counts(row.Steps), Publications: counts(row.Publications)}
+		b := Batch{ID: row.ID.Bytes, Kind: row.Kind, Mode: row.Mode, State: row.State, Created: row.CreatedAt.Time.UTC(), Version: row.RowVersion, Steps: counts(row.Steps), Publications: counts(row.Publications)}
 		if row.FinishedAt.Valid {
 			t := row.FinishedAt.Time.UTC()
 			b.Finished = &t

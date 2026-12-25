@@ -58,7 +58,7 @@ func assetHandler(identityService *identity.Service, assetService *assets.Servic
 		case errors.Is(err, assets.ErrIntegrity):
 			fail(c, 422, "ASSET_INTEGRITY_FAILED", "文件完整性核验失败", "reupload")
 		case errors.Is(err, assets.ErrUnsupportedFormat):
-			fail(c, 422, "UNSUPPORTED_IMAGE_FORMAT", "图片格式不支持，目前支持 PNG、JPEG、WebP", "reupload")
+		fail(c, 422, "UNSUPPORTED_IMAGE_FORMAT", "图片格式不支持；桌面端支持 JPEG、PNG、WebP、AVIF、GIF、BMP、TIFF、SVG、HEIC、HEIF，并会在上传前统一转换", "reupload")
 		case errors.Is(err, assets.ErrInvalidImage):
 			fail(c, 422, "INVALID_IMAGE", "图片文件损坏或无法解码", "reupload")
 		case errors.Is(err, assets.ErrImageDimensions):

@@ -1681,7 +1681,7 @@ function variantDraftSummary(): string {
                   </select>
                   <input v-model="materialColor" placeholder="颜色编码（可选）" aria-label="上传素材颜色编码" />
                   <button type="button" :disabled="materialUploading" @click="openMaterialImagePicker"><Upload/>{{ materialUploading ? '上传中…' : '上传商品素材' }}</button>
-                  <input ref="materialImageInput" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" multiple aria-label="选择商品素材" @change="uploadProductMaterials" />
+                  <input ref="materialImageInput" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择商品素材" @change="uploadProductMaterials" />
                 </div>
                 <span class="badge">{{ productMaterials.length }} 张素材</span>
               </div>
@@ -1766,7 +1766,7 @@ function variantDraftSummary(): string {
                 <h2>{{ activeDraft.is_new_set ? '新增模板套系' : `编辑模板套系 · ${activeDraft.set_key}` }}</h2>
                 <span v-if="activeFrozen" class="badge frozen"><Snowflake/>当前版本已冻结，直接保存会被阻止，只能另存新版本</span>
                  <button type="button" :disabled="templateImageUploading || activeFrozen" @click="openTemplateImagePicker"><Upload/>{{ templateImageUploading ? '上传中…' : '上传模板图片' }}</button>
-                 <input ref="templateImageInput" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" multiple aria-label="选择模板图片" @change="uploadTemplateImages" />
+                 <input ref="templateImageInput" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择模板图片" @change="uploadTemplateImages" />
               </div>
               <div class="form-grid">
                 <label>

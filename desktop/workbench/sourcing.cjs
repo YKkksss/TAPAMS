@@ -63,8 +63,8 @@ function createSourcing(options) {
     } catch (e) {
       job.state=cancel.aborted?'cancelled':'failed';
       job.error=({
-        unsupported_format:'图片格式不支持，目前支持 PNG、JPEG、WebP',
-        UNSUPPORTED_IMAGE_FORMAT:'图片格式不支持，目前支持 PNG、JPEG、WebP',
+        unsupported_format:'图片格式不支持；支持 JPEG、PNG、WebP、AVIF、GIF、BMP、TIFF、SVG、HEIC、HEIF，其他格式请转换后重试',
+        UNSUPPORTED_IMAGE_FORMAT:'图片格式不支持；支持 JPEG、PNG、WebP、AVIF、GIF、BMP、TIFF、SVG、HEIC、HEIF，其他格式请转换后重试',
         invalid_file:'文件为空或无法读取',
         invalid_image:'图片文件损坏或无法解码',
         INVALID_IMAGE:'图片文件损坏或无法解码',

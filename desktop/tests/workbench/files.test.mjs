@@ -90,3 +90,12 @@ test('模板目录导入复用同一套私有资产完整上传流程',async t=>
   assert.equal(result.id,states.at(-1).id)
   assert.equal(states.at(-1).state,'ready')
 })
+test('AVIF 图片上传前转换为 PNG',async t=>{
+  const {transfer,model,source,states}=await setup(t)
+  const png=await sharp({create:{width:8,height:8,channels:3,background:'#abc'}}).png().toBuffer()
+  await fs.writeFile(source,await sharp(png).avif().toBuffer())
+  const result=await transfer.uploadPath(source,'source')
+  assert.equal(result.state,'ready')
+  assert.equal(model.meta.mime_type,'image/png')
+  assert.equal(states.at(-1).state,'ready')
+})

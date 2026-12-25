@@ -1,6 +1,7 @@
 const {randomUUID, createHash} = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs/promises');
+const sharp = require('sharp');
 const {uuid} = require('./executor.cjs');
 
 const limit = 64 * 1024 * 1024;
@@ -15,6 +16,32 @@ function mime(data) {
   const error = Error('unsupported_format');
   error.code = 'unsupported_format';
   throw error;
+}
+
+async function normalizeImage(data) {
+  try {
+    return {data, mime_type:mime(data)};
+  } catch (error) {
+    if (error?.code !== 'unsupported_format') throw error;
+    try {
+      // libvips 解码 AVIF、HEIC/HEIF、TIFF、BMP、GIF、SVG 等格式，统一输出无损 PNG。
+      // 动画图片只取第一帧，避免把动图作为单张印花提交。
+      const converted = await sharp(data, {animated:false, limitInputPixels:32000000})
+        .png()
+        .toBuffer();
+      if (!converted.length || converted.length > limit) {
+        const sizeError = Error('size_limit');
+        sizeError.code = 'size_limit';
+        throw sizeError;
+      }
+      return {data:converted, mime_type:'image/png'};
+    } catch (convertError) {
+      if (convertError?.code === 'size_limit') throw convertError;
+      const formatError = Error('unsupported_format');
+      formatError.code = 'unsupported_format';
+      throw formatError;
+    }
+  }
 }
 
 function createFiles({api, signal, dialogs, update, storageOrigin, transport = fetch, source}) {
@@ -62,10 +89,12 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
       data = Buffer.alloc(stat.size);
       verify((await file.read(data)).bytesRead === data.length);
     } finally { await file.close(); }
+    const normalized = await normalizeImage(data);
+    data = normalized.data;
     const digest = sha(data);
     verify(!job.meta || job.meta.sha256 === digest);
     // 任务类型（如 upload）只用于任务中心，不能作为服务端资产类型。
-    job.meta = {kind:job.assetKind || 'source',mime_type:mime(data),size_bytes:data.length,sha256:digest};
+    job.meta = {kind:job.assetKind || 'source',mime_type:normalized.mime_type,size_bytes:data.length,sha256:digest};
     const opts = {signal:cancel};
     if (source && await source.exists(digest,opts)) return;
     let status;

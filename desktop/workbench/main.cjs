@@ -57,7 +57,7 @@ async function start() {
       },
       async multiple() {
         const result=await dialog.showOpenDialog(win,{title:'上传本地素材',properties:['openFile','multiSelections'],
-          filters:[{name:'图片',extensions:['png','jpg','jpeg']}]});
+          filters:[{name:'图片',extensions:['png','jpg','jpeg','webp','avif','gif','bmp','tif','tiff','svg','heic','heif']},{name:'所有文件',extensions:['*']}]});
         return result.canceled ? [] : result.filePaths;
       },
       async templateDirectory() {
@@ -69,7 +69,7 @@ async function start() {
       },
       async open() {
         const result = await dialog.showOpenDialog(win,{title:'上传素材',properties:['openFile'],
-          filters:[{name:'图片',extensions:['png','jpg','jpeg']}]});
+          filters:[{name:'图片',extensions:['png','jpg','jpeg','webp','avif','gif','bmp','tif','tiff','svg','heic','heif']},{name:'所有文件',extensions:['*']}]});
         return result.canceled ? null : result.filePaths[0];
       },
       async save(defaultPath) {

@@ -91,7 +91,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
     if (options.key) headers['Idempotency-Key'] = options.key;
     if (options.ifMatch) headers['If-Match'] = options.ifMatch;
     const signals = options.signal ? [options.signal] : [];
-    if (!options.stream) signals.push(AbortSignal.timeout(path === '/temu/recover' ? 120000 : path.startsWith('/assets/') ? 35000 : 8000));
+    if (!options.stream) signals.push(AbortSignal.timeout(path === '/temu/recover' ? 120000 : path.startsWith('/temu/items') ? 60000 : path.startsWith('/assets/') ? 35000 : 8000));
     const started = performance.now();
     const response = await transport(origin + '/api/v1' + path, {
       method, headers, body: JSON.stringify(body), redirect:'error', signal:AbortSignal.any(signals)

@@ -225,7 +225,7 @@ async function loadTemu(){
   if(result.ok){
     const raw=(result.value as {items?:unknown}|undefined)?.items
     temuItems.value=(Array.isArray(raw)?raw:[]).map(item=>normalizeTemuItem(item) as TemuItem)
-  }
+  }else error.value=result.detail||result.error||'Temu 商品列表暂时无法读取，请稍后刷新。'
 }
 async function openTemuSearch(){
   if(!temuBrowserKey.value){temuFeedback.value='请先在设置中绑定妙手浏览器。';return}

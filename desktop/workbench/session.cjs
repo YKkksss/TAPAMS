@@ -318,6 +318,14 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       check(valid(input) && input.length <= 64);
       return await authorized('/integrations/config/' + encodeURIComponent(input), 'DELETE');
     }
+    if (action === 'generalAI') {
+      const params = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+      check(typeof params.prompt === 'string' && params.prompt.trim().length > 0 && params.prompt.length <= 12000);
+      check(params.image_data_url === undefined || (typeof params.image_data_url === 'string' && params.image_data_url.length <= 18 * 1024 * 1024));
+      check(params.max_tokens === undefined || (Number.isSafeInteger(params.max_tokens) && params.max_tokens > 0 && params.max_tokens <= 4000));
+      check(params.temperature === undefined || (typeof params.temperature === 'number' && params.temperature >= 0 && params.temperature <= 2));
+      return await authorized('/ai/general/chat', 'POST', params, {key:randomUUID(), timeoutMs:120000});
+    }
     if (action === 'echotik') {
       check(['strategies','saveStrategy','createRun','getRun','items','item','extract','link'].includes(input?.action));
       // EchoTik 的最终权限由服务端按当前会话角色校验。这里不再使用桌面进程

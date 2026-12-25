@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('pod', {
   temu: (action, params) => ipcRenderer.invoke('pod:temu', {action, params}),
   saveIntegration: (provider, fields) => ipcRenderer.invoke('pod:saveIntegration',{provider,fields}),
   deleteIntegration: provider => ipcRenderer.invoke('pod:deleteIntegration',provider),
+  generalAI: params => ipcRenderer.invoke('pod:generalAI',params),
   catalog: (action, params) => ipcRenderer.invoke('pod:catalog',{action,params}),
   catalogFile: (file, params) => ipcRenderer.invoke('pod:catalogFile',{path:webUtils.getPathForFile(file),params})
   ,shops: (action, params) => ipcRenderer.invoke('pod:shops',{action,params})

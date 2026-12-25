@@ -101,6 +101,7 @@ type integrationDefinition struct {
 var integrationDefinitions = []integrationDefinition{
 	{Provider: "echotik", Label: "EchoTik 选品数据", AuthMode: "basic", BaseURL: "https://open.echotik.live/api/v3", Fields: []string{"username", "password"}, Required: []string{"username", "password"}, Note: "官方 Basic Authentication；服务端按接口路径调用 /api/v3。"},
 	{Provider: "image_generation", Label: "算舟 AI 生图", AuthMode: "api_key", Fields: []string{"api_key"}, Required: []string{"api_key"}, Note: "算舟专用图片 API Key，公司成员共享。仅明确提交真实模型任务时产生调用。"},
+	{Provider: "suanzhou_general", Label: "算舟通用 AI 配置", AuthMode: "api_key", BaseURL: "https://api.suanzhou.vip/v1", Fields: []string{"api_key"}, Required: []string{"api_key"}, Note: "通用文本与视觉 AI，公司成员共享。支持纯文本、图片分析和图片+文字请求，密钥只在服务端使用。"},
 	{Provider: "ip_detection", Label: "第三方 IP 侵权检测", AuthMode: "api_key", Fields: []string{"api_key"}, Required: []string{"api_key"}, Note: "供应商确定后由服务端适配器配置请求地址，前端只填写密钥。"},
 	{Provider: "miaoshou", Label: "妙手 ERP", AuthMode: "app_secret", Fields: []string{"app_key", "app_secret"}, Required: []string{"app_key", "app_secret"}, Note: "妙手的 AppKey/AppSecret 由服务端适配器使用，前端不暴露签名细节。"},
 }

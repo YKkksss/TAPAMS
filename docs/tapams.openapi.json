@@ -69,6 +69,11 @@
       "name": "审计与用量",
       "description": "面向管理员的只读排障和调用统计，不是二期计费接口。"
     }
+    ,
+    {
+      "name": "AI 能力",
+      "description": "组织级通用文本与视觉 AI 能力。"
+    }
   ],
   "paths": {
     "/accounts": {
@@ -721,7 +726,7 @@
       }
     },
     "/integrations/config/{provider}": {
-      "parameters": [{"name": "provider", "in": "path", "required": true, "schema": {"type": "string", "enum": ["echotik", "image_generation", "ip_detection", "miaoshou"]}}],
+      "parameters": [{"name": "provider", "in": "path", "required": true, "schema": {"type": "string", "enum": ["echotik", "image_generation", "suanzhou_general", "ip_detection", "miaoshou"]}}],
       "put": {
         "tags": ["第三方服务配置"],
         "summary": "保存组织共享 API 凭据",
@@ -742,6 +747,44 @@
         "operationId": "deleteIntegrationSettings",
         "x-actor": "管理员或操作员",
         "responses": {"200": {"description": "成功，仅返回状态"}, "401": {"$ref": "#/components/responses/Error401"}, "403": {"$ref": "#/components/responses/Error403"}}
+      }
+    },
+    "/ai/general/chat": {
+      "post": {
+        "tags": ["AI 能力"],
+        "summary": "调用算舟通用 AI",
+        "description": "使用组织级加密保存的算舟通用 AI 密钥，支持纯文本、图片分析和图片加文字请求。图片只接受服务端已接收的 PNG/JPEG/WebP Data URL，不接受外部 URL。",
+        "operationId": "generalAIChat",
+        "x-actor": "已登录成员",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["prompt"],
+                "properties": {
+                  "prompt": {"type": "string", "minLength": 1, "maxLength": 12000},
+                  "image_data_url": {"type": "string", "description": "可选的 PNG/JPEG/WebP Base64 Data URL，服务端限制解码后不超过 12 MB"},
+                  "max_tokens": {"type": "integer", "minimum": 1, "maximum": 4000, "default": 1200},
+                  "temperature": {"type": "number", "minimum": 0, "maximum": 2, "default": 0}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "模型返回内容",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GeneralAIResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/Error400"},
+          "401": {"$ref": "#/components/responses/Error401"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "409": {"description": "未配置算舟通用 AI 密钥"},
+          "502": {"description": "算舟通用 AI 暂时不可用"}
+        }
       }
     },
     "/shop-options": {
@@ -13706,6 +13749,17 @@
             "format": "int64",
             "minimum": 1
           }
+        }
+      },
+      "GeneralAIResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["content"],
+        "properties": {
+          "id": {"type": "string"},
+          "content": {"type": "string"},
+          "finish_reason": {"type": "string"},
+          "usage": {"type": "object", "additionalProperties": true}
         }
       },
       "UsagePage": {

@@ -75,6 +75,7 @@ export type IntegrationConfig = {
   provider:string; label:string; auth_mode:string; base_url?:string; fields:string[]; required:string[]; note:string
   configured:boolean; state:string; updated_at?:string; credential_fields:IntegrationField[]
 }
+export type GeneralAIResult = {id:string;content:string;finish_reason?:string;usage?:Record<string,unknown>}
 export type CreativePromptSettings = {cutout_prompt:string;variation_prompt:string;updated_at?:string}
 export type EchoTikStrategy = {id:string;name:string;config:{regions:string[];keywords:string[];boards:string[];target_count:number;max_pages:number;skip_collected:boolean;exclude_terms:string[];new_days:number;schedule_enabled?:boolean;schedule_interval_minutes?:number};enabled:boolean;updated_at?:string}
 export type EchoTikRun = {id:string;strategy_id:string;state:string;total_count:number;new_count:number;skipped_count:number;failed_count:number;last_error?:string;created_at?:string;started_at?:string;finished_at?:string}
@@ -110,6 +111,7 @@ declare global {
       temu(action:'items'|'item'|'createRun'|'getRun'|'updateRun'|'saveItem'|'recover'|'extract',params?:unknown):Promise<Result<unknown>>
       saveIntegration(provider:string,fields:Record<string,string>):Promise<Result<IntegrationConfig>>
       deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
+      generalAI(params:{prompt:string;image_data_url?:string;max_tokens?:number;temperature?:number}):Promise<Result<GeneralAIResult>>
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
       catalogFile(file:File,params?:unknown):Promise<Result<unknown>>
       shops(action:'list'|'candidates'|'create'|'select'|'update'|'delete'|'restore'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|ShopCandidate[]|{candidates:ShopCandidate[];count:number;refreshed?:number;targets?:number;warnings?:string[];synced_at?:string}|{id:string;removed:boolean;count?:number;restored?:number;platform?:string;site?:string}>>

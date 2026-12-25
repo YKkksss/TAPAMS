@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"tapams/server/internal/assets"
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
 )
@@ -93,19 +94,19 @@ type temuItemInput struct {
 	LastError string `json:"last_error"`
 }
 
-func registerTemu(r *gin.Engine, service *identity.Service) {
+func registerTemu(r *gin.Engine, service *identity.Service, assetService *assets.Service) {
 	group := r.Group("/api/v1/temu")
-	group.GET("/items", temuHandler(service, "listItems"))
-	group.GET("/items/:id", temuHandler(service, "getItem"))
-	group.POST("/items", temuHandler(service, "saveItem"))
-	group.POST("/runs", temuHandler(service, "createRun"))
-	group.GET("/runs/:id", temuHandler(service, "getRun"))
-	group.PATCH("/runs/:id", temuHandler(service, "updateRun"))
+	group.GET("/items", temuHandler(service, assetService, "listItems"))
+	group.GET("/items/:id", temuHandler(service, assetService, "getItem"))
+	group.POST("/items", temuHandler(service, assetService, "saveItem"))
+	group.POST("/runs", temuHandler(service, assetService, "createRun"))
+	group.GET("/runs/:id", temuHandler(service, assetService, "getRun"))
+	group.PATCH("/runs/:id", temuHandler(service, assetService, "updateRun"))
 }
 
-func temuHandler(service *identity.Service, op string) gin.HandlerFunc {
+func temuHandler(service *identity.Service, assetService *assets.Service, op string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
 		defer cancel()
 		raw, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 		permission := map[string]string{"listItems":"listTemuItems", "getItem":"getTemuItem", "saveItem":"saveTemuCollection", "createRun":"runTemuCollection", "getRun":"getTemuRun", "updateRun":"runTemuCollection"}[op]
@@ -113,9 +114,9 @@ func temuHandler(service *identity.Service, op string) gin.HandlerFunc {
 		err := service.Authorized(ctx, raw, c.Writer.Header().Get("X-Request-ID"), permission, func(sc *identity.Scope) error {
 			var err error
 			switch op {
-			case "listItems": output, err = listTemuItems(ctx, sc, c)
-			case "getItem": output, err = getTemuItem(ctx, sc, c.Param("id"))
-			case "saveItem": output, err = saveTemuItem(c, ctx, sc)
+			case "listItems": output, err = listTemuItems(ctx, sc, assetService, c)
+			case "getItem": output, err = getTemuItem(ctx, sc, assetService, c.Param("id"))
+			case "saveItem": output, err = saveTemuItem(c, ctx, sc, assetService)
 			case "createRun": output, err = createTemuRun(c, ctx, sc)
 			case "getRun": output, err = getTemuRun(ctx, sc, c.Param("id"))
 			case "updateRun": output, err = updateTemuRun(c, ctx, sc, c.Param("id"))
@@ -160,19 +161,71 @@ func updateTemuRun(c *gin.Context, ctx context.Context, sc *identity.Scope, rawI
 	row,err:=sc.Queries().GetTemuRun(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},pgtype.UUID{Bytes:id,Valid:true});if err!=nil{return temuRunView{},err};return temuRunViewFromRow(row),nil
 }
 
-func saveTemuItem(c *gin.Context, ctx context.Context, sc *identity.Scope) (temuItemView, error) {
+func saveTemuItem(c *gin.Context, ctx context.Context, sc *identity.Scope, assetService *assets.Service) (temuItemView, error) {
 	var in temuItemInput
 	if c.ShouldBindJSON(&in) != nil || strings.TrimSpace(in.SourceItemID)=="" { return temuItemView{}, identity.ErrInput }
 	allowed:=map[string]bool{"candidate":true,"submitted_to_plugin":true,"waiting_collection_box":true,"fetching_detail":true,"downloading_images":true,"completed":true,"failed":true,"needs_review":true}
 	if !allowed[in.Status] { return temuItemView{}, identity.ErrInput }
 	id:=uuid.New(); var err error; if strings.TrimSpace(in.ID)!="" {id,err=uuid.Parse(in.ID);if err!=nil||id==uuid.Nil{return temuItemView{},identity.ErrInput}}
-	row,err:=sc.Queries().UpsertTemuItem(ctx,pgtype.UUID{Bytes:id,Valid:true},pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},strings.TrimSpace(in.SourceItemID),strings.TrimSpace(in.Title),strings.TrimSpace(in.SourceURL),strings.TrimSpace(in.Region),strings.TrimSpace(in.Keyword),strings.TrimSpace(in.CollectionBoxDetailID),in.Status,strings.TrimSpace(in.MatchMethod),in.MatchConfidence,parseJSON(in.Payload,[]byte("{}")),parseJSON(in.Detail,[]byte("{}")),mustJSONImages(in.ImageURLs),optionalError(in.LastError));if err!=nil{return temuItemView{},err};return temuItemViewFromRow(row),nil
+	imageKeys, imageErr := persistTemuImages(ctx, sc, assetService, in.ImageURLs)
+	if imageErr != nil {
+		in.Status = "needs_review"
+		in.LastError = "图片保存到对象存储失败：" + imageErr.Error()
+	}
+	row,err:=sc.Queries().UpsertTemuItem(ctx,pgtype.UUID{Bytes:id,Valid:true},pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},strings.TrimSpace(in.SourceItemID),strings.TrimSpace(in.Title),strings.TrimSpace(in.SourceURL),strings.TrimSpace(in.Region),strings.TrimSpace(in.Keyword),strings.TrimSpace(in.CollectionBoxDetailID),in.Status,strings.TrimSpace(in.MatchMethod),in.MatchConfidence,parseJSON(in.Payload,[]byte("{}")),parseJSON(in.Detail,[]byte("{}")),mustJSONImages(imageKeys),optionalError(in.LastError));if err!=nil{return temuItemView{},err};return temuItemViewFromRow(ctx,sc,assetService,row)
+}
+
+func persistTemuImages(ctx context.Context, sc *identity.Scope, assetService *assets.Service, values []string) ([]string, error) {
+	if assetService == nil { return values, nil }
+	keys := make([]string, 0, len(values))
+	var firstErr error
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" { continue }
+		if strings.HasPrefix(value, "org/") { keys = append(keys, value); continue }
+		key, err := assetService.SaveRemoteImage(ctx, sc.OrganizationID(), value)
+		if err != nil { if firstErr == nil { firstErr = err }; continue }
+		keys = append(keys, key)
+	}
+	if len(keys) == 0 && len(values) > 0 && firstErr != nil { return keys, firstErr }
+	return keys, firstErr
 }
 
 func mustJSONImages(values []string) []byte { if values==nil {values=[]string{}}; data,_:=json.Marshal(values); return data }
 func optionalError(value string) *string { value=strings.TrimSpace(value);if value==""{return nil};return &value }
-func listTemuItems(ctx context.Context, sc *identity.Scope, c *gin.Context) (gin.H,error) { limit,e:=strconv.Atoi(c.DefaultQuery("limit","40"));if e!=nil||limit<1||limit>100{return nil,identity.ErrInput};offset,e:=strconv.Atoi(c.DefaultQuery("offset","0"));if e!=nil||offset<0{return nil,identity.ErrInput};rows,err:=sc.Queries().ListTemuItems(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},int32(limit),int32(offset));if err!=nil{return nil,err};items:=make([]temuItemView,0,len(rows));for _,row:=range rows{items=append(items,temuItemViewFromRow(row))};return gin.H{"items":items,"limit":limit,"offset":offset},nil }
-func getTemuItem(ctx context.Context, sc *identity.Scope, raw string) (temuItemView,error) {id,err:=uuid.Parse(raw);if err!=nil||id==uuid.Nil{return temuItemView{},identity.ErrInput};row,err:=sc.Queries().GetTemuItem(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},pgtype.UUID{Bytes:id,Valid:true});if err!=nil{return temuItemView{},err};return temuItemViewFromRow(row),nil}
+func listTemuItems(ctx context.Context, sc *identity.Scope, assetService *assets.Service, c *gin.Context) (gin.H,error) { limit,e:=strconv.Atoi(c.DefaultQuery("limit","40"));if e!=nil||limit<1||limit>100{return nil,identity.ErrInput};offset,e:=strconv.Atoi(c.DefaultQuery("offset","0"));if e!=nil||offset<0{return nil,identity.ErrInput};rows,err:=sc.Queries().ListTemuItems(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},int32(limit),int32(offset));if err!=nil{return nil,err};items:=make([]temuItemView,0,len(rows));for _,row:=range rows{item,e:=temuItemViewFromRow(ctx,sc,assetService,row);if e!=nil{return nil,e};items=append(items,item)};return gin.H{"items":items,"limit":limit,"offset":offset},nil }
+func getTemuItem(ctx context.Context, sc *identity.Scope, assetService *assets.Service, raw string) (temuItemView,error) {id,err:=uuid.Parse(raw);if err!=nil||id==uuid.Nil{return temuItemView{},identity.ErrInput};row,err:=sc.Queries().GetTemuItem(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},pgtype.UUID{Bytes:id,Valid:true});if err!=nil{return temuItemView{},err};return temuItemViewFromRow(ctx,sc,assetService,row)}
 func getTemuRun(ctx context.Context, sc *identity.Scope, raw string) (temuRunView,error) {id,err:=uuid.Parse(raw);if err!=nil||id==uuid.Nil{return temuRunView{},identity.ErrInput};row,err:=sc.Queries().GetTemuRun(ctx,pgtype.UUID{Bytes:sc.OrganizationID(),Valid:true},pgtype.UUID{Bytes:id,Valid:true});if err!=nil{return temuRunView{},err};return temuRunViewFromRow(row),nil}
 func temuRunViewFromRow(row db.TemuRunRow) temuRunView {return temuRunView{ID:uuid.UUID(row.ID.Bytes).String(),BrowserKey:row.BrowserKey,Keyword:row.Keyword,Region:row.Region,State:row.State,TargetCount:row.TargetCount,TotalCount:row.TotalCount,NewCount:row.NewCount,SkippedCount:row.SkippedCount,FailedCount:row.FailedCount,LastError:valueString(row.LastError),CreatedAt:formatTime(row.CreatedAt),StartedAt:formatTime(row.StartedAt),FinishedAt:formatTime(row.FinishedAt)}}
-func temuItemViewFromRow(row db.TemuItemRow) temuItemView {var images []string;_ = json.Unmarshal(row.ImageURLs,&images);return temuItemView{ID:uuid.UUID(row.ID.Bytes).String(),Platform:row.Platform,Channel:row.Channel,SourceItemID:row.SourceItemID,Title:row.Title,SourceURL:row.SourceURL,Region:row.Region,Keyword:row.Keyword,CollectionBoxDetailID:row.CollectionBoxDetailID,Status:row.Status,MatchMethod:row.MatchMethod,MatchConfidence:row.MatchConfidence,Payload:json.RawMessage(row.Payload),Detail:json.RawMessage(row.Detail),ImageURLs:images,LastError:valueString(row.LastError),FailureCount:row.FailureCount,FirstSeenAt:formatTime(row.FirstSeenAt),LastSeenAt:formatTime(row.LastSeenAt),CollectedAt:formatTime(row.CollectedAt),Created:row.Created}}
+func temuItemViewFromRow(ctx context.Context, sc *identity.Scope, assetService *assets.Service, row db.TemuItemRow) (temuItemView, error) {
+	var images []string
+	_ = json.Unmarshal(row.ImageURLs, &images)
+	prefix := "org/" + sc.OrganizationID().String() + "/"
+	if assetService != nil {
+		migrated := make([]string, 0, len(images))
+		changed := false
+		for _, value := range images {
+			if strings.HasPrefix(value, prefix) {
+				migrated = append(migrated, value)
+				continue
+			}
+			key, err := assetService.SaveRemoteImage(ctx, sc.OrganizationID(), value)
+			if err != nil { continue }
+			migrated = append(migrated, key)
+			changed = true
+		}
+		if changed {
+			encoded, _ := json.Marshal(migrated)
+			if err := sc.Queries().UpdateTemuItemImages(ctx, pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, row.ID, encoded); err != nil { return temuItemView{}, err }
+			images = migrated
+		}
+	}
+	for i, key := range images {
+		if assetService != nil && strings.HasPrefix(key, prefix) {
+			signed, err := assetService.SignedURL(ctx, key)
+			if err != nil { return temuItemView{}, err }
+			images[i] = signed
+		}
+	}
+	return temuItemView{ID:uuid.UUID(row.ID.Bytes).String(),Platform:row.Platform,Channel:row.Channel,SourceItemID:row.SourceItemID,Title:row.Title,SourceURL:row.SourceURL,Region:row.Region,Keyword:row.Keyword,CollectionBoxDetailID:row.CollectionBoxDetailID,Status:row.Status,MatchMethod:row.MatchMethod,MatchConfidence:row.MatchConfidence,Payload:json.RawMessage(row.Payload),Detail:json.RawMessage(row.Detail),ImageURLs:images,LastError:valueString(row.LastError),FailureCount:row.FailureCount,FirstSeenAt:formatTime(row.FirstSeenAt),LastSeenAt:formatTime(row.LastSeenAt),CollectedAt:formatTime(row.CollectedAt),Created:row.Created},nil
+}

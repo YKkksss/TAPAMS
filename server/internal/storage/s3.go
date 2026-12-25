@@ -230,6 +230,23 @@ func (s *Store) SavePNG(ctx context.Context, key string, data []byte) error {
 	return err
 }
 
+// Put 写入已经由业务层校验过的对象，保留原始图片格式和 MIME 类型。
+func (s *Store) Put(ctx context.Context, key, contentType string, data []byte) error {
+	if key == "" || contentType == "" || len(data) == 0 {
+		return errors.New("对象写入参数无效")
+	}
+	if int64(len(data)) > s.MaxObjectBytes() {
+		return errors.New("对象超出容量限制")
+	}
+	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(s.bucket),
+		Key:         aws.String(key),
+		Body:        bytes.NewReader(data),
+		ContentType: aws.String(contentType),
+	})
+	return err
+}
+
 func (s *Store) Delete(ctx context.Context, key string) error {
 	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(s.bucket),

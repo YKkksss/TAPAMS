@@ -89,3 +89,8 @@ FROM app.temu_items WHERE org_id=$1 AND id=$2`, orgID,id).
 		Scan(&row.ID,&row.OrgID,&row.Platform,&row.Channel,&row.SourceItemID,&row.Title,&row.SourceURL,&row.Region,&row.Keyword,&row.CollectionBoxDetailID,&row.Status,&row.MatchMethod,&row.MatchConfidence,&row.Payload,&row.Detail,&row.ImageURLs,&row.LastError,&row.FailureCount,&row.FirstSeenAt,&row.LastSeenAt,&row.CollectedAt,&row.CreatedAt,&row.UpdatedAt)
 	return row, err
 }
+
+func (q *Queries) UpdateTemuItemImages(ctx context.Context, orgID, id pgtype.UUID, imageURLs []byte) error {
+	_, err := q.db.Exec(ctx, `UPDATE app.temu_items SET image_urls=$3,updated_at=clock_timestamp() WHERE org_id=$1 AND id=$2`, orgID, id, imageURLs)
+	return err
+}

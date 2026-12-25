@@ -44,6 +44,18 @@ type Service struct{ store *storage.Store }
 
 func New(store *storage.Store) *Service { return &Service{store: store} }
 
+// SaveRemoteImage 下载并保存第三方图片，返回内部对象键。
+func (s *Service) SaveRemoteImage(ctx context.Context, org uuid.UUID, sourceURL string) (string, error) {
+	return s.saveRemoteImage(ctx, org, sourceURL)
+}
+
+// SignedURL 为内部对象键生成短时下载地址。
+func (s *Service) SignedURL(ctx context.Context, key string) (string, error) {
+	if s == nil || s.store == nil || strings.TrimSpace(key) == "" { return "", ErrUnavailable }
+	value, _, err := s.store.GetURL(ctx, key)
+	return value, err
+}
+
 type UploadRequest struct {
 	Kind      string `json:"kind"`
 	MimeType  string `json:"mime_type"`

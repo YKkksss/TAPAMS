@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -31,13 +30,63 @@ type shopWrite struct {
 
 func registerShops(r *gin.Engine, service *identity.Service) {
 	r.GET("/api/v1/shops", shopHandler(service, "list"))
+	r.GET("/api/v1/shops/candidates", shopHandler(service, "candidates"))
 	r.POST("/api/v1/shops", shopHandler(service, "create"))
+	r.POST("/api/v1/shops/select", shopHandler(service, "select"))
 	r.PUT("/api/v1/shops/:id", shopHandler(service, "update"))
 	r.DELETE("/api/v1/shops/:id", shopHandler(service, "delete"))
+	r.POST("/api/v1/shops/:id/restore", shopHandler(service, "restore"))
 	r.POST("/api/v1/shops/sync", shopHandler(service, "sync"))
 	r.GET("/api/v1/miaoshou/category-tree", miaoshouCategoryTreeHandler(service))
 	r.GET("/api/v1/miaoshou/category-metadata", miaoshouMetadataHandler(service))
 	r.GET("/api/v1/miaoshou/collect-box/:detail_id/shop/:shop_id", miaoshouCollectBoxDetailHandler(service))
+}
+
+type shopSyncTarget struct{ Platform, Site string }
+
+var defaultShopSyncTargets = []shopSyncTarget{
+	{Platform: "tiktok", Site: "TH"},
+	{Platform: "shopee", Site: "TH"},
+	{Platform: "pddkj", Site: "PDDKJ"},
+}
+
+type shopCandidateRequest struct {
+	Platform       string `json:"platform"`
+	Site           string `json:"site"`
+	ExternalShopID string `json:"external_shop_id"`
+	Restore        bool   `json:"restore"`
+}
+
+func shopKey(platform, site, externalID string) string {
+	return strings.ToLower(strings.TrimSpace(platform)) + "\x00" + strings.ToLower(strings.TrimSpace(site)) + "\x00" + strings.TrimSpace(externalID)
+}
+
+func shopCandidateFromRemote(remote miaoshou.Shop, target shopSyncTarget, local map[string]db.ShopRow) map[string]any {
+	platform, site := strings.TrimSpace(remote.Platform), strings.TrimSpace(remote.Site)
+	if platform == "" { platform = target.Platform }
+	if site == "" { site = target.Site }
+	item := map[string]any{
+		"platform": platform, "site": site, "external_shop_id": remote.ExternalID,
+		"name": remote.Name, "auth_state": normalizeShopState(remote.Status),
+		"auth_expires_at": remote.ExpiresAt, "last_auth_at": remote.LastAuthAt,
+		"selected": false, "removed": false,
+	}
+	if row, ok := local[shopKey(platform, site, remote.ExternalID)]; ok {
+		item["selected"] = row.RemovedAt == nil
+		item["removed"] = row.RemovedAt != nil
+		item["local_id"] = row.ID
+		item["row_version"] = row.RowVersion
+	}
+	return item
+}
+
+func shopTargetsFromRequest(platform, site string) []shopSyncTarget {
+	platform, site = strings.TrimSpace(platform), strings.TrimSpace(site)
+	if platform == "" || strings.EqualFold(platform, "all") { return append([]shopSyncTarget(nil), defaultShopSyncTargets...) }
+	if site == "" {
+		for _, target := range defaultShopSyncTargets { if target.Platform == platform { return []shopSyncTarget{target} } }
+	}
+	return []shopSyncTarget{{Platform: platform, Site: site}}
 }
 
 func miaoshouCategoryTreeHandler(auth *identity.Service) gin.HandlerFunc {
@@ -129,7 +178,7 @@ func shopHandler(auth *identity.Service, op string) gin.HandlerFunc {
 		_, token, ok := strings.Cut(c.GetHeader("Authorization"), " ")
 		if !ok || token == "" { fail(c,401,"SESSION_EXPIRED","会话无效或已过期","refresh"); return }
 		permission := "listCatalog"
-		if op != "list" { permission = "manageCatalog" }
+		if op != "list" && op != "candidates" { permission = "manageCatalog" }
 		var output any
 		err := auth.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), permission, func(sc *identity.Scope) error {
 			org := sc.OrganizationID()
@@ -138,6 +187,53 @@ func shopHandler(auth *identity.Service, op string) gin.HandlerFunc {
 				rows, err := sc.Queries().ListShops(ctx, org, c.Query("keyword"), c.Query("include_removed")=="true")
 				if err != nil { return err }
 				items := make([]map[string]any,0,len(rows)); for _, row := range rows { items=append(items,db.ShopFromRow(row)) }; output=items; return nil
+			case "candidates", "sync":
+				var in struct { Platform string `json:"platform"`; Site string `json:"site"` }
+				if c.Request.Method == http.MethodPost && decodeAssetJSON(c,&in)!=nil { return identity.ErrInput }
+				client, clientErr := miaoshouClient(ctx, sc); if clientErr != nil { return clientErr }
+				rows, err := sc.Queries().ListShops(ctx, org, "", true); if err != nil { return err }
+				local := make(map[string]db.ShopRow, len(rows)); for _, row := range rows { local[shopKey(row.Platform,row.Site,row.ExternalShopID)] = row }
+				candidates := make([]map[string]any, 0)
+				refreshed, targetCount := 0, 0
+				integrationRows, err := sc.Queries().ListIntegrationCredentials(ctx, pgUUID(org)); if err != nil { return err }
+				var integration db.IntegrationCredentialRow
+				for _, row := range integrationRows { if row.Provider == "miaoshou" && row.State == "active" { integration = row; break } }
+				if integration.ID == (pgtype.UUID{}) { return ErrMiaoshouNotConfigured }
+				integrationID := uuid.UUID(integration.ID.Bytes)
+				for _, target := range shopTargetsFromRequest(in.Platform,in.Site) {
+					remote, callErr := client.ListShops(ctx, target.Platform, target.Site); if callErr != nil { return callErr }
+					targetCount++
+					selected := make([]db.SyncedShop, 0, len(remote))
+					for _, item := range remote {
+						platform, site := strings.TrimSpace(item.Platform), strings.TrimSpace(item.Site); if platform == "" { platform = target.Platform }; if site == "" { site = target.Site }
+						if _, ok := local[shopKey(platform,site,item.ExternalID)]; ok {
+							selected = append(selected, db.SyncedShop{IntegrationID: integrationID, Platform: platform, Site: site, ExternalID: item.ExternalID, Name: item.Name, AuthState: normalizeShopState(item.Status), AuthExpiresAt: item.ExpiresAt, LastSyncedAt: timePtr(time.Now())})
+						}
+						candidates = append(candidates, shopCandidateFromRemote(item,target,local))
+					}
+					if len(selected) > 0 { n, upsertErr := sc.Queries().UpsertSyncedShops(ctx,org,selected); if upsertErr != nil { return upsertErr }; refreshed += n }
+					syncedAt := time.Now(); if markErr := sc.Queries().MarkMissingSyncedShops(ctx,org,integrationID,target.Platform,target.Site,syncedAt); markErr != nil { return markErr }
+				}
+				output = gin.H{"candidates": candidates, "count": len(candidates), "refreshed": refreshed, "targets": targetCount, "synced_at": time.Now()}
+				return sc.Audit(ctx,"shop.sync","shop",integrationID,nil)
+			case "select":
+				var in struct { Items []shopCandidateRequest `json:"items"` }
+				if decodeAssetJSON(c,&in)!=nil || len(in.Items)==0 || len(in.Items)>100 { return identity.ErrInput }
+				client, clientErr := miaoshouClient(ctx, sc); if clientErr != nil { return clientErr }
+				integrationRows, err := sc.Queries().ListIntegrationCredentials(ctx, pgUUID(org)); if err != nil { return err }
+				var integration db.IntegrationCredentialRow
+				for _, row := range integrationRows { if row.Provider == "miaoshou" && row.State == "active" { integration = row; break } }
+				if integration.ID == (pgtype.UUID{}) { return ErrMiaoshouNotConfigured }
+				integrationID := uuid.UUID(integration.ID.Bytes)
+				remoteByKey := make(map[string]miaoshou.Shop)
+				for _, item := range in.Items { if strings.TrimSpace(item.Platform)=="" || strings.TrimSpace(item.Site)=="" || strings.TrimSpace(item.ExternalShopID)=="" { return identity.ErrInput } }
+				seenTargets := make(map[string]bool)
+				for _, item := range in.Items { key := strings.ToLower(strings.TrimSpace(item.Platform))+"\x00"+strings.ToLower(strings.TrimSpace(item.Site)); if seenTargets[key] { continue }; seenTargets[key] = true; remote, callErr := client.ListShops(ctx,item.Platform,item.Site); if callErr != nil { return callErr }; for _, candidate := range remote { platform,site:=candidate.Platform,candidate.Site; if platform=="" {platform=item.Platform}; if site=="" {site=item.Site}; remoteByKey[shopKey(platform,site,candidate.ExternalID)] = candidate } }
+				selected := make([]db.SyncedShop,0,len(in.Items)); restores := make([]uuid.UUID,0)
+				for _, item := range in.Items { key:=shopKey(item.Platform,item.Site,item.ExternalShopID); remote, ok:=remoteByKey[key]; if !ok { return identity.ErrInput }; authState:=normalizeShopState(remote.Status); selected=append(selected,db.SyncedShop{IntegrationID:integrationID,Platform:item.Platform,Site:item.Site,ExternalID:item.ExternalShopID,Name:remote.Name,AuthState:authState,AuthExpiresAt:remote.ExpiresAt,LastSyncedAt:timePtr(time.Now())}); if item.Restore { rows, listErr:=sc.Queries().ListShops(ctx,org,"",true); if listErr!=nil{return listErr}; for _, row:=range rows { if shopKey(row.Platform,row.Site,row.ExternalShopID)==key { restores=append(restores,row.ID); break } } } }
+				count, err := sc.Queries().UpsertSyncedShops(ctx,org,selected); if err != nil { return err }
+				for _, id := range restores { if _, err = sc.Queries().RestoreShop(ctx,org,id); err != nil { return err } }
+				output=gin.H{"count":count,"restored":len(restores)}; return sc.Audit(ctx,"shop.select","shop",integrationID,nil)
 			case "create":
 				var in shopWrite
 				if decodeAssetJSON(c,&in)!=nil || !validShopWrite(in) { return identity.ErrInput }
@@ -153,23 +249,10 @@ func shopHandler(auth *identity.Service, op string) gin.HandlerFunc {
 				id, err := uuid.Parse(c.Param("id")); if err != nil || id==uuid.Nil { return identity.ErrInput }
 				if err=sc.Queries().ArchiveShop(ctx,org,id,sc.Account().Member); err != nil { return err }
 				output=gin.H{"id":id,"removed":true}; return sc.Audit(ctx,"shop.archive","shop",id,nil)
-			case "sync":
-				var in struct { Platform string `json:"platform"`; Site string `json:"site"` }
-				if decodeAssetJSON(c,&in)!=nil { return identity.ErrInput }
-				if strings.TrimSpace(in.Platform)=="" { in.Platform="pddkj" }; if strings.TrimSpace(in.Site)=="" { in.Site="PDDKJ" }
-				vault, e:=newCredentialVault(os.Getenv("TAPAMS_CREDENTIAL_KEY")); if e!=nil { return e }
-				rows,e:=sc.Queries().ListIntegrationCredentials(ctx,pgUUID(org)); if e!=nil{return e}; var integration db.IntegrationCredentialRow
-				for _, row:=range rows { if row.Provider=="miaoshou" && row.State=="active" { integration=row;break } }
-				if integration.ID== (pgtype.UUID{}) || len(integration.CredentialCiphertext)==0 { return ErrMiaoshouNotConfigured }
-				fields,e:=vault.open(integration.CredentialCiphertext); if e!=nil{return e}
-				client:=miaoshou.Client{AppKey:fields["app_key"],AppSecret:fields["app_secret"]}
-				remote,e:=client.ListShops(ctx,in.Platform,in.Site); if e!=nil{return e}
-				integrationUUID:=uuid.UUID(integration.ID.Bytes)
-				syncedAt:=time.Now()
-				items:=make([]db.SyncedShop,0,len(remote)); for _, shop:=range remote { items=append(items,db.SyncedShop{IntegrationID:integrationUUID,Platform:in.Platform,Site:in.Site,ExternalID:shop.ExternalID,Name:shop.Name,AuthState:normalizeShopState(shop.Status),AuthExpiresAt:shop.ExpiresAt,LastSyncedAt:timePtr(syncedAt)}) }
-				count,e:=sc.Queries().UpsertSyncedShops(ctx,org,items); if e!=nil{return e}
-				if e=sc.Queries().MarkMissingSyncedShops(ctx,org,integrationUUID,in.Platform,in.Site,syncedAt); e!=nil{return e}
-				output=gin.H{"count":count,"platform":in.Platform,"site":in.Site}; return sc.Audit(ctx,"shop.sync","shop",integrationUUID,nil)
+			case "restore":
+				id, err := uuid.Parse(c.Param("id")); if err != nil || id == uuid.Nil { return identity.ErrInput }
+				row, err := sc.Queries().RestoreShop(ctx,org,id); if err != nil { return err }
+				output=db.ShopFromRow(row); return sc.Audit(ctx,"shop.restore","shop",id,nil)
 			}
 			return identity.ErrInput
 		})

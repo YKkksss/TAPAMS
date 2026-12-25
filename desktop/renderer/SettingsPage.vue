@@ -132,7 +132,8 @@ async function syncMiaoshouShops(platform = 'all') {
   if (result.ok) {
     const list = await window.pod.shops('list')
     if (list.ok) miaoshouShops.value = list.value as Shop[]
-    miaoshouFeedback.value = `店铺同步完成，共 ${Array.isArray(result.value) ? result.value.length : (result.value as {count?:number}).count || 0} 条。`
+    const value = result.value as {candidates?:unknown[];count?:number}
+    miaoshouFeedback.value = `店铺授权资料同步完成，共发现 ${value.candidates?.length ?? value.count ?? 0} 个候选；请到店铺库选择要加入的店铺。`
   } else miaoshouError.value = result.error === 'offline' ? '服务器暂不可用，无法同步店铺。' : result.error
 }
 async function bindMiaoshouShop() {

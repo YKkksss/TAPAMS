@@ -20,7 +20,8 @@ export type Batch = {
   row_version:number
   counts:Record<'total'|'succeeded'|'pending'|'cancelled'|'failed'|'uncertain',number>
 }
-export type Shop = {id:string;platform:string;site:string;external_shop_id:string;name:string;enabled:boolean;removed:boolean;auth_state:string;provider?:string;row_version:number;created_at?:string;updated_at?:string}
+export type Shop = {id:string;platform:string;site:string;external_shop_id:string;name:string;enabled:boolean;removed:boolean;auth_state:string;auth_expires_at?:string;last_synced_at?:string;sync_stale?:boolean;provider?:string;row_version:number;created_at?:string;updated_at?:string}
+export type ShopCandidate = {platform:string;site:string;external_shop_id:string;name:string;auth_state:string;auth_expires_at?:string;last_auth_at?:string;selected:boolean;removed:boolean;local_id?:string;row_version?:number}
 export type Publication = {
   id:string; batch_id:string; product_id:string; shop_id:string; step_id:string
   shop_name:string; platform:string; site:string; product_title:string; print_code:string; state:string; step_state:string
@@ -111,7 +112,7 @@ declare global {
       deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
       catalogFile(file:File,params?:unknown):Promise<Result<unknown>>
-      shops(action:'list'|'create'|'update'|'delete'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|{id:string;removed:boolean;count?:number;platform?:string;site?:string}>>
+      shops(action:'list'|'candidates'|'create'|'select'|'update'|'delete'|'restore'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|ShopCandidate[]|{candidates:ShopCandidate[];count:number;refreshed?:number;targets?:number;synced_at?:string}|{id:string;removed:boolean;count?:number;restored?:number;platform?:string;site?:string}>>
       miaoshouCategoryTree(params:{site:string}):Promise<Result<unknown>>
       miaoshouCategoryMetadata(params:{site:string;cid:number;shop_ids:number[]}):Promise<Result<unknown>>
       miaoshouCollectBoxDetail(params:{detail_id:number;shop_id:number}):Promise<Result<unknown>>

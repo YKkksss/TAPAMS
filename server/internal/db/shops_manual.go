@@ -131,18 +131,34 @@ func (q *Queries) UpdateShop(ctx context.Context, org, id uuid.UUID, name string
 }
 
 func (q *Queries) ArchiveShop(ctx context.Context, org, id, member uuid.UUID) error {
-	tag, err := q.db.Exec(ctx, `UPDATE app.shops SET removed_at=clock_timestamp(),removed_by=$3,auth_state='revoked',updated_at=clock_timestamp(),row_version=row_version+1
+	// removed_at 只表示本系统是否选用该店铺，不覆盖妙手返回的授权状态。
+	tag, err := q.db.Exec(ctx, `UPDATE app.shops SET removed_at=clock_timestamp(),removed_by=$3,updated_at=clock_timestamp(),row_version=row_version+1
 		WHERE org_id=$1 AND id=$2 AND removed_at IS NULL`, org,id,member)
 	if err != nil { return err }
 	if tag.RowsAffected() != 1 { return pgx.ErrNoRows }
 	return nil
 }
 
+// RestoreShop 恢复店铺在本系统中的选用状态，不向妙手发起任何请求。
+func (q *Queries) RestoreShop(ctx context.Context, org, id uuid.UUID) (ShopRow, error) {
+	var v ShopRow
+	err := q.db.QueryRow(ctx, `
+		UPDATE app.shops SET removed_at=NULL,removed_by=NULL,updated_at=clock_timestamp(),row_version=row_version+1
+		WHERE org_id=$1 AND id=$2 AND removed_at IS NOT NULL
+		RETURNING id,org_id,integration_id,platform,site,external_shop_id,name,auth_state,
+		 auth_expires_at,last_synced_at,removed_at,created_at,updated_at,row_version`, org,id).Scan(
+		&v.ID,&v.OrgID,&v.IntegrationID,&v.Platform,&v.Site,&v.ExternalShopID,&v.Name,&v.AuthState,
+		&v.AuthExpiresAt,&v.LastSyncedAt,&v.RemovedAt,&v.CreatedAt,&v.UpdatedAt,&v.RowVersion)
+	if errors.Is(err, pgx.ErrNoRows) { return ShopRow{}, ErrShopConflict }
+	return v, err
+}
+
 func ShopFromRow(v ShopRow) map[string]any {
+	syncStale := v.LastSyncedAt == nil || time.Since(*v.LastSyncedAt) > 24*time.Hour
 	return map[string]any{
 		"id":v.ID,"platform":v.Platform,"site":v.Site,"external_shop_id":v.ExternalShopID,"name":v.Name,
 		"enabled":v.AuthState=="active" && v.RemovedAt==nil,"auth_state":v.AuthState,"removed":v.RemovedAt!=nil,"provider":v.Provider,
-		"auth_expires_at":v.AuthExpiresAt,"last_synced_at":v.LastSyncedAt,"created_at":v.CreatedAt,"updated_at":v.UpdatedAt,"row_version":v.RowVersion,
+		"auth_expires_at":v.AuthExpiresAt,"last_synced_at":v.LastSyncedAt,"sync_stale":syncStale,"created_at":v.CreatedAt,"updated_at":v.UpdatedAt,"row_version":v.RowVersion,
 	}
 }
 

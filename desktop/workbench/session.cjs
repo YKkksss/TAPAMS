@@ -474,7 +474,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       return asset;
     }
     if (action === 'shops') {
-      check(['list','create','update','delete','sync'].includes(input?.action));
+      check(['list','candidates','create','select','update','delete','restore','sync'].includes(input?.action));
       const op=input.action, params=input.params && typeof input.params==='object'&&!Array.isArray(input.params)?input.params:{};
       if (op==='list') {
         if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
@@ -482,11 +482,19 @@ function createSession({origin, version, store, accountStore, deviceKey = random
         const includeRemoved=params.include_removed===true?'true':'false';
         return await authorized('/shops?keyword='+encodeURIComponent(keyword)+'&include_removed='+includeRemoved);
       }
+      if (op==='candidates') {
+        if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
+        const platform=typeof params.platform==='string'?params.platform:'';
+        const site=typeof params.site==='string'?params.site:'';
+        return await authorized('/shops/candidates?platform='+encodeURIComponent(platform)+'&site='+encodeURIComponent(site));
+      }
       if (!current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
       let path='/shops',method='POST',body=params;
       if(op==='sync'){path='/shops/sync';method='POST';body=params;}
+      else if(op==='select'){path='/shops/select';method='POST';body=params;}
       else if(op==='update'){check(valid(params.id));path+='/'+encodeURIComponent(params.id);method='PUT';body=params.body;}
       else if(op==='delete'){check(valid(params.id));path+='/'+encodeURIComponent(params.id);method='DELETE';body=undefined;}
+      else if(op==='restore'){check(valid(params.id));path+='/'+encodeURIComponent(params.id)+'/restore';method='POST';body=undefined;}
       return await authorized(path,method,body);
     }
     if (action === 'miaoshouCategoryMetadata') {

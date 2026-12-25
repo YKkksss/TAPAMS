@@ -360,7 +360,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       const params = input?.params && typeof input.params === 'object' && !Array.isArray(input.params) ? input.params : {};
       const op = input.action;
       if (['listStyles','getStyle','listTemplates','getTemplate'].includes(op) && !current.user.permissions.includes('listCatalog')) throw new Failure('denied');
-      if (['createStyle','updateStyle','createTemplate','saveTemplate','freezeTemplate','unfreezeTemplate','archiveStyle','archiveTemplate','importTemplateAssets'].includes(op) && !current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
+      if (['createStyle','updateStyle','saveMaterials','createTemplate','saveTemplate','freezeTemplate','unfreezeTemplate','archiveStyle','archiveTemplate','importTemplateAssets'].includes(op) && !current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
       if (op === 'importTemplateAssets') {
         check(valid(params.style_id));
         check(params.style_code === undefined || valid(params.style_code));
@@ -460,12 +460,16 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       let requestPath;
       if (op === 'listStyles') requestPath = '/styles?keyword=' + encodeURIComponent(typeof params.keyword === 'string' ? params.keyword : '') + '&include_archived=' + (params.include_archived === true ? 'true' : 'false');
       else if (op === 'createStyle') requestPath = '/styles';
-      else if (op === 'getStyle' || op === 'updateStyle' || op === 'archiveStyle' || op === 'listTemplates') { check(valid(params.id)); requestPath = '/styles/' + encodeURIComponent(params.id) + (op === 'listTemplates' ? '/templates' : ''); }
+      else if (op === 'getStyle' || op === 'updateStyle' || op === 'saveMaterials' || op === 'archiveStyle' || op === 'listTemplates') {
+        check(valid(params.id));
+        requestPath = '/styles/' + encodeURIComponent(params.id)
+          + (op === 'listTemplates' ? '/templates' : op === 'saveMaterials' ? '/materials' : '');
+      }
       else if (op === 'createTemplate') { check(valid(params.style_id)); requestPath = '/styles/' + encodeURIComponent(params.style_id) + '/templates'; }
       else if (op === 'getTemplate' || op === 'saveTemplate' || op === 'freezeTemplate' || op === 'unfreezeTemplate' || op === 'archiveTemplate') { check(valid(params.id)); requestPath = '/templates/' + encodeURIComponent(params.id) + (op === 'freezeTemplate' ? '/freeze' : op === 'unfreezeTemplate' ? '/unfreeze' : ''); }
       else throw new Failure('invalid');
-      const method = ['createStyle','createTemplate','freezeTemplate','unfreezeTemplate'].includes(op) ? 'POST' : ['updateStyle','saveTemplate'].includes(op) ? 'PUT' : ['archiveStyle','archiveTemplate'].includes(op) ? 'DELETE' : 'GET';
-      const body = method === 'POST' ? (op === 'createTemplate' ? {...params, style_id:undefined} : params) : undefined;
+      const method = ['createStyle','createTemplate','freezeTemplate','unfreezeTemplate'].includes(op) ? 'POST' : ['updateStyle','saveTemplate'].includes(op) ? 'PUT' : op === 'saveMaterials' ? 'PATCH' : ['archiveStyle','archiveTemplate'].includes(op) ? 'DELETE' : 'GET';
+      const body = ['POST','PATCH'].includes(method) ? (op === 'createTemplate' ? {...params, style_id:undefined} : params) : undefined;
       const session=current;
       const result=await authorized(requestPath,method,body);
       if (['listTemplates','getTemplate','createTemplate','saveTemplate','freezeTemplate','unfreezeTemplate'].includes(op)) {
@@ -592,8 +596,8 @@ function createSession({origin, version, store, accountStore, deviceKey = random
     }
     queue = queue.then(() => run(action,input)).then(value => ({ok:true,value}),
       error => ({ok:false,error:error instanceof Failure ? error.message : 'offline',
-        ...(action === 'source' && input?.action === 'reviewDesign' && error instanceof Failure && error.code ? {code:error.code} : {}),
-        ...(action === 'source' && input?.action === 'reviewDesign' && error instanceof Failure && error.detail ? {detail:error.detail} : {})}));
+        ...(error instanceof Failure && error.code ? {code:error.code} : {}),
+        ...(error instanceof Failure && error.detail ? {detail:error.detail} : {})}));
     return queue;
   }
   call.close = () => clear(current);

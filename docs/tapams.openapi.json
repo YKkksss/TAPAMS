@@ -4564,6 +4564,62 @@
         }
       }
     },
+    "/styles/{id}/materials": {
+      "patch": {
+        "tags": [
+          "商品库与视觉模板"
+        ],
+        "summary": "仅更新商品素材登记",
+        "description": "只更新最新款式版本的 product_materials 属性，不触碰商品基础字段；已冻结版本不可修改。操作身份：运营。",
+        "operationId": "updateStyleMaterials",
+        "x-actor": "运营",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductMaterialsWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "素材登记已保存",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Style"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
     "/styles/{id}/templates": {
       "get": {
         "tags": [
@@ -11375,6 +11431,73 @@
               "$ref": "#/components/schemas/VariantIn"
             },
             "minItems": 1
+          }
+        }
+      },
+      "ProductMaterialsWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "product_materials"
+        ],
+        "properties": {
+          "product_materials": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "asset_id",
+                "file_name",
+                "kind",
+                "sort_no"
+              ],
+              "properties": {
+                "asset_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "file_name": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "model",
+                    "blank",
+                    "size",
+                    "detail"
+                  ]
+                },
+                "color_code": {
+                  "type": "string"
+                },
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "front",
+                    "back",
+                    "pair",
+                    "unknown"
+                  ]
+                },
+                "processing": {
+                  "type": "string",
+                  "enum": [
+                    "print",
+                    "original",
+                    "pending"
+                  ]
+                },
+                "sort_no": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
           }
         }
       },

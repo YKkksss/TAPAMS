@@ -50,6 +50,22 @@ type StyleWrite struct {
 	SchemaVersion string          `json:"schema_version"`
 	Variants      []VariantInput  `json:"variants"`
 }
+
+// ProductMaterialWrite 是商品素材登记的最小写入模型。
+// 素材文件本身已经由资产接口上传，这里只保存资产引用和展示元数据。
+type ProductMaterialWrite struct {
+	AssetID    string  `json:"asset_id"`
+	FileName   string  `json:"file_name"`
+	Kind       string  `json:"kind"`
+	ColorCode  *string `json:"color_code,omitempty"`
+	Side       string  `json:"side,omitempty"`
+	Processing string  `json:"processing,omitempty"`
+	SortNo     int32   `json:"sort_no"`
+}
+
+type ProductMaterialsWrite struct {
+	ProductMaterials []ProductMaterialWrite `json:"product_materials"`
+}
 type Variant struct {
 	ID          uuid.UUID `json:"id"`
 	ColorCode   string    `json:"color_code"`
@@ -332,6 +348,63 @@ func (s *Service) UpdateStyle(ctx context.Context, sc *identity.Scope, id uuid.U
 		return Style{}, e
 	}
 	row.Name = strings.TrimSpace(in.Name)
+	return styleOutput(ctx, sc.Queries(), row)
+}
+
+// UpdateMaterials 只更新商品素材登记，避免旧商品的无关字段阻塞图片保存。
+func (s *Service) UpdateMaterials(ctx context.Context, sc *identity.Scope, id uuid.UUID, in ProductMaterialsWrite) (Style, error) {
+	if id == uuid.Nil || in.ProductMaterials == nil || len(in.ProductMaterials) > 1000 {
+		return Style{}, ErrInvalid
+	}
+	for _, material := range in.ProductMaterials {
+		if strings.TrimSpace(material.AssetID) == "" || len(material.AssetID) > 128 || len(material.FileName) > 512 || material.SortNo < 0 {
+			return Style{}, ErrInvalid
+		}
+		if material.Kind != "model" && material.Kind != "blank" && material.Kind != "size" && material.Kind != "detail" {
+			return Style{}, ErrInvalid
+		}
+		if material.Side != "" && material.Side != "front" && material.Side != "back" && material.Side != "pair" && material.Side != "unknown" {
+			return Style{}, ErrInvalid
+		}
+		if material.Processing != "" && material.Processing != "print" && material.Processing != "original" && material.Processing != "pending" {
+			return Style{}, ErrInvalid
+		}
+	}
+	org := pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}
+	row, err := sc.Queries().CatalogGetStyle(ctx, org, pgtype.UUID{Bytes: id, Valid: true})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Style{}, ErrMissing
+	}
+	if err != nil {
+		return Style{}, err
+	}
+	if row.ArchivedAt.Valid {
+		return Style{}, ErrConflict
+	}
+	latest, err := sc.Queries().CatalogGetLatestStyleVersion(ctx, org, row.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Style{}, ErrMissing
+	}
+	if err != nil {
+		return Style{}, err
+	}
+	if latest.FrozenAt.Valid {
+		return Style{}, ErrConflict
+	}
+	materials, err := json.Marshal(in.ProductMaterials)
+	if err != nil {
+		return Style{}, ErrInvalid
+	}
+	updated, err := sc.Queries().CatalogUpdateStyleMaterials(ctx, org, row.ID, latest.ID, materials)
+	if err != nil {
+		return Style{}, err
+	}
+	if !updated {
+		return Style{}, ErrConflict
+	}
+	if err := sc.Audit(ctx, "catalog.style.materials.update", "style", id, nil); err != nil {
+		return Style{}, err
+	}
 	return styleOutput(ctx, sc.Queries(), row)
 }
 

@@ -181,6 +181,7 @@ const templateImageUploading = ref(false)
 const materialImageInput = ref<HTMLInputElement | null>(null)
 const materialUploading = ref(false)
 const materialSaveState = ref<'saved' | 'pending' | 'saving'>('saved')
+const materialSaveError = ref('')
 const materialKind = ref<ProductMaterialKind>('model')
 const materialSide = ref<'front' | 'back' | 'pair' | 'unknown'>('unknown')
 const materialColor = ref('')
@@ -420,7 +421,37 @@ async function saveMaterialList(materials: ProductMaterial[]): Promise<boolean> 
   if (!productRecord.value) return false
   draft.value.attributes.product_materials = materials.map((item, index) => ({...item, sort_no: index}))
   materialSaveState.value = 'saving'
-  const saved = await saveProduct()
+  materialSaveError.value = ''
+  const product = productRecord.value
+  let saved = false
+  if (product.id.startsWith('local-')) {
+    // 新建商品尚未有服务端 ID，先走完整商品保存以创建商品版本。
+    saved = await saveProduct()
+  } else {
+    const reply = await window.pod.catalog('saveMaterials', {
+      id: product.id,
+      product_materials: draft.value.attributes.product_materials,
+    })
+    if (reply.ok) {
+      const remote = remoteStyleToProduct(reply.value)
+      if (remote) {
+        product.attributes = {...product.attributes, product_materials: draft.value.attributes.product_materials}
+        product.updated_at = remote.updated_at
+      }
+      productMessage.value = '已保存商品素材。'
+      saved = true
+    } else {
+      const failure = reply as unknown as {error?: string; detail?: string; code?: string}
+      const reason = failure.detail || failure.error || failure.code || '服务器未接受素材登记'
+      materialSaveError.value = `商品素材登记失败：${reason}`
+    }
+  }
+  if (!saved && !materialSaveError.value) {
+    const reason = productErrors.value.map(error => error.message).filter(Boolean).join('；')
+      || remoteError.value
+      || '服务器未接受素材登记'
+    materialSaveError.value = `商品素材登记失败：${reason}`
+  }
   materialSaveState.value = saved ? 'saved' : 'pending'
   return saved
 }
@@ -432,7 +463,7 @@ async function retrySaveMaterials(): Promise<void> {
   if (await saveMaterialList(materialListForEdit())) {
     templateMessage.value = '商品素材已保存到服务器。'
   } else {
-    templateImportWarnings.value.push('素材仍未保存到服务器，请先修复上方商品字段错误后重试。')
+    templateImportWarnings.value.push(materialSaveError.value || '商品素材登记失败，请稍后重试。')
   }
 }
 
@@ -1720,6 +1751,7 @@ function variantDraftSummary(): string {
                   <input ref="materialImageInput" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择商品素材" @change="uploadProductMaterials" />
                 </div>
                  <div class="asset-save-state" :class="materialSaveState"><span>{{ materialSaveState==='saving' ? '正在保存到服务器' : materialSaveState==='pending' ? '未保存到服务器' : '已保存到服务器' }}</span><span class="badge">{{ productMaterials.length }} 张素材</span></div>
+                 <p v-if="materialSaveError" class="asset-save-error" role="alert"><X/>{{ materialSaveError }}</p>
               </div>
               <div v-if="productMaterials.length" class="asset-library-filter" aria-label="筛选商品素材">
                 <div class="asset-filter-tabs"><button type="button" :aria-pressed="materialFilter==='all'" @click="materialFilter='all'">全部 {{ productMaterials.length }}</button><button type="button" :aria-pressed="materialFilter==='model'" @click="materialFilter='model'">模特图</button><button type="button" :aria-pressed="materialFilter==='blank'" @click="materialFilter='blank'">光板图</button><button type="button" :aria-pressed="materialFilter==='size'" @click="materialFilter='size'">尺码图</button><button type="button" :aria-pressed="materialFilter==='detail'" @click="materialFilter='detail'">详情图</button></div>
@@ -1973,6 +2005,7 @@ function variantDraftSummary(): string {
 .asset-library-head small,.asset-library-card small {display:block;color:var(--muted);font-size:12px}
  .asset-library-filter{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 0;margin-bottom:12px}.asset-filter-tabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.asset-filter-tabs button{border:1px solid var(--line);border-radius:6px;padding:6px 9px;color:var(--muted);background:var(--cockpit-input);font-size:12px}.asset-filter-tabs button[aria-pressed=true]{border-color:var(--accent);background:var(--soft);color:var(--accent)}.asset-library-filter>input{max-width:220px;margin-left:auto}.asset-library-filter>small{color:var(--muted)}
 .asset-library-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}.asset-library-actions input,.asset-library-actions select {max-width:150px}.material-save-button{display:inline-flex;align-items:center;gap:6px}.material-save-button.pending{border-color:var(--accent);color:var(--accent);background:var(--soft)}.material-save-button:disabled:not(.pending){opacity:.72}.asset-save-state{display:flex;align-items:center;gap:8px;color:var(--accent);font-size:12px;white-space:nowrap}.asset-save-state.pending{color:#d98c62}.asset-save-state.saving{color:var(--muted)}.asset-library-card-actions {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:stretch;gap:8px;padding:0 12px 12px!important}.asset-library-card-actions select,.asset-library-card-actions input {width:100%;min-width:0;box-sizing:border-box;padding:8px 9px;font-size:12px}.asset-library-card-actions .icon-button {grid-column:1;justify-self:start;width:34px;height:34px}
+.asset-save-error {display:flex;align-items:flex-start;gap:6px;flex-basis:100%;margin:4px 0 0;color:var(--cockpit-danger);font-size:12px}
 .asset-library-grid {display:grid;grid-template-columns:repeat(auto-fill,200px);justify-content:start;gap:16px}
 .asset-library-card {width:200px;min-width:0;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--cockpit-input);box-shadow:0 4px 14px rgba(0,0,0,.12)}
 .asset-library-card .asset-preview {aspect-ratio:1;background:#fff;min-height:200px}

@@ -19,6 +19,7 @@ func registerCatalog(r *gin.Engine, auth *identity.Service, service *catalog.Ser
 	r.GET("/api/v1/styles", catalogHandler(auth, service, "listStyles"))
 	r.POST("/api/v1/styles", catalogHandler(auth, service, "createStyle"))
 	r.PUT("/api/v1/styles/:id", catalogHandler(auth, service, "updateStyle"))
+	r.PATCH("/api/v1/styles/:id/materials", catalogHandler(auth, service, "updateMaterials"))
 	r.GET("/api/v1/styles/:id", catalogHandler(auth, service, "getStyle"))
 	r.DELETE("/api/v1/styles/:id", catalogHandler(auth, service, "archiveStyle"))
 	r.GET("/api/v1/styles/:id/templates", catalogHandler(auth, service, "listTemplates"))
@@ -42,7 +43,7 @@ func catalogHandler(auth *identity.Service, service *catalog.Service, op string)
 		var output any
 		err := auth.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), map[string]string{
 			"listStyles": "listCatalog", "getStyle": "listCatalog", "listTemplates": "listCatalog", "getTemplate": "listCatalog",
-			"createStyle": "manageCatalog", "updateStyle": "manageCatalog", "createTemplate": "manageCatalog", "saveTemplate": "manageCatalog", "freezeTemplate": "manageCatalog", "unfreezeTemplate": "manageCatalog", "archiveStyle": "manageCatalog", "archiveTemplate": "manageCatalog",
+			"createStyle": "manageCatalog", "updateStyle": "manageCatalog", "updateMaterials": "manageCatalog", "createTemplate": "manageCatalog", "saveTemplate": "manageCatalog", "freezeTemplate": "manageCatalog", "unfreezeTemplate": "manageCatalog", "archiveStyle": "manageCatalog", "archiveTemplate": "manageCatalog",
 		}[op], func(sc *identity.Scope) error {
 			switch op {
 			case "listStyles":
@@ -74,6 +75,17 @@ func catalogHandler(auth *identity.Service, service *catalog.Service, op string)
 					return identity.ErrInput
 				}
 				output, e = service.UpdateStyle(ctx, sc, id, in)
+				return e
+			case "updateMaterials":
+				id, e := uuid.Parse(c.Param("id"))
+				if e != nil {
+					return identity.ErrInput
+				}
+				var in catalog.ProductMaterialsWrite
+				if decodeAssetJSON(c, &in) != nil {
+					return identity.ErrInput
+				}
+				output, e = service.UpdateMaterials(ctx, sc, id, in)
 				return e
 			case "archiveStyle":
 				id, e := uuid.Parse(c.Param("id"))

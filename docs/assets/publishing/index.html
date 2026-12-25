@@ -113,6 +113,11 @@ SOFTWARE.
 <symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
 <symbol id="i-circle-exclamation-point" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="i-house" viewBox="0 0 24 24"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 22V12h6v10"/></symbol>
+<symbol id="i-images" viewBox="0 0 24 24"><path d="M2 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/><path d="m2 15 5-5 4 4 3-3 8 8"/><circle cx="16" cy="9" r="1.5"/></symbol>
+<symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h3a6 6 0 0 0 0-12Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="9" cy="7" r="1"/><circle cx="14" cy="7" r="1"/></symbol>
+<symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3-1.5 5.5L5 10l5.5 1.5L12 17l1.5-5.5L19 10l-5.5-1.5Z"/><path d="m19 15-.7 2.3L16 18l2.3.7L19 21l.7-2.3Z"/><path d="m5 3-.5 1.5L3 5l1.5.5L5 7l.5-1.5L7 5l-1.5-.5Z"/></symbol>
+<symbol id="i-settings-2" viewBox="0 0 24 24"><path d="M20 7h-9"/><path d="M14 17H4"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></symbol>
 </svg>
 <div id="app"></div>
 <dialog id="modal"></dialog>
@@ -120,7 +125,9 @@ SOFTWARE.
 'use strict'
 const el=id=>document.getElementById(id)
 const pages=['商品发布配置','店铺发布配置','发布稿详情','选择目标店铺','上架预检','核对提交范围','逐店发布结果']
-const icons=['package-open','store','file-text','layers','circle-check','send','inbox']
+const flowIcons=['package-open','store','file-text','layers','circle-check','send','inbox']
+const globalNav=[['首页','house','home'],['选品中心','images','sources'],['印花中心','palette','prints'],['AI 创作中心','sparkles','studio'],['商品库','package-open','catalog'],['店铺库','store','shops'],['组合与发布稿','layers','compose'],['任务中心','inbox','inbox'],['设置','settings-2','settings']]
+const activeGlobal=p=>p===0?'catalog':p===1?'shops':p===6?'inbox':'compose'
 const shops=['泰国店 A','泰国店 B','泰国店 C']
 const drafts=['夏日混色','白底平铺','场景展示']
 const indices=[0,1,2]
@@ -238,7 +245,8 @@ const pagesView=[product,settings,detail,matrix,review,confirmPage,results]
 function render(){
  const p=state.page
  el('app').innerHTML=`<nav><div class="row brand"><div class="logo">${icon('orbit',23)}</div><div><b>服装 POD</b><br><small>泰国工作台</small></div></div>
- ${pages.map((v,i)=>(i===0?'<small>基础设置</small>':i===2?'<small>上架流程</small>':'')+btn(v,'go:'+i,icons[i],p===i?'sel':'',i===5&&(!hasRows()||!!missing().length)||i===4&&!hasRows())).join('')}
+ <small>工作空间</small>
+ ${globalNav.map(([label,ico,key])=>btn(label,'global:'+key,ico,activeGlobal(p)===key?'sel':'')).join('')}
  <div class="bottom">${btn('重置演示','reset','rotate-ccw')}</div></nav>
  <main><header><h1>${pages[p]}</h1><div class="end row">${mark('离线模拟','warn','circle-exclamation-point')}<span class="divider"></span><span class="muted">泰国 · TikTok Shop</span></div></header>
  ${state.note?'<div class="box state ok" role="status">'+state.note+'</div>':''}
@@ -286,6 +294,13 @@ document.addEventListener('click',event=>{
  if(!node||node.disabled)return
  const [op,key,k]=node.dataset.do.split(':')
  if(op==='reset'){location.reload();return}
+ if(op==='global'){
+   const targets={catalog:0,shops:1,compose:3,inbox:6}
+   if(Object.prototype.hasOwnProperty.call(targets,key)){go(targets[key]);return}
+   state.note='本离线原型只展开商品库、店铺库、组合与发布稿和任务中心的上架流程。该菜单与现有工作台一致。'
+   render()
+   return
+ }
  if(op==='go'){go(Number(key));return}
  if(op==='shop'){state.shop=Number(key);go(1);return}
  if(op==='draft'){state.draft=Number(key);go(2);return}

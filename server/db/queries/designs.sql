@@ -39,6 +39,7 @@ JOIN app.design_faces f ON f.org_id=v.org_id AND f.design_version_id=v.id
 LEFT JOIN app.source_images si ON si.org_id=f.org_id AND si.id=f.reference_image_id
 JOIN app.assets a ON a.org_id=f.org_id AND a.id=f.art_asset_id
 WHERE d.org_id=$1
+  AND v.state <> 'retired'
   AND ($2::text='' OR v.state=$2)
 ORDER BY d.created_at DESC, v.version_no DESC, f.side ASC;
 
@@ -47,6 +48,12 @@ UPDATE app.design_versions
 SET state=$3, updated_at=clock_timestamp(), row_version=row_version+1,
     frozen_at=CASE WHEN $3='approved' THEN clock_timestamp() ELSE frozen_at END
 WHERE org_id=$1 AND id=$2 AND state IN ('draft','in_review','approved','rejected')
+RETURNING id, state, row_version;
+
+-- name: RetireDesignVersion :one
+UPDATE app.design_versions
+SET state='retired', updated_at=clock_timestamp(), row_version=row_version+1
+WHERE org_id=$1 AND id=$2 AND state <> 'retired'
 RETURNING id, state, row_version;
 
 -- name: GetDesignSources :many

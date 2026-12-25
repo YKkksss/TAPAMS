@@ -22,6 +22,7 @@ const leaving = ref(false)
 const reconnecting = ref(false)
 const titles = {home:'首页',sources:'选品中心',prints:'印花中心',studio:'AI 创作中心',catalog:'商品库',shops:'店铺库',compose:'商品组合与发布稿',inbox:'任务中心',settings:'设置'}
 const studioSelection=ref<string[]>([])
+const studioBatchMode=ref(false)
 const compositionSelection=ref<string[]>([])
 function composeFrom(ids:string[]){
   compositionSelection.value=ids
@@ -34,6 +35,7 @@ function openBatch(id:string){
 }
 function createFrom(ids:string[]){
   studioSelection.value=ids
+  studioBatchMode.value=true
   location.hash='#/studio'
 }
 type Page = keyof typeof titles
@@ -63,6 +65,7 @@ function reconnect() {
 }
 function enterHome() {
   studioSelection.value=[]
+  studioBatchMode.value=false
   compositionSelection.value=[]
   studioBatch.value=''
   page.value='home'
@@ -202,7 +205,7 @@ onUnmounted(() => {
       <HomePage v-if="page==='home'" :rows="batches" :busy="busy" :error="!!warning" :username="station.username"/>
       <SourcingPage v-else-if="page==='sources'" :profile="station"/>
       <PrintsPage v-else-if="page==='prints'" :profile="station" :batches="batches" @create="createFrom" @batch="openBatch" @compose="composeFrom"/>
-      <StudioPage v-else-if="page==='studio'" :initial="studioSelection" :batch="studioBatch" @consumed="studioSelection=[];studioBatch=''"/>
+      <StudioPage v-else-if="page==='studio'" :initial="studioSelection" :batch="studioBatch" :start-batch="studioBatchMode" @consumed="studioSelection=[];studioBatch='';studioBatchMode=false"/>
       <CatalogPage v-else-if="page==='catalog'" :profile="station"/>
       <ShopsPage v-else-if="page==='shops'"/>
       <CompositionPage v-else-if="page==='compose'" :profile="station" :initial="compositionSelection" @consumed="compositionSelection=[]"/>

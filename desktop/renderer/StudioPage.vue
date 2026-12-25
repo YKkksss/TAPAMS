@@ -11,12 +11,12 @@ type Settings={model:string;mode:'free'|'trial'|'variation';versions:string[]|nu
 const model=ref('simulation')
 const paid=computed(()=>model.value!=='simulation')
 type Job={id:string;created_at:string;settings:Settings;state:string;steps:Step[]}
-const props=defineProps<{initial:string[];batch:string}>()
+const props=defineProps<{initial:string[];batch:string;startBatch?:boolean}>()
 const emit=defineEmits<{consumed:[]}>()
 const tabs={free:'自由生图',single:'单张裂变',batch:'批量裂变',history:'生成历史'}
 type Tab=keyof typeof tabs
 const selected=ref([...props.initial]),files=ref<string[]>([])
-const tab=ref<Tab>(selected.value.length>1?'batch':selected.value.length?'single':'free')
+const tab=ref<Tab>(props.startBatch?'batch':selected.value.length>1?'batch':selected.value.length?'single':'free')
 const designs=ref<Design[]>([]),jobs=ref<Job[]>([]),current=ref<Job>(),chosen=ref<string[]>([])
 const prompt=ref(''),negative=ref(''),style=ref('保持原风格'),size=ref('1024x1024'),count=ref(tab.value==='free'?1:5)
 const seed=ref(0),strength=ref(60),transparent=ref(true),busy=ref(false),error=ref(''),notice=ref('')
@@ -42,6 +42,10 @@ function stepText(s:Step){
  return s.error||labels[s.state]
 }
 let stopped=false,timer:ReturnType<typeof setTimeout>,serial=0,lastBody='',requestKey=''
+async function loadDefaultPrompt(){
+ const result=await window.pod.creativePrompts()
+ if(result.ok&&result.value.variation_prompt&&!prompt.value.trim())prompt.value=result.value.variation_prompt
+}
 async function api<T>(op:string,data:object={}){
  const r=await window.pod.source<T>('studio',{op,...data})
  if(!r.ok)throw Error(r.error==='input'?(paid.value?'请核对设置中的算舟 API Key、生成参数和参考印花。':'请检查数量、提示词和参考印花。'):r.error==='conflict'?'任务状态已变化，请刷新。':'创作服务暂不可用，请检查服务器版本或连接。')
@@ -146,7 +150,7 @@ function download(id:string){
 }
 onMounted(()=>{
  const id=props.batch
- emit('consumed');void loadDesigns()
+ emit('consumed');void loadDesigns();void loadDefaultPrompt()
  if(id)void run(async()=>{
    const job=await api<Job>('get',{id})
    selectJob(job);reuse(job.settings)

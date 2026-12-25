@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
-import {UploadCloud,Image as Picture,RefreshCw,X,RotateCcw,Check,Copy,Download,Search,LayoutGrid,List,Layers,Sparkles,Ellipsis,GitBranch,ArrowUpLeft,Info,ZoomIn,ZoomOut,ShieldCheck,CheckCheck} from '@lucide/vue'
+import {UploadCloud,Image as Picture,RefreshCw,X,RotateCcw,Check,Copy,Download,Search,LayoutGrid,List,Layers,Sparkles,Ellipsis,GitBranch,ArrowUpLeft,Info,ZoomIn,ZoomOut,ShieldCheck,CheckCheck,Trash2} from '@lucide/vue'
 import type {Batch,Design,Profile} from './model'
 import MediaCard from './MediaCard.vue'
 
@@ -8,7 +8,7 @@ const props=defineProps<{profile:Profile;batches:Batch[]}>()
 const generating=computed(()=>props.batches.filter(b=>b.kind==='generate'&&b.state==='running'&&b.counts.pending>0))
 const emit=defineEmits<{create:[ids:string[]];batch:[id:string];compose:[ids:string[]]}>()
 const source=window.pod.source
-const message=ref(''),error=ref(''),saving=ref(false)
+const message=ref(''),error=ref(''),saving=ref(false),deleting=ref(false)
 const jobs=computed(()=>props.profile.runtime.imports||[])
 const layout=ref<'grid'|'list'>('grid'),size=ref(238)
 const labels:Record<string,string>={candidate:'待终审',draft:'待终审',approved:'已通过',rejected:'已驳回'}
@@ -181,6 +181,40 @@ async function retryDesign(item:Design) {
   if (!reply.ok) { error.value=describe(reply.error); return }
   message.value='已重新提交本机提取，请在任务中心查看进度'
 }
+function createVariation(item:Design){
+  detail.value?.close()
+  emit('create',[item.version_id])
+}
+async function deleteDesign(item:Design){
+  if(deleting.value||!window.confirm(`确定删除“${title(item)}”吗？删除后会从印花中心隐藏，但历史审核和发布记录会保留。`))return
+  deleting.value=true
+  error.value=message.value=''
+  try{
+    const reply=await source('deleteDesign',{id:item.version_id})
+    if(!reply.ok){error.value=describe(reply.error);return}
+    chosen.value=chosen.value.filter(id=>id!==item.version_id)
+    if(inspected.value?.version_id===item.version_id)detail.value?.close()
+    message.value='印花已删除'
+    await loadDesigns()
+  }finally{deleting.value=false}
+}
+async function deleteSelected(){
+  const ids=[...chosen.value]
+  if(!ids.length||deleting.value||!window.confirm(`确定删除已选的 ${ids.length} 套印花吗？删除后会从印花中心隐藏，但历史记录会保留。`))return
+  deleting.value=true
+  error.value=message.value=''
+  let removed=0
+  try{
+    for(const id of ids){
+      const reply=await source('deleteDesign',{id})
+      if(reply.ok)removed++
+      else error.value=describe(reply.error)
+    }
+    chosen.value=[]
+    message.value=removed===ids.length?`已删除 ${removed} 套印花`:`已删除 ${removed}/${ids.length} 套印花`
+    await loadDesigns()
+  }finally{deleting.value=false}
+}
 async function uploadPrint(){
   const reply=await source<string|null>('choose',{printOnly:true})
   if(!reply.ok)error.value=describe(reply.error)
@@ -277,6 +311,7 @@ onUnmounted(()=>{
       <button v-if="canVary" :disabled="saving" @click="quick">快速模拟 · 每款 5 组</button>
       <button :disabled="!numberedSelection.length" @click="emit('compose',numberedSelection)"><Layers/>组合贴图（{{numberedSelection.length}}）</button>
       <button v-if="canDownload" :disabled="!numberedSelection.length||picking||download?.state==='downloading'" @click="savePrints(numberedSelection)"><Download/>下载原图（{{numberedSelection.length}}）</button>
+      <button class="danger-button" :disabled="deleting" @click="deleteSelected"><Trash2/>批量删除</button>
       <button title="清空选择" aria-label="清空选择" @click="chosen=[]"><X/></button>
     </div>
       <p v-if="download" role="status" :class="{'policy-warning':download.error}">{{download.name}} · {{download.error || (download.state==='saved'?'已保存':download.state==='cancelled'?'已取消':'下载中 '+download.progress+'%')}}</p>
@@ -391,6 +426,10 @@ onUnmounted(()=>{
             <button v-if="parent" @click="open(parent)">来源 · {{title(parent)}}</button>
             <button v-if="children.length" @click="relatives(inspected.version_id)">查看 {{children.length}} 套衍生印花</button>
             <small v-if="!parent&&!children.length">暂无关联印花</small>
+            <div class="detail-actions">
+              <button v-if="inspected.state!=='rejected'" class="primary" :disabled="deleting" @click="createVariation(inspected)"><Sparkles/>印花裂变</button>
+              <button class="danger-button" :disabled="deleting" @click="deleteDesign(inspected)"><Trash2/>删除印花</button>
+            </div>
           </div>
         </div>
       </template>
@@ -406,6 +445,8 @@ button,select,.search {border-radius:6px;height:35px;padding:0 12px}
 .library button {font-weight:500;gap:6px;white-space:nowrap}
 .library button :deep(svg) {width:16px;height:16px}
 .library .primary {background:var(--accent);color:var(--cockpit-bg);font-weight:650}
+.danger-button {border:1px solid color-mix(in srgb,var(--cockpit-danger) 42%,var(--line));color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 7%,transparent)}
+.danger-button:not(:disabled):hover {border-color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 13%,transparent)}
 .primary:not(:disabled):hover {filter:brightness(1.08)}
 .outline,.segment,select,.search {border:1px solid var(--line);background:var(--cockpit-input)}
 select,.search {color:inherit;font:inherit}
@@ -474,6 +515,7 @@ dialog::backdrop {background:#0009;backdrop-filter:blur(5px)}
 .facts h4 {border-top:1px solid var(--line);margin:16px 0 8px;padding-top:14px}
 .facts svg {width:16px;height:16px}
 .facts>button {white-space:normal;max-width:100%;height:auto;padding:6px 0}
+.detail-actions {display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
 @container library (max-width:740px) {
  .policy,.view {margin-left:0;gap:10px}
  .filters {gap:6px}

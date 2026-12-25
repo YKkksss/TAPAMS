@@ -262,6 +262,7 @@ JOIN app.design_faces f ON f.org_id=v.org_id AND f.design_version_id=v.id
 LEFT JOIN app.source_images si ON si.org_id=f.org_id AND si.id=f.reference_image_id
 JOIN app.assets a ON a.org_id=f.org_id AND a.id=f.art_asset_id
 WHERE d.org_id=$1
+  AND v.state <> 'retired'
   AND ($2::text='' OR v.state=$2)
 ORDER BY d.created_at DESC, v.version_no DESC, f.side ASC
 `
@@ -358,6 +359,31 @@ type ReviewDesignRow struct {
 func (q *Queries) ReviewDesign(ctx context.Context, arg ReviewDesignParams) (ReviewDesignRow, error) {
 	row := q.db.QueryRow(ctx, reviewDesign, arg.OrgID, arg.ID, arg.State)
 	var i ReviewDesignRow
+	err := row.Scan(&i.ID, &i.State, &i.RowVersion)
+	return i, err
+}
+
+const retireDesignVersion = `-- name: RetireDesignVersion :one
+UPDATE app.design_versions
+SET state='retired', updated_at=clock_timestamp(), row_version=row_version+1
+WHERE org_id=$1 AND id=$2 AND state <> 'retired'
+RETURNING id, state, row_version
+`
+
+type RetireDesignVersionParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+type RetireDesignVersionRow struct {
+	ID         pgtype.UUID
+	State      string
+	RowVersion int64
+}
+
+func (q *Queries) RetireDesignVersion(ctx context.Context, arg RetireDesignVersionParams) (RetireDesignVersionRow, error) {
+	row := q.db.QueryRow(ctx, retireDesignVersion, arg.OrgID, arg.ID)
+	var i RetireDesignVersionRow
 	err := row.Scan(&i.ID, &i.State, &i.RowVersion)
 	return i, err
 }

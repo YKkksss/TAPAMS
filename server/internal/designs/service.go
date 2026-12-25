@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -222,4 +223,22 @@ func (s *Service) Review(ctx context.Context, sc *identity.Scope, versionID uuid
 		return Item{}, err
 	}
 	return Item{VersionID: uuid.UUID(row.ID.Bytes), State: state}, nil
+}
+
+// Retire 隐藏印花版本但保留审核、编号和发布历史，避免物理删除破坏外键关联。
+func (s *Service) Retire(ctx context.Context, sc *identity.Scope, versionID uuid.UUID) error {
+	if versionID == uuid.Nil {
+		return ErrInvalid
+	}
+	row, err := sc.Queries().RetireDesignVersion(ctx, db.RetireDesignVersionParams{
+		OrgID: pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true},
+		ID:    pgtype.UUID{Bytes: versionID, Valid: true},
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrMissing
+	}
+	if err != nil {
+		return err
+	}
+	return sc.Audit(ctx, "design.retire", "design_version", versionID, []byte(`{"state":"retired","row_version":`+strconv.FormatInt(row.RowVersion, 10)+`}`))
 }

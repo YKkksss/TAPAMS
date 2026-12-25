@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,ref,watch} from 'vue'
 import {Inbox,ChevronDown,AlertCircle,Clock3,RotateCcw,X,RefreshCw,UploadCloud,Image as Picture,Send as SendIcon,CheckCircle2} from '@lucide/vue'
-import type {Batch,Steps,Runtime,Publication} from './model'
+import type {Batch,Steps,Runtime,Publication,PublicationHistory} from './model'
 import {kinds,states} from './taskLabels'
 
 const props=defineProps<{rows:Batch[];runtime:Runtime;busy:boolean;error:boolean;canRead:boolean}>()
@@ -12,7 +12,7 @@ type LocalTask={key:string;name:string;kind?:'upload'|'extract'|'download'|'comp
 type UnifiedTask={id:string;source:'local'|'remote'|'publication';type:TaskType;label:string;title:string;status:TaskStatus;statusLabel:string;progress:number;progressLabel:string;createdAt:string;error?:string;raw:LocalTask|Batch|Publication}
 
 const expanded=ref(''), detail=ref<Steps>(), failed=ref(false), localError=ref('')
-const publications=ref<Publication[]>([]), publicationBusy=ref(false)
+const publications=ref<Publication[]>([]), publicationBusy=ref(false), publicationHistory=ref<PublicationHistory>(), historyFailed=ref(false)
 const statusFilter=ref<'all'|'active'|'attention'|'done'>('all')
 const typeFilter=ref<'all'|TaskType>('all')
 const keyword=ref('')
@@ -48,9 +48,10 @@ const taskStats=computed(()=>({all:allTasks.value.length,active:allTasks.value.f
 const statusLabels:{value:'all'|'active'|'attention'|'done';label:string}[]=[{value:'all',label:'全部'},{value:'active',label:'进行中'},{value:'attention',label:'需处理'},{value:'done',label:'已完成'}]
 
 async function loadPublications(){publicationBusy.value=true;try{const reply=await window.pod.publications('list',{});if(!reply.ok||!Array.isArray(reply.value))throw Error();publications.value=reply.value as Publication[]}catch{localError.value='投店任务暂不可用，请稍后刷新'}finally{publicationBusy.value=false}}
+async function loadPublicationHistory(row:Publication){historyFailed.value=false;publicationHistory.value=undefined;try{const reply=await window.pod.publications('history',{id:row.id});if(!reply.ok||!reply.value||Array.isArray(reply.value))throw Error();publicationHistory.value=reply.value as PublicationHistory}catch{historyFailed.value=true}}
 async function cancelPublication(row:Publication){const batch=props.rows.find(item=>item.id===row.batch_id);if(!batch){localError.value='批次版本未同步，请先刷新任务中心';return};const reply=await window.pod.taskControl('cancelBatch',{id:row.batch_id,version:batch.row_version,reason:'用户在任务中心取消投店任务'});if(!reply.ok)localError.value='取消未提交，任务状态可能已经变化';else{await loadPublications();emit('refresh')}}
 async function retryPublication(row:Publication){const reply=await window.pod.publications('retry',{id:row.id,version:row.step_row_version,reason:'用户在任务中心重试内部准备步骤'});if(!reply.ok)localError.value='重试未提交，任务状态可能已经变化';else{await loadPublications();emit('refresh')}}
-watch([expanded,()=>props.rows],async(_,__,onCleanup)=>{let stale=false;onCleanup(()=>{stale=true});detail.value=undefined;failed.value=false;const row=props.rows.find(item=>item.id===expanded.value);if(!props.canRead||!expanded.value||!row)return;try{const reply=await window.pod.steps(expanded.value);if(stale)return;if(reply.ok)detail.value=reply.value;else failed.value=true}catch{if(!stale)failed.value=true}})
+watch([expanded,()=>props.rows,()=>publications.value],async(_,__,onCleanup)=>{let stale=false;onCleanup(()=>{stale=true});detail.value=undefined;failed.value=false;publicationHistory.value=undefined;historyFailed.value=false;const remote=props.rows.find(item=>item.id===expanded.value);if(expanded.value.startsWith('publication-')){const row=publications.value.find(item=>`publication-${item.id}`===expanded.value);if(props.canRead&&row)await loadPublicationHistory(row);return}if(!props.canRead||!expanded.value||!remote)return;try{const reply=await window.pod.steps(expanded.value);if(stale)return;if(reply.ok)detail.value=reply.value;else failed.value=true}catch{if(!stale)failed.value=true}})
 async function retry(task:LocalTask){localError.value='';const reply=task.kind==='compose'||task.kind==='export'?await window.pod.source('composition',{op:'retry',id:task.key}):await window.pod.source('retry',{id:task.key});if(!reply.ok)localError.value='重试未提交，请稍后再试';else if(reply.value==='busy')localError.value='有印花正在下载，请稍后再试'}
 async function cancel(task:LocalTask){localError.value='';const reply=task.kind==='compose'||task.kind==='export'?await window.pod.source('composition',{op:'cancel',id:task.key}):await window.pod.source('cancel',{id:task.key});if(!reply.ok)localError.value='取消未提交，请稍后再试'}
 async function cancelBatch(row:Batch){localError.value='';const reply=await window.pod.taskControl('cancelBatch',{id:row.id,version:row.row_version,reason:'用户在任务中心取消任务批次'});if(!reply.ok)localError.value='批次取消未提交，任务状态可能已经变化';else emit('refresh')}
@@ -58,7 +59,8 @@ async function controlStep(step:Steps['rows'][number],op:'retryStep'|'resumeStep
 const remoteTask=(task:UnifiedTask)=>task.raw as Batch
 const localTask=(task:UnifiedTask)=>task.raw as LocalTask
 const publicationTask=(task:UnifiedTask)=>task.raw as Publication
-const toggleDetails=(task:UnifiedTask)=>{if(task.source==='remote')expanded.value=expanded.value===remoteTask(task).id?'':remoteTask(task).id}
+const taskKey=(task:UnifiedTask)=>task.source==='remote'?remoteTask(task).id:task.source==='publication'?`publication-${publicationTask(task).id}`:''
+const toggleDetails=(task:UnifiedTask)=>{if(task.source==='remote')expanded.value=expanded.value===remoteTask(task).id?'':remoteTask(task).id;else if(task.source==='publication')expanded.value=expanded.value===`publication-${publicationTask(task).id}`?'':`publication-${publicationTask(task).id}`}
 const retryTask=async(task:UnifiedTask)=>{if(task.source==='local')await retry(localTask(task));else if(task.source==='publication')await retryPublication(publicationTask(task))}
 const cancelTask=async(task:UnifiedTask)=>{if(task.source==='local')await cancel(localTask(task));else if(task.source==='publication')await cancelPublication(publicationTask(task));else await cancelBatch(remoteTask(task))}
 const canRetry=(task:UnifiedTask)=>task.status==='attention'&&(task.source==='local'||task.source==='publication')

@@ -26,6 +26,15 @@ export type Publication = {
   shop_name:string; platform:string; site:string; product_title:string; print_code:string; state:string; step_state:string
   progress:number; step_row_version:number; last_error:string; created_at:string; updated_at:string; row_version:number
 }
+export type PublicationAttemptHistory = {
+  id:string; attempt_no:number; call_id:string; state:string; channel:string; operation:string; operation_key:string
+  call_state:string; provider_task_id:string; payload_hash:string; requested_at:string; finished_at?:string; updated_at:string
+}
+export type PublicationReceiptHistory = {
+  id:string; attempt_id:string; event_key:string; source:string; provider_state:string; mapped_state:string
+  platform_item_id:string; reason_code:string; reason_text:string; observed_at:string
+}
+export type PublicationHistory = {publication_id:string; attempts:PublicationAttemptHistory[]; receipts:PublicationReceiptHistory[]}
 export type CollectBoxItem = {
   id:string; draft_id:string; shop_id:string; state:'submitting'|'created'|'failed'|'uncertain'; detail_id:string; last_error:string
   created_at?:string; updated_at?:string; row_version?:number
@@ -88,7 +97,7 @@ declare global {
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
       catalogFile(file:File,params?:unknown):Promise<Result<unknown>>
       shops(action:'list'|'create'|'update'|'delete'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|{id:string;removed:boolean;count?:number;platform?:string;site?:string}>>
-      publications(action:'list'|'get'|'matrix'|'retry'|'collectBox'|'collectBoxList',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[];version?:number;reason?:string;config?:Record<string,unknown>}):Promise<Result<Publication[]|Publication|CollectBoxItem[]|CollectBoxItem|{batch_id:string;publication_ids:string[];count:number;reused:boolean}|{items:CollectBoxItem[];count:number}|{id:string;state:string}>>
+      publications(action:'list'|'get'|'history'|'matrix'|'retry'|'collectBox'|'collectBoxList',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[];version?:number;reason?:string;config?:Record<string,unknown>}):Promise<Result<Publication[]|Publication|PublicationHistory|CollectBoxItem[]|CollectBoxItem|{batch_id:string;publication_ids:string[];count:number;reused:boolean}|{items:CollectBoxItem[];count:number}|{id:string;state:string}>>
       taskControl(op:'cancelBatch'|'retryStep'|'resumeStep',params:{id:string;version:number;reason?:string}):Promise<Result<unknown>>
       miaoshouBrowser(action:'list'|'save'|'suggestPort'|'inspect'|'openLogin'|'bindShop'|'openTemu'|'readCollectionBox',params?:Record<string,unknown>):Promise<Result<{browsers:MiaoshouBrowser[];shopBindings:Record<string,MiaoshouShopBinding>;pluginId:string}|MiaoshouBrowser|MiaoshouBrowserState|{debugPort:number}|{opened:boolean;message:string}|MiaoshouShopBinding|{readOnly:boolean;response:unknown}>>
     }

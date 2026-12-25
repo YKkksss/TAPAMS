@@ -37,6 +37,137 @@ type PublicationRow struct {
 	RowVersion int64
 }
 
+// PublicationAttemptHistory 是发布尝试的脱敏审计视图。
+// 请求正文不直接返回，只返回哈希和调用元数据，避免把店铺凭据或商品载荷泄露到客户端。
+type PublicationAttemptHistory struct {
+	ID             uuid.UUID
+	AttemptNo      int
+	CallID         uuid.UUID
+	State          string
+	Channel        string
+	Operation      string
+	OperationKey   string
+	CallState      string
+	ProviderTaskID string
+	PayloadHash    string
+	RequestedAt    time.Time
+	FinishedAt     *time.Time
+	UpdatedAt      time.Time
+}
+
+type PublicationReceiptHistory struct {
+	ID             uuid.UUID
+	AttemptID      uuid.UUID
+	EventKey       string
+	Source         string
+	ProviderState  string
+	MappedState    string
+	PlatformItemID string
+	ReasonCode     string
+	ReasonText     string
+	ObservedAt     time.Time
+}
+
+type PublicationHistory struct {
+	PublicationID uuid.UUID
+	Attempts      []PublicationAttemptHistory
+	Receipts      []PublicationReceiptHistory
+}
+
+// GetPublicationHistory 返回单个发布任务的尝试与回执历史，按时间正序，便于前端还原中断前后的状态变化。
+func (q *Queries) GetPublicationHistory(ctx context.Context, org, publicationID uuid.UUID) (PublicationHistory, error) {
+	var exists bool
+	if err := q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.publications WHERE org_id=$1 AND id=$2)`, org, publicationID).Scan(&exists); err != nil {
+		return PublicationHistory{}, err
+	}
+	if !exists {
+		return PublicationHistory{}, pgx.ErrNoRows
+	}
+
+	attemptRows, err := q.db.Query(ctx, `
+		SELECT pa.id,pa.attempt_no,pa.call_id,pa.state,ec.channel,ec.operation,ec.operation_key,
+		       ec.state,coalesce(ec.provider_task_id,''),encode(pa.payload_hash,'hex'),pa.created_at,pa.finished_at,pa.updated_at
+		FROM app.publication_attempts pa
+		JOIN app.external_calls ec ON ec.org_id=pa.org_id AND ec.id=pa.call_id
+		WHERE pa.org_id=$1 AND pa.publication_id=$2
+		ORDER BY pa.attempt_no ASC,pa.created_at ASC`, org, publicationID)
+	if err != nil {
+		return PublicationHistory{}, err
+	}
+	attempts := make([]PublicationAttemptHistory, 0)
+	for attemptRows.Next() {
+		var item PublicationAttemptHistory
+		if err := attemptRows.Scan(&item.ID,&item.AttemptNo,&item.CallID,&item.State,&item.Channel,&item.Operation,&item.OperationKey,
+			&item.CallState,&item.ProviderTaskID,&item.PayloadHash,&item.RequestedAt,&item.FinishedAt,&item.UpdatedAt); err != nil {
+			attemptRows.Close()
+			return PublicationHistory{}, err
+		}
+		attempts = append(attempts, item)
+	}
+	if err := attemptRows.Err(); err != nil {
+		attemptRows.Close()
+		return PublicationHistory{}, err
+	}
+	attemptRows.Close()
+
+	receiptRows, err := q.db.Query(ctx, `
+		SELECT r.id,r.attempt_id,r.event_key,r.source,r.provider_state,r.mapped_state,
+		       coalesce(r.platform_item_id,''),coalesce(r.reason_code,''),coalesce(r.reason_text,''),r.observed_at
+		FROM app.publication_receipts r
+		JOIN app.publication_attempts pa ON pa.org_id=r.org_id AND pa.id=r.attempt_id
+		WHERE r.org_id=$1 AND pa.publication_id=$2
+		ORDER BY r.observed_at ASC,r.created_at ASC`, org, publicationID)
+	if err != nil {
+		return PublicationHistory{}, err
+	}
+	receipts := make([]PublicationReceiptHistory, 0)
+	for receiptRows.Next() {
+		var item PublicationReceiptHistory
+		if err := receiptRows.Scan(&item.ID,&item.AttemptID,&item.EventKey,&item.Source,&item.ProviderState,&item.MappedState,
+			&item.PlatformItemID,&item.ReasonCode,&item.ReasonText,&item.ObservedAt); err != nil {
+			receiptRows.Close()
+			return PublicationHistory{}, err
+		}
+		receipts = append(receipts, item)
+	}
+	if err := receiptRows.Err(); err != nil {
+		receiptRows.Close()
+		return PublicationHistory{}, err
+	}
+	receiptRows.Close()
+	return PublicationHistory{PublicationID: publicationID, Attempts: attempts, Receipts: receipts}, nil
+}
+
+func (q *Queries) GetPublicationAttemptReceipts(ctx context.Context, org, attemptID uuid.UUID) ([]PublicationReceiptHistory, error) {
+	var exists bool
+	if err := q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.publication_attempts WHERE org_id=$1 AND id=$2)`, org, attemptID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, pgx.ErrNoRows
+	}
+	rows, err := q.db.Query(ctx, `
+		SELECT id,attempt_id,event_key,source,provider_state,mapped_state,
+		       coalesce(platform_item_id,''),coalesce(reason_code,''),coalesce(reason_text,''),observed_at
+		FROM app.publication_receipts
+		WHERE org_id=$1 AND attempt_id=$2
+		ORDER BY observed_at ASC,created_at ASC`, org, attemptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]PublicationReceiptHistory, 0)
+	for rows.Next() {
+		var item PublicationReceiptHistory
+		if err := rows.Scan(&item.ID,&item.AttemptID,&item.EventKey,&item.Source,&item.ProviderState,&item.MappedState,
+			&item.PlatformItemID,&item.ReasonCode,&item.ReasonText,&item.ObservedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
 func (q *Queries) CreatePublicationMatrix(ctx context.Context, org, member uuid.UUID, in PublicationMatrixRequest) (PublicationMatrixResult, error) {
 	if in.DraftID == uuid.Nil || len(in.ShopIDs) == 0 || len(in.ShopIDs) > 100 {
 		return PublicationMatrixResult{}, pgx.ErrNoRows

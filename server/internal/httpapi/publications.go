@@ -74,6 +74,78 @@ func registerPublications(r *gin.Engine, service *identity.Service, assetService
 		writePublicationError(c, err, result)
 	})
 
+	r.GET("/api/v1/publications/:id/history", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+		defer cancel()
+		id, err := uuid.Parse(c.Param("id"))
+		if err != nil || id == uuid.Nil {
+			fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "发布任务编号无效", "correct")
+			return
+		}
+		_, token, _ := strings.Cut(c.GetHeader("Authorization"), " ")
+		var result map[string]any
+		err = service.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "listCatalog", func(sc *identity.Scope) error {
+			history, historyErr := sc.Queries().GetPublicationHistory(ctx, sc.OrganizationID(), id)
+			if historyErr != nil {
+				return historyErr
+			}
+			result = publicationHistoryMap(history)
+			return nil
+		})
+		writePublicationError(c, err, result)
+	})
+
+	// 与 OpenAPI 中的分页资源保持一致：尝试和回执分别可独立读取。
+	r.GET("/api/v1/publications/:id/attempts", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+		defer cancel()
+		id, err := uuid.Parse(c.Param("id"))
+		if err != nil || id == uuid.Nil {
+			fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "发布任务编号无效", "correct")
+			return
+		}
+		_, token, _ := strings.Cut(c.GetHeader("Authorization"), " ")
+		var result map[string]any
+		err = service.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "listCatalog", func(sc *identity.Scope) error {
+			history, historyErr := sc.Queries().GetPublicationHistory(ctx, sc.OrganizationID(), id)
+			if historyErr != nil {
+				return historyErr
+			}
+			items := make([]map[string]any, 0, len(history.Attempts))
+			for _, item := range history.Attempts {
+				items = append(items, map[string]any{"id": item.ID, "publication_id": id, "attempt_no": item.AttemptNo, "channel": item.Channel, "state": item.State, "payload_hash": item.PayloadHash, "provider_task_id": item.ProviderTaskID, "created_at": item.RequestedAt})
+			}
+			result = map[string]any{"items": items}
+			return nil
+		})
+		writePublicationError(c, err, result)
+	})
+
+	r.GET("/api/v1/publication-attempts/:id/receipts", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+		defer cancel()
+		id, err := uuid.Parse(c.Param("id"))
+		if err != nil || id == uuid.Nil {
+			fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "发布尝试编号无效", "correct")
+			return
+		}
+		_, token, _ := strings.Cut(c.GetHeader("Authorization"), " ")
+		var result map[string]any
+		err = service.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "listCatalog", func(sc *identity.Scope) error {
+			items, receiptsErr := sc.Queries().GetPublicationAttemptReceipts(ctx, sc.OrganizationID(), id)
+			if receiptsErr != nil {
+				return receiptsErr
+			}
+			mapped := make([]map[string]any, 0, len(items))
+			for _, item := range items {
+				mapped = append(mapped, map[string]any{"id": item.ID, "attempt_id": item.AttemptID, "source": item.Source, "provider_state": item.ProviderState, "mapped_state": item.MappedState, "platform_item_id": item.PlatformItemID, "reason_code": item.ReasonCode, "reason": item.ReasonText, "observed_at": item.ObservedAt})
+			}
+			result = map[string]any{"items": mapped}
+			return nil
+		})
+		writePublicationError(c, err, result)
+	})
+
 	r.POST("/api/v1/publications/:id/retry", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 		defer cancel()
@@ -170,6 +242,32 @@ func publicationMap(row db.PublicationRow) map[string]any {
 		"step_state": row.StepState, "progress": row.Progress, "step_row_version": row.StepVersion, "last_error": row.LastError,
 		"created_at": row.CreatedAt, "updated_at": row.UpdatedAt, "row_version": row.RowVersion,
 	}
+}
+
+func publicationHistoryMap(history db.PublicationHistory) map[string]any {
+	attempts := make([]map[string]any, 0, len(history.Attempts))
+	for _, item := range history.Attempts {
+		attempt := map[string]any{
+			"id": item.ID, "attempt_no": item.AttemptNo, "call_id": item.CallID, "state": item.State,
+			"channel": item.Channel, "operation": item.Operation, "operation_key": item.OperationKey,
+			"call_state": item.CallState, "provider_task_id": item.ProviderTaskID, "payload_hash": item.PayloadHash,
+			"requested_at": item.RequestedAt, "updated_at": item.UpdatedAt,
+		}
+		if item.FinishedAt != nil {
+			attempt["finished_at"] = item.FinishedAt
+		}
+		attempts = append(attempts, attempt)
+	}
+	receipts := make([]map[string]any, 0, len(history.Receipts))
+	for _, item := range history.Receipts {
+		receipts = append(receipts, map[string]any{
+			"id": item.ID, "attempt_id": item.AttemptID, "event_key": item.EventKey, "source": item.Source,
+			"provider_state": item.ProviderState, "mapped_state": item.MappedState,
+			"platform_item_id": item.PlatformItemID, "reason_code": item.ReasonCode,
+			"reason_text": item.ReasonText, "observed_at": item.ObservedAt,
+		})
+	}
+	return map[string]any{"publication_id": history.PublicationID, "attempts": attempts, "receipts": receipts}
 }
 
 func writePublicationError(c *gin.Context, err error, result any) {

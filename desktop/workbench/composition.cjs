@@ -13,22 +13,23 @@ function imageExtension(data){
  if(data?.subarray(0,4).toString('ascii')==='RIFF'&&data.subarray(8,12).toString('ascii')==='WEBP')return 'webp'
  return 'bin'
 }
-function layout(slot,face,adjust){
+function layout(slot,face,adjust,adjustments=[],color=''){
  const raw=slot.regions?.placements||slot.regions
  const regions=Array.isArray(raw)?raw.filter(region=>region?.side===face.side):[]
  return regions.map(region=>{
   const base=region?.placement||region
   if(!box(base))return null
-  const from=adjust.original&&box(face.placement)?face.placement:base
-  const size=adjust.scale/100
+   const override=adjustments.find(item=>item&&item.slot_key===slot.slot_key&&item.side===face.side&&(!item.color_code||item.color_code===color)&&box(item.placement))
+   const from=override?.placement||(adjust.original&&box(face.placement)?face.placement:base)
+   const size=override?1:adjust.scale/100
   const width=clamp(from.width*size,.01,1),height=clamp(from.height*size,.01,1)
-  return {x:clamp(from.x+from.width/2+adjust.x/100,width/2,1-width/2),
-   y:clamp(from.y+from.height/2+adjust.y/100,height/2,1-height/2),width,height,
-   angle:base.rotation_deg||0,side:face.side,original:from!==base,
-   adjustment:{original:!!adjust.original,x:adjust.x,y:adjust.y,scale:adjust.scale}}
+   return {x:clamp(from.x+from.width/2+(override?0:adjust.x/100),width/2,1-width/2),
+    y:clamp(from.y+from.height/2+(override?0:adjust.y/100),height/2,1-height/2),width,height,
+    angle:(override?.placement.rotation_deg??base.rotation_deg??0),side:face.side,original:from!==base,
+    adjustment:override?{original:false,x:0,y:0,scale:100,placement:{...override.placement}}:{original:!!adjust.original,x:adjust.x,y:adjust.y,scale:adjust.scale}}
  }).filter(Boolean)
 }
-function plan(template,design,colors,adjust){
+function plan(template,design,colors,adjust,adjustments=[]){
  if(!design.print_code||design.state!=='approved'||!/^\d+$/.test(design.print_code)||!design.faces.length)throw Error('approval')
  const images=[]
  for(const slot of template.slots){
@@ -43,10 +44,12 @@ function plan(template,design,colors,adjust){
    continue
   }
  for(const face of design.faces){
- const transforms=layout(slot,face,adjust)
- if(!transforms.length)continue
  const keys=slot.color_code?[slot.color_code]:slot.kind==='sku'?colors:['']
- for(const color of keys)images.push({slot,face,transforms,transform:{...transforms[0],placements:transforms},kind:slot.kind,color})
+ for(const color of keys){
+ const transforms=layout(slot,face,adjust,adjustments,color)
+ if(!transforms.length)continue
+ images.push({slot,face,transforms,transform:{...transforms[0],placements:transforms},kind:slot.kind,color})
+ }
  }
  }
  for(const color of colors)for(const face of design.faces){
@@ -235,7 +238,7 @@ function createComposition(options,jobs,publish){
  const template=templates.find(t=>t.template_version_id===pair.template)
  if(!design||!template)throw Error('invalid')
  let items
-  try{items=plan(template,design,colors,pair.adjust||adjust)}catch(error){return {error:'coverage',missing:Array.isArray(error?.missing)?error.missing:[]}}
+   try{items=plan(template,design,colors,pair.adjust||adjust,pair.adjustments||input.adjustments||[])}catch(error){return {error:'coverage',missing:Array.isArray(error?.missing)?error.missing:[]}}
  if(input.op==='preview'){
  const item=items.find(i=>i.color===input.color&&i.face.side===input.side)||items[0]
   const data=await render(await read(item.slot.base_asset_id,signal),item.original?null:await read(item.face.art_asset_id,signal),item.transforms||item.transform)

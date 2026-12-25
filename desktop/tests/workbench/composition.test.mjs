@@ -34,6 +34,18 @@ test('同一底图的同一面多个可印区合成为一张图', {timeout:10000
  assert.ok(pixel(700,300)>180)
 })
 
+test('逐区微调按槽位和面别覆盖，不影响同模板其他区域', ()=>{
+ const first={...front,x:0.2,y:0.2,width:0.25,height:0.25}
+ const second={...front,x:0.6,y:0.2,width:0.25,height:0.25}
+ const adjustedSlot={...slot,slot_key:'front',regions:{placements:[first,second]}}
+ const [item]=plan({...templates[0],slots:[adjustedSlot]},designs[0],['black'],adjust,[{slot_key:'front',side:'front',placement:{x:0.35,y:0.55,width:0.2,height:0.2,rotation_deg:12}}])
+ assert.equal(item.transforms.length,2)
+ assert.ok(Math.abs(item.transforms[0].x-0.45)<1e-9)
+ assert.ok(Math.abs(item.transforms[0].y-0.65)<1e-9)
+ assert.equal(item.transforms[0].angle,12)
+ assert.ok(Math.abs(item.transforms[1].x-0.45)<1e-9)
+})
+
 test('原样保留素材不读取印花并直接输出底图', {timeout:10000}, async()=>{
  const originalSlot={...slot,processing:'original',regions:[]}
  const items=plan({...templates[0],slots:[originalSlot]},designs[0],['black'],adjust)

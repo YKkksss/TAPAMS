@@ -88,6 +88,8 @@ const templateSets = computed(() => {
 const legacyProductAssets = computed(() => {
   return deriveProductMaterialsFromTemplates(templateSets.value.map(set => set.latest))
 })
+const materialFilter = ref<'all' | ProductMaterialKind>('all')
+const materialSearch = ref('')
 const productMaterials = computed<ProductMaterial[]>(() => {
   const raw = draft.value?.attributes?.product_materials
   if (Array.isArray(raw)) {
@@ -109,6 +111,14 @@ const productMaterials = computed<ProductMaterial[]>(() => {
     })).sort((a, b) => a.sort_no - b.sort_no)
   }
   return legacyProductAssets.value
+})
+const visibleProductMaterials = computed(() => {
+  const keyword = materialSearch.value.trim().toLowerCase()
+  return productMaterials.value.filter(item => {
+    const kindMatch = materialFilter.value === 'all' || item.kind === materialFilter.value
+    const textMatch = !keyword || `${item.file_name} ${item.color_code || ''}`.toLowerCase().includes(keyword)
+    return kindMatch && textMatch
+  })
 })
 const activeDraft = computed(() => {
   return activeTemplateDraft(state)
@@ -1023,6 +1033,36 @@ function addSlot(): void {
 function removeSlot(index: number): void {
   if (activeDraft.value) removeTemplateSlot(activeDraft.value, index)
 }
+function copyRegionsToSimilarSlots(index: number): void {
+  const editor = activeDraft.value
+  const source = editor?.slots[index]
+  if (!editor || !source || !source.regions.length) {
+    templateMessage.value = '当前槽位还没有可复制的可印区。'
+    return
+  }
+  const targets = editor.slots.filter((slot, slotIndex) => slotIndex !== index && slot.kind === source.kind)
+  if (!targets.length) {
+    templateMessage.value = '没有找到用途相同的其他底图槽位。'
+    return
+  }
+  if (!window.confirm(`将 ${source.regions.length} 个可印区复制到 ${targets.length} 个同用途底图槽位吗？`)) return
+  const regions = source.regions.map(region => ({
+    side: region.side,
+    placement: {...region.placement},
+  }))
+  for (const target of targets) target.regions = regions.map(region => ({side: region.side, placement: {...region.placement}}))
+  templateMessage.value = `已复制可印区到 ${targets.length} 个相似底图槽位，请逐个核对衣服版型。`
+}
+function moveSlot(index: number, direction: -1 | 1): void {
+  const editor = activeDraft.value
+  if (!editor) return
+  const target = index + direction
+  if (target < 0 || target >= editor.slots.length) return
+  const current = editor.slots[index]
+  editor.slots[index] = editor.slots[target]
+  editor.slots[target] = current
+  editor.slots.forEach((slot, slotIndex) => { slot.sort_no = slotIndex })
+}
 function addRegion(slotIndex: number): void {
   if (activeDraft.value) addTemplateRegion(activeDraft.value, slotIndex)
 }
@@ -1433,23 +1473,29 @@ function variantDraftSummary(): string {
                 </div>
                 <span class="badge">{{ productMaterials.length }} 张素材</span>
               </div>
+              <div v-if="productMaterials.length" class="asset-library-filter" aria-label="筛选商品素材">
+                <div class="asset-filter-tabs"><button type="button" :aria-pressed="materialFilter==='all'" @click="materialFilter='all'">全部 {{ productMaterials.length }}</button><button type="button" :aria-pressed="materialFilter==='model'" @click="materialFilter='model'">模特图</button><button type="button" :aria-pressed="materialFilter==='blank'" @click="materialFilter='blank'">光板图</button><button type="button" :aria-pressed="materialFilter==='size'" @click="materialFilter='size'">尺码图</button><button type="button" :aria-pressed="materialFilter==='detail'" @click="materialFilter='detail'">详情图</button></div>
+                <input v-model="materialSearch" type="search" placeholder="搜索文件名或颜色" aria-label="搜索商品素材" />
+                <small v-if="visibleProductMaterials.length!==productMaterials.length">显示 {{ visibleProductMaterials.length }} 张</small>
+              </div>
               <div v-if="!productMaterials.length" class="asset-library-empty">暂无商品素材。先上传模特图、光板图或尺码图，再创建展示模板。</div>
+              <div v-else-if="!visibleProductMaterials.length" class="asset-library-empty">没有匹配的商品素材，请清空筛选或修改关键词。</div>
               <div v-else class="asset-library-grid">
-                <article v-for="(asset, assetIndex) in productMaterials" :key="asset.asset_id" class="asset-library-card">
+                <article v-for="asset in visibleProductMaterials" :key="asset.asset_id" class="asset-library-card">
                   <AssetPreview :id="asset.asset_id" :alt="`${materialKindLabel(asset.kind)} ${asset.file_name}`" />
                   <div><strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong><small>{{ asset.file_name }} · {{ asset.side === 'front' ? '正面' : asset.side === 'back' ? '背面' : asset.side === 'pair' ? '正背同框' : '未指定面别' }} · {{ asset.processing === 'original' ? '原样保留' : asset.processing === 'print' ? '需要贴图' : '待确认' }}</small></div>
                   <div class="asset-library-card-actions">
-                    <select :value="asset.kind" :aria-label="`${asset.file_name} 素材类型`" @change="updateMaterial(assetIndex, 'kind', inputValue($event))">
+                     <select :value="asset.kind" :aria-label="`${asset.file_name} 素材类型`" @change="updateMaterial(productMaterials.findIndex(item => item.asset_id===asset.asset_id), 'kind', inputValue($event))">
                       <option value="model">模特图</option><option value="blank">光板图</option><option value="size">尺码图</option><option value="detail">详情图</option>
                     </select>
-                    <select :value="asset.side || 'unknown'" :aria-label="`${asset.file_name} 素材面别`" @change="updateMaterial(assetIndex, 'side', inputValue($event))">
+                     <select :value="asset.side || 'unknown'" :aria-label="`${asset.file_name} 素材面别`" @change="updateMaterial(productMaterials.findIndex(item => item.asset_id===asset.asset_id), 'side', inputValue($event))">
                       <option value="unknown">未指定面别</option><option value="front">正面</option><option value="back">背面</option><option value="pair">正背同框</option>
                     </select>
-                    <input :value="asset.color_code || ''" :aria-label="`${asset.file_name} 颜色编码`" placeholder="颜色编码" @change="updateMaterial(assetIndex, 'color_code', inputValue($event))" />
-                    <select :value="asset.processing || 'pending'" :aria-label="`${asset.file_name} 处理方式`" @change="updateMaterial(assetIndex, 'processing', inputValue($event))">
+                     <input :value="asset.color_code || ''" :aria-label="`${asset.file_name} 颜色编码`" placeholder="颜色编码" @change="updateMaterial(productMaterials.findIndex(item => item.asset_id===asset.asset_id), 'color_code', inputValue($event))" />
+                     <select :value="asset.processing || 'pending'" :aria-label="`${asset.file_name} 处理方式`" @change="updateMaterial(productMaterials.findIndex(item => item.asset_id===asset.asset_id), 'processing', inputValue($event))">
                       <option value="pending">待确认</option><option value="print">需要贴图</option><option value="original">原样保留</option>
                     </select>
-                    <button type="button" class="icon-button" title="移除商品素材" :aria-label="`移除 ${asset.file_name}`" @click="removeMaterial(assetIndex)"><Trash2/></button>
+                     <button type="button" class="icon-button" title="移除商品素材" :aria-label="`移除 ${asset.file_name}`" @click="removeMaterial(productMaterials.findIndex(item => item.asset_id===asset.asset_id))"><Trash2/></button>
                   </div>
                 </article>
               </div>
@@ -1533,6 +1579,8 @@ function variantDraftSummary(): string {
                 <article v-for="(slot, slotIndex) in activeDraft.slots" :key="slotIndex" class="slot-card">
                   <div class="slot-head">
                     <strong>槽位 #{{ slotIndex + 1 }} · {{ slot.slot_key || '未命名' }}</strong>
+                     <div class="slot-order-actions"><button type="button" class="icon-button" title="上移槽位" :aria-label="`上移槽位 ${slotIndex + 1}`" :disabled="slotIndex===0" @click="moveSlot(slotIndex,-1)">↑</button><button type="button" class="icon-button" title="下移槽位" :aria-label="`下移槽位 ${slotIndex + 1}`" :disabled="slotIndex===activeDraft.slots.length-1" @click="moveSlot(slotIndex,1)">↓</button></div>
+                     <button type="button" class="copy-region-button" :disabled="!slot.regions.length" @click="copyRegionsToSimilarSlots(slotIndex)"><Layers/>复制可印区</button>
                     <button type="button" class="icon-button" title="移除槽位" aria-label="移除槽位" @click="removeSlot(slotIndex)"><Trash2/></button>
                   </div>
                   <div class="form-grid slot-grid">
@@ -1675,6 +1723,7 @@ function variantDraftSummary(): string {
 .asset-library-head {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
 .asset-library-head h3 {margin:0 0 4px;font-size:15px}
 .asset-library-head small,.asset-library-card small {display:block;color:var(--muted);font-size:12px}
+ .asset-library-filter{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 0;margin-bottom:12px}.asset-filter-tabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.asset-filter-tabs button{border:0;border-radius:6px;padding:6px 9px;color:var(--muted);background:transparent;font-size:12px}.asset-filter-tabs button[aria-pressed=true]{background:var(--soft);color:var(--accent)}.asset-library-filter>input{max-width:220px;margin-left:auto}.asset-library-filter>small{color:var(--muted)}
 .asset-library-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}.asset-library-actions input,.asset-library-actions select {max-width:150px}.asset-library-card-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}.asset-library-card-actions select {min-width:92px;padding:5px;font-size:12px}
 .asset-library-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
 .asset-library-card {border:1px solid var(--line);border-radius:7px;overflow:hidden;background:var(--cockpit-input)}
@@ -1755,7 +1804,7 @@ function variantDraftSummary(): string {
 .required-sides {margin:6px 0 10px;font-size:13px;color:var(--muted)}
 .slots {display:grid;gap:14px;margin-top:12px}
 .slot-card {border:1px solid var(--line);border-radius:9px;padding:12px;background:var(--cockpit-input)}
-.slot-head,.region-head {justify-content:space-between;margin-bottom:10px}
+ .slot-head,.region-head {justify-content:space-between;margin-bottom:10px}.slot-order-actions{display:flex;gap:4px;margin-left:auto}.slot-order-actions .icon-button{font-size:14px;padding:4px;width:30px;height:30px}.copy-region-button{font-size:12px!important;padding:6px 8px!important;color:var(--accent);display:inline-flex;align-items:center;gap:5px}.copy-region-button svg{width:14px;height:14px}
 .slot-preview {display:grid;grid-template-columns:repeat(2,minmax(0,240px));gap:14px;margin:14px 0}
 .side-preview {display:flex;flex-direction:column;gap:4px}
 .preview-canvas {position:relative;width:100%;aspect-ratio:1;border-radius:7px;border:1px solid var(--line);overflow:hidden}

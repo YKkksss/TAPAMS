@@ -5,17 +5,20 @@ import AssetPreview from './AssetPreview.vue'
 import type {Design,Profile,Publication,Shop} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
 type Style={id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
-type Template={name:string;template_version_id:string;version_no:number;slots:{base_asset_id:string;color_code?:string;kind?:string;processing?:'print'|'original'|'pending';side?:string}[]}
+type Template={name:string;template_version_id:string;version_no:number;slots:{slot_key:string;base_asset_id:string;color_code?:string;kind?:string;processing?:'print'|'original'|'pending';side?:string}[]}
 type ProductDetail={title:string;description:string;asset_ids:string[]}
 type SizeChart={rows:{size:string;chest:string;length:string}[]}
 type Draft={id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{name:string;template_name:string;template_version:number;style:{price:number;currency:string;weight_g:number}};images:{asset_id:string;kind:string;color_code:string;transform:{side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:{sku:string}[]}
-type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number}}
+type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
+type RegionAdjustment={slot_key:string;side:'front'|'back';color_code?:string;placement:Placement}
+type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number};adjustments:RegionAdjustment[]}
 type Pair=Edit&{template:string;design:string;key:string;name:string;code:string}
 const props=defineProps<{profile:Profile;initial:string[]}>()
 const emit=defineEmits<{consumed:[]}>()
 const history=ref(false),busy=ref(false),notice=ref(''),error=ref('')
 const products=ref<Style[]>([]),styleID=ref(''),templates=ref<Template[]>([]),prints=ref<Design[]>([]),drafts=ref<Draft[]>([])
 const shops=ref<Shop[]>([]),publicationRows=ref<Publication[]>([]),publishDrafts=ref<Draft[]>([]),selectedDraftIDs=ref<string[]>([]),shopSearch=ref(''),selectedShops=ref<string[]>([]),publishing=ref(false)
+const draftShopSelections=ref<Record<string,string[]>>({})
 const search=ref(''),draftFilter=ref<'all'|'unpublished'|'failed'|'pending'|'completed'>('all')
 const draftPublications=(draft:Draft)=>publicationRows.value.filter(row=>row.product_id===draft.id)
 const draftResult=(draft:Draft)=>{
@@ -38,10 +41,38 @@ const shopGroups=computed(()=>{
  for(const shop of visible){const key=platformLabel(shop.platform);(groups.get(key)||groups.set(key,[]).get(key)!).push(shop)}
  return [...groups.entries()]
 })
+const availableShops=computed(()=>shopGroups.value.flatMap(([,rows])=>rows))
+const selectedPublishShopIDs=computed(()=>[...new Set(Object.values(draftShopSelections.value).flat())])
+const allVisibleMatrixSelected=computed(()=>availableShops.value.length>0&&publishDrafts.value.length>0&&publishDrafts.value.every(draft=>availableShops.value.every(shop=>isDraftShopSelected(draft.id,shop.id))))
 const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([]),omit=ref<string[]>([])
 const focus=ref(''),edits=ref<Record<string,Edit>>({}),color=ref(''),side=ref<'front'|'back'>('front')
 const preview=ref<{url:string;original:boolean;count:number;fallback:boolean}>()
 const product=computed(()=>products.value.find(p=>p.id===styleID.value))
+function defaultRegionAdjustments(templateID:string): RegionAdjustment[] {
+ const template=templates.value.find(item=>item.template_version_id===templateID)
+ if(!template)return []
+ const seen=new Set<string>()
+ const output:RegionAdjustment[]=[]
+ for(const slot of template.slots){
+  const raw=(slot as any).regions?.placements||[]
+  for(const region of raw){
+   const side=region?.side==='back'?'back':'front'
+   const placement=region?.placement||region
+   if(!placement||![placement.x,placement.y,placement.width,placement.height].every(Number.isFinite))continue
+   const key=`${slot.slot_key}:${side}:${slot.color_code||''}`
+   if(seen.has(key))continue
+   seen.add(key)
+   output.push({slot_key:slot.slot_key,side,...(slot.color_code?{color_code:slot.color_code}:{}),placement:{x:Number(placement.x),y:Number(placement.y),width:Number(placement.width),height:Number(placement.height),rotation_deg:Number(placement.rotation_deg)||0}})
+  }
+ }
+ return output
+}
+function ensureEditAdjustments(edit:Edit,templateID:string):void {
+ const defaults=defaultRegionAdjustments(templateID)
+ if(!edit.adjustments?.length){edit.adjustments=defaults;return}
+ const existing=new Set(edit.adjustments.map(item=>`${item.slot_key}:${item.side}:${item.color_code||''}`))
+ edit.adjustments=[...edit.adjustments,...defaults.filter(item=>!existing.has(`${item.slot_key}:${item.side}:${item.color_code||''}`))]
+}
 function draftCheckMessage(d:Draft): string {
  const missing:string[]=[]
  if(!d.title_th?.trim())missing.push('标题')
@@ -54,11 +85,12 @@ function draftCheckMessage(d:Draft): string {
 }
 const publishChecks=computed(()=>publishDrafts.value.map(d=>({draft:d,ready:draftCheckMessage(d)==='资料完整',message:draftCheckMessage(d)})))
 const publishReady=computed(()=>publishChecks.value.length>0&&publishChecks.value.every(item=>item.ready))
-const shopChecks=computed(()=>selectedShops.value.map(id=>{
+const shopChecks=computed(()=>selectedPublishShopIDs.value.map(id=>{
  const shop=shops.value.find(item=>item.id===id)
  return {shop,ready:Boolean(shop&&shop.enabled&&!shop.removed&&shop.auth_state==='active')}
 }))
 const shopsReady=computed(()=>shopChecks.value.length>0&&shopChecks.value.every(item=>item.ready))
+const matrixTaskCount=computed(()=>Object.values(draftShopSelections.value).reduce((count,ids)=>count+ids.length,0))
 const shades=computed(()=>Array.from(new Map(product.value?.variants.map(v=>[v.color_code,v.color_label])).entries()))
 const variants=computed(()=>product.value?.variants.filter(v=>colors.value.includes(v.color_code))||[])
 const active=computed(()=>props.profile.runtime.imports?.filter(j=>j.kind==='compose')||[])
@@ -70,22 +102,30 @@ const pairs=computed<Pair[]>(()=>prints.value.filter(d=>art.value.includes(d.ver
  const index=templates.value.indexOf(t)
  const phrase=['ลายกราฟิก','ดีไซน์ลายพิมพ์','พิมพ์ลายสไตล์โมเดิร์น'][index%3]
  const code=d.print_code||''
- return {key,code,design:d.version_id,template:t.template_version_id,name:t.name,
- ...(edits.value[key]||{title:noun+' '+phrase+' รุ่น '+product.value?.style_code+' ลาย '+code+' แบบ '+(index+1),
- description:noun+' รุ่น '+product.value?.style_code+' ลาย '+code+' เลือกสีและขนาดตามตัวเลือกสินค้า',
- adjust:{original:true,scale:100,x:0,y:0}})}
+  return {key,code,design:d.version_id,template:t.template_version_id,name:t.name,
+  ...(edits.value[key]||{title:noun+' '+phrase+' รุ่น '+product.value?.style_code+' ลาย '+code+' แบบ '+(index+1),
+  description:noun+' รุ่น '+product.value?.style_code+' ลาย '+code+' เลือกสีและขนาดตามตัวเลือกสินค้า',
+  adjust:{original:true,scale:100,x:0,y:0},adjustments:defaultRegionAdjustments(t.template_version_id)})}
 })))
 const included=computed(()=>pairs.value.filter(p=>!omit.value.includes(p.key)))
 const item=computed(()=>pairs.value.find(p=>p.key===focus.value)||pairs.value[0])
 const edit=computed(()=>item.value?edits.value[item.value.key]:undefined)
 const sides=computed(()=>prints.value.find(d=>d.version_id===item.value?.design)?.faces.map(f=>f.side)||[])
 watch(item,v=>{
- if(v&&!edits.value[v.key])edits.value[v.key]={title:v.title,description:v.description,adjust:v.adjust}
+ if(v&&!edits.value[v.key])edits.value[v.key]={title:v.title,description:v.description,adjust:{...v.adjust},adjustments:v.adjustments.map(region=>({...region,placement:{...region.placement}}))}
+ if(v&&edits.value[v.key])ensureEditAdjustments(edits.value[v.key],v.template)
  if(!sides.value.includes(side.value))side.value=sides.value[0]||'front'
 })
 let seq=0
-watch([item,color,side,colors,()=>edit.value?.adjust],()=>{preview.value=undefined;seq++},{deep:true})
+watch([item,color,side,colors,()=>edit.value?.adjust,()=>edit.value?.adjustments],()=>{preview.value=undefined;seq++},{deep:true})
 watch(colors,()=>{if(!colors.value.includes(color.value))color.value=colors.value[0]||''},{deep:true})
+function resetRegionAdjustments():void {
+ if(!item.value||!edit.value)return
+ edit.value.adjustments=defaultRegionAdjustments(item.value.template)
+}
+function regionDisplay(region:RegionAdjustment):string {
+ return `${region.slot_key} · ${region.side==='front'?'正面':'背面'}${region.color_code?` · ${region.color_code}`:''}`
+}
 async function api<T>(op:string,params:object={}){
  const r=await window.pod.source<T>('composition',JSON.parse(JSON.stringify({op,...params})))
  if(!r.ok)throw Error('组合处理失败，请核对服务器连接、原图及权限。')
@@ -132,27 +172,67 @@ async function load(){
  await choose()
 }
 function toggleDraftSelection(id:string){selectedDraftIDs.value=selectedDraftIDs.value.includes(id)?selectedDraftIDs.value.filter(item=>item!==id):[...selectedDraftIDs.value,id]}
-function openPublish(rows:Draft[]|Draft){publishDrafts.value=Array.isArray(rows)?rows:[rows];selectedShops.value=[];shopSearch.value=''}
+function openPublish(rows:Draft[]|Draft){
+ const selected=Array.isArray(rows)?rows:[rows]
+ publishDrafts.value=selected
+ selectedShops.value=[]
+ draftShopSelections.value=Object.fromEntries(selected.map(draft=>[draft.id,[]]))
+ shopSearch.value=''
+}
 function openSelectedPublish(){openPublish(drafts.value.filter(d=>selectedDraftIDs.value.includes(d.id)))}
+function syncSelectedShopUnion(){selectedShops.value=selectedPublishShopIDs.value}
+function toggleDraftShop(draftID:string,shopID:string){
+ const current=new Set(draftShopSelections.value[draftID]||[])
+ if(current.has(shopID))current.delete(shopID);else current.add(shopID)
+ draftShopSelections.value={...draftShopSelections.value,[draftID]:[...current]}
+ syncSelectedShopUnion()
+}
+function isDraftShopSelected(draftID:string,shopID:string){return (draftShopSelections.value[draftID]||[]).includes(shopID)}
+function selectAllVisibleForDraft(draftID:string){
+ const ids=availableShops.value.map(shop=>shop.id)
+ const current=new Set(draftShopSelections.value[draftID]||[])
+ const all=ids.length>0&&ids.every(id=>current.has(id))
+ for(const id of ids)all?current.delete(id):current.add(id)
+ draftShopSelections.value={...draftShopSelections.value,[draftID]:[...current]}
+ syncSelectedShopUnion()
+}
+function toggleAllVisibleMatrixShops(){
+ const ids=availableShops.value.map(shop=>shop.id)
+ const all=allVisibleMatrixSelected.value
+ draftShopSelections.value=Object.fromEntries(publishDrafts.value.map(draft=>{
+  const selected=new Set(draftShopSelections.value[draft.id]||[])
+  for(const id of ids)all?selected.delete(id):selected.add(id)
+  return [draft.id,[...selected]]
+ }))
+ syncSelectedShopUnion()
+}
 function toggleGroup(rows:Shop[]){
  const ids=rows.map(row=>row.id), all=ids.every(id=>selectedShops.value.includes(id))
- selectedShops.value=all?selectedShops.value.filter(id=>!ids.includes(id)):[...new Set([...selectedShops.value,...ids])]
+ const next=new Set(selectedShops.value)
+ for(const id of ids)all?next.delete(id):next.add(id)
+ draftShopSelections.value=Object.fromEntries(publishDrafts.value.map(draft=>{
+  const selected=new Set(draftShopSelections.value[draft.id]||[])
+  for(const id of ids)all?selected.delete(id):selected.add(id)
+  return [draft.id,[...selected]]
+ }))
+ syncSelectedShopUnion()
 }
 async function createPublicationMatrix(){
  const rows=publishDrafts.value
- if(!rows.length||!selectedShops.value.length){error.value='请至少选择一份发布稿和一家可用店铺。';return}
+ const targets=rows.map(draft=>({draft,shopIDs:draftShopSelections.value[draft.id]||[]})).filter(item=>item.shopIDs.length)
+ if(!rows.length||!targets.length){error.value='请至少为一份发布稿选择一家可用店铺。';return}
   if(!publishReady.value){error.value='发布稿资料不完整，请先补齐标题、描述、商品图片、详情描述、尺码表和 SKU。';return}
  if(!shopsReady.value){error.value='存在未启用、已移除或未授权的目标店铺，请先修复店铺状态。';return}
  publishing.value=true;error.value=''
  try{
   let total=0;let reused=0
-  for(const draft of rows){
-   const reply=await window.pod.publications('matrix',{draft_id:draft.id,shop_ids:selectedShops.value,simulation:true})
+   for(const {draft,shopIDs} of targets){
+    const reply=await window.pod.publications('matrix',{draft_id:draft.id,shop_ids:shopIDs})
    if(!reply.ok)throw Error(`稿件 ${draft.id.slice(0,8)} 投店任务创建失败，请刷新店铺状态后重试。`)
    const value=reply.value as {count:number;reused:boolean};total+=value.count;if(value.reused)reused+=value.count
   }
-  notice.value=reused?`已处理 ${total} 条模拟投店任务，其中 ${reused} 条已存在。`:`已创建 ${total} 条模拟投店任务，可在任务中心查看进度。`
-  const submitted=new Set(rows.map(d=>d.id));selectedDraftIDs.value=selectedDraftIDs.value.filter(id=>!submitted.has(id));publishDrafts.value=[];selectedShops.value=[]
+  notice.value=reused?`已处理 ${total} 条投店任务，其中 ${reused} 条已存在。`:`已创建 ${total} 条投店任务，可在任务中心查看进度。`
+   const submitted=new Set(targets.map(item=>item.draft.id));selectedDraftIDs.value=selectedDraftIDs.value.filter(id=>!submitted.has(id));publishDrafts.value=[];selectedShops.value=[];draftShopSelections.value={}
  }catch(e){error.value=e instanceof Error?e.message:'投店任务创建失败'}finally{publishing.value=false}
 }
 onMounted(()=>{emit('consumed');void run(load)})
@@ -165,7 +245,7 @@ function submit(check:boolean){
  void run(async()=>{
  const id=seq,rows=check?[item.value]:included.value
  if(!check&&rows.some(r=>!r.title.trim()||!r.description.trim()))throw Error('请填写泰语标题与描述。')
-  const output=await api<{error?:string;missing?:string[];url:string;count:number;original:boolean;fallback:boolean}>(check?'preview':'create',{style:styleID.value,version:product.value?.style_version_id,pairs:rows,colors:colors.value,adjust:rows[0].adjust,color:color.value,side:side.value,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart})
+   const output=await api<{error?:string;missing?:string[];url:string;count:number;original:boolean;fallback:boolean}>(check?'preview':'create',{style:styleID.value,version:product.value?.style_version_id,pairs:rows,colors:colors.value,adjust:rows[0].adjust,adjustments:rows[0].adjustments,color:color.value,side:side.value,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart})
   if(output.error)throw Error(output.missing?.length?`缺少可印区域：${output.missing.join('、')}`:'选中颜色缺少对应面别的模板图位，请调整颜色或模板。')
  if(check){if(id===seq)preview.value=output}
   else {notice.value='已提交 '+output.count+' 份发布稿，进度见任务中心。';omit.value=pairs.value.map(p=>p.key)}
@@ -180,7 +260,7 @@ async function revise(d:Draft){
  if(!templates.value.some(t=>t.template_version_id===d.template_version_id)||
    d.colors.some(c=>!shades.value.some(([code])=>code===c)))throw Error('模板版本或颜色已变更，请重新组合。')
  const key=d.version_id+':'+d.template_version_id
- edits.value[key]={title:d.title_th,description:d.description_th,adjust:{original:true,x:0,y:0,scale:100,...d.images[0].transform.adjustment}}
+  edits.value[key]={title:d.title_th,description:d.description_th,adjust:{original:true,x:0,y:0,scale:100,...d.images[0].transform.adjustment},adjustments:defaultRegionAdjustments(d.template_version_id)}
  art.value=[d.version_id];sets.value=[d.template_version_id];colors.value=[...d.colors];focus.value=key
  history.value=false
  notice.value='已载入原稿参数，再次生成将保留原稿并创建新稿。'
@@ -188,9 +268,28 @@ async function revise(d:Draft){
 </script>
 <template>
 <section class="compose">
- <nav><button :aria-pressed="!history" :disabled="busy" @click="switchTab(false)"><Layers :size="16"/>组合贴图</button><button :aria-pressed="history" :disabled="busy" @click="switchTab(true)">独立发布稿</button>
+ <header class="compose-head">
+  <div><p class="eyebrow">商品生产工作流</p><h1>组合与发布稿</h1><small>从已审核印花和商品模板生成可追溯的独立发布稿</small></div>
+  <div class="compose-context"><span class="status-dot"/>{{history?'发布稿管理':'组合贴图'}}<span v-if="active.length">· {{active.filter(j=>j.state==='saved').length}} 个任务</span></div>
+ </header>
+ <div class="workflow-steps" aria-label="发布工作流步骤">
+  <button type="button" :class="{active:!history}" @click="switchTab(false)"><b>1</b><span>选印花与模板</span></button>
+  <i aria-hidden="true"/>
+  <button type="button" :class="{active:!history&&included.length>0}" @click="switchTab(false)"><b>2</b><span>确认组合</span></button>
+  <i aria-hidden="true"/>
+  <button type="button" :class="{active:history&&publishDrafts.length>0}" @click="switchTab(true)"><b>3</b><span>选择目标店铺</span></button>
+  <i aria-hidden="true"/>
+  <button type="button" :class="{active:history}" @click="switchTab(true)"><b>4</b><span>查看任务结果</span></button>
+ </div>
+ <nav class="compose-tabs"><button :aria-pressed="!history" :disabled="busy" @click="switchTab(false)"><Layers :size="16"/>组合贴图</button><button :aria-pressed="history" :disabled="busy" @click="switchTab(true)">独立发布稿</button>
  <a v-if="active.length" href="#/inbox">任务中心 · {{active.filter(j=>j.state==='saved').length}} / {{active.length}}</a>
  <button title="刷新" :disabled="busy" @click="run(load)"><RefreshCw :size="16"/></button></nav>
+ <div class="compose-summary">
+  <div><small>当前商品</small><strong>{{product?.name||'尚未选择商品'}}</strong><span v-if="product">{{product.style_code}} · {{shades.length}} 色 · {{product.variants.length}} 个基础 SKU</span></div>
+  <div><small>已选印花</small><strong>{{art.length}}</strong><span>已审核版本</span></div>
+  <div><small>已选模板</small><strong>{{sets.length}}</strong><span>可用展示套系</span></div>
+  <div><small>待生成发布稿</small><strong class="accent-number">{{included.length}}</strong><span>最多 100 份/批</span></div>
+ </div>
  <p v-if="notice" role="status">{{notice}}</p><p v-if="error" role="alert">{{error}}</p>
  <template v-if="!history">
  <div class="bar"><b>基础商品</b><select :disabled="busy" v-model="styleID" @change="run(choose)"><option v-for="p in products" :key="p.id" :value="p.id">{{p.style_code}} · {{p.name}}</option></select>
@@ -216,6 +315,14 @@ async function revise(d:Draft){
  <label>水平 {{edit.adjust.x}}%<input type="range" min="-50" max="50" v-model.number="edit.adjust.x"></label>
  <label>垂直 {{edit.adjust.y}}%<input type="range" min="-50" max="50" v-model.number="edit.adjust.y"></label>
  <label>大小 {{edit.adjust.scale}}%<input type="range" min="10" max="200" v-model.number="edit.adjust.scale"></label>
+  <section v-if="edit.adjustments.length" class="region-adjustments" aria-label="逐区微调">
+   <div class="line"><b>逐区微调</b><button type="button" class="link-button" @click="resetRegionAdjustments"><RotateCcw :size="14"/>恢复模板默认</button></div>
+   <small>只影响选中的槽位、面别和颜色，不会改动商品模板源文件。</small>
+   <div v-for="region in edit.adjustments" :key="`${region.slot_key}-${region.side}-${region.color_code||''}`" class="region-adjustment">
+    <strong>{{regionDisplay(region)}}</strong>
+    <div class="region-number-grid"><label>X<input v-model.number="region.placement.x" type="number" min="0" max="1" step="0.01"></label><label>Y<input v-model.number="region.placement.y" type="number" min="0" max="1" step="0.01"></label><label>宽<input v-model.number="region.placement.width" type="number" min="0.01" max="1" step="0.01"></label><label>高<input v-model.number="region.placement.height" type="number" min="0.01" max="1" step="0.01"></label><label>旋转<input v-model.number="region.placement.rotation_deg" type="number" min="-180" max="180" step="1"></label></div>
+   </div>
+  </section>
  <label>泰语标题<input maxlength="250" v-model="edit.title"></label>
  <label>商品描述<textarea v-model="edit.description" rows="3" maxlength="1500"/></label>
  <details><summary>生产 SKU · {{variants.length}}</summary><p v-for="v in variants" :key="v.garment_code">{{v.garment_code}}+@{{item.code}}</p></details>
@@ -233,24 +340,31 @@ async function revise(d:Draft){
  <div class="tiles"><div v-for="img in d.images" :key="img.asset_id"><AssetPreview :id="img.asset_id" alt="发布图片"/>{{img.kind==='main'?'主图':img.kind==='detail'?'详情':'SKU'}} {{img.color_code}} {{img.transform.side==='front'?'正面':'背面'}}{{img.transform.fallback?' · 复用':''}}</div></div>
  <p>{{d.skus.map(s=>s.sku).join(' · ')}}</p></details>
  <div v-if="publishDrafts.length" class="publish-panel">
-  <div class="bar"><div><b><Store :size="16"/>投店矩阵</b><small>{{publishDrafts.length}} 份发布稿 · {{selectedShops.length}} 家店铺</small></div><button title="关闭" aria-label="关闭投店面板" @click="publishDrafts=[]">×</button></div>
+   <div class="bar"><div><b><Store :size="16"/>选择目标店铺</b><small>{{publishDrafts.length}} 份发布稿 · {{selectedPublishShopIDs.length}} 家店铺 · {{matrixTaskCount}} 条任务</small></div><button title="关闭" aria-label="关闭投店面板" @click="publishDrafts=[]">×</button></div>
   <div class="preflight-list"><strong>提交前检查</strong><div v-for="check in publishChecks" :key="check.draft.id" class="preflight-row"><span>{{check.draft.base.name}} · {{check.draft.print_code}} · {{check.draft.id.slice(0,8)}}</span><span :class="check.ready?'ready':'blocked'">{{check.message}}</span></div></div>
-  <div class="bar"><label class="search"><Search :size="16"/><input v-model="shopSearch" type="search" placeholder="搜索店铺、平台或站点" aria-label="搜索店铺"/></label><button @click="selectedShops=shops.filter(s=>s.enabled&&!s.removed).map(s=>s.id)"><CheckSquare :size="16"/>全选可用店铺</button><small>已选 {{selectedShops.length}} 家</small></div>
+   <div class="bar"><label class="search"><Search :size="16"/><input v-model="shopSearch" type="search" placeholder="搜索店铺、平台或站点" aria-label="搜索店铺"/></label><button @click="toggleAllVisibleMatrixShops"><CheckSquare :size="16"/>{{allVisibleMatrixSelected?'清除当前选择':'全选当前店铺'}}</button><small>矩阵已选 {{matrixTaskCount}} 条任务</small></div>
   <div v-if="!shopGroups.length" class="empty-shops">暂无可投递店铺，请先在店铺库同步或启用店铺。</div>
-  <div v-for="[platform,rows] in shopGroups" :key="platform" class="shop-group">
-   <div class="bar"><b>{{platform}}</b><small>{{rows.length}} 家</small><button @click="toggleGroup(rows)">{{rows.every(s=>selectedShops.includes(s.id))?'取消全选':'全选本平台'}}</button></div>
-   <label v-for="shop in rows" :key="shop.id" class="shop-choice"><input v-model="selectedShops" type="checkbox" :value="shop.id"/><span>{{shop.name}}</span><small>{{platform}} · {{shop.site}}</small></label>
-  </div>
-  <div v-if="selectedShops.length" class="preflight-list"><strong>店铺预检</strong><div v-for="check in shopChecks" :key="check.shop?.id || 'missing'" class="preflight-row"><span>{{check.shop?.name || '未知店铺'}}</span><span :class="check.ready?'ready':'blocked'">{{check.ready?'已启用且授权有效':check.shop?.removed?'已移除':check.shop?.auth_state!=='active'?'未授权或授权过期':'未启用'}}</span></div></div>
-  <div class="publish-footer"><b>已选 {{selectedShops.length }} 家店铺 · {{publishDrafts.length}} 份稿</b><div class="publish-actions"><button class="primary" :disabled="publishing||!selectedShops.length||!publishReady||!shopsReady" @click="createPublicationMatrix"><Send :size="16"/>创建内部模拟任务 {{publishDrafts.length*selectedShops.length}}</button></div></div>
-  <p class="muted">当前阶段只创建工作台内部模拟任务，不调用妙手采集箱、不调用商品发布接口。</p>
+   <div v-if="availableShops.length" class="matrix-wrap" role="table" aria-label="发布稿与目标店铺矩阵">
+    <div class="matrix-row matrix-header" :style="{'--shop-count': availableShops.length}" role="row"><div role="columnheader">发布稿 / 模板</div><div v-for="shop in availableShops" :key="shop.id" role="columnheader"><button class="matrix-shop-head" type="button" @click="toggleGroup([shop])">{{shop.name}}<small>{{platformLabel(shop.platform)}} · {{shop.site}}</small></button></div><div role="columnheader">小计</div></div>
+    <div v-for="draft in publishDrafts" :key="draft.id" class="matrix-row" :style="{'--shop-count': availableShops.length}" role="row">
+     <div class="matrix-draft" role="rowheader"><AssetPreview v-if="draft.images[0]" :id="draft.images[0].asset_id" alt="发布稿首图"/><span><strong>{{draft.print_code}}</strong><small>{{draft.base.name}} · {{draft.base.template_name}}</small><button type="button" class="link-button" @click="selectAllVisibleForDraft(draft.id)">{{availableShops.every(shop=>isDraftShopSelected(draft.id,shop.id))?'清除本稿店铺':'本稿全选'}}</button></span></div>
+     <label v-for="shop in availableShops" :key="`${draft.id}-${shop.id}`" class="matrix-cell" :class="{selected:isDraftShopSelected(draft.id,shop.id)}"><input type="checkbox" :checked="isDraftShopSelected(draft.id,shop.id)" @change="toggleDraftShop(draft.id,shop.id)"/><span>{{isDraftShopSelected(draft.id,shop.id)?'已选择':'未选择'}}</span></label>
+     <strong class="matrix-total">{{(draftShopSelections[draft.id]||[]).length}} 条</strong>
+    </div>
+   </div>
+   <div v-if="selectedPublishShopIDs.length" class="preflight-list"><strong>店铺预检</strong><div v-for="check in shopChecks" :key="check.shop?.id || 'missing'" class="preflight-row"><span>{{check.shop?.name || '未知店铺'}}</span><span :class="check.ready?'ready':'blocked'">{{check.ready?'已启用且授权有效':check.shop?.removed?'已移除':check.shop?.auth_state!=='active'?'未授权或授权过期':'未启用'}}</span></div></div>
+   <div class="publish-footer"><b>已选 {{selectedPublishShopIDs.length}} 家店铺 · {{matrixTaskCount}} 条任务</b><div class="publish-actions"><button class="primary" :disabled="publishing||!matrixTaskCount||!publishReady||!shopsReady" @click="createPublicationMatrix"><Send :size="16"/>创建投店任务 {{matrixTaskCount}}</button></div></div>
+  <p class="muted">任务将进入真实投店流程，执行前请确认店铺授权、商品资料和发布参数。</p>
  </div>
  </template>
 </section>
 </template>
 <style scoped>
-.compose{font-size:13px;overflow-wrap:anywhere}
-nav,.bar,label{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+ .compose{font-size:13px;overflow-wrap:anywhere}
+ .compose-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;border-bottom:1px solid var(--line);padding-bottom:22px;margin-bottom:12px}.compose-head h1{margin:2px 0 4px;font-size:29px}.eyebrow{margin:0;color:var(--accent);font-size:12px}.compose-context{display:flex;align-items:center;gap:8px;color:var(--muted);white-space:nowrap}.status-dot{width:8px;height:8px;border-radius:50%;background:var(--accent)}
+ .workflow-steps{display:flex;align-items:center;gap:10px;padding:12px 0 16px;border-bottom:1px solid var(--line)}.workflow-steps button{display:flex;align-items:center;gap:8px;color:var(--muted);border:0;background:none;padding:4px 0}.workflow-steps button b{display:grid;place-items:center;width:24px;height:24px;border:1px solid var(--line);border-radius:50%;font-size:12px}.workflow-steps button.active{color:var(--accent)}.workflow-steps button.active b{border-color:var(--accent);background:var(--soft)}.workflow-steps i{height:1px;background:var(--line);flex:1;min-width:22px}.compose-tabs{margin-top:4px}
+ .compose-summary{display:grid;grid-template-columns:2fr repeat(3,1fr);gap:1px;background:var(--line);border:1px solid var(--line);margin:8px 0 12px}.compose-summary>div{display:grid;gap:4px;padding:12px 14px;background:var(--cockpit-input);min-width:0}.compose-summary strong{font-size:18px;overflow-wrap:anywhere}.compose-summary span{color:var(--muted);font-size:12px}.accent-number{color:var(--accent)}
+ nav,.bar,label{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 nav,.bar{padding:10px 0}
 nav,.draft{border-bottom:1px solid var(--line)}
 nav button:last-child{margin-left:auto}
@@ -261,6 +375,7 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
 .editor{border-left:1px solid var(--line);padding-left:20px;min-width:0}
 .editor>label{margin:12px 0}
 .editor input:not([type=checkbox]),textarea{flex:1}
+ .region-adjustments{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:12px 0;margin:14px 0}.region-adjustments .line{display:flex;align-items:center;justify-content:space-between;gap:10px}.region-adjustment{display:grid;gap:8px;border-top:1px solid var(--line);padding:10px 0}.region-adjustment:first-of-type{margin-top:8px}.region-number-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.region-number-grid label{display:grid;gap:4px;color:var(--muted);font-size:11px}.region-number-grid input{width:100%;padding:6px;font-size:12px}.link-button{display:inline-flex;align-items:center;gap:4px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(116px,1fr));gap:12px;overflow:auto;max-height:310px}
 .tiles label,.tiles>div{align-content:start;display:grid;gap:6px;cursor:pointer}
 .tiles label:has(:checked){color:var(--accent)}
@@ -269,7 +384,7 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
 .preview{display:grid;place-items:center;background:var(--cockpit-input);color:var(--muted);min-height:230px;border-radius:6px}
 .preview img{width:100%;max-height:360px;object-fit:contain}
 summary{cursor:pointer;display:block;padding:12px 0}
-.publish-panel{margin:18px 0;padding:18px;border:1px solid var(--line);background:var(--cockpit-input);border-radius:8px}
+ .publish-panel{margin:18px 0;padding:18px;border:1px solid var(--line);background:var(--cockpit-input);border-radius:8px}.matrix-wrap{overflow:auto;border:1px solid var(--line);background:var(--cockpit-bg);margin:14px 0}.matrix-row{display:grid;grid-template-columns:minmax(220px,1.6fr) repeat(var(--shop-count),minmax(122px,1fr)) 64px;min-width:760px;border-bottom:1px solid var(--line)}.matrix-row:last-child{border-bottom:0}.matrix-row>div,.matrix-row>label,.matrix-row>strong{min-width:0;padding:11px 10px}.matrix-header{color:var(--muted);font-size:12px;background:var(--cockpit-panel)}.matrix-shop-head{display:grid;gap:2px;border:0;background:none;padding:0;text-align:left;color:inherit;white-space:normal}.matrix-shop-head:hover{color:var(--accent);background:none}.matrix-shop-head small{font-size:11px}.matrix-draft{display:flex;align-items:center;gap:9px}.matrix-draft .asset-preview{width:44px;height:52px;flex:none;background:#fff}.matrix-draft span{display:grid;gap:2px;min-width:0}.matrix-draft small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.link-button{border:0;background:none;color:var(--accent);padding:0;font-size:11px}.matrix-cell{display:flex;align-items:center;justify-content:center;gap:7px;border-left:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}.matrix-cell.selected{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)}.matrix-cell input{margin:0}.matrix-total{text-align:center;color:var(--accent);font-variant-numeric:tabular-nums}.matrix-wrap+.preflight-list{margin-top:12px}
 .publish-panel .bar>div{display:grid;gap:4px}.publish-panel .bar>div b{display:flex;align-items:center;gap:8px}.publish-panel .bar>button:last-child{margin-left:auto}
 .publish-panel .muted,.publish-panel small,.empty-shops{color:var(--muted)}
 .draft-meta{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:6px 0}
@@ -278,7 +393,7 @@ summary{cursor:pointer;display:block;padding:12px 0}
 .shop-choice{display:grid;grid-template-columns:20px minmax(120px,1fr) auto;gap:8px;padding:9px 8px;border-radius:5px}.shop-choice:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}.shop-choice small{justify-self:end}
 .publish-footer{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:14px;margin-top:12px}.empty-shops{padding:24px;text-align:center}
 .publish-actions{display:flex;gap:8px;flex-wrap:wrap}.draft-pick{margin-right:auto}.preflight-list{display:grid;gap:6px;border:1px solid var(--line);padding:10px;border-radius:6px;margin-bottom:10px}.preflight-row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line)}.preflight-row:first-of-type{border-top:0}.ready{color:#21864b}.blocked{color:#bd3f3f}
-@media(max-width:760px){.shop-choice{grid-template-columns:20px 1fr}.shop-choice small{grid-column:2}.publish-footer{align-items:flex-start;gap:12px;flex-direction:column}}
+ @media(max-width:760px){.compose-head{align-items:flex-start;flex-direction:column}.compose-head h1{font-size:25px}.workflow-steps span{display:none}.workflow-steps{gap:6px}.compose-summary{grid-template-columns:1fr 1fr}.compose-summary>div:first-child{grid-column:1/-1}.shop-choice{grid-template-columns:20px 1fr}.shop-choice small{grid-column:2}.publish-footer{align-items:flex-start;gap:12px;flex-direction:column}}
 small{color:var(--muted)}
 @media(max-width:850px){.layout{grid-template-columns:1fr}.editor{border:0;padding:0}}
 </style>

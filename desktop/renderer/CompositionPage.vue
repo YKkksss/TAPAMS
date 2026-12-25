@@ -5,7 +5,9 @@ import AssetPreview from './AssetPreview.vue'
 import type {CollectBoxItem,Design,Profile,Publication,Shop} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
 type Style={id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
-type Template={name:string;template_version_id:string;version_no:number;slots:{slot_key:string;base_asset_id:string;color_code?:string;kind?:string;processing?:'print'|'original'|'pending';side?:string}[]}
+type TemplateRegion={side?:string;placement?:Partial<Placement>;x?:number;y?:number;width?:number;height?:number;rotation_deg?:number}
+type TemplateSlot={slot_key:string;base_asset_id:string;color_code?:string;kind?:string;processing?:'print'|'original'|'pending';side?:string;regions?:TemplateRegion[]|{placements?:TemplateRegion[]}}
+type Template={name:string;template_version_id:string;version_no:number;slots:TemplateSlot[]}
 type ProductDetail={title:string;description:string;asset_ids:string[]}
 type SizeChart={rows:{size:string;chest:string;length:string}[]}
 type Draft={id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{name:string;template_name:string;template_version:number;style:{price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{asset_id:string;kind:string;color_code:string;transform:{side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:{sku:string}[]}
@@ -65,13 +67,16 @@ const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([]
 const focus=ref(''),edits=ref<Record<string,Edit>>({}),color=ref(''),side=ref<'front'|'back'>('front')
 const preview=ref<{url:string;original:boolean;count:number;fallback:boolean}>()
 const product=computed(()=>products.value.find(p=>p.id===styleID.value))
+const regionDefaults=new Map<string,RegionAdjustment[]>()
 function defaultRegionAdjustments(templateID:string): RegionAdjustment[] {
+ const cached=regionDefaults.get(templateID)
+ if(cached)return cached.map(region=>({...region,placement:{...region.placement}}))
  const template=templates.value.find(item=>item.template_version_id===templateID)
  if(!template)return []
  const seen=new Set<string>()
  const output:RegionAdjustment[]=[]
  for(const slot of template.slots){
-  const raw=(slot as any).regions?.placements||[]
+   const raw=Array.isArray(slot.regions)?slot.regions:slot.regions?.placements||[]
   for(const region of raw){
    const side=region?.side==='back'?'back':'front'
    const placement=region?.placement||region
@@ -82,13 +87,15 @@ function defaultRegionAdjustments(templateID:string): RegionAdjustment[] {
    output.push({slot_key:slot.slot_key,side,...(slot.color_code?{color_code:slot.color_code}:{}),placement:{x:Number(placement.x),y:Number(placement.y),width:Number(placement.width),height:Number(placement.height),rotation_deg:Number(placement.rotation_deg)||0}})
   }
  }
+ regionDefaults.set(templateID,output)
  return output
 }
 function ensureEditAdjustments(edit:Edit,templateID:string):void {
  const defaults=defaultRegionAdjustments(templateID)
- if(!edit.adjustments?.length){edit.adjustments=defaults;return}
+  if(!edit.adjustments?.length){if(defaults.length)edit.adjustments=defaults;return}
  const existing=new Set(edit.adjustments.map(item=>`${item.slot_key}:${item.side}:${item.color_code||''}`))
- edit.adjustments=[...edit.adjustments,...defaults.filter(item=>!existing.has(`${item.slot_key}:${item.side}:${item.color_code||''}`))]
+  const additions=defaults.filter(item=>!existing.has(`${item.slot_key}:${item.side}:${item.color_code||''}`))
+  if(additions.length)edit.adjustments=[...edit.adjustments,...additions]
 }
 function draftCheckMessage(d:Draft): string {
  const missing:string[]=[]
@@ -134,9 +141,9 @@ watch(item,v=>{
  if(v&&!edits.value[v.key])edits.value[v.key]={title:v.title,description:v.description,adjust:{...v.adjust},adjustments:v.adjustments.map(region=>({...region,placement:{...region.placement}}))}
  if(v&&edits.value[v.key])ensureEditAdjustments(edits.value[v.key],v.template)
  if(!sides.value.includes(side.value))side.value=sides.value[0]||'front'
-})
+},{flush:'post'})
 let seq=0
-watch([item,color,side,colors,()=>edit.value?.adjust,()=>edit.value?.adjustments],()=>{preview.value=undefined;seq++},{deep:true})
+watch([item,color,side,colors,()=>edit.value?.adjust,()=>edit.value?.adjustments],()=>{preview.value=undefined;seq++},{deep:true,flush:'post'})
 watch(colors,()=>{if(!colors.value.includes(color.value))color.value=colors.value[0]||''},{deep:true})
 function resetRegionAdjustments():void {
  if(!item.value||!edit.value)return
@@ -165,10 +172,15 @@ async function run(fn:()=>Promise<void>){
  busy.value=true;error.value=notice.value=''
  try{await fn()}catch(e){error.value=e instanceof Error?e.message:'操作失败'}finally{busy.value=false}
 }
+let chooseToken=0
 async function choose(){
- templates.value=[];sets.value=[];omit.value=[];edits.value={};colors.value=shades.value.map(s=>s[0])
- if(!styleID.value)return
- const r=await window.pod.catalog('listTemplates',{id:styleID.value})
+ const token=++chooseToken
+ const selectedStyleID=styleID.value
+ templates.value=[];sets.value=[];omit.value=[];edits.value={};focus.value='';color.value='';side.value='front';preview.value=undefined;regionDefaults.clear();seq++
+ colors.value=shades.value.map(s=>s[0])
+ if(!selectedStyleID)return
+ const r=await window.pod.catalog('listTemplates',{id:selectedStyleID})
+ if(token!==chooseToken||styleID.value!==selectedStyleID)return
  if(!r.ok||!Array.isArray(r.value))throw Error('无法读取商品模板')
   const materials=Array.isArray(product.value?.attributes?.product_materials)?product.value?.attributes?.product_materials as Array<Record<string,unknown>>:[]
   const modes=new Map(materials.filter(item=>typeof item.asset_id==='string').map(item=>[String(item.asset_id),item.processing==='original'||item.processing==='print'?item.processing:'pending']))
@@ -202,7 +214,7 @@ async function load(){
  const valid=art.value.filter(id=>prints.value.some(p=>p.version_id===id))
  if(valid.length!==art.value.length)notice.value='部分印花已不可用，已从选择中移除。'
  art.value=valid
- if(!product.value)styleID.value=products.value[0]?.id||''
+  if(!product.value)styleID.value=products.value.length===1?products.value[0]?.id||'':''
  await choose()
 }
 function toggleDraftSelection(id:string){selectedDraftIDs.value=selectedDraftIDs.value.includes(id)?selectedDraftIDs.value.filter(item=>item!==id):[...selectedDraftIDs.value,id]}
@@ -348,7 +360,7 @@ async function revise(d:Draft){
  <template v-if="!history">
  <div class="layout"><div class="selection-panel">
  <div class="selection-panel-head"><div><span class="section-kicker">素材组合</span><h2>选择印花与模板</h2></div><small>{{art.length}} 印花 · {{sets.length}} 模板</small></div>
- <div class="selection-product bar"><div><b>基础商品</b><small>先确定款式和可用颜色</small></div><select :disabled="busy" v-model="styleID" @change="run(choose)"><option v-for="p in products" :key="p.id" :value="p.id">{{p.style_code}} · {{p.name}}</option></select><strong>{{colors.length}} 色 · {{variants.length}} SKU</strong></div>
+  <div class="selection-product bar"><div><b>基础商品</b><small>先确定款式和可用颜色</small></div><select :disabled="busy" v-model="styleID" @change="run(choose)"><option value="" disabled>请选择基础商品</option><option v-for="p in products" :key="p.id" :value="p.id">{{p.style_code}} · {{p.name}}</option></select><strong>{{colors.length}} 色 · {{variants.length}} SKU</strong></div>
  <section class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div><div class="color-options"><label v-for="[code,label] in shades" :key="code" class="color-option"><input type="checkbox" v-model="colors" :value="code"><span class="color-swatch" :data-color="code"></span><span>{{label||code}}</span></label></div></section>
  <section class="selection-section"><div class="section-heading"><div><b>已审核印花</b><small>只显示可用于组合的已编号版本</small></div><button @click="art=art.length?[]:prints.map(p=>p.version_id)">{{art.length?'清空':'全选'}}</button></div>
  <p v-if="!prints.length&&!busy">暂无已通过且已编号的印花 · <a href="#/prints">印花中心</a></p>

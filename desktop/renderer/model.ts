@@ -112,7 +112,7 @@ declare global {
       deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
       catalogFile(file:File,params?:unknown):Promise<Result<unknown>>
-      shops(action:'list'|'candidates'|'create'|'select'|'update'|'delete'|'restore'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|ShopCandidate[]|{candidates:ShopCandidate[];count:number;refreshed?:number;targets?:number;synced_at?:string}|{id:string;removed:boolean;count?:number;restored?:number;platform?:string;site?:string}>>
+      shops(action:'list'|'candidates'|'create'|'select'|'update'|'delete'|'restore'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|ShopCandidate[]|{candidates:ShopCandidate[];count:number;refreshed?:number;targets?:number;warnings?:string[];synced_at?:string}|{id:string;removed:boolean;count?:number;restored?:number;platform?:string;site?:string}>>
       miaoshouCategoryTree(params:{site:string}):Promise<Result<unknown>>
       miaoshouCategoryMetadata(params:{site:string;cid:number;shop_ids:number[]}):Promise<Result<unknown>>
       miaoshouCollectBoxDetail(params:{detail_id:number;shop_id:number}):Promise<Result<unknown>>

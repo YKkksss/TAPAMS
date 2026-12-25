@@ -7,7 +7,7 @@ const shops=ref<Shop[]>([])
 const loading=ref(false), saving=ref(false), syncing=ref(false), error=ref(''), notice=ref(''), keyword=ref(''), includeRemoved=ref(false)
 const editor=ref<Shop|null>(null), dialogOpen=ref(false)
 const draft=ref({name:'',enabled:true})
-const candidateOpen=ref(false), candidateLoading=ref(false), candidates=ref<ShopCandidate[]>([]), candidatePlatform=ref('all'), candidateSite=ref('all'), selectedKeys=ref<string[]>([])
+const candidateOpen=ref(false), candidateLoading=ref(false), candidates=ref<ShopCandidate[]>([]), candidateWarning=ref(''), candidatePlatform=ref('all'), candidateSite=ref('all'), selectedKeys=ref<string[]>([])
 const browserBindings=ref<Record<string,MiaoshouShopBinding>>({})
 
 const visible=computed(()=>shops.value.filter(item=>includeRemoved.value||!item.removed))
@@ -49,9 +49,9 @@ async function restore(shop:Shop){
   const reply=await window.pod.shops('restore',{id:shop.id}); if(reply.ok){notice.value='店铺已恢复到本工作台。';await load()}else error.value='店铺恢复失败，请刷新后重试。'
 }
 async function openCandidates(){
-  candidateOpen.value=true;candidateLoading.value=true;error.value='';selectedKeys.value=[];candidatePlatform.value='all';candidateSite.value='all'
+  candidateOpen.value=true;candidateLoading.value=true;error.value='';candidateWarning.value='';selectedKeys.value=[];candidatePlatform.value='all';candidateSite.value='all'
   const reply=await window.pod.shops('candidates',{platform:'all'})
-  if(reply.ok){const value=reply.value as {candidates:ShopCandidate[]};candidates.value=value.candidates||[]}
+  if(reply.ok){const value=reply.value as {candidates:ShopCandidate[];warnings?:string[]};candidates.value=value.candidates||[];candidateWarning.value=value.warnings?.length?`部分平台暂时无法读取：${value.warnings.join('、')}`:''}
   else{candidateOpen.value=false;error.value=reply.error==='conflict'?'妙手凭据未配置，请先在设置中填写 AppKey 和 AppSecret。':'妙手授权店铺读取失败，请检查凭据、权限和服务器网络。'}
   candidateLoading.value=false
 }
@@ -93,6 +93,7 @@ onMounted(()=>void load())
    <section class="candidate-dialog" role="dialog" aria-modal="true" aria-labelledby="candidate-title">
     <header class="dialog-head"><div><p class="eyebrow">妙手只读授权</p><h3 id="candidate-title">选择要加入店铺库的店铺</h3><p class="muted">候选来自妙手授权店铺，不会修改妙手数据。已移除店铺可勾选后恢复。</p></div><button class="tool" aria-label="关闭候选窗口" @click="candidateOpen=false"><X/></button></header>
     <div class="candidate-filters"><label>平台<select v-model="candidatePlatform" @change="resetSite"><option value="all">全部平台</option><option v-for="item in candidatePlatforms" :key="item" :value="item">{{item}}</option></select></label><label>站点<select v-model="candidateSite"><option value="all">全部站点</option><option v-for="item in candidateSites" :key="item" :value="item">{{item}}</option></select></label><span class="candidate-count">已选 {{selectedCandidates.length}} 家</span></div>
+    <p v-if="candidateWarning" class="candidate-warning">{{candidateWarning}}</p>
     <div v-if="candidateLoading" class="candidate-empty"><RefreshCw class="spin"/>正在读取妙手授权店铺…</div>
     <div v-else-if="!filteredCandidates.length" class="candidate-empty"><Store/><span>没有可用授权候选，请检查妙手授权或筛选条件。</span></div>
     <div v-else class="candidate-list"><label v-for="item in filteredCandidates" :key="candidateKey(item)" class="candidate-item"><input type="checkbox" :checked="selectedKeys.includes(candidateKey(item))" :disabled="item.selected" @change="toggleCandidate(item)"><span class="candidate-main"><strong>{{item.name}}</strong><small>{{item.platform}} · {{item.site}} · 外部店号 {{item.external_shop_id}}</small></span><span class="candidate-state" :class="item.removed?'restore':'selected'">{{item.selected?'已在店铺库':item.removed?'已移除，可恢复':'可加入'}}</span><ChevronRight/></label></div>

@@ -195,13 +195,15 @@ func shopHandler(auth *identity.Service, op string) gin.HandlerFunc {
 				local := make(map[string]db.ShopRow, len(rows)); for _, row := range rows { local[shopKey(row.Platform,row.Site,row.ExternalShopID)] = row }
 				candidates := make([]map[string]any, 0)
 				refreshed, targetCount := 0, 0
+				var lastRemoteErr error
+				warnings := make([]string, 0)
 				integrationRows, err := sc.Queries().ListIntegrationCredentials(ctx, pgUUID(org)); if err != nil { return err }
 				var integration db.IntegrationCredentialRow
 				for _, row := range integrationRows { if row.Provider == "miaoshou" && row.State == "active" { integration = row; break } }
 				if integration.ID == (pgtype.UUID{}) { return ErrMiaoshouNotConfigured }
 				integrationID := uuid.UUID(integration.ID.Bytes)
 				for _, target := range shopTargetsFromRequest(in.Platform,in.Site) {
-					remote, callErr := client.ListShops(ctx, target.Platform, target.Site); if callErr != nil { return callErr }
+					remote, callErr := client.ListShops(ctx, target.Platform, target.Site); if callErr != nil { lastRemoteErr = callErr; warnings = append(warnings, target.Platform+" "+target.Site+" 暂时无法读取"); continue }
 					targetCount++
 					selected := make([]db.SyncedShop, 0, len(remote))
 					for _, item := range remote {
@@ -214,7 +216,8 @@ func shopHandler(auth *identity.Service, op string) gin.HandlerFunc {
 					if len(selected) > 0 { n, upsertErr := sc.Queries().UpsertSyncedShops(ctx,org,selected); if upsertErr != nil { return upsertErr }; refreshed += n }
 					syncedAt := time.Now(); if markErr := sc.Queries().MarkMissingSyncedShops(ctx,org,integrationID,target.Platform,target.Site,syncedAt); markErr != nil { return markErr }
 				}
-				output = gin.H{"candidates": candidates, "count": len(candidates), "refreshed": refreshed, "targets": targetCount, "synced_at": time.Now()}
+				if targetCount == 0 && lastRemoteErr != nil { return lastRemoteErr }
+				output = gin.H{"candidates": candidates, "count": len(candidates), "refreshed": refreshed, "targets": targetCount, "warnings": warnings, "synced_at": time.Now()}
 				return sc.Audit(ctx,"shop.sync","shop",integrationID,nil)
 			case "select":
 				var in struct { Items []shopCandidateRequest `json:"items"` }

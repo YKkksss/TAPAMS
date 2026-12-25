@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	_ "golang.org/x/image/webp"
 	"image"
 	"image/color"
 	_ "image/jpeg"

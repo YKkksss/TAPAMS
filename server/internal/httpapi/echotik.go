@@ -344,8 +344,20 @@ func containsString(values []string, target string) bool {
 }
 
 func createEchoTikExtraction(ctx context.Context, sc *identity.Scope, assetService *assets.Service, item echoTikItemView, imageURL string, allowDuplicate bool) (uuid.UUID, error) {
+	source, err := uuid.Parse(item.ID)
+	if err != nil || source == uuid.Nil {
+		return uuid.Nil, identity.ErrInput
+	}
+	return createSourceExtraction(ctx, sc, assetService, source, item.ProductName, item.ExternalProductID, imageURL, allowDuplicate, func(parsed *url.URL) bool {
+		return parsed.Host == "echosell-images.tos-ap-southeast-1.volces.com"
+	})
+}
+
+// createSourceExtraction 将已校验的商品图片登记为素材并创建 AI 抠图任务。
+// allowedHost 限制图片来源，避免把任意 URL 交给服务端下载。
+func createSourceExtraction(ctx context.Context, sc *identity.Scope, assetService *assets.Service, source uuid.UUID, productName, productID, imageURL string, allowDuplicate bool, allowedHost func(*url.URL) bool) (uuid.UUID, error) {
 	parsed, err := url.Parse(imageURL)
-	if err != nil || parsed.Scheme != "https" || parsed.Host != "echosell-images.tos-ap-southeast-1.volces.com" {
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || !allowedHost(parsed) {
 		return uuid.Nil, identity.ErrInput
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
@@ -376,7 +388,7 @@ func createEchoTikExtraction(ctx context.Context, sc *identity.Scope, assetServi
 	// 旧版本只按商品和内容哈希幂等；同一图片的 MIME/长度发生变化时会与旧失败记录冲突，
 	// 任务甚至无法进入创作队列。加入请求参数指纹并升级前缀，兼容旧记录且保留重复提交保护。
 	fingerprint := sha256.Sum256([]byte(mimeType + "\x00" + strconv.FormatInt(int64(len(data)), 10)))
-	requestKey := "echotik2:" + item.ID + ":" + hexHash + ":" + hex.EncodeToString(fingerprint[:])[:12]
+	requestKey := "source2:" + source.String() + ":" + hexHash + ":" + hex.EncodeToString(fingerprint[:])[:12]
 	reserved, err := assetService.Upload(ctx, sc, assets.UploadRequest{Kind: "source", MimeType: mimeType, SizeBytes: int64(len(data)), SHA256: hexHash}, requestKey)
 	if err != nil {
 		return uuid.Nil, err
@@ -389,11 +401,11 @@ func createEchoTikExtraction(ctx context.Context, sc *identity.Scope, assetServi
 		return uuid.Nil, err
 	}
 	group := uuid.NewSHA1(sc.OrganizationID(), []byte(requestKey))
-	receipt, err := sourcing.Create(ctx, sc, sourcing.Upload{Prediction: sourcing.Prediction{Name: item.ProductName, Auto: "garment", Confidence: 100}, Asset: asset.ID, Group: group})
+	receipt, err := sourcing.Create(ctx, sc, sourcing.Upload{Prediction: sourcing.Prediction{Name: productName, Auto: "garment", Confidence: 100}, Asset: asset.ID, Group: group})
 	if err != nil {
 		return uuid.Nil, err
 	}
-	return creative.CreateExtraction(ctx, sc, receipt.Item.ID, asset.ID, item.ExternalProductID, allowDuplicate)
+	return creative.CreateExtraction(ctx, sc, receipt.Item.ID, asset.ID, productID, allowDuplicate)
 }
 
 func putEchoTikAsset(ctx context.Context, uploadURL, mimeType string, data []byte) error {

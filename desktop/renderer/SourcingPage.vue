@@ -7,7 +7,9 @@ import {normalizeTemuItem} from './temu-response.js'
 const props=defineProps<{profile:Profile}>()
 
 type ViewMode='cards'|'flat'
-type SelectedImage={key:string;item_id:string;image_url:string;product_name:string;index:number}
+type SourceKind='echotik'|'temu'
+type SelectableItem=EchoTikItem|TemuItem
+type SelectedImage={key:string;item_id:string;image_url:string;product_name:string;index:number;source:SourceKind}
 
 const items=ref<EchoTikItem[]>([])
 const strategies=ref<EchoTikStrategy[]>([])
@@ -69,14 +71,16 @@ let disposed=false
 
 const selectedCount=computed(()=>selectedImages.value.length)
 const imageList=(item:EchoTikItem)=>Array.isArray(item.image_urls)?item.image_urls.filter(Boolean):[]
+const temuImageList=(item:TemuItem)=>Array.isArray(item.image_urls)?item.image_urls.filter(Boolean):[]
 const boardName=(board:string)=>board==='hot_sale'?'热销榜':board==='hot_push'?'热推榜':board==='new_candidate'?'新品榜':board==='link'?'同行链接':board||'未标注榜单'
 const sourceName=(item:EchoTikItem)=>item.board==='link'?'TikTok 同行链接':'EchoTik'
 const itemStatus=(item:EchoTikItem)=>item.status==='success'
   ? (imageList(item).length?'详情和图片已采集':'详情已采集，图片待下载')
   : item.status==='failed'?'采集失败':item.status
-const imageKey=(item:EchoTikItem,index:number)=>`${item.id}:${index}`
-const isSelected=(item:EchoTikItem,index:number)=>selectedImages.value.some(image=>image.key===imageKey(item,index))
+const imageKey=(item:SelectableItem,index:number)=>`${item.id}:${index}`
+const isSelected=(item:SelectableItem,index:number)=>selectedImages.value.some(image=>image.key===imageKey(item,index))
 const selectedForDetail=computed(()=>detail.value?selectedImages.value.filter(image=>image.item_id===detail.value!.id):[])
+const selectedForTemuDetail=computed(()=>temuDetail.value?selectedImages.value.filter(image=>image.item_id===temuDetail.value!.id):[])
 function splitStrategy(value:string){return value.split(/[,，\n]/).map(item=>item.trim()).filter(Boolean)}
 function applyStrategy(value:EchoTikStrategy){
   strategy.value=value
@@ -124,10 +128,12 @@ function rememberSize(key:string,event:Event){
   if(image.naturalWidth>0&&image.naturalHeight>0) dimensions.value[key]=`${image.naturalWidth} × ${image.naturalHeight}`
 }
 function displayDetail(value:unknown){return typeof value==='string'?value:JSON.stringify(value,null,2)}
-function toggleImage(item:EchoTikItem,index:number,url:string,checked:boolean){
+function itemSource(item:SelectableItem):SourceKind{return 'source_item_id' in item?'temu':'echotik'}
+function itemName(item:SelectableItem){return 'title' in item?(item.title||item.source_item_id):(item.product_name||item.product_id)}
+function toggleImage(item:SelectableItem,index:number,url:string,checked:boolean){
   const key=imageKey(item,index)
   if(checked){
-    if(!selectedImages.value.some(image=>image.key===key)) selectedImages.value.push({key,item_id:item.id,image_url:url,product_name:item.product_name||item.product_id,index})
+    if(!selectedImages.value.some(image=>image.key===key)) selectedImages.value.push({key,item_id:item.id,image_url:url,product_name:itemName(item),index,source:itemSource(item)})
   }else selectedImages.value=selectedImages.value.filter(image=>image.key!==key)
 }
 function openDetail(item:EchoTikItem){temuDetail.value=undefined;detail.value=item;detailDialog.value?.showModal()}
@@ -196,27 +202,44 @@ async function collectLink(){
     : (result.detail||'同行商品采集失败，请检查链接或稍后重试。')
   linkBusy.value=false
 }
-async function extractSelected(images:ReadonlyArray<SelectedImage>=selectedImages.value){
+async function extractSelected(images:ReadonlyArray<SelectedImage>=selectedImages.value, source?:SourceKind){
   if(extracting.value||!images.length)return
   extracting.value=true
   error.value=''
-  const payload={images:images.map(image=>({item_id:image.item_id,image_url:image.image_url}))}
-  let result=await window.pod.echotik('extract',{...payload,allow_duplicate:false})
-  if(!result.ok&&result.code==='EXTRACTION_ALREADY_SUCCEEDED'){
-    const confirmed=window.confirm(result.detail||'当前商品已有成功抠取印花记录，是否再次进行抠取印花操作？')
-    if(confirmed) result=await window.pod.echotik('extract',{...payload,allow_duplicate:true})
-  }
-  if(result.ok){
-    const value=result.value as {ids?:string[];submitted?:number}
-    const count=value.submitted||value.ids?.length||images.length
-    message.value=`已提交 ${count} 张图片的 AI 抠图任务，请到任务中心查看进度。`
-    const submitted=new Set(images.map(image=>image.key))
-    selectedImages.value=selectedImages.value.filter(image=>!submitted.has(image.key))
-    closeDetail()
-  }else error.value=result.error==='denied'
-    ? '当前账号没有提取权限。'
-    : (result.detail||'AI 抠图任务提交失败，请稍后重试。')
-  extracting.value=false
+  try{
+    const groups=new Map<SourceKind,SelectedImage[]>()
+    for(const image of images){
+      const key=source||image.source
+      const group=groups.get(key)||[]
+      group.push(image)
+      groups.set(key,group)
+    }
+    let submittedTotal=0
+    for(const [kind,group] of groups){
+      const payload={images:group.map(image=>({item_id:image.item_id,image_url:image.image_url}))}
+      const call=(allowDuplicate:boolean)=>kind==='temu'
+        ? window.pod.temu('extract',{...payload,allow_duplicate:allowDuplicate})
+        : window.pod.echotik('extract',{...payload,allow_duplicate:allowDuplicate})
+      let result=await call(false)
+      if(!result.ok&&result.code==='EXTRACTION_ALREADY_SUCCEEDED'){
+        const confirmed=window.confirm(result.detail||'当前商品已有成功抠取印花记录，是否再次进行抠取印花操作？')
+        if(!confirmed)continue
+        result=await call(true)
+      }
+      if(!result.ok){
+        error.value=result.error==='denied'?'当前账号没有提取权限。':(result.detail||'AI 抠图任务提交失败，请稍后重试。')
+        return
+      }
+      const value=result.value as {ids?:string[];submitted?:number}
+      submittedTotal+=value.submitted||value.ids?.length||group.length
+      const submitted=new Set(group.map(image=>image.key))
+      selectedImages.value=selectedImages.value.filter(image=>!submitted.has(image.key))
+    }
+    if(submittedTotal){
+      message.value=`已提交 ${submittedTotal} 张图片的 AI 抠图任务，请到任务中心查看进度。`
+      closeDetail()
+    }
+  }finally{extracting.value=false}
 }
 async function loadTemu(){
   const browsers=await window.pod.miaoshouBrowser('list')
@@ -281,14 +304,22 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer);if(scheduleTimer)clearInterva
       <div class="temu-panel-head"><div><h2 id="temu-title">Temu 妙手采集</h2><p>在绑定的独立 Chrome 中完成插件采集；回收公共采集箱由服务器直接调用妙手官方 API。</p></div><span class="temu-count">{{temuItems.length}} 条已入库</span></div>
       <div class="temu-controls"><label class="temu-keyword-field">关键词<input v-model="temuKeyword" placeholder="短袖、卫衣" /></label><label class="temu-browser-field">浏览器<select v-model="temuBrowserKey"><option value="">选择妙手浏览器</option><option v-for="browser in temuBrowsers" :key="browser.key" :value="browser.key">{{browser.name}}</option></select></label><div class="temu-actions"><button class="primary" :disabled="temuBusy" @click="startTemuRun"><RefreshCw/>{{temuBusy?'登记中…':'开始 Temu 采集'}}</button><button class="temu-secondary" :disabled="temuBusy" @click="openTemuSearch"><RefreshCw/>打开 Temu</button><button class="primary" :disabled="temuBusy" @click="syncTemuCollection"><RefreshCw/>{{temuBusy?'核对中…':'回收公共采集箱'}}</button></div></div>
       <p v-if="temuFeedback" class="temu-feedback" role="status">{{temuFeedback}}</p>
-      <div v-if="temuItems.length" class="temu-grid">
-        <article v-for="item in temuItems" :key="item.id" class="temu-card">
-          <button class="temu-open" @click="openTemuDetail(item)">
-            <div class="temu-cover"><img v-if="item.image_urls?.[0]" :src="item.image_urls[0]" :alt="item.title" referrerpolicy="no-referrer" @error="hideBrokenImage"><span v-else>暂无图片</span></div>
-            <div class="temu-card-body"><strong :title="item.title">{{item.title||'未命名 Temu 商品'}}</strong><div class="meta"><span>Temu</span><span>妙手插件</span><span>{{item.region||'全球'}}</span></div><small>ID：{{item.source_item_id}}</small><small>图片 {{item.image_urls?.length || 0}} 张 · {{item.status==='completed'?'已完成':item.status}}</small></div>
-          </button>
-        </article>
-      </div>
+      <section class="selection-panel temu-selection-panel" aria-labelledby="temu-selection-title">
+        <div class="section-head">
+          <div><h2 id="temu-selection-title">Temu 选品数据 <small>{{temuItems.length}} 条商品</small></h2><p>卡片查看商品，平铺查看全部商品图片。勾选图片后可批量提交 AI 抠图。</p></div>
+          <div class="selection-actions">
+            <div class="view-switch" aria-label="Temu 展示方式"><span>展示方式</span><button :aria-pressed="viewMode==='cards'" @click="viewMode='cards'">卡片展示</button><button :aria-pressed="viewMode==='flat'" @click="viewMode='flat'">平铺展示</button></div>
+            <button class="extract-action" :disabled="!selectedCount||extracting" @click="()=>extractSelected()"><Sparkles/>提取所选图片印花<span v-if="selectedCount">（{{selectedCount}}）</span></button>
+          </div>
+        </div>
+        <div v-if="!temuItems.length" class="empty">暂无 Temu 采集数据，请先从公共采集箱回收商品。</div>
+        <div v-else-if="viewMode==='cards'" class="product-grid">
+          <article v-for="item in temuItems" :key="item.id" class="product-card"><button class="product-open" @click="openTemuDetail(item)"><div class="product-cover"><img v-if="temuImageList(item)[0]" :src="temuImageList(item)[0]" :alt="item.title" referrerpolicy="no-referrer" @error="hideBrokenImage"><span v-else>暂无图片</span></div><div class="card-caption"><strong :title="item.title">{{item.title||'未命名 Temu 商品'}}</strong><div class="meta"><span>Temu</span><span>妙手插件</span><span>{{item.region||'全球'}}</span></div><small>ID：{{item.source_item_id}}</small><small>图片 {{temuImageList(item).length}} 张 · {{item.status==='completed'?'已完成':item.status}}</small></div></button></article>
+        </div>
+        <div v-else class="image-grid">
+          <article v-for="item in temuItems" :key="item.id" class="image-group"><div v-for="(url,index) in temuImageList(item)" :key="imageKey(item,index)" class="image-card" :class="{selected:isSelected(item,index)}"><input type="checkbox" :checked="isSelected(item,index)" :aria-label="`选择 ${item.title||item.source_item_id} 第 ${index+1} 张图片`" @change="toggleImage(item,index,url,($event.target as HTMLInputElement).checked)"><button class="image-open" @click="openTemuDetail(item)"><div class="image-frame"><img :src="url" alt="Temu 商品图片" referrerpolicy="no-referrer" @load="rememberSize(imageKey(item,index),$event)" @error="hideBrokenImage"><span v-if="!dimensions[imageKey(item,index)]">图片加载中…</span></div><div class="image-caption"><strong :title="item.title">{{item.title||item.source_item_id}}</strong><small>{{dimensions[imageKey(item,index)]||'尺寸读取中'}} · 图片 {{index+1}}</small></div></button></div></article>
+        </div>
+      </section>
     </section>
 
     <section v-if="sourceTab==='echotik'" class="strategy-panel" aria-labelledby="strategy-title">
@@ -373,7 +404,7 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer);if(scheduleTimer)clearInterva
       </div>
     </section>
 
-    <dialog ref="detailDialog" class="detail-dialog"><div class="dialog-head"><h2>商品详情</h2><button aria-label="关闭" @click="closeDetail"><X/></button></div><template v-if="detail"><div class="detail-summary"><strong>{{detail.product_name||detail.product_id}}</strong><span>EchoTik · {{detail.region||'全球'}} · {{detail.keyword||'未标注关键词'}} · {{boardName(detail.board)}}</span></div><div class="detail-images"><label v-for="(url,index) in imageList(detail)" :key="imageKey(detail,index)" class="image-choice" :class="{selected:isSelected(detail,index)}"><input type="checkbox" :checked="isSelected(detail,index)" :aria-label="`选择商品图片 ${index+1}`" @change="toggleImage(detail,index,url,($event.target as HTMLInputElement).checked)"><img :src="url" alt="商品图片" referrerpolicy="no-referrer" @load="rememberSize(imageKey(detail,index),$event)" @error="hideBrokenImage"><small>{{dimensions[imageKey(detail,index)]||'尺寸读取中'}} · 图片 {{index+1}}</small></label><p v-if="!imageList(detail).length" class="empty">该商品暂无可用图片。</p></div><dl class="facts"><dt>商品 ID</dt><dd>{{detail.product_id}}</dd><dt>来源平台</dt><dd>EchoTik</dd><dt>采集地区</dt><dd>{{detail.region||'全球'}}</dd><dt>关键词</dt><dd>{{detail.keyword||'未标注关键词'}}</dd><dt>榜单排名</dt><dd>{{boardName(detail.board)}} · {{detail.rank_no||'--'}}</dd><dt>采集状态</dt><dd>{{itemStatus(detail)}}</dd><template v-if="detail.last_error"><dt>失败原因</dt><dd class="danger-text">{{detail.last_error}}</dd></template></dl><details class="raw-detail"><summary>完整采集字段</summary><pre>{{displayDetail(detail.detail)}}</pre></details><div class="dialog-actions"><span>已选 {{selectedForDetail.length}} 张图片</span><button class="primary" :disabled="!selectedForDetail.length||extracting" @click="extractSelected(selectedForDetail)"><Sparkles/>提取印花</button></div></template><template v-else-if="temuDetail"><div class="detail-summary"><strong>{{temuDetail.title||'未命名 Temu 商品'}}</strong><span>Temu · 妙手插件 · {{temuDetail.region||'全球'}} · {{temuDetail.keyword||'未标注关键词'}}</span></div><div class="detail-images"><figure v-for="(url,index) in temuDetail.image_urls" :key="`${temuDetail.id}:${index}`" class="image-choice"><img :src="url" alt="Temu 商品图片" referrerpolicy="no-referrer" loading="lazy" @error="hideBrokenImage"><small>图片 {{index+1}}</small></figure><p v-if="!temuDetail.image_urls.length" class="empty">该商品暂无可用图片。</p></div><dl class="facts"><dt>商品 ID</dt><dd>{{temuDetail.source_item_id}}</dd><dt>来源平台</dt><dd>Temu</dd><dt>采集渠道</dt><dd>妙手插件</dd><dt>采集地区</dt><dd>{{temuDetail.region||'全球'}}</dd><dt>关键词</dt><dd>{{temuDetail.keyword||'未标注关键词'}}</dd><dt>采集状态</dt><dd>{{temuDetail.status==='completed'?'详情和图片已采集':temuDetail.status}}</dd><template v-if="temuDetail.source_url"><dt>来源链接</dt><dd><a :href="temuDetail.source_url" target="_blank" rel="noreferrer">打开 Temu 商品页</a></dd></template><template v-if="temuDetail.last_error"><dt>失败原因</dt><dd class="danger-text">{{temuDetail.last_error}}</dd></template></dl><details class="raw-detail"><summary>完整采集字段</summary><pre>{{displayDetail(temuDetail.detail)}}</pre></details></template></dialog>
+    <dialog ref="detailDialog" class="detail-dialog"><div class="dialog-head"><h2>商品详情</h2><button aria-label="关闭" @click="closeDetail"><X/></button></div><template v-if="detail"><div class="detail-summary"><strong>{{detail.product_name||detail.product_id}}</strong><span>EchoTik · {{detail.region||'全球'}} · {{detail.keyword||'未标注关键词'}} · {{boardName(detail.board)}}</span></div><div class="detail-images"><label v-for="(url,index) in imageList(detail)" :key="imageKey(detail,index)" class="image-choice" :class="{selected:isSelected(detail,index)}"><input type="checkbox" :checked="isSelected(detail,index)" :aria-label="`选择商品图片 ${index+1}`" @change="toggleImage(detail,index,url,($event.target as HTMLInputElement).checked)"><img :src="url" alt="商品图片" referrerpolicy="no-referrer" @load="rememberSize(imageKey(detail,index),$event)" @error="hideBrokenImage"><small>{{dimensions[imageKey(detail,index)]||'尺寸读取中'}} · 图片 {{index+1}}</small></label><p v-if="!imageList(detail).length" class="empty">该商品暂无可用图片。</p></div><dl class="facts"><dt>商品 ID</dt><dd>{{detail.product_id}}</dd><dt>来源平台</dt><dd>EchoTik</dd><dt>采集地区</dt><dd>{{detail.region||'全球'}}</dd><dt>关键词</dt><dd>{{detail.keyword||'未标注关键词'}}</dd><dt>榜单排名</dt><dd>{{boardName(detail.board)}} · {{detail.rank_no||'--'}}</dd><dt>采集状态</dt><dd>{{itemStatus(detail)}}</dd><template v-if="detail.last_error"><dt>失败原因</dt><dd class="danger-text">{{detail.last_error}}</dd></template></dl><details class="raw-detail"><summary>完整采集字段</summary><pre>{{displayDetail(detail.detail)}}</pre></details><div class="dialog-actions"><span>已选 {{selectedForDetail.length}} 张图片</span><button class="primary" :disabled="!selectedForDetail.length||extracting" @click="extractSelected(selectedForDetail,'echotik')"><Sparkles/>提取印花</button></div></template><template v-else-if="temuDetail"><div class="detail-summary"><strong>{{temuDetail.title||'未命名 Temu 商品'}}</strong><span>Temu · 妙手插件 · {{temuDetail.region||'全球'}} · {{temuDetail.keyword||'未标注关键词'}}</span></div><div class="detail-images"><label v-for="(url,index) in temuImageList(temuDetail)" :key="`${temuDetail.id}:${index}`" class="image-choice" :class="{selected:isSelected(temuDetail,index)}"><input type="checkbox" :checked="isSelected(temuDetail,index)" :aria-label="`选择 Temu 商品图片 ${index+1}`" @change="toggleImage(temuDetail,index,url,($event.target as HTMLInputElement).checked)"><img :src="url" alt="Temu 商品图片" referrerpolicy="no-referrer" loading="lazy" @load="rememberSize(imageKey(temuDetail,index),$event)" @error="hideBrokenImage"><small>{{dimensions[imageKey(temuDetail,index)]||'尺寸读取中'}} · 图片 {{index+1}}</small></label><p v-if="!temuImageList(temuDetail).length" class="empty">该商品暂无可用图片。</p></div><dl class="facts"><dt>商品 ID</dt><dd>{{temuDetail.source_item_id}}</dd><dt>来源平台</dt><dd>Temu</dd><dt>采集渠道</dt><dd>妙手插件</dd><dt>采集地区</dt><dd>{{temuDetail.region||'全球'}}</dd><dt>关键词</dt><dd>{{temuDetail.keyword||'未标注关键词'}}</dd><dt>采集状态</dt><dd>{{temuDetail.status==='completed'?'详情和图片已采集':temuDetail.status}}</dd><template v-if="temuDetail.source_url"><dt>来源链接</dt><dd><a :href="temuDetail.source_url" target="_blank" rel="noreferrer">打开 Temu 商品页</a></dd></template><template v-if="temuDetail.last_error"><dt>失败原因</dt><dd class="danger-text">{{temuDetail.last_error}}</dd></template></dl><details class="raw-detail"><summary>完整采集字段</summary><pre>{{displayDetail(temuDetail.detail)}}</pre></details><div class="dialog-actions"><span>已选 {{selectedForTemuDetail.length}} 张图片</span><button class="primary" :disabled="!selectedForTemuDetail.length||extracting" @click="extractSelected(selectedForTemuDetail,'temu')"><Sparkles/>提取印花</button></div></template></dialog>
   </section>
 </template>
 

@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -17,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"tapams/server/internal/assets"
+	"tapams/server/internal/creative"
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
 	"tapams/server/internal/miaoshou"
@@ -121,6 +125,89 @@ func registerTemu(r *gin.Engine, service *identity.Service, assetService *assets
 	group.POST("/runs", temuHandler(service, assetService, "createRun"))
 	group.GET("/runs/:id", temuHandler(service, assetService, "getRun"))
 	group.PATCH("/runs/:id", temuHandler(service, assetService, "updateRun"))
+	group.POST("/extract-ai", temuExtractHandler(service, assetService))
+}
+
+// temuExtractHandler 复用 EchoTik 的真实 AI 抠图队列，但按 Temu 商品记录校验图片和商品 ID。
+func temuExtractHandler(service *identity.Service, assetService *assets.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+		defer cancel()
+		raw, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+		var in echoTikExtractInput
+		if err := decodeLimitedJSON(c, &in, 128*1024); err != nil || len(in.Images) < 1 || len(in.Images) > 20 {
+			fail(c, 400, "INVALID_ARGUMENT", "请选择 1～20 张商品图片", "correct")
+			return
+		}
+		var output gin.H
+		err := service.Authorized(ctx, raw, c.Writer.Header().Get("X-Request-ID"), "confirmSources", func(sc *identity.Scope) error {
+			ids := make([]string, 0, len(in.Images))
+			seen := map[string]bool{}
+			for _, image := range in.Images {
+				itemID, err := uuid.Parse(strings.TrimSpace(image.ItemID))
+				if err != nil || itemID == uuid.Nil || strings.TrimSpace(image.ImageURL) == "" {
+					return identity.ErrInput
+				}
+				key := itemID.String() + "\x00" + image.ImageURL
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				item, err := getTemuItem(ctx, sc, assetService, itemID.String())
+				if err != nil {
+					return err
+				}
+				if !containsTemuImageURL(item.ImageURLs, image.ImageURL) {
+					return identity.ErrInput
+				}
+				id, err := createSourceExtraction(ctx, sc, assetService, itemID, item.Title, item.SourceItemID, image.ImageURL, in.AllowDuplicate, func(parsed *url.URL) bool {
+					return strings.HasSuffix(parsed.Host, ".rains3.com") || strings.HasSuffix(parsed.Host, ".kwcdn.com")
+				})
+				if err != nil {
+					return err
+				}
+				ids = append(ids, id.String())
+			}
+			output = gin.H{"ids": ids, "submitted": len(ids)}
+			return nil
+		})
+		switch {
+		case err == nil:
+			c.JSON(http.StatusOK, output)
+		case errors.Is(err, identity.ErrInput):
+			fail(c, 400, "INVALID_ARGUMENT", "Temu 商品图片无效或已失效，请刷新后重试", "correct")
+		case errors.Is(err, identity.ErrDenied):
+			fail(c, 403, "FORBIDDEN", "没有 AI 抠图权限", "contact_admin")
+		case errors.Is(err, identity.ErrCredential):
+			fail(c, 401, "SESSION_EXPIRED", "会话已过期", "refresh")
+		case errors.Is(err, creative.ErrExtractionInProgress):
+			fail(c, 409, "EXTRACTION_IN_PROGRESS", "当前商品已有抠图任务进行中，请等本次任务结束后再进行抠图操作。", "wait")
+		case errors.Is(err, creative.ErrExtractionAlreadySucceeded):
+			fail(c, 409, "EXTRACTION_ALREADY_SUCCEEDED", "当前商品已有成功抠取印花记录，是否再次进行抠取印花操作？", "confirm")
+		default:
+			slog.Error("Temu AI 抠图提交失败", "request_id", c.Writer.Header().Get("X-Request-ID"), "error_type", fmt.Sprintf("%T", err), "error", err.Error())
+			fail(c, 503, "UPSTREAM_UNAVAILABLE", "AI 抠图任务暂时无法提交，请稍后重试", "wait")
+		}
+	}
+}
+
+// containsTemuImageURL 忽略对象存储预签名 URL 的查询参数，只比较图片的来源域名和路径。
+// 这样签名在列表加载和提交抠图之间刷新后，仍能确认它属于当前商品。
+func containsTemuImageURL(values []string, target string) bool {
+	if containsString(values, target) {
+		return true
+	}
+	want, err := url.Parse(strings.TrimSpace(target))
+	if err != nil || want.Scheme != "https" || want.Host == "" || want.Path == "" {
+		return false
+	}
+	for _, value := range values {
+		candidate, parseErr := url.Parse(strings.TrimSpace(value))
+		if parseErr == nil && candidate.Scheme == want.Scheme && candidate.Host == want.Host && candidate.Path == want.Path {
+			return true
+		}
+	}
+	return false
 }
 
 func temuHandler(service *identity.Service, assetService *assets.Service, op string) gin.HandlerFunc {

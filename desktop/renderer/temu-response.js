@@ -9,11 +9,30 @@ export function readCollectionList(value) {
   return [];
 }
 
+const imageKeyPattern = /(?:img|image|images|thumbnail|thumb|picture|pic|gallery)/i;
+const imageHostPattern = /(?:^|\.)(?:kwcdn\.com|img\.|image\.)/i;
+const imageExtensionPattern = /\.(?:png|jpe?g|webp|avif|gif)(?:[?#]|$)/i;
+
+function isImageUrl(value, key = '') {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value.trim())) return false;
+  if (/video/i.test(key)) return false;
+  if (imageKeyPattern.test(key) || imageExtensionPattern.test(value)) return true;
+  try { return imageHostPattern.test(new URL(value).hostname); } catch { return false; }
+}
+
+/** 妙手详情中的图片字段名称不固定，统一提取图片 CDN 地址。 */
+export function collectTemuImageUrls(value, output = [], key = '') {
+  if (isImageUrl(value, key)) output.push(value.trim());
+  else if (Array.isArray(value)) value.forEach(item => collectTemuImageUrls(item, output, key));
+  else if (value && typeof value === 'object') {
+    Object.entries(value).forEach(([childKey, childValue]) => collectTemuImageUrls(childValue, output, childKey));
+  }
+  return [...new Set(output)];
+}
+
 /** @param {unknown} value @returns {Record<string, unknown> & {image_urls: string[]}} */
 export function normalizeTemuItem(value) {
   const item = value && typeof value === 'object' ? value : {};
-  const imageUrls = Array.isArray(item.image_urls)
-    ? item.image_urls.filter((url) => typeof url === 'string' && url.trim())
-    : [];
+  const imageUrls = collectTemuImageUrls([item.image_urls, item.detail, item.payload]);
   return {...item, image_urls: imageUrls};
 }

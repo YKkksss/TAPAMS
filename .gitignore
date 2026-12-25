@@ -35,6 +35,15 @@
 # 本机试验工具、样例、外部接口快照与受控原件仅留本地，不纳入仓库跟踪
 /.p02-e2e-bin/
 /examples/
+/echotik-test/
+/desktop-preview-data/
+/.playwright-mcp/
+/.tmp-preview/
 /docs/api/miaoshou/
 /docs/FU-3-A_泰国服装POD工作台_IT项目执行与验收手册_V1.6.docx
 /docs/系统模块架构图.png
+
+# 桌面端本机调试输出和运行快照
+/desktop/debug.err
+/desktop/debug.out
+/desktop/desktop-preview-data-current/

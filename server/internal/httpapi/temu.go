@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -108,6 +109,8 @@ type temuRecoverView struct {
 	SkippedCount int32 `json:"skipped_count"`
 	FailedCount  int32 `json:"failed_count"`
 }
+
+var temuImageMigrations sync.Map
 
 func registerTemu(r *gin.Engine, service *identity.Service, assetService *assets.Service) {
 	group := r.Group("/api/v1/temu")
@@ -360,24 +363,8 @@ func temuItemViewFromRow(ctx context.Context, sc *identity.Scope, assetService *
 	var images []string
 	_ = json.Unmarshal(row.ImageURLs, &images)
 	prefix := "org/" + sc.OrganizationID().String() + "/"
-	if assetService != nil {
-		migrated := make([]string, 0, len(images))
-		changed := false
-		for _, value := range images {
-			if strings.HasPrefix(value, prefix) {
-				migrated = append(migrated, value)
-				continue
-			}
-			key, err := assetService.SaveRemoteImage(ctx, sc.OrganizationID(), value)
-			if err != nil { continue }
-			migrated = append(migrated, key)
-			changed = true
-		}
-		if changed {
-			encoded, _ := json.Marshal(migrated)
-			if err := sc.Queries().UpdateTemuItemImages(ctx, pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, row.ID, encoded); err != nil { return temuItemView{}, err }
-			images = migrated
-		}
+	if assetService != nil && hasExternalTemuImages(images, prefix) {
+		scheduleTemuImageMigration(sc, assetService, row, images, prefix)
 	}
 	for i, key := range images {
 		if assetService != nil && strings.HasPrefix(key, prefix) {
@@ -387,4 +374,40 @@ func temuItemViewFromRow(ctx context.Context, sc *identity.Scope, assetService *
 		}
 	}
 	return temuItemView{ID:uuid.UUID(row.ID.Bytes).String(),Platform:row.Platform,Channel:row.Channel,SourceItemID:row.SourceItemID,Title:row.Title,SourceURL:row.SourceURL,Region:row.Region,Keyword:row.Keyword,CollectionBoxDetailID:row.CollectionBoxDetailID,Status:row.Status,MatchMethod:row.MatchMethod,MatchConfidence:row.MatchConfidence,Payload:json.RawMessage(row.Payload),Detail:json.RawMessage(row.Detail),ImageURLs:images,LastError:valueString(row.LastError),FailureCount:row.FailureCount,FirstSeenAt:formatTime(row.FirstSeenAt),LastSeenAt:formatTime(row.LastSeenAt),CollectedAt:formatTime(row.CollectedAt),Created:row.Created},nil
+}
+
+func hasExternalTemuImages(images []string, prefix string) bool {
+	for _, value := range images {
+		if strings.TrimSpace(value) != "" && !strings.HasPrefix(value, prefix) { return true }
+	}
+	return false
+}
+
+// 后台迁移历史图片，列表接口先返回原地址，避免首次打开商品库被下载和上传阻塞。
+func scheduleTemuImageMigration(sc *identity.Scope, assetService *assets.Service, row db.TemuItemRow, images []string, prefix string) {
+	key := sc.OrganizationID().String() + ":" + uuid.UUID(row.ID.Bytes).String()
+	if _, loaded := temuImageMigrations.LoadOrStore(key, struct{}{}); loaded { return }
+	queries := sc.Queries()
+	orgID := sc.OrganizationID()
+	copyImages := append([]string(nil), images...)
+	go func() {
+		defer temuImageMigrations.Delete(key)
+		migrationCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		migrated := append([]string(nil), copyImages...)
+		changed := false
+		for index, value := range migrated {
+			if strings.TrimSpace(value) == "" || strings.HasPrefix(value, prefix) { continue }
+			itemCtx, itemCancel := context.WithTimeout(migrationCtx, 8*time.Second)
+			objectKey, err := assetService.SaveRemoteImage(itemCtx, orgID, value)
+			itemCancel()
+			if err != nil { continue }
+			migrated[index] = objectKey
+			changed = true
+		}
+		if !changed { return }
+		encoded, err := json.Marshal(migrated)
+		if err != nil { return }
+		_ = queries.UpdateTemuItemImages(migrationCtx, pgtype.UUID{Bytes: orgID, Valid: true}, row.ID, encoded)
+	}()
 }

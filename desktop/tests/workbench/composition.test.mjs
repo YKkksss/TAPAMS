@@ -45,6 +45,13 @@ test('原样保留素材不读取印花并直接输出底图', {timeout:10000}, 
  assert.ok(pixel[1]>120)
 })
 
+test('正背同框原样素材为双面款生成两面覆盖记录', ()=>{
+ const pairDesign={...designs[0],faces:[face,{...face,side:'back'}]}
+ const originalSlot={...slot,side:'pair',processing:'original',regions:[]}
+ const items=plan({...templates[0],slots:[originalSlot]},pairDesign,['black'],adjust)
+ assert.deepEqual(items.filter(item=>item.kind==='sku').map(item=>item.transform.side),['front','back'])
+})
+
 test('两印花三套模板减一组，按原位置合成、独立上传保存并导出', {timeout:20000},async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-p12-'))
  t.after(()=>fs.rm(dir,{recursive:true,force:true}))

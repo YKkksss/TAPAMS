@@ -34,10 +34,12 @@ function plan(template,design,colors,adjust){
  for(const slot of template.slots){
  if(slot.color_code&&!colors.includes(slot.color_code))continue
   if(slot.processing==='original'){
-   const face=design.faces.find(item=>!slot.side||slot.side==='pair'||item.side===slot.side)||design.faces[0]
-   const transform={x:.5,y:.5,width:1,height:1,angle:0,side:face?.side||'front',original:true,adjustment:{original:true,x:0,y:0,scale:100}}
+   const faces=slot.side==='pair'?design.faces:[design.faces.find(item=>slot.side==='front'||slot.side==='back'?item.side===slot.side:true)||design.faces[0]]
    const keys=slot.color_code?[slot.color_code]:slot.kind==='sku'?colors:['']
-   for(const color of keys)images.push({slot,face,transforms:[],transform,kind:slot.kind,color,original:true})
+   for(const face of faces){
+    const transform={x:.5,y:.5,width:1,height:1,angle:0,side:face?.side||'front',original:true,adjustment:{original:true,x:0,y:0,scale:100}}
+    for(const color of keys)images.push({slot,face,transforms:[],transform,kind:slot.kind,color,original:true})
+   }
    continue
   }
  for(const face of design.faces){

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {readCollectionList} from '../../renderer/temu-response.js'
+import {normalizeTemuItem,readCollectionList} from '../../renderer/temu-response.js'
 
 test('解析妙手网页接口的顶层 detailList', () => {
   const row = {commonCollectBoxDetailId: '4233394525', status: 'success'}
@@ -12,4 +12,9 @@ test('兼容开放平台文档中的 data.detailList，并拒绝异常响应', (
   assert.deepEqual(readCollectionList({data: {detailList: [row]}}), [row])
   assert.deepEqual(readCollectionList({result: 'success'}), [])
   assert.deepEqual(readCollectionList(null), [])
+})
+
+test('历史记录图片为空时归一化为空数组，不能导致列表渲染崩溃', () => {
+  assert.deepEqual(normalizeTemuItem({id: 'old', image_urls: null}), {id: 'old', image_urls: []})
+  assert.deepEqual(normalizeTemuItem({id: 'mixed', image_urls: ['https://img.example/a.jpg', null, 1]}), {id: 'mixed', image_urls: ['https://img.example/a.jpg']})
 })

@@ -8,3 +8,12 @@ export function readCollectionList(value) {
   }
   return [];
 }
+
+/** @param {unknown} value @returns {Record<string, unknown> & {image_urls: string[]}} */
+export function normalizeTemuItem(value) {
+  const item = value && typeof value === 'object' ? value : {};
+  const imageUrls = Array.isArray(item.image_urls)
+    ? item.image_urls.filter((url) => typeof url === 'string' && url.trim())
+    : [];
+  return {...item, image_urls: imageUrls};
+}

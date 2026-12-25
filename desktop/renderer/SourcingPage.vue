@@ -2,7 +2,7 @@
 import {computed,onMounted,onUnmounted,ref} from 'vue'
 import {AlertCircle,ChartSpline,Check,RefreshCw,Sparkles,X,Save,SlidersHorizontal} from '@lucide/vue'
 import type {Profile,EchoTikStrategy,EchoTikRun,EchoTikItem,TemuItem,MiaoshouBrowser} from './model'
-import {readCollectionList} from './temu-response.js'
+import {normalizeTemuItem,readCollectionList} from './temu-response.js'
 
 const props=defineProps<{profile:Profile}>()
 
@@ -197,7 +197,10 @@ async function loadTemu(){
   const browsers=await window.pod.miaoshouBrowser('list')
   if(browsers.ok){temuBrowsers.value=(browsers.value as {browsers:MiaoshouBrowser[]}).browsers||[];temuBrowserKey.value ||= temuBrowsers.value[0]?.key||''}
   const result=await window.pod.temu('items',{limit:100,offset:0})
-  if(result.ok) temuItems.value=(result.value as {items:TemuItem[]}).items||[]
+  if(result.ok){
+    const raw=(result.value as {items?:unknown}|undefined)?.items
+    temuItems.value=(Array.isArray(raw)?raw:[]).map(item=>normalizeTemuItem(item) as TemuItem)
+  }
 }
 async function openTemuSearch(){
   if(!temuBrowserKey.value){temuFeedback.value='请先在设置中绑定妙手浏览器。';return}
@@ -270,8 +273,8 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer)})
       <p v-if="temuFeedback" class="temu-feedback" role="status">{{temuFeedback}}</p>
       <div v-if="temuItems.length" class="temu-grid">
         <article v-for="item in temuItems" :key="item.id" class="temu-card">
-          <div class="temu-cover"><img v-if="item.image_urls[0]" :src="item.image_urls[0]" :alt="item.title" @error="hideBrokenImage"><span v-else>暂无图片</span></div>
-          <div class="temu-card-body"><strong :title="item.title">{{item.title||'未命名 Temu 商品'}}</strong><div class="meta"><span>Temu</span><span>妙手插件</span><span>{{item.region||'全球'}}</span></div><small>ID：{{item.source_item_id}}</small><small>图片 {{item.image_urls.length }} 张 · {{item.status==='completed'?'已完成':item.status}}</small></div>
+          <div class="temu-cover"><img v-if="item.image_urls?.[0]" :src="item.image_urls[0]" :alt="item.title" @error="hideBrokenImage"><span v-else>暂无图片</span></div>
+          <div class="temu-card-body"><strong :title="item.title">{{item.title||'未命名 Temu 商品'}}</strong><div class="meta"><span>Temu</span><span>妙手插件</span><span>{{item.region||'全球'}}</span></div><small>ID：{{item.source_item_id}}</small><small>图片 {{item.image_urls?.length || 0}} 张 · {{item.status==='completed'?'已完成':item.status}}</small></div>
         </article>
       </div>
     </section>

@@ -1407,6 +1407,7 @@ function variantDraftSummary(): string {
                     <select :value="asset.side || 'unknown'" :aria-label="`${asset.file_name} 素材面别`" @change="updateMaterial(assetIndex, 'side', inputValue($event))">
                       <option value="unknown">未指定面别</option><option value="front">正面</option><option value="back">背面</option><option value="pair">正背同框</option>
                     </select>
+                    <input :value="asset.color_code || ''" :aria-label="`${asset.file_name} 颜色编码`" placeholder="颜色编码" @change="updateMaterial(assetIndex, 'color_code', inputValue($event))" />
                     <select :value="asset.processing || 'pending'" :aria-label="`${asset.file_name} 处理方式`" @change="updateMaterial(assetIndex, 'processing', inputValue($event))">
                       <option value="pending">待确认</option><option value="print">需要贴图</option><option value="original">原样保留</option>
                     </select>

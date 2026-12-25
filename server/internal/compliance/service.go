@@ -29,6 +29,9 @@ type Service struct{}
 
 func New() *Service { return &Service{} }
 
+// maxPrintAssetBytes 是印花成品单个 PNG 资产的合规检查上限（10 MiB）。
+const maxPrintAssetBytes int64 = 10 * 1024 * 1024
+
 type Policy struct {
 	ID             uuid.UUID `json:"id"`
 	VersionNo      int32     `json:"version_no"`
@@ -201,7 +204,7 @@ func (s *Service) Review(ctx context.Context, sc *identity.Scope, versionID uuid
 				}
 			}
 			if asset.SizeBytes != nil {
-				if *asset.SizeBytes > 2*1024*1024 || *asset.SizeBytes <= 0 {
+				if *asset.SizeBytes > maxPrintAssetBytes || *asset.SizeBytes <= 0 {
 					check["size"] = "flagged"
 					qualityState = "flagged"
 				} else {

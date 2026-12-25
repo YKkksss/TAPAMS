@@ -109,7 +109,7 @@ func routerWithServicesAndDesignsAndCompliance(ready func(context.Context) error
 	registerTemu(r, service, assetService)
 	registerCatalog(r, service, catalog.New())
 	registerShops(r, service)
-	registerPublications(r, service)
+	registerPublications(r, service, assetService)
 	if assetService != nil {
 		registerAssets(r, service, assetService)
 		registerSources(r, service)

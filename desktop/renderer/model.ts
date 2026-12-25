@@ -26,6 +26,10 @@ export type Publication = {
   shop_name:string; platform:string; site:string; product_title:string; print_code:string; state:string; step_state:string
   progress:number; step_row_version:number; last_error:string; created_at:string; updated_at:string; row_version:number
 }
+export type CollectBoxItem = {
+  id:string; draft_id:string; shop_id:string; state:'submitting'|'created'|'failed'|'uncertain'; detail_id:string; last_error:string
+  created_at?:string; updated_at?:string; row_version?:number
+}
 export type Result<T> = {ok:true; value:T} | {ok:false; error:string; detail?:string; code?:string}
 export type Category='print'|'garment'
 export type Source={
@@ -84,7 +88,7 @@ declare global {
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
       catalogFile(file:File,params?:unknown):Promise<Result<unknown>>
       shops(action:'list'|'create'|'update'|'delete'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|{id:string;removed:boolean;count?:number;platform?:string;site?:string}>>
-      publications(action:'list'|'get'|'matrix'|'retry',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[];simulation?:boolean;version?:number;reason?:string}):Promise<Result<Publication[]|Publication|{batch_id:string;publication_ids:string[];count:number;reused:boolean}|{id:string;state:string}>>
+      publications(action:'list'|'get'|'matrix'|'retry'|'collectBox'|'collectBoxList',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[];simulation?:boolean;version?:number;reason?:string;config?:Record<string,unknown>}):Promise<Result<Publication[]|Publication|CollectBoxItem[]|CollectBoxItem|{batch_id:string;publication_ids:string[];count:number;reused:boolean}|{items:CollectBoxItem[];count:number}|{id:string;state:string}>>
       taskControl(op:'cancelBatch'|'retryStep'|'resumeStep',params:{id:string;version:number;reason?:string}):Promise<Result<unknown>>
       miaoshouBrowser(action:'list'|'save'|'suggestPort'|'inspect'|'openLogin'|'bindShop'|'openTemu'|'readCollectionBox',params?:Record<string,unknown>):Promise<Result<{browsers:MiaoshouBrowser[];shopBindings:Record<string,MiaoshouShopBinding>;pluginId:string}|MiaoshouBrowser|MiaoshouBrowserState|{debugPort:number}|{opened:boolean;message:string}|MiaoshouShopBinding|{readOnly:boolean;response:unknown}>>
     }

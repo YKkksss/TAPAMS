@@ -489,7 +489,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       return await authorized(path,method,body);
     }
     if (action === 'publications') {
-      check(['list','get','matrix','retry'].includes(input?.action));
+      check(['list','get','matrix','retry','collectBox','collectBoxList'].includes(input?.action));
       const op = input.action;
       if (op === 'list') {
         if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
@@ -507,10 +507,21 @@ function createSession({origin, version, store, accountStore, deviceKey = random
         if (!current.user.permissions.includes('retryStep') || !uuid.test(input.id) || !Number.isSafeInteger(input.version) || input.version < 1) throw new Failure('denied');
         return await authorized('/publications/' + encodeURIComponent(input.id) + '/retry','POST',{version:input.version,reason:typeof input.reason==='string'?input.reason:''});
       }
-      if (!current.user.permissions.includes('confirmSources')) throw new Failure('denied');
+      if (op === 'collectBoxList') {
+        if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
+        const draftID = typeof input.draft_id === 'string' && input.draft_id ? '?draft_id=' + encodeURIComponent(input.draft_id) : '';
+        const page = await authorized('/collect-box-items' + draftID);
+        check(Array.isArray(page?.items));
+        return page.items;
+      }
+      if (!current.user.permissions.includes('authorizeSubmission')) throw new Failure('denied');
       check(uuid.test(input.draft_id) && Array.isArray(input.shop_ids) && input.shop_ids.length > 0 && input.shop_ids.length <= 100);
       const ids = input.shop_ids.map(id => { check(uuid.test(id)); return id; });
-      return await authorized('/publications/matrix','POST',{draft_id:input.draft_id,shop_ids:ids});
+      if (op === 'collectBox') {
+        check(input.config && typeof input.config === 'object' && !Array.isArray(input.config));
+        return await authorized('/publications/collect-box','POST',{draft_id:input.draft_id,shop_ids:ids,config:input.config});
+      }
+      return await authorized('/publications/matrix','POST',{draft_id:input.draft_id,shop_ids:ids,simulation:input.simulation===true});
     }
     throw new Failure('denied');
   }

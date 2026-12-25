@@ -6728,6 +6728,152 @@
         }
       }
     },
+    "/publications/collect-box": {
+      "post": {
+        "tags": [
+          "逐店发布"
+        ],
+        "summary": "将发布稿创建到妙手 TK 采集箱",
+        "description": "只调用妙手 TK 采集箱创建接口，不调用商品发布/上架接口。每个目标店铺独立记录状态；网络超时会标记为 uncertain，确认前不得盲目重试。妙手类目 CID、SKU 属性和值 ID、仓库映射等必须由运营核对后放入 config，服务端不会猜测。",
+        "operationId": "createCollectBoxItems",
+        "x-actor": "登录成员",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "draft_id",
+                  "shop_ids",
+                  "config"
+                ],
+                "properties": {
+                  "draft_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "shop_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "config": {
+                    "type": "object",
+                    "description": "已经在妙手后台核对过的 TK 采集箱字段。至少包含 cid、packageLength、packageWidth、packageHeight、skuMap、skuPropertyList。",
+                    "additionalProperties": true
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "已逐店提交到妙手采集箱创建流程；不代表商品已上架",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "count"
+                  ],
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CollectBoxItem"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/collect-box-items": {
+      "get": {
+        "tags": [
+          "逐店发布"
+        ],
+        "summary": "查询妙手采集箱创建记录",
+        "description": "查询本组织的逐店采集箱创建状态。记录中的 created 仅表示妙手返回 detailId，不代表商品已上架。",
+        "operationId": "listCollectBoxItems",
+        "x-actor": "登录成员",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "采集箱创建记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CollectBoxItem"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        }
+      }
+    },
     "/publications": {
       "get": {
         "tags": [
@@ -7827,6 +7973,25 @@
             "schema": {
               "type": "integer",
               "minimum": 1
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Error502": {
+        "description": "上游妙手返回失败",
+        "headers": {
+          "X-Request-ID": {
+            "description": "当前请求的追踪标识",
+            "schema": {
+              "type": "string",
+              "minLength": 1
             }
           }
         },
@@ -13442,6 +13607,60 @@
         "additionalProperties":false,
         "required":["source_id","face_mode","faces"],
         "properties":{"source_id":{"type":"string","format":"uuid"},"face_mode":{"type":"string","enum":["front","back","pair"]},"label":{"type":"string","maxLength":255},"faces":{"type":"array","minItems":1,"maxItems":2,"items":{"type":"object","required":["side","art_asset_id"],"properties":{"side":{"type":"string","enum":["front","back"]},"art_asset_id":{"type":"string","format":"uuid"},"reference_source_id":{"type":"string","format":"uuid"},"placement":{"type":"object"},"quality":{"type":"object"}}}}}
+      },
+      "CollectBoxItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "draft_id",
+          "shop_id",
+          "state",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "draft_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "shop_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "submitting",
+              "created",
+              "failed",
+              "uncertain"
+            ]
+          },
+          "detail_id": {
+            "type": "string"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "row_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        }
       },
       "UsagePage": {
         "type": "object",

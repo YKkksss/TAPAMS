@@ -135,6 +135,7 @@ const templateImportMessage = ref('')
 const templateImportWarnings = ref<string[]>([])
 const templateImageInput = ref<HTMLInputElement | null>(null)
 const templateImageUploading = ref(false)
+const miaoshouConfigText = ref('')
 type RegionHandle = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 type RegionDrag = {
   slotIndex: number; regionIndex: number; handle: RegionHandle
@@ -529,6 +530,7 @@ function chooseProduct(key: string): void {
   templateErrors.value = []
   templateMessage.value = ''
   canReloadTemplate.value = false
+  syncMiaoshouConfigText()
 }
 function newProduct(): void {
   startNewProduct(state)
@@ -538,6 +540,32 @@ function newProduct(): void {
   templateErrors.value = []
   templateMessage.value = ''
   canReloadTemplate.value = false
+  syncMiaoshouConfigText()
+}
+
+function syncMiaoshouConfigText(): void {
+  const value = draft.value?.attributes?.miaoshou
+  miaoshouConfigText.value = value && typeof value === 'object' && !Array.isArray(value)
+    ? JSON.stringify(value, null, 2)
+    : ''
+}
+
+function applyMiaoshouConfigText(): boolean {
+  if (activeTab.value !== 'publish') return true
+  const raw = miaoshouConfigText.value.trim()
+  if (!raw) {
+    delete draft.value.attributes.miaoshou
+    return true
+  }
+  try {
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('对象')
+    draft.value.attributes.miaoshou = parsed
+    return true
+  } catch {
+    productMessage.value = '妙手采集箱配置必须是有效的 JSON 对象。'
+    return false
+  }
 }
 
 function openProductImport(): void {
@@ -588,12 +616,14 @@ function switchTab(tab: 'product' | 'template' | 'publish'): void {
   }
   normalizeTemplateDraft(activeDraft.value)
   productMessage.value = ''
+  if (tab === 'publish') syncMiaoshouConfigText()
 }
 function changeContext(field: 'platform' | 'site' | 'category_id' | 'schema_version', event: Event): void {
   applyProductContext(state, rules, state.selected_key, {[field]: inputValue(event)})
   productErrors.value = []
 }
 async function saveProduct(): Promise<void> {
+  if (!applyMiaoshouConfigText()) return
   const result = saveProductDraft(state, rules)
   if (!result.ok) {
     productErrors.value = result.errors
@@ -1152,6 +1182,14 @@ function variantDraftSummary(): string {
                 <label><span>重量（克）</span><input v-model.number="draft.weight_g" type="number" min="1" step="1" /></label>
               </div>
             </fieldset>
+            <fieldset class="form-block">
+              <legend>妙手 TK 采集箱配置</legend>
+              <label class="json-field">
+                <span>已核对的采集箱字段 JSON</span>
+                <textarea v-model="miaoshouConfigText" rows="16" spellcheck="false" placeholder="{\n  &quot;cid&quot;: &quot;末级类目 ID&quot;,\n  &quot;packageLength&quot;: 30,\n  &quot;packageWidth&quot;: 20,\n  &quot;packageHeight&quot;: 4,\n  &quot;skuPropertyList&quot;: [],\n  &quot;skuMap&quot;: {}\n}"></textarea>
+                <small>只保存已经从妙手类目和店铺配置核对过的值。必须包含 cid、包装尺寸、skuPropertyList 和 skuMap；系统不会猜测属性值 ID 或仓库 ID。</small>
+              </label>
+            </fieldset>
             <div class="form-actions"><button type="submit" class="primary"><Save/>保存发布配置</button><button type="button" @click="switchTab('product')"><RotateCcw/>返回基础资料</button></div>
           </form>
         </template>
@@ -1448,6 +1486,7 @@ function variantDraftSummary(): string {
 .form-block legend {padding:0 6px;font-weight:650;font-size:14px}
 .form-block legend small {font-weight:400}
 .form-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px 14px}
+.json-field {display:grid;gap:8px}.json-field textarea {width:100%;font-family:Consolas,'Courier New',monospace;line-height:1.45;resize:vertical}
 .attributes-grid {grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
 .field-error {color:var(--cockpit-danger);font-size:12px;line-height:1.45}
 .row-error {grid-column:1/-1}

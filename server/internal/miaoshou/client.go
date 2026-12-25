@@ -20,6 +20,7 @@ const DefaultBaseURL = "https://openapi-erp.91miaoshou.com"
 const shopListPath = "/open/v1/product/shop/shop/get_shop_list"
 const commonCollectBoxListPath = "/open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_list"
 const commonCollectBoxDetailPath = "/open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_detail"
+const createCollectBoxItemPath = "/open/v1/product/collect_box/tiktok/collect_box/create_collect_box_item"
 
 var ErrUnavailable = errors.New("妙手店铺接口暂不可用")
 
@@ -43,6 +44,103 @@ type Shop struct {
 type CommonCollectBoxPage struct {
 	DetailList []json.RawMessage
 	Total      int
+}
+
+// CollectBoxCreateRequest 是妙手 TK 采集箱创建接口的受控请求模型。
+// 外部接口的字段名保持原样，避免在调用边界再做一次不透明的 JSON 拼装。
+type CollectBoxCreateRequest struct {
+	ShopIDs    []int64                 `json:"shopIds"`
+	ItemDetail CollectBoxItemDetail    `json:"itemDetail"`
+}
+
+type CollectBoxItemDetail struct {
+	Title                     string                         `json:"title"`
+	Notes                     string                         `json:"notes"`
+	ImgURLs                   []string                       `json:"imgUrls"`
+	BrandID                   string                         `json:"brandId,omitempty"`
+	Weight                    float64                        `json:"weight"`
+	PackageLength             float64                        `json:"packageLength"`
+	PackageWidth              float64                        `json:"packageWidth"`
+	PackageHeight             float64                        `json:"packageHeight"`
+	ProductCertifications     []CollectBoxCertification      `json:"productCertifications,omitempty"`
+	MainImgVideoURL           string                         `json:"mainImgVideoUrl,omitempty"`
+	IsCODOpen                 string                         `json:"isCodOpen,omitempty"`
+	CID                       string                         `json:"cid"`
+	EditModel                 string                         `json:"editModel,omitempty"`
+	Version                   string                         `json:"version,omitempty"`
+	ShopID                    int64                          `json:"shopId,omitempty"`
+	DetailID                  int64                          `json:"detailId,omitempty"`
+	SizeChartType             string                         `json:"sizeChartType,omitempty"`
+	SizeChart                 string                         `json:"sizeChart,omitempty"`
+	DeliveryOptionSetType     string                         `json:"deliveryOptionSetType,omitempty"`
+	SKUMap                    map[string]CollectBoxSKU       `json:"skuMap,omitempty"`
+	SKUPropertyList           []CollectBoxSKUProperty        `json:"skuPropertyList,omitempty"`
+	ProductAttributes         []CollectBoxProductAttribute    `json:"productAttributes,omitempty"`
+	CollectBoxDetailShopList  []CollectBoxDetailShop         `json:"collectBoxDetailShopList,omitempty"`
+}
+
+type CollectBoxCertification struct {
+	ID                 string                    `json:"id"`
+	Files              []CollectBoxCertificationFile `json:"files,omitempty"`
+	GmtExpirationDate  string                    `json:"gmtExpirationDate,omitempty"`
+}
+
+type CollectBoxCertificationFile struct {
+	FileID   string `json:"fileId"`
+	FileName string `json:"fileName,omitempty"`
+	FileType string `json:"fileType,omitempty"`
+	FileURL  string `json:"fileUrl,omitempty"`
+}
+
+type CollectBoxSKU struct {
+	Price                           float64                            `json:"price"`
+	PriceIncludeVAT                 float64                            `json:"priceIncludeVat,omitempty"`
+	OriginPrice                     float64                            `json:"originPrice,omitempty"`
+	Stock                           int                                `json:"stock"`
+	ItemNum                         string                             `json:"itemNum"`
+	IsDelete                        string                             `json:"isDelete"`
+	Weight                          float64                            `json:"weight"`
+	PreSale                         *CollectBoxPreSale                 `json:"preSale,omitempty"`
+	ShopIDToWarehouseIDAndStockMap  map[string]map[string]string       `json:"shopIdToWarehouseIdAndStockMap,omitempty"`
+}
+
+type CollectBoxPreSale struct {
+	Type                 string `json:"type,omitempty"`
+	FulfillmentType      string `json:"fulfillmentType,omitempty"`
+	ReleaseDate          string `json:"releaseDate,omitempty"`
+	HandlingDurationDays string `json:"handlingDurationDays,omitempty"`
+}
+
+type CollectBoxSKUProperty struct {
+	AttrName      string                    `json:"attrName"`
+	AttrID        string                    `json:"attrId"`
+	AttrValueList []CollectBoxSKUValue      `json:"attrValueList"`
+}
+
+type CollectBoxSKUValue struct {
+	AttrValueID string `json:"attrValueId"`
+	AttrValue   string `json:"attrValue"`
+	ImgURL      string `json:"imgUrl,omitempty"`
+}
+
+type CollectBoxProductAttribute struct {
+	AttributeID       string                    `json:"attributeId"`
+	AttributeName     string                    `json:"attributeName"`
+	AttributeNameAlias string                   `json:"attributeNameAlias,omitempty"`
+	AttributeValues   []CollectBoxAttributeValue `json:"attributeValues"`
+}
+
+type CollectBoxAttributeValue struct {
+	ValueName string `json:"valueName"`
+	ValueID   string `json:"valueId"`
+}
+
+type CollectBoxDetailShop struct {
+	ShopID             int64    `json:"shopId"`
+	Site               string   `json:"site"`
+	BrandID            string   `json:"brandId,omitempty"`
+	ManufacturerIDs    []string `json:"manufacturerIds,omitempty"`
+	ResponsiblePersonIDs []string `json:"responsiblePersonIds,omitempty"`
 }
 
 type listRequest struct {
@@ -141,6 +239,43 @@ func (c Client) GetCommonCollectBoxDetail(ctx context.Context, detailID string) 
 	if err := c.doSignedJSON(ctx, commonCollectBoxDetailPath, map[string]string{"commonCollectBoxDetailId": detailID}, &response); err != nil { return nil, err }
 	if len(response.Data) == 0 || !json.Valid(response.Data) { return nil, errors.New("妙手详情响应无效") }
 	return response.Data, nil
+}
+
+// CreateCollectBoxProduct 创建 TK 采集箱商品。该方法只创建采集箱资料，不调用产品发布接口。
+func (c Client) CreateCollectBoxProduct(ctx context.Context, request CollectBoxCreateRequest) (int64, error) {
+	if len(request.ShopIDs) == 0 || len(request.ShopIDs) > 100 || strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" {
+		return 0, ErrUnavailable
+	}
+	item := request.ItemDetail
+	if len([]rune(strings.TrimSpace(item.Title))) < 25 || len([]rune(item.Title)) > 255 || strings.TrimSpace(item.Notes) == "" || len(item.ImgURLs) == 0 || len(item.ImgURLs) > 15 || item.Weight < 0.001 || item.Weight > 100 || item.PackageLength < 1 || item.PackageWidth < 1 || item.PackageHeight < 1 || strings.TrimSpace(item.CID) == "" {
+		return 0, ErrUnavailable
+	}
+	if c.BaseURL == "" { c.BaseURL = DefaultBaseURL }
+	if c.HTTP == nil { c.HTTP = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }} }
+	var response struct {
+		Result string          `json:"result"`
+		Code   string          `json:"code"`
+		Data   json.RawMessage `json:"data"`
+	}
+	if err := c.doSignedJSON(ctx, createCollectBoxItemPath, request, &response); err != nil {
+		return 0, err
+	}
+	if !success(response.Result, response.Code) {
+		return 0, fmt.Errorf("妙手采集箱创建失败: %s", safeCode(first(response.Code, response.Result)))
+	}
+	var data struct { DetailID json.RawMessage `json:"detailId"` }
+	if len(response.Data) == 0 || json.Unmarshal(response.Data, &data) != nil {
+		return 0, errors.New("妙手采集箱响应无效")
+	}
+	id := rawString(data.DetailID)
+	if id == "" {
+		return 0, errors.New("妙手采集箱响应缺少 detailId")
+	}
+	parsed, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || parsed <= 0 {
+		return 0, errors.New("妙手采集箱 detailId 无效")
+	}
+	return parsed, nil
 }
 
 func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, output any) error {

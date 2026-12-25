@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"tapams/server/internal/assets"
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
 )
@@ -26,7 +27,12 @@ type publicationRetryInput struct {
 	Reason  string `json:"reason"`
 }
 
-func registerPublications(r *gin.Engine, service *identity.Service) {
+func registerPublications(r *gin.Engine, service *identity.Service, assetServices ...*assets.Service) {
+	var assetService *assets.Service
+	if len(assetServices) > 0 {
+		assetService = assetServices[0]
+	}
+	registerCollectBoxRoutes(r, service, assetService)
 	r.GET("/api/v1/publications", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 		defer cancel()

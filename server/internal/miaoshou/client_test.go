@@ -47,6 +47,45 @@ func TestCommonCollectBoxReadOnlyEndpoints(t *testing.T) {
 	detail, err := client.GetCommonCollectBoxDetail(context.Background(), "123")
 	if err != nil || !strings.Contains(string(detail), "imgUrls") { t.Fatalf("详情读取失败: %s %v", detail, err) }
 }
+
+func TestCreateCollectBoxProductSignsAndReadsDetailID(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != createCollectBoxItemPath || r.Header.Get("x-app-key") != "ak-test" || r.Header.Get("x-sign") == "" || r.Header.Get("x-timestamp") == "" {
+			t.Fatal("创建采集箱请求缺少签名头或路径错误")
+		}
+		var body struct {
+			ShopIDs    []int64              `json:"shopIds"`
+			ItemDetail CollectBoxItemDetail `json:"itemDetail"`
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.ShopIDs) != 1 || body.ShopIDs[0] != 123 || body.ItemDetail.CID != "789" || len(body.ItemDetail.ImgURLs) != 1 {
+			t.Fatal("创建采集箱请求体不符合契约")
+		}
+		_, _ = w.Write([]byte(`{"result":"success","code":"success","data":{"detailId":987654321}}`))
+	}))
+	defer server.Close()
+	client := Client{AppKey: "ak-test", AppSecret: "secret", BaseURL: server.URL}
+	id, err := client.CreateCollectBoxProduct(context.Background(), CollectBoxCreateRequest{
+		ShopIDs: []int64{123},
+		ItemDetail: CollectBoxItemDetail{
+			Title: "เด็กเสื้อยืดลายกราฟิกฤดูร้อน",
+			Notes: "รายละเอียดสินค้า",
+			ImgURLs: []string{"https://img.example/main.jpg"},
+			Weight: 0.18, PackageLength: 30, PackageWidth: 20, PackageHeight: 4, CID: "789",
+		},
+	})
+	if err != nil || id != 987654321 {
+		t.Fatalf("创建采集箱响应解析失败: id=%d err=%v", id, err)
+	}
+}
+
+func TestCreateCollectBoxProductRejectsIncompletePayload(t *testing.T) {
+	client := Client{AppKey: "ak-test", AppSecret: "secret"}
+	_, err := client.CreateCollectBoxProduct(context.Background(), CollectBoxCreateRequest{ShopIDs: []int64{123}, ItemDetail: CollectBoxItemDetail{Title: "短标题"}})
+	if err == nil {
+		t.Fatal("不完整采集箱请求不应通过客户端校验")
+	}
+}
+
 func TestListShopsDoesNotExposeProviderBody(t *testing.T){
  server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.WriteHeader(401);_,_=w.Write([]byte(`{"message":"ak-test secret"}`))}))
  defer server.Close()

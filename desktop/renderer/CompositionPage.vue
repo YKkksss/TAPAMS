@@ -2,9 +2,9 @@
 import {computed,onMounted,ref,watch} from 'vue'
 import {Layers,Download,RefreshCw,Image,RotateCcw,Send,Search,Store,CheckSquare} from '@lucide/vue'
 import AssetPreview from './AssetPreview.vue'
-import type {Design,Profile,Shop} from './model'
+import type {CollectBoxItem,Design,Profile,Shop} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
-type Style={id:string;style_version_id:string;name:string;style_code:string;variants:Variant[]}
+type Style={id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
 type Template={name:string;template_version_id:string;version_no:number;slots:{base_asset_id:string;color_code?:string}[]}
 type Draft={id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;base:{name:string;template_name:string;template_version:number;style:{price:number;currency:string;weight_g:number}};images:{asset_id:string;kind:string;color_code:string;transform:{side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:{sku:string}[]}
 type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number}}
@@ -13,7 +13,7 @@ const props=defineProps<{profile:Profile;initial:string[]}>()
 const emit=defineEmits<{consumed:[]}>()
 const history=ref(false),busy=ref(false),notice=ref(''),error=ref('')
 const products=ref<Style[]>([]),styleID=ref(''),templates=ref<Template[]>([]),prints=ref<Design[]>([]),drafts=ref<Draft[]>([])
-const shops=ref<Shop[]>([]),publishDraft=ref<Draft>(),shopSearch=ref(''),selectedShops=ref<string[]>([]),publishing=ref(false)
+const shops=ref<Shop[]>([]),publishDraft=ref<Draft>(),shopSearch=ref(''),selectedShops=ref<string[]>([]),publishing=ref(false),collecting=ref(false),collectBoxResults=ref<CollectBoxItem[]>([])
 const search=ref('')
 const matches=computed(()=>drafts.value.filter(d=>{
  const term=search.value.trim()
@@ -30,6 +30,11 @@ const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([]
 const focus=ref(''),edits=ref<Record<string,Edit>>({}),color=ref(''),side=ref<'front'|'back'>('front')
 const preview=ref<{url:string;original:boolean;count:number;fallback:boolean}>()
 const product=computed(()=>products.value.find(p=>p.id===styleID.value))
+const publishProduct=computed(()=>publishDraft.value ? products.value.find(p=>p.style_version_id===publishDraft.value?.style_version_id) : undefined)
+const collectBoxConfig=computed<Record<string,unknown>|undefined>(()=>{
+ const value=publishProduct.value?.attributes?.miaoshou
+ return value && typeof value==='object' && !Array.isArray(value) ? value as Record<string,unknown> : undefined
+})
 const shades=computed(()=>Array.from(new Map(product.value?.variants.map(v=>[v.color_code,v.color_label])).entries()))
 const variants=computed(()=>product.value?.variants.filter(v=>colors.value.includes(v.color_code))||[])
 const active=computed(()=>props.profile.runtime.imports?.filter(j=>j.kind==='compose')||[])
@@ -78,6 +83,8 @@ async function choose(){
 async function load(){
  if(history.value){
   drafts.value=await api<Draft[]>('list')
+  const productReply=await window.pod.catalog('listStyles',{})
+  if(productReply.ok&&Array.isArray(productReply.value))products.value=productReply.value as Style[]
   const shopReply=await window.pod.shops('list',{})
   if(!shopReply.ok||!Array.isArray(shopReply.value))throw Error('无法读取店铺库')
   shops.value=shopReply.value as Shop[]
@@ -111,6 +118,20 @@ async function createPublicationMatrix(){
   notice.value=value.reused?`已存在相同投店任务（${value.count} 家店铺）。`:`已创建 ${value.count} 个投店任务，可在任务中心查看进度。`
   publishDraft.value=undefined;selectedShops.value=[]
  }catch(e){error.value=e instanceof Error?e.message:'投店任务创建失败'}finally{publishing.value=false}
+}
+async function createCollectBox(){
+ const draft=publishDraft.value
+ if(!draft||!selectedShops.value.length){error.value='请至少选择一家可用店铺。';return}
+ if(!collectBoxConfig.value){error.value='该商品尚未配置妙手采集箱字段，请先到商品库“发布配置”维护。';return}
+ collecting.value=true;error.value='';collectBoxResults.value=[]
+ try{
+  const reply=await window.pod.publications('collectBox',{draft_id:draft.id,shop_ids:selectedShops.value,config:collectBoxConfig.value})
+  if(!reply.ok)throw Error('创建采集箱失败，请检查商品配置、店铺授权和妙手凭据。')
+  const value=reply.value as {items?:CollectBoxItem[]}
+  collectBoxResults.value=Array.isArray(value.items)?value.items:[]
+  const created=collectBoxResults.value.filter(item=>item.state==='created').length
+  notice.value=`已提交 ${collectBoxResults.value.length} 家店铺采集箱，成功创建 ${created} 家；未进行真正商品上架。`
+ }catch(e){error.value=e instanceof Error?e.message:'创建采集箱失败'}finally{collecting.value=false}
 }
 onMounted(()=>{emit('consumed');void run(load)})
 function switchTab(value:boolean){
@@ -189,14 +210,16 @@ async function revise(d:Draft){
  <p>{{d.skus.map(s=>s.sku).join(' · ')}}</p></details>
  <div v-if="publishDraft" class="publish-panel">
   <div class="bar"><div><b><Store :size="16"/>投店矩阵</b><small>{{publishDraft.base.name}} · 稿号 {{publishDraft.id.slice(0,8)}}</small></div><button title="关闭" aria-label="关闭投店面板" @click="publishDraft=undefined">×</button></div>
-  <p class="muted">仅在工作台内模拟逐店发布，不调用妙手或真实平台；结果会直接写入任务中心。</p>
+  <p class="muted">当前阶段只创建妙手采集箱商品，不调用产品发布接口，不代表商品已上架。</p>
   <div class="bar"><label class="search"><Search :size="16"/><input v-model="shopSearch" type="search" placeholder="搜索店铺、平台或站点" aria-label="搜索店铺"/></label><button @click="selectedShops=shops.filter(s=>s.enabled&&!s.removed).map(s=>s.id)"><CheckSquare :size="16"/>全选可用店铺</button><small>已选 {{selectedShops.length}} 家</small></div>
   <div v-if="!shopGroups.length" class="empty-shops">暂无可投递店铺，请先在店铺库同步或启用店铺。</div>
   <div v-for="[platform,rows] in shopGroups" :key="platform" class="shop-group">
    <div class="bar"><b>{{platform}}</b><small>{{rows.length}} 家</small><button @click="toggleGroup(rows)">{{rows.every(s=>selectedShops.includes(s.id))?'取消全选':'全选本平台'}}</button></div>
    <label v-for="shop in rows" :key="shop.id" class="shop-choice"><input v-model="selectedShops" type="checkbox" :value="shop.id"/><span>{{shop.name}}</span><small>{{platform}} · {{shop.site}}</small></label>
   </div>
-  <div class="publish-footer"><b>将模拟 {{selectedShops.length}} 个店铺任务</b><button class="primary" :disabled="publishing||!selectedShops.length" @click="createPublicationMatrix"><Send :size="16"/>开始模拟发布</button></div>
+  <div class="publish-footer"><b>已选 {{selectedShops.length }} 家店铺</b><div class="publish-actions"><button :disabled="publishing||collecting||!selectedShops.length" @click="createPublicationMatrix"><Send :size="16"/>创建内部模拟任务</button><button class="primary" :disabled="collecting||publishing||!selectedShops.length||!collectBoxConfig" @click="createCollectBox"><Send :size="16"/>创建妙手采集箱商品</button></div></div>
+  <p v-if="!collectBoxConfig" class="warning">该商品缺少妙手采集箱配置，先到商品库“发布配置”维护 CID、SKU 属性、仓库和包装尺寸。</p>
+  <div v-if="collectBoxResults.length" class="collect-results"><strong>本次采集箱结果</strong><div v-for="item in collectBoxResults" :key="item.id" class="collect-result"><span>{{shops.find(shop=>shop.id===item.shop_id)?.name||item.shop_id}}</span><span :class="['state',item.state]">{{item.state==='created'?'采集箱已创建':item.state==='uncertain'?'待核实':item.state==='failed'?'创建失败':'提交中'}}</span><code v-if="item.detail_id">detailId {{item.detail_id}}</code><small v-if="item.last_error">{{item.last_error}}</small></div></div>
  </div>
  </template>
 </section>
@@ -229,6 +252,7 @@ summary{cursor:pointer;display:block;padding:12px 0}
 .shop-group{border-top:1px solid var(--line);padding:10px 0}.shop-group .bar{padding:4px 0}.shop-group .bar button{margin-left:auto}
 .shop-choice{display:grid;grid-template-columns:20px minmax(120px,1fr) auto;gap:8px;padding:9px 8px;border-radius:5px}.shop-choice:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}.shop-choice small{justify-self:end}
 .publish-footer{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:14px;margin-top:12px}.empty-shops{padding:24px;text-align:center}
+.publish-actions{display:flex;gap:8px;flex-wrap:wrap}.warning{color:#c47b17}.collect-results{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:12px;margin-top:12px}.collect-result{display:grid;grid-template-columns:minmax(120px,1fr) auto auto;gap:10px;align-items:center;padding:8px 10px;background:var(--cockpit-input);border-radius:5px}.collect-result small{grid-column:1/-1}.state.created{color:#21864b}.state.failed{color:#bd3f3f}.state.uncertain{color:#b07812}
 @media(max-width:760px){.shop-choice{grid-template-columns:20px 1fr}.shop-choice small{grid-column:2}.publish-footer{align-items:flex-start;gap:12px;flex-direction:column}}
 small{color:var(--muted)}
 @media(max-width:850px){.layout{grid-template-columns:1fr}.editor{border:0;padding:0}}

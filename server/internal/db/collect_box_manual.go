@@ -1,0 +1,104 @@
+package db
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+type CollectBoxItem struct {
+	ID               uuid.UUID
+	DraftID          uuid.UUID
+	ShopID           uuid.UUID
+	State            string
+	DetailID         string
+	RequestSnapshot  json.RawMessage
+	ResponseSnapshot json.RawMessage
+	LastError        string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	RowVersion       int64
+}
+
+// BeginCollectBoxItem 以请求键幂等地创建或恢复一条采集箱创建记录。
+// 已成功记录直接返回，避免网络超时后盲目重复创建。
+func (q *Queries) BeginCollectBoxItem(ctx context.Context, org, member, draft, shop uuid.UUID, requestKey string, requestHash []byte, snapshot json.RawMessage) (CollectBoxItem, bool, error) {
+	var item CollectBoxItem
+	err := q.db.QueryRow(ctx, `
+		SELECT id,draft_id,shop_id,state,COALESCE(detail_id,''),request_snapshot,COALESCE(response_snapshot,'null'::jsonb),COALESCE(last_error,''),created_at,updated_at,row_version
+		FROM app.collect_box_items WHERE org_id=$1 AND request_key=$2`, org, requestKey).Scan(
+		&item.ID, &item.DraftID, &item.ShopID, &item.State, &item.DetailID, &item.RequestSnapshot, &item.ResponseSnapshot, &item.LastError, &item.CreatedAt, &item.UpdatedAt, &item.RowVersion,
+	)
+	if err == nil {
+		// created、uncertain 和仍在提交中的记录都不能自动再次调用上游，
+		// 避免网络超时后妙手已成功而本系统重复创建商品。
+		if item.State == "created" || item.State == "uncertain" || item.State == "submitting" {
+			return item, true, nil
+		}
+		updated, updateErr := q.db.Exec(ctx, `
+			UPDATE app.collect_box_items SET state='submitting',request_hash=$3,request_snapshot=$4,response_snapshot=NULL,last_error=NULL,updated_at=clock_timestamp(),row_version=row_version+1
+			WHERE org_id=$1 AND id=$2`, org, item.ID, requestHash, snapshot)
+		if updateErr != nil || updated.RowsAffected() != 1 {
+			return CollectBoxItem{}, false, errors.Join(updateErr, pgx.ErrNoRows)
+		}
+		item.State = "submitting"
+		item.RequestSnapshot = snapshot
+		item.ResponseSnapshot = nil
+		item.LastError = ""
+		item.RowVersion++
+		return item, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return CollectBoxItem{}, false, err
+	}
+	item = CollectBoxItem{ID: uuid.New(), DraftID: draft, ShopID: shop, State: "submitting", RequestSnapshot: snapshot}
+	_, err = q.db.Exec(ctx, `
+		INSERT INTO app.collect_box_items(id,org_id,draft_id,shop_id,request_key,request_hash,state,request_snapshot,created_by)
+		VALUES($1,$2,$3,$4,$5,$6,'submitting',$7,$8)`, item.ID, org, draft, shop, requestKey, requestHash, snapshot, member)
+	if err != nil {
+		return CollectBoxItem{}, false, err
+	}
+	return item, false, nil
+}
+
+func (q *Queries) FinishCollectBoxItem(ctx context.Context, org, id uuid.UUID, detailID string, response json.RawMessage) error {
+	_, err := q.db.Exec(ctx, `
+		UPDATE app.collect_box_items SET state='created',detail_id=$3,response_snapshot=$4,last_error=NULL,updated_at=clock_timestamp(),row_version=row_version+1
+		WHERE org_id=$1 AND id=$2`, org, id, detailID, response)
+	return err
+}
+
+func (q *Queries) FailCollectBoxItem(ctx context.Context, org, id uuid.UUID, state, message string, response json.RawMessage) error {
+	if state != "failed" && state != "uncertain" {
+		state = "failed"
+	}
+	_, err := q.db.Exec(ctx, `
+		UPDATE app.collect_box_items SET state=$3,response_snapshot=$4,last_error=$5,updated_at=clock_timestamp(),row_version=row_version+1
+		WHERE org_id=$1 AND id=$2`, org, id, state, response, message)
+	return err
+}
+
+func (q *Queries) ListCollectBoxItems(ctx context.Context, org uuid.UUID, draftID *uuid.UUID) ([]CollectBoxItem, error) {
+	rows, err := q.db.Query(ctx, `
+		SELECT id,draft_id,shop_id,state,COALESCE(detail_id,''),request_snapshot,COALESCE(response_snapshot,'null'::jsonb),COALESCE(last_error,''),created_at,updated_at,row_version
+		FROM app.collect_box_items
+		WHERE org_id=$1 AND ($2::uuid IS NULL OR draft_id=$2)
+		ORDER BY updated_at DESC,id`, org, draftID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]CollectBoxItem, 0)
+	for rows.Next() {
+		var item CollectBoxItem
+		if err := rows.Scan(&item.ID, &item.DraftID, &item.ShopID, &item.State, &item.DetailID, &item.RequestSnapshot, &item.ResponseSnapshot, &item.LastError, &item.CreatedAt, &item.UpdatedAt, &item.RowVersion); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}

@@ -6,7 +6,7 @@ import path from 'node:path'
 import os from 'node:os'
 import sharp from 'sharp'
 import xlsx from 'xlsx'
-import {plan,createComposition,exportDraft} from '../../workbench/composition.cjs'
+import {plan,render,createComposition,exportDraft} from '../../workbench/composition.cjs'
 
 const adjust={original:true,x:0,y:0,scale:100}
 const front={side:'front',x:0.3,y:0.3,width:0.4,height:0.4}
@@ -18,6 +18,20 @@ const templates=['A','B','C'].map(name=>({name,template_version_id:randomUUID(),
 test('缺少配对背面或颜色时不生成残缺的发布稿',()=>{
  assert.throws(()=>plan(templates[0],{...designs[0],faces:[face,{side:'back'}]},['black'],adjust),/coverage/)
  assert.throws(()=>plan(templates[0],designs[0],['blue'],adjust),/coverage/)
+})
+
+test('同一底图的同一面多个可印区合成为一张图', {timeout:10000}, async()=>{
+ const second={...front,x:0.55,width:0.3}
+ const multiSlot={...slot,regions:{placements:[front,second]}}
+ const items=plan({...templates[0],slots:[multiSlot]},designs[0],['black'],adjust)
+ assert.equal(items[0].transforms.length,2)
+ const base=await sharp({create:{width:100,height:100,channels:3,background:'#ffffff'}}).png().toBuffer()
+ const art=await sharp({create:{width:40,height:40,channels:4,background:'#ff0000'}}).png().toBuffer()
+ const output=await render(base,art,items[0].transforms)
+ const sample=await sharp(output).raw().toBuffer({resolveWithObject:true})
+ const pixel=(x,y)=>sample.data[(y*sample.info.width+x)*sample.info.channels]
+ assert.ok(pixel(300,300)>180)
+ assert.ok(pixel(700,300)>180)
 })
 
 test('两印花三套模板减一组，按原位置合成、独立上传保存并导出', {timeout:20000},async t=>{

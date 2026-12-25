@@ -1062,8 +1062,8 @@ export function removeTemplateSlot(draft: TemplateDraft, index: number): void {
 export function addTemplateRegion(draft: TemplateDraft, slotIndex: number): void {
   const slot = draft.slots[slotIndex]
   if (!slot) return
-  const used = new Set(slot.regions.map(region => region.side))
-  const side: Side = used.has('front') ? 'back' : 'front'
+  // 默认交替新增，维护者可在界面改为同面多区；同一面允许声明多个独立区域。
+  const side: Side = slot.regions.length % 2 === 0 ? 'front' : 'back'
   slot.regions.push({side, placement: defaultPlacement()})
 }
 

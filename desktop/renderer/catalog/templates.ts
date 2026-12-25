@@ -463,7 +463,6 @@ function validateSlotInto(
       addIssue(issues, 'EMPTY_REGIONS', `${path}.regions`, '主图和 SKU 槽位必须至少声明一个可印区域');
     }
     const list: TemplateRegionIn[] = [];
-    const seenSides = new Set<Side>();
     for (let index = 0; index < rawRegions.length; index += 1) {
       const regionPath = `${path}.regions[${index}]`;
       const rawRegion = rawRegions[index];
@@ -480,11 +479,7 @@ function validateSlotInto(
         addIssue(issues, 'REQUIRED', `${regionPath}.side`, '缺少必填字段 side');
       } else if (rawSide !== 'front' && rawSide !== 'back') {
         addIssue(issues, 'INVALID_VALUE', `${regionPath}.side`, 'side 必须为 front 或 back');
-      } else if (seenSides.has(rawSide)) {
-        addIssue(issues, 'DUPLICATE_REGION_SIDE', `${regionPath}.side`,
-          `同一槽位不能重复声明面别 ${rawSide}`, rawSide);
       } else {
-        seenSides.add(rawSide);
         side = rawSide;
       }
 
@@ -547,7 +542,7 @@ function emptyCoverage(requiredSides: readonly Side[]): TemplateCoverage {
  * 校验 TemplateWrite：
  * - 套系标识/名称、槽位数组、唯一 slot_key、非负整数 sort_no、main/sku/detail 类型；
  * - 底图资产 UUID 且属于当前款可用底图，颜色属于当前款允许颜色，SKU 必须显式指定颜色；
- * - 每个槽位 regions 按 side 唯一并校验 Placement（含旋转后四角越界）；
+ * - 每个槽位 regions 可在同一面声明多个区域，并逐一校验 Placement（含旋转后四角越界）；
  * - detail 允许 regions 为空（无印花展示图），main/sku 至少一个可印区域；
  * - 按 side 汇总覆盖，requiredSides 中未被任何槽位可印区域覆盖的面别报告缺失，不自动补面。
  */

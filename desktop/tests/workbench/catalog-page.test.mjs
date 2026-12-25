@@ -337,6 +337,25 @@ test('AC03 槽位重复、底图缺失、可印区越界/缺面、SKU 缺色阻�
   assert.equal(product.templates.length, 1)
 })
 
+test('AC03 同一底图支持同面多个可印区域并保留各自坐标', () => {
+  const {state, product} = savedProductState()
+  const opened = openTemplateEditor(state, rules, product.id, null)
+  assert.equal(opened.ok, true)
+  const draft = opened.draft
+  addTemplateRegion(draft, 0)
+  addTemplateRegion(draft, 0)
+  draft.slots[0].regions[0].side = 'front'
+  draft.slots[0].regions[1].side = 'front'
+  draft.slots[0].regions[1].placement.x = 0.15
+  draft.slots[0].regions[1].placement.width = 0.3
+  draft.required_sides = ['front']
+  const result = validateTemplateDraft(state, rules, product.id)
+  assert.equal(result.ok, true, JSON.stringify(result.errors))
+  assert.equal(draft.slots[0].regions.length, 2)
+  assert.deepEqual(draft.slots[0].regions.map(region => region.side), ['front', 'front'])
+  assert.equal(draft.slots[0].regions[1].placement.x, 0.15)
+})
+
 test('AC03 展示模板最多选择 9 张图片', () => {
   const slot = (index) => ({
     slot_key: `image-${index}`,

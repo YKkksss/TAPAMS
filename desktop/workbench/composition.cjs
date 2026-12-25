@@ -15,16 +15,18 @@ function imageExtension(data){
 }
 function layout(slot,face,adjust){
  const raw=slot.regions?.placements||slot.regions
- const region=Array.isArray(raw)?raw.find(r=>r.side===face.side):null
- const base=region?.placement||region
- if(!box(base))return null
- const from=adjust.original&&box(face.placement)?face.placement:base
- const size=adjust.scale/100
- const width=clamp(from.width*size,.01,1),height=clamp(from.height*size,.01,1)
- return {x:clamp(from.x+from.width/2+adjust.x/100,width/2,1-width/2),
- y:clamp(from.y+from.height/2+adjust.y/100,height/2,1-height/2),width,height,
- angle:base.rotation_deg||0,side:face.side,original:from!==base,
- adjustment:{original:!!adjust.original,x:adjust.x,y:adjust.y,scale:adjust.scale}}
+ const regions=Array.isArray(raw)?raw.filter(region=>region?.side===face.side):[]
+ return regions.map(region=>{
+  const base=region?.placement||region
+  if(!box(base))return null
+  const from=adjust.original&&box(face.placement)?face.placement:base
+  const size=adjust.scale/100
+  const width=clamp(from.width*size,.01,1),height=clamp(from.height*size,.01,1)
+  return {x:clamp(from.x+from.width/2+adjust.x/100,width/2,1-width/2),
+   y:clamp(from.y+from.height/2+adjust.y/100,height/2,1-height/2),width,height,
+   angle:base.rotation_deg||0,side:face.side,original:from!==base,
+   adjustment:{original:!!adjust.original,x:adjust.x,y:adjust.y,scale:adjust.scale}}
+ }).filter(Boolean)
 }
 function plan(template,design,colors,adjust){
  if(!design.print_code||design.state!=='approved'||!/^\d+$/.test(design.print_code)||!design.faces.length)throw Error('approval')
@@ -32,22 +34,22 @@ function plan(template,design,colors,adjust){
  for(const slot of template.slots){
  if(slot.color_code&&!colors.includes(slot.color_code))continue
  for(const face of design.faces){
- const transform=layout(slot,face,adjust)
- if(!transform)continue
+ const transforms=layout(slot,face,adjust)
+ if(!transforms.length)continue
  const keys=slot.color_code?[slot.color_code]:slot.kind==='sku'?colors:['']
- for(const color of keys)images.push({slot,face,transform,kind:slot.kind,color})
+ for(const color of keys)images.push({slot,face,transforms,transform:{...transforms[0],placements:transforms},kind:slot.kind,color})
  }
  }
  for(const color of colors)for(const face of design.faces){
  if(images.some(i=>i.kind==='sku'&&i.color===color&&i.face.side===face.side))continue
  const match=images.find(i=>i.color===color&&i.face.side===face.side)
  if(!match)throw Error('coverage')
- images.push({...match,kind:'sku',transform:{...match.transform,fallback:true}})
+ images.push({...match,kind:'sku',transform:{...match.transform,fallback:true},transforms:match.transforms.map(transform=>({...transform,fallback:true}))})
  }
  for(const kind of ['main','detail'])if(!images.some(i=>i.kind===kind)){
  for(const face of design.faces){
  const source=images.find(i=>i.kind==='sku'&&i.face.side===face.side)
- images.push({...source,kind,transform:{...source.transform,fallback:true}})
+ images.push({...source,kind,transform:{...source.transform,fallback:true},transforms:source.transforms.map(transform=>({...transform,fallback:true}))})
  }
  }
  if(images.length>300)throw Error('limit')
@@ -57,12 +59,15 @@ async function render(base,art,t){
  const sharp=require('sharp')
  const settings={limitInputPixels:32000000}
  const bg=await sharp(base,settings).rotate().resize(1000,1000,{fit:'contain',background:'#fff'}).flatten({background:'#fff'}).png().toBuffer()
- const resized=await sharp(art,settings).resize(Math.round(t.width*1000),Math.round(t.height*1000),{fit:'inside'}).png().toBuffer()
- const {data,info}=await sharp(resized).rotate(t.angle,{background:'#00000000'}).png().toBuffer({resolveWithObject:true})
- if(info.width>1000||info.height>1000)throw Error('bounds')
- const left=clamp(Math.round(1000*t.x-info.width/2),0,1000-info.width)
- const top=clamp(Math.round(1000*t.y-info.height/2),0,1000-info.height)
- const jpeg=await sharp(bg).composite([{input:data,left,top}]).jpeg({quality:91}).toBuffer()
+ const transforms=Array.isArray(t)?t:[t]
+ const layers=[]
+ for(const transform of transforms){
+  const resized=await sharp(art,settings).resize(Math.round(transform.width*1000),Math.round(transform.height*1000),{fit:'inside'}).png().toBuffer()
+  const {data,info}=await sharp(resized).rotate(transform.angle,{background:'#00000000'}).png().toBuffer({resolveWithObject:true})
+  if(info.width>1000||info.height>1000)throw Error('bounds')
+  layers.push({input:data,left:clamp(Math.round(1000*transform.x-info.width/2),0,1000-info.width),top:clamp(Math.round(1000*transform.y-info.height/2),0,1000-info.height)})
+ }
+ const jpeg=await sharp(bg).composite(layers).jpeg({quality:91}).toBuffer()
  // 统一写入 JFIF 英寸密度，保留 JPEG 像素和色彩。
  const header=Buffer.from('ffe000104a46494600010101006000600000','hex')
  const offset=jpeg.subarray(2,11).equals(header.subarray(0,9))?20:2
@@ -81,7 +86,7 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
   signal?.throwIfAborted()
  const file=item.kind+'-'+(i+1)+'.jpg'
  await fs.writeFile(path.join(destination,file),await read(item.asset_id),{flag:'wx'})
- rows.push({文件:file,类型:item.kind,颜色:item.color_code,面别:item.transform.side})
+  rows.push({文件:file,类型:item.kind,颜色:item.color_code,面别:item.transform.side,区域数:Array.isArray(item.transform.placements)?item.transform.placements.length:1})
   onProgress(5+Math.round(((i+1)/Math.max(draft.images.length,1))*70))
  }
  const detailAssets=Array.isArray(draft.product_detail?.asset_ids)?draft.product_detail.asset_ids.filter(id=>uuid.test(id)):[]
@@ -146,7 +151,7 @@ function createComposition(options,jobs,publish){
  for(let i=draft.images.length;i<items.length;i++){
  stop.throwIfAborted()
  const item=items[i]
- const data=await render(await read(item.slot.base_asset_id,stop),await read(item.face.art_asset_id,stop),item.transform)
+  const data=await render(await read(item.slot.base_asset_id,stop),await read(item.face.art_asset_id,stop),item.transforms||item.transform)
  stop.throwIfAborted()
  const asset_id=await save(data,item.kind,stop)
  draft.images.push({slot_id:item.slot.id,asset_id,kind:item.kind,color_code:item.color,transform:item.transform})
@@ -223,7 +228,7 @@ function createComposition(options,jobs,publish){
  try{items=plan(template,design,colors,pair.adjust||adjust)}catch{return {error:'coverage'}}
  if(input.op==='preview'){
  const item=items.find(i=>i.color===input.color&&i.face.side===input.side)||items[0]
- const data=await render(await read(item.slot.base_asset_id,signal),await read(item.face.art_asset_id,signal),item.transform)
+  const data=await render(await read(item.slot.base_asset_id,signal),await read(item.face.art_asset_id,signal),item.transforms||item.transform)
  return {url:'data:image/jpeg;base64,'+data.toString('base64'),count:items.length,original:item.transform.original,fallback:items.some(i=>i.transform.fallback)}
  }
  if(input.op!=='create')throw Error('invalid')

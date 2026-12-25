@@ -2400,6 +2400,17 @@
         "responses": {"200":{"description":"审核结果","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LocalDesign"}}}},"400":{"$ref":"#/components/responses/Error400"},"404":{"$ref":"#/components/responses/Error404"},"503":{"$ref":"#/components/responses/Error503"}}
       }
     },
+    "/designs/{version_id}": {
+      "delete": {
+        "tags": ["印花与二创"],
+        "summary": "隐藏印花版本",
+        "description": "将印花版本标记为 retired 并从印花中心隐藏，保留审核、编号和发布历史。",
+        "operationId": "retireLocalDesign",
+        "x-actor": "运营",
+        "parameters": [{"name":"version_id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {"200":{"description":"印花已隐藏"},"400":{"$ref":"#/components/responses/Error400"},"404":{"$ref":"#/components/responses/Error404"},"503":{"$ref":"#/components/responses/Error503"}}
+      }
+    },
     "/design-versions": {
       "get": {
         "tags": [
@@ -9828,6 +9839,12 @@
           "description_th": {
             "type": "string"
           },
+          "product_detail": {
+            "$ref": "#/components/schemas/ProductDetail"
+          },
+          "size_chart": {
+            "$ref": "#/components/schemas/SizeChart"
+          },
           "colors": {
             "type": "array",
             "items": {
@@ -9903,6 +9920,35 @@
             },
             "minItems": 1,
             "maxItems": 300
+          }
+        }
+      },
+      "ProductDetail": {
+        "type": "object",
+        "required": ["title", "description", "asset_ids"],
+        "properties": {
+          "title": {"type": "string", "maxLength": 500},
+          "description": {"type": "string", "maxLength": 20000},
+          "asset_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 20}
+        }
+      },
+      "SizeChart": {
+        "type": "object",
+        "required": ["rows"],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "required": ["size"],
+              "properties": {
+                "size": {"type": "string"},
+                "chest": {"type": "string"},
+                "length": {"type": "string"}
+              }
+            }
           }
         }
       },

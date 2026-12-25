@@ -6,7 +6,9 @@ import type {Design,Profile,Shop} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
 type Style={id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
 type Template={name:string;template_version_id:string;version_no:number;slots:{base_asset_id:string;color_code?:string}[]}
-type Draft={id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;base:{name:string;template_name:string;template_version:number;style:{price:number;currency:string;weight_g:number}};images:{asset_id:string;kind:string;color_code:string;transform:{side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:{sku:string}[]}
+type ProductDetail={title:string;description:string;asset_ids:string[]}
+type SizeChart={rows:{size:string;chest:string;length:string}[]}
+type Draft={id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{name:string;template_name:string;template_version:number;style:{price:number;currency:string;weight_g:number}};images:{asset_id:string;kind:string;color_code:string;transform:{side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:{sku:string}[]}
 type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number}}
 type Pair=Edit&{template:string;design:string;key:string;name:string;code:string}
 const props=defineProps<{profile:Profile;initial:string[]}>()
@@ -30,7 +32,17 @@ const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([]
 const focus=ref(''),edits=ref<Record<string,Edit>>({}),color=ref(''),side=ref<'front'|'back'>('front')
 const preview=ref<{url:string;original:boolean;count:number;fallback:boolean}>()
 const product=computed(()=>products.value.find(p=>p.id===styleID.value))
-const publishChecks=computed(()=>publishDrafts.value.map(d=>({draft:d,ready:Boolean(d.title_th.trim()&&d.description_th.trim()&&d.images.length&&d.skus.length)})))
+function draftCheckMessage(d:Draft): string {
+ const missing:string[]=[]
+ if(!d.title_th?.trim())missing.push('标题')
+ if(!d.description_th?.trim())missing.push('描述')
+ if(!d.images?.length)missing.push('商品图片')
+ if(!d.skus?.length)missing.push('SKU')
+ if(!d.product_detail?.title?.trim()||!d.product_detail?.description?.trim())missing.push('详情描述')
+ if(!d.size_chart?.rows?.length)missing.push('尺码表')
+ return missing.length?`缺少${missing.join('、')}`:'资料完整'
+}
+const publishChecks=computed(()=>publishDrafts.value.map(d=>({draft:d,ready:draftCheckMessage(d)==='资料完整',message:draftCheckMessage(d)})))
 const publishReady=computed(()=>publishChecks.value.length>0&&publishChecks.value.every(item=>item.ready))
 const shopChecks=computed(()=>selectedShops.value.map(id=>{
  const shop=shops.value.find(item=>item.id===id)
@@ -114,7 +126,7 @@ function toggleGroup(rows:Shop[]){
 async function createPublicationMatrix(){
  const rows=publishDrafts.value
  if(!rows.length||!selectedShops.value.length){error.value='请至少选择一份发布稿和一家可用店铺。';return}
- if(!publishReady.value){error.value='发布稿缺少标题、描述、商品图片或 SKU，请先回到发布稿检查。';return}
+  if(!publishReady.value){error.value='发布稿资料不完整，请先补齐标题、描述、商品图片、详情描述、尺码表和 SKU。';return}
  if(!shopsReady.value){error.value='存在未启用、已移除或未授权的目标店铺，请先修复店铺状态。';return}
  publishing.value=true;error.value=''
  try{
@@ -138,10 +150,10 @@ function submit(check:boolean){
  void run(async()=>{
  const id=seq,rows=check?[item.value]:included.value
  if(!check&&rows.some(r=>!r.title.trim()||!r.description.trim()))throw Error('请填写泰语标题与描述。')
- const output=await api<{error?:string;url:string;count:number;original:boolean;fallback:boolean}>(check?'preview':'create',{style:styleID.value,version:product.value?.style_version_id,pairs:rows,colors:colors.value,adjust:rows[0].adjust,color:color.value,side:side.value})
+  const output=await api<{error?:string;url:string;count:number;original:boolean;fallback:boolean}>(check?'preview':'create',{style:styleID.value,version:product.value?.style_version_id,pairs:rows,colors:colors.value,adjust:rows[0].adjust,color:color.value,side:side.value,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart})
  if(output.error)throw Error('选中颜色缺少对应面别的模板图位，请调整颜色或模板。')
  if(check){if(id===seq)preview.value=output}
- else {notice.value='已提交 '+output.count+' 份发布稿，进度见任务中心。';omit.value=pairs.value.map(p=>p.key)}
+  else {notice.value='已提交 '+output.count+' 份发布稿，进度见任务中心。';omit.value=pairs.value.map(p=>p.key)}
  })
 }
 async function download(id:string){if(await api('export',{id}))notice.value='已导出图片、Excel 和商品资料。'}
@@ -201,11 +213,12 @@ async function revise(d:Draft){
  <summary>{{d.base.name}} · {{d.print_code}} · {{d.base.template_name}} v{{d.base.template_version}} · 稿号 {{d.id.slice(0,8)}} · {{d.skus.length}} SKU</summary>
  <div class="bar"><label class="draft-pick"><input type="checkbox" :checked="selectedDraftIDs.includes(d.id)" @change="toggleDraftSelection(d.id)"/>加入批量投店</label><b>{{d.title_th}}</b><button :disabled="busy" @click="run(()=>revise(d))"><Layers :size="16"/>微调另存</button><button :disabled="busy" @click="run(()=>download(d.id))"><Download :size="16"/>导出资料包</button><button class="primary" :disabled="busy||publishing" @click="openPublish(d)"><Send :size="16"/>选择店铺并投递</button></div>
  <p>{{d.description_th}}</p><small>{{d.base.style.price}} {{d.base.style.currency}} · {{d.base.style.weight_g}} g</small>
+ <div class="draft-meta"><span>详情：{{d.product_detail?.title||'未维护'}}</span><span>尺码：{{d.size_chart?.rows?.length||0}} 行</span></div>
  <div class="tiles"><div v-for="img in d.images" :key="img.asset_id"><AssetPreview :id="img.asset_id" alt="发布图片"/>{{img.kind==='main'?'主图':img.kind==='detail'?'详情':'SKU'}} {{img.color_code}} {{img.transform.side==='front'?'正面':'背面'}}{{img.transform.fallback?' · 复用':''}}</div></div>
  <p>{{d.skus.map(s=>s.sku).join(' · ')}}</p></details>
  <div v-if="publishDrafts.length" class="publish-panel">
   <div class="bar"><div><b><Store :size="16"/>投店矩阵</b><small>{{publishDrafts.length}} 份发布稿 · {{selectedShops.length}} 家店铺</small></div><button title="关闭" aria-label="关闭投店面板" @click="publishDrafts=[]">×</button></div>
-  <div class="preflight-list"><strong>提交前检查</strong><div v-for="check in publishChecks" :key="check.draft.id" class="preflight-row"><span>{{check.draft.base.name}} · {{check.draft.print_code}} · {{check.draft.id.slice(0,8)}}</span><span :class="check.ready?'ready':'blocked'">{{check.ready?'资料完整':'缺标题、描述、商品图片或 SKU'}}</span></div></div>
+  <div class="preflight-list"><strong>提交前检查</strong><div v-for="check in publishChecks" :key="check.draft.id" class="preflight-row"><span>{{check.draft.base.name}} · {{check.draft.print_code}} · {{check.draft.id.slice(0,8)}}</span><span :class="check.ready?'ready':'blocked'">{{check.message}}</span></div></div>
   <div class="bar"><label class="search"><Search :size="16"/><input v-model="shopSearch" type="search" placeholder="搜索店铺、平台或站点" aria-label="搜索店铺"/></label><button @click="selectedShops=shops.filter(s=>s.enabled&&!s.removed).map(s=>s.id)"><CheckSquare :size="16"/>全选可用店铺</button><small>已选 {{selectedShops.length}} 家</small></div>
   <div v-if="!shopGroups.length" class="empty-shops">暂无可投递店铺，请先在店铺库同步或启用店铺。</div>
   <div v-for="[platform,rows] in shopGroups" :key="platform" class="shop-group">

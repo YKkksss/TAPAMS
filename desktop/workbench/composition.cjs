@@ -78,10 +78,24 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
  rows.push({文件:file,类型:item.kind,颜色:item.color_code,面别:item.transform.side})
   onProgress(5+Math.round(((i+1)/Math.max(draft.images.length,1))*70))
  }
+ const detailAssets=Array.isArray(draft.product_detail?.asset_ids)?draft.product_detail.asset_ids.filter(id=>uuid.test(id)):[]
+ const detailRows=[]
+ for(const [i,id] of detailAssets.entries()){
+  signal?.throwIfAborted()
+  const file='detail-'+(i+1)+'.jpg'
+  await fs.writeFile(path.join(destination,file),await read(id),{flag:'wx'})
+  detailRows.push({文件:file,类型:'商品详情素材',颜色:'',面别:''})
+  onProgress(78+Math.round(((i+1)/Math.max(detailAssets.length,1))*10))
+ }
  signal?.throwIfAborted()
  const book=xlsx.utils.book_new()
  xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(draft.skus.map(v=>({稿号:draft.id,商品:draft.base.name,泰语标题:draft.title_th,描述:draft.description_th,颜色:v.color_code,尺码:v.size_code,SKU:v.sku,价格:draft.base.style.price,币种:draft.base.style.currency}))),'SKU')
- xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(rows),'图片')
+ xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet([...rows,...detailRows]),'图片')
+ xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet([
+  {项目:'详情标题',内容:draft.product_detail?.title||''},
+  {项目:'详情描述',内容:draft.product_detail?.description||''},
+  ...(draft.size_chart?.rows||[]).map(row=>({项目:'尺码 '+(row.size||''),胸围:row.chest||'',衣长:row.length||''})),
+ ]),'详情尺码')
  await fs.writeFile(path.join(destination,'product.xlsx'),xlsx.write(book,{type:'buffer',bookType:'xlsx'}))
  onProgress(92)
  signal?.throwIfAborted()
@@ -206,7 +220,15 @@ function createComposition(options,jobs,publish){
  return {url:'data:image/jpeg;base64,'+data.toString('base64'),count:items.length,original:item.transform.original,fallback:items.some(i=>i.transform.fallback)}
  }
  if(input.op!=='create')throw Error('invalid')
- const draft={id:randomUUID(),style_version_id:input.version,template_version_id:pair.template,version_id:pair.design,print_code:design.print_code,title_th:pair.title,description_th:pair.description,colors,images:[]}
+ const productDetail=input.product_detail&&typeof input.product_detail==='object'&&!Array.isArray(input.product_detail)?{
+  title:typeof input.product_detail.title==='string'?input.product_detail.title.trim():'',
+  description:typeof input.product_detail.description==='string'?input.product_detail.description.trim():'',
+  asset_ids:Array.isArray(input.product_detail.asset_ids)?input.product_detail.asset_ids.filter(id=>uuid.test(id)):[],
+ }:undefined
+ const sizeChart=input.size_chart&&typeof input.size_chart==='object'&&!Array.isArray(input.size_chart)?{
+  rows:Array.isArray(input.size_chart.rows)?input.size_chart.rows.filter(row=>row&&typeof row==='object').map(row=>({size:String(row.size||''),chest:String(row.chest||''),length:String(row.length||'')})).filter(row=>row.size):[],
+ }:undefined
+ const draft={id:randomUUID(),style_version_id:input.version,template_version_id:pair.template,version_id:pair.design,print_code:design.print_code,title_th:pair.title,description_th:pair.description,product_detail:productDetail,size_chart:sizeChart,colors,images:[]}
  batch.push({key:draft.id,name:design.print_code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})
  }
  jobs.push(...batch);publish();void drain()

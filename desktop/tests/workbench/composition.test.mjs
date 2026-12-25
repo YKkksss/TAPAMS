@@ -24,7 +24,8 @@ test('两印花三套模板减一组，按原位置合成、独立上传保存�
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-p12-'))
  t.after(()=>fs.rm(dir,{recursive:true,force:true}))
  const files=new Map(),assets=new Map(),jobs=[],drafts=[]
- for(const [id,kind,background] of [[face.art_asset_id,'print_art','#ff0000'],[slot.base_asset_id,'template','#ffffff']]){
+ const detailAssetID=randomUUID()
+ for(const [id,kind,background] of [[face.art_asset_id,'print_art','#ff0000'],[slot.base_asset_id,'template','#ffffff'],[detailAssetID,'detail','#eeeeee']]){
   const data=await sharp({create:{width:100,height:100,channels:3,background}}).png().toBuffer()
   files.set(id,data)
   assets.set(id,{id,kind,state:'ready',size_bytes:data.length,sha256:createHash('sha256').update(data).digest('hex')})
@@ -67,11 +68,13 @@ test('两印花三套模板减一组，按原位置合成、独立上传保存�
  const pixel=await sharp(img).extract({left:150,top:500,width:1,height:1}).raw().toBuffer()
  assert.ok(pixel[0]>245&&pixel[1]<10)
  const sku='DS01+black+100+@123'
- await exportDraft(dir,{...d,base:{name:'测试',style:{}},skus:[{sku}]},id=>files.get(id))
+ await exportDraft(dir,{...d,base:{name:'测试',style:{}},skus:[{sku}],product_detail:{title:'商品详情',description:'泰文详情',asset_ids:[detailAssetID]},size_chart:{rows:[{size:'100',chest:'60',length:'40'}]}},id=>files.get(id))
  const folder=path.join(dir,(await fs.readdir(dir))[0])
  const book=xlsx.read(await fs.readFile(path.join(folder,'product.xlsx')),{type:'buffer'})
  assert.equal(xlsx.utils.sheet_to_json(book.Sheets.SKU)[0].SKU,sku)
- assert.equal(xlsx.utils.sheet_to_json(book.Sheets['图片']).length,3)
+ assert.equal(xlsx.utils.sheet_to_json(book.Sheets['图片']).length,4)
+ assert.equal(xlsx.utils.sheet_to_json(book.Sheets['详情尺码']).length,3)
+ assert.deepEqual(await fs.readFile(path.join(folder,'detail-1.jpg')),files.get(detailAssetID))
  assert.deepEqual(await fs.readFile(path.join(folder,'sku-1.jpg')),img)
 })
 

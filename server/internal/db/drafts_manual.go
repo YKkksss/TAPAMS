@@ -21,6 +21,19 @@ type DraftImage struct {
 	Color     string          `json:"color_code"`
 	Transform json.RawMessage `json:"transform"`
 }
+type DraftProductDetail struct {
+	Title       string      `json:"title"`
+	Description string      `json:"description"`
+	AssetIDs    []uuid.UUID `json:"asset_ids"`
+}
+type DraftSizeRow struct {
+	Size   string `json:"size"`
+	Chest  string `json:"chest"`
+	Length string `json:"length"`
+}
+type DraftSizeChart struct {
+	Rows []DraftSizeRow `json:"rows"`
+}
 type Draft struct {
 	ID          uuid.UUID    `json:"id"`
 	Style       uuid.UUID    `json:"style_version_id"`
@@ -29,12 +42,20 @@ type Draft struct {
 	Code        string       `json:"print_code"`
 	Title       string       `json:"title_th"`
 	Description string       `json:"description_th"`
+	ProductDetail *DraftProductDetail `json:"product_detail,omitempty"`
+	SizeChart     *DraftSizeChart     `json:"size_chart,omitempty"`
 	Colors      []string     `json:"colors"`
 	Images      []DraftImage `json:"images"`
 }
 
 func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft) error {
 	if d.ID == uuid.Nil || len(d.Images) == 0 || len(d.Images) > 300 || len(d.Colors) == 0 || len(d.Colors) > 100 || strings.TrimSpace(d.Title) == "" || len(d.Title) > 1000 || strings.TrimSpace(d.Description) == "" || len(d.Description) > 8000 {
+		return pgx.ErrNoRows
+	}
+	if d.ProductDetail != nil && (strings.TrimSpace(d.ProductDetail.Title) == "" || len(d.ProductDetail.Title) > 500 || strings.TrimSpace(d.ProductDetail.Description) == "" || len(d.ProductDetail.Description) > 20000 || len(d.ProductDetail.AssetIDs) > 20) {
+		return pgx.ErrNoRows
+	}
+	if d.SizeChart != nil && (len(d.SizeChart.Rows) == 0 || len(d.SizeChart.Rows) > 50) {
 		return pgx.ErrNoRows
 	}
 	raw, e := json.Marshal(d)

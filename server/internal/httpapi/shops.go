@@ -35,8 +35,30 @@ func registerShops(r *gin.Engine, service *identity.Service) {
 	r.PUT("/api/v1/shops/:id", shopHandler(service, "update"))
 	r.DELETE("/api/v1/shops/:id", shopHandler(service, "delete"))
 	r.POST("/api/v1/shops/sync", shopHandler(service, "sync"))
+	r.GET("/api/v1/miaoshou/category-tree", miaoshouCategoryTreeHandler(service))
 	r.GET("/api/v1/miaoshou/category-metadata", miaoshouMetadataHandler(service))
 	r.GET("/api/v1/miaoshou/collect-box/:detail_id/shop/:shop_id", miaoshouCollectBoxDetailHandler(service))
+}
+
+func miaoshouCategoryTreeHandler(auth *identity.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+		defer cancel()
+		_, token, ok := strings.Cut(c.GetHeader("Authorization"), " ")
+		if !ok || token == "" { fail(c, 401, "SESSION_EXPIRED", "会话无效或已过期", "refresh"); return }
+		site := strings.TrimSpace(c.Query("site"))
+		if site == "" { fail(c, 400, "INVALID_ARGUMENT", "站点参数无效", "correct"); return }
+		var output any
+		err := auth.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "listCatalog", func(sc *identity.Scope) error {
+			client, clientErr := miaoshouClient(ctx, sc)
+			if clientErr != nil { return clientErr }
+			data, callErr := client.GetCategoryTreeBySite(ctx, site)
+			if callErr != nil { return callErr }
+			return json.Unmarshal(data, &output)
+		})
+		if err == nil { c.JSON(http.StatusOK, output); return }
+		writeMiaoshouReadError(c, err)
+	}
 }
 
 func miaoshouMetadataHandler(auth *identity.Service) gin.HandlerFunc {

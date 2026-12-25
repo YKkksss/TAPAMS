@@ -495,6 +495,11 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       const ids = input.shop_ids.map(id => { check(Number.isSafeInteger(id) && id > 0); return id; });
       return await authorized('/miaoshou/category-metadata?site=' + encodeURIComponent(input.site.trim()) + '&cid=' + input.cid + '&shop_ids=' + ids.join(','));
     }
+    if (action === 'miaoshouCategoryTree') {
+      if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
+      check(typeof input?.site === 'string' && input.site.trim());
+      return await authorized('/miaoshou/category-tree?site=' + encodeURIComponent(input.site.trim()));
+    }
     if (action === 'miaoshouCollectBoxDetail') {
       if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
       check(Number.isSafeInteger(input?.detail_id) && input.detail_id > 0 && Number.isSafeInteger(input?.shop_id) && input.shop_id > 0);

@@ -22,6 +22,7 @@ const commonCollectBoxListPath = "/open/v1/product/common_collect_box/common_col
 const commonCollectBoxDetailPath = "/open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_detail"
 const createCollectBoxItemPath = "/open/v1/product/collect_box/tiktok/collect_box/create_collect_box_item"
 const categoryMetadataPath = "/open/v1/product/collect_box/tiktok/collect_box/get_category_metadata"
+const categoryTreePath = "/open/v1/product/collect_box/tiktok/collect_box/get_category_tree_by_site"
 const shopCollectItemInfoPath = "/open/v1/product/collect_box/tiktok/collect_box/get_shop_collect_item_info"
 
 var ErrUnavailable = errors.New("妙手店铺接口暂不可用")
@@ -260,6 +261,26 @@ func (c Client) GetCategoryMetadata(ctx context.Context, site string, cid int64,
 	}
 	if len(response.Data) == 0 || !json.Valid(response.Data) {
 		return nil, errors.New("妙手类目属性响应无效")
+	}
+	return response.Data, nil
+}
+
+// GetCategoryTreeBySite 只读取妙手 TK 指定站点的类目树，用于选择真实末级 CID。
+func (c Client) GetCategoryTreeBySite(ctx context.Context, site string) (json.RawMessage, error) {
+	site = strings.TrimSpace(site)
+	if site == "" || strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" {
+		return nil, ErrUnavailable
+	}
+	var response struct {
+		Result string          `json:"result"`
+		Code   string          `json:"code"`
+		Data   json.RawMessage `json:"data"`
+	}
+	if err := c.doSignedJSON(ctx, categoryTreePath, map[string]string{"site": site}, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Data) == 0 || !json.Valid(response.Data) {
+		return nil, errors.New("妙手类目树响应无效")
 	}
 	return response.Data, nil
 }

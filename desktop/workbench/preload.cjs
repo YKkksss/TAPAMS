@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('pod', {
   catalogFile: (file, params) => ipcRenderer.invoke('pod:catalogFile',{path:webUtils.getPathForFile(file),params})
   ,shops: (action, params) => ipcRenderer.invoke('pod:shops',{action,params})
   ,miaoshouCategoryMetadata: (params) => ipcRenderer.invoke('pod:miaoshouCategoryMetadata',params)
+  ,miaoshouCategoryTree: (params) => ipcRenderer.invoke('pod:miaoshouCategoryTree',params)
   ,miaoshouCollectBoxDetail: (params) => ipcRenderer.invoke('pod:miaoshouCollectBoxDetail',params)
   ,miaoshouBrowser: (action, params = {}) => ipcRenderer.invoke('pod:miaoshouBrowser',{action,...params})
   ,publications: (action, params) => ipcRenderer.invoke('pod:publications',{action,...params})

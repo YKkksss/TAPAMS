@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
 import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload,FileText,Ruler} from '@lucide/vue'
-import type {MiaoshouCategoryAttribute, MiaoshouCategoryMetadata, Profile} from './model'
+import type {MiaoshouCategoryAttribute, MiaoshouCategoryMetadata, MiaoshouCategoryNode, Profile} from './model'
 import AssetPreview from './AssetPreview.vue'
 import {validateStyleBase, switchStyleContext} from './catalog/style'
 import {garmentCodeFor, resolveSelectedVariants} from './catalog/variants'
@@ -151,6 +151,24 @@ const activeFrozen = computed(() => {
   return latest ? product.frozen_templates[latest.template_version_id] === true : false
 })
 const previewVariant = computed(() => (draft.value.variants.length ? draft.value.variants[0] : null))
+type MiaoshouCategoryOption = {cid:string;label:string;path:string;disabled:boolean}
+function categoryIsLastLevel(node: MiaoshouCategoryNode): boolean {
+  return node.isLastLevel === true || String(node.isLastLevel).toLowerCase() === 'true' || String(node.isLastLevel) === '1'
+}
+function flattenMiaoshouCategoryTree(tree: Record<string, MiaoshouCategoryNode> | null, prefix = ''): MiaoshouCategoryOption[] {
+  if (!tree) return []
+  const result: MiaoshouCategoryOption[] = []
+  for (const node of Object.values(tree)) {
+    if (!node || node.cid === undefined || node.cid === null) continue
+    const name = node.nameChinese || node.name || String(node.cid)
+    const path = prefix ? `${prefix} / ${name}` : name
+    const last = categoryIsLastLevel(node)
+    result.push({cid: String(node.cid), label: `${path}${last ? '' : '（请选择下级类目）'}`, path, disabled: Boolean(node.disabled) || !last})
+    if (node.children && typeof node.children === 'object') result.push(...flattenMiaoshouCategoryTree(node.children, path))
+  }
+  return result
+}
+const miaoshouCategoryOptions = computed(() => flattenMiaoshouCategoryTree(miaoshouCategoryTree.value))
 const importInput = ref<HTMLInputElement | null>(null)
 const importing = ref(false)
 const remoteSyncing = ref(false)
@@ -172,6 +190,9 @@ const miaoshouMetadataError = ref('')
 const miaoshouMetadataShopIDs = ref('')
 const miaoshouSaleSelections = reactive<Record<string, string[]>>({})
 const miaoshouProductSelections = reactive<Record<string, string[]>>({})
+const miaoshouCategoryTree = ref<Record<string, MiaoshouCategoryNode> | null>(null)
+const miaoshouCategoryTreeBusy = ref(false)
+const miaoshouCategoryTreeError = ref('')
 const detailTitle = ref('')
 const detailDescription = ref('')
 const detailAssetIDs = ref<string[]>([])
@@ -684,6 +705,8 @@ function chooseProduct(key: string): void {
   templateErrors.value = []
   templateMessage.value = ''
   canReloadTemplate.value = false
+  miaoshouCategoryTree.value = null
+  miaoshouCategoryTreeError.value = ''
   miaoshouMetadata.value = null
   miaoshouMetadataError.value = ''
   clearMiaoshouMetadataSelections()
@@ -698,6 +721,8 @@ function newProduct(): void {
   templateErrors.value = []
   templateMessage.value = ''
   canReloadTemplate.value = false
+  miaoshouCategoryTree.value = null
+  miaoshouCategoryTreeError.value = ''
   miaoshouMetadata.value = null
   miaoshouMetadataError.value = ''
   clearMiaoshouMetadataSelections()
@@ -764,6 +789,44 @@ function toggleMetadataSelection(kind: 'sale' | 'product', attrID: string, value
 function clearMiaoshouMetadataSelections(): void {
   for (const key of Object.keys(miaoshouSaleSelections)) delete miaoshouSaleSelections[key]
   for (const key of Object.keys(miaoshouProductSelections)) delete miaoshouProductSelections[key]
+}
+
+function unwrapMiaoshouCategoryTree(value: unknown): Record<string, MiaoshouCategoryNode> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const root = value as Record<string, unknown>
+  const data = root.data && typeof root.data === 'object' && !Array.isArray(root.data) ? root.data as Record<string, unknown> : root
+  const tree = data.cateTree && typeof data.cateTree === 'object' && !Array.isArray(data.cateTree) ? data.cateTree : {}
+  return tree as Record<string, MiaoshouCategoryNode>
+}
+
+async function loadMiaoshouCategoryTree(): Promise<void> {
+  miaoshouCategoryTreeError.value = ''
+  if (!draft.value?.site.trim()) {
+    miaoshouCategoryTreeError.value = '请先填写站点，再读取妙手类目树。'
+    return
+  }
+  miaoshouCategoryTreeBusy.value = true
+  try {
+    const reply = await window.pod.miaoshouCategoryTree({site: draft.value.site.trim()})
+    if (!reply.ok) throw new Error(reply.error || '读取失败')
+    const tree = unwrapMiaoshouCategoryTree(reply.value)
+    if (!Object.keys(tree).length) throw new Error('妙手没有返回可用类目树。')
+    miaoshouCategoryTree.value = tree
+  } catch (error) {
+    miaoshouCategoryTreeError.value = error instanceof Error ? error.message : '妙手类目树读取失败，请检查授权和站点。'
+  } finally {
+    miaoshouCategoryTreeBusy.value = false
+  }
+}
+
+function selectMiaoshouCategory(cid: string): void {
+  const option = miaoshouCategoryOptions.value.find(item => item.cid === cid && !item.disabled)
+  if (!option) return
+  applyProductContext(state, rules, state.selected_key, {category_id: option.cid})
+  productErrors.value = []
+  miaoshouMetadata.value = null
+  miaoshouMetadataError.value = ''
+  clearMiaoshouMetadataSelections()
 }
 
 async function loadMiaoshouMetadata(): Promise<void> {
@@ -912,6 +975,8 @@ function changeContext(field: 'platform' | 'site' | 'category_id' | 'schema_vers
   applyProductContext(state, rules, state.selected_key, {[field]: inputValue(event)})
   productErrors.value = []
   if (field === 'site' || field === 'category_id') {
+    if (field === 'site') miaoshouCategoryTree.value = null
+    miaoshouCategoryTreeError.value = ''
     miaoshouMetadata.value = null
     miaoshouMetadataError.value = ''
     clearMiaoshouMetadataSelections()
@@ -1387,7 +1452,13 @@ function variantDraftSummary(): string {
                 </label>
                 <label>
                   <span>类目 <b>*</b></span>
-                  <input :value="draft.category_id" placeholder="例如 children-tshirt" aria-label="类目" @change="changeContext('category_id', $event)" />
+                  <select v-if="miaoshouCategoryOptions.length" :value="draft.category_id" aria-label="妙手末级类目" @change="selectMiaoshouCategory(inputValue($event))">
+                    <option value="">请选择妙手末级类目</option>
+                    <option v-for="option in miaoshouCategoryOptions" :key="`base-${option.cid}`" :value="option.cid" :disabled="option.disabled">{{ option.label }}</option>
+                  </select>
+                  <input v-else :value="draft.category_id" placeholder="先读取妙手类目树" aria-label="类目" @change="changeContext('category_id', $event)" />
+                  <button type="button" class="inline-tool" :disabled="miaoshouCategoryTreeBusy" @click="loadMiaoshouCategoryTree"><RefreshCw :class="{spin:miaoshouCategoryTreeBusy}"/> {{ miaoshouCategoryTreeBusy ? '读取中…' : '读取妙手类目' }}</button>
+                  <small v-if="miaoshouCategoryTreeError" class="field-error">{{ miaoshouCategoryTreeError }}</small>
                   <small v-for="(error, index) in errorList('category_id')" :key="`category-${index}`" class="field-error">{{ error.message }}</small>
                 </label>
                 <label>
@@ -1528,7 +1599,7 @@ function variantDraftSummary(): string {
               <div class="form-grid">
                 <label><span>平台 <b>*</b></span><input :value="draft.platform" placeholder="例如 miaoshou" aria-label="发布平台" @change="changeContext('platform', $event)" /></label>
                 <label><span>站点 <b>*</b></span><input :value="draft.site" placeholder="例如 TH" aria-label="发布站点" @change="changeContext('site', $event)" /></label>
-                <label><span>末级类目 <b>*</b></span><input :value="draft.category_id" placeholder="例如 children-tshirt" aria-label="发布类目" @change="changeContext('category_id', $event)" /></label>
+                <label><span>末级类目 <b>*</b></span><select v-if="miaoshouCategoryOptions.length" :value="draft.category_id" aria-label="发布末级类目" @change="selectMiaoshouCategory(inputValue($event))"><option value="">请选择妙手末级类目</option><option v-for="option in miaoshouCategoryOptions" :key="`publish-${option.cid}`" :value="option.cid" :disabled="option.disabled">{{ option.label }}</option></select><input v-else :value="draft.category_id" placeholder="先读取妙手类目树" aria-label="发布类目" @change="changeContext('category_id', $event)" /><button type="button" class="inline-tool" :disabled="miaoshouCategoryTreeBusy" @click="loadMiaoshouCategoryTree"><RefreshCw :class="{spin:miaoshouCategoryTreeBusy}"/> {{ miaoshouCategoryTreeBusy ? '读取中…' : '读取妙手类目' }}</button><small v-if="miaoshouCategoryTreeError" class="field-error">{{ miaoshouCategoryTreeError }}</small></label>
                 <label><span>字段版本 <b>*</b></span><input :value="draft.schema_version" placeholder="catalog-v1" aria-label="发布字段版本" @change="changeContext('schema_version', $event)" /></label>
               </div>
             </fieldset>
@@ -1914,6 +1985,7 @@ function variantDraftSummary(): string {
 .attributes-grid {grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
 .field-error {color:var(--cockpit-danger);font-size:12px;line-height:1.45}
 .metadata-toolbar{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}.metadata-toolbar label{display:grid;gap:6px;min-width:220px;flex:1}.metadata-toolbar button{height:34px;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:6px;padding:0 11px;color:var(--cockpit-text);background:var(--cockpit-input)}.metadata-toolbar button:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}.metadata-toolbar button:disabled{opacity:.65}.metadata-toolbar .spin{animation:catalog-spin .9s linear infinite}.metadata-result{display:grid;gap:12px;margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input)}.metadata-summary{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12px}.metadata-summary span{color:var(--muted)}.metadata-group{display:grid;gap:8px}.metadata-group h4{margin:0;font-size:12px}.metadata-attribute{padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}.metadata-attribute-head{display:flex;align-items:baseline;gap:9px;justify-content:space-between}.metadata-attribute-head small{color:var(--muted);font-size:10px}.metadata-options{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.metadata-options label{display:inline-flex;align-items:center;gap:5px;font-size:11px}.metadata-empty{display:block;margin-top:7px;color:var(--muted);font-size:11px}.metadata-result .secondary{justify-self:start;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:6px;padding:7px 10px;color:var(--cockpit-text);background:var(--panel)}.metadata-result .secondary:hover{border-color:var(--accent);color:var(--accent)}
+ .inline-tool{display:inline-flex;align-items:center;gap:5px;height:30px;border:1px solid var(--line);border-radius:6px;padding:0 9px;color:var(--muted);background:var(--cockpit-input);font-size:11px}.inline-tool:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}.inline-tool:disabled{opacity:.65}
 @keyframes catalog-spin{to{transform:rotate(360deg)}}
 .row-error {grid-column:1/-1}
 .variant-row {display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(150px,auto);gap:10px;align-items:end;border-top:1px solid var(--line);padding:12px 0}

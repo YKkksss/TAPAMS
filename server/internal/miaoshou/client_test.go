@@ -59,6 +59,12 @@ func TestCategoryMetadataAndShopCollectDetailAreReadOnlySignedCalls(t *testing.T
 			_, _ = w.Write([]byte(`{"result":"success","code":"success","data":{"categoryMetadata":{"categorySaleAttrList":[{"attrId":"color"}],"categoryProductAttrList":[{"attrId":"material"}]}}}`))
 			return
 		}
+		if r.URL.Path == categoryTreePath {
+			var body struct { Site string `json:"site"` }
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Site != "TH" { t.Fatal("类目树请求参数错误") }
+			_, _ = w.Write([]byte(`{"result":"success","code":"success","data":{"cateTree":{"1":{"cid":12345,"name":"T-Shirts","nameChinese":"T恤","isLastLevel":"true","children":{}}}}}`))
+			return
+		}
 		if r.URL.Path == shopCollectItemInfoPath {
 			var body struct { DetailID int64 `json:"detailId"`; ShopID int64 `json:"shopId"` }
 			if json.NewDecoder(r.Body).Decode(&body) != nil || body.DetailID != 777 || body.ShopID != 9001 { t.Fatal("采集箱详情请求参数错误") }
@@ -71,6 +77,8 @@ func TestCategoryMetadataAndShopCollectDetailAreReadOnlySignedCalls(t *testing.T
 	client := Client{AppKey: "ak-test", AppSecret: "secret", BaseURL: server.URL}
 	metadata, err := client.GetCategoryMetadata(context.Background(), "TH", 12345, []int64{9001})
 	if err != nil || !strings.Contains(string(metadata), "categorySaleAttrList") { t.Fatalf("类目元数据读取失败: %s %v", metadata, err) }
+	tree, err := client.GetCategoryTreeBySite(context.Background(), "TH")
+	if err != nil || !strings.Contains(string(tree), "cateTree") || !strings.Contains(string(tree), "12345") { t.Fatalf("类目树读取失败: %s %v", tree, err) }
 	detail, err := client.GetShopCollectItemInfo(context.Background(), 777, 9001)
 	if err != nil || !strings.Contains(string(detail), "shopCollectItemInfo") { t.Fatalf("采集箱店铺详情读取失败: %s %v", detail, err) }
 }

@@ -46,6 +46,10 @@ export type MiaoshouCategoryMetadata = {
   categorySaleAttrList?:MiaoshouCategoryAttribute[]
   categoryProductAttrList?:MiaoshouCategoryAttribute[]
 }
+export type MiaoshouCategoryNode = {
+  cid:number|string; aid?:number|string; fid?:number|string; name?:string; nameChinese?:string
+  isLastLevel?:boolean|string; disabled?:boolean; children?:Record<string, MiaoshouCategoryNode>
+}
 export type CollectBoxItem = {
   id:string; draft_id:string; shop_id:string; state:'submitting'|'created'|'failed'|'uncertain'; detail_id:string; last_error:string
   created_at?:string; updated_at?:string; row_version?:number
@@ -108,6 +112,7 @@ declare global {
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
       catalogFile(file:File,params?:unknown):Promise<Result<unknown>>
       shops(action:'list'|'create'|'update'|'delete'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|{id:string;removed:boolean;count?:number;platform?:string;site?:string}>>
+      miaoshouCategoryTree(params:{site:string}):Promise<Result<unknown>>
       miaoshouCategoryMetadata(params:{site:string;cid:number;shop_ids:number[]}):Promise<Result<unknown>>
       miaoshouCollectBoxDetail(params:{detail_id:number;shop_id:number}):Promise<Result<unknown>>
       publications(action:'list'|'get'|'history'|'matrix'|'retry'|'collectBox'|'collectBoxList',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[];version?:number;reason?:string;config?:Record<string,unknown>}):Promise<Result<Publication[]|Publication|PublicationHistory|CollectBoxItem[]|CollectBoxItem|{batch_id:string;publication_ids:string[];count:number;reused:boolean}|{items:CollectBoxItem[];count:number}|{id:string;state:string}>>

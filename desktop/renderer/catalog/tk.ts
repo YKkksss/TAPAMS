@@ -43,10 +43,22 @@ export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mappi
   const attr=attrs.find(a=>a.attrId===mapping.attr)
   const norm=(s:string)=>s.trim().toLowerCase().replace(/色$/,'')
   for(const {code,name} of variantOptions(d,axis)){
-    if(mapping.values[code]) continue
+    if(Object.hasOwn(mapping.values,code)) continue
     const candidates=attr?.values?.filter(v=>[v.name,v.valueNameAlias].some(s=>s&&norm(s)===norm(name)))
     if(candidates?.length===1) mapping.values[code]=candidates[0].id
   }
+}
+
+export function requiredCertificates(attrs:Attribute[],choices:Choices){
+  const ids=new Set<string>()
+  for(const attr of attrs){
+    const map=record(record(attr).valueIdAndRequiredCertificationIdsMap)
+    for(const selected of choices.product[attr.attrId]||[]){
+      const linked=map[selected]
+      if(Array.isArray(linked))for(const id of linked)ids.add(String(id))
+    }
+  }
+  return Array.from(ids)
 }
 
 export function requiredAttributes(products:Attribute[],choices:Choices){

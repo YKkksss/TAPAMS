@@ -3,7 +3,7 @@ import {computed,onMounted,ref,reactive,watch,onUnmounted} from 'vue'
 import {Store,RefreshCw,Save,Package,SlidersHorizontal,Search,ChevronDown} from '@lucide/vue'
 import type {Shop,Result,MiaoshouCategoryAttribute as Attribute} from '../model'
 import type {ProductDraft} from './page'
-import {requiredAttributes,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildSKUMap,axes,variantOptions,suggest} from './tk'
+import {requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildSKUMap,axes,variantOptions,suggest} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
 
 const props=defineProps<{draft:ProductDraft; busy:boolean; categories:{cid:string;path:string;disabled:boolean}[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
@@ -119,6 +119,12 @@ async function sync(refresh=false){
   finally{if(run===revision)loading.value=false}
 }
 const needed=computed(()=>requiredAttributes(products.value,choices.value))
+const certificates=computed(()=>requiredCertificates(products.value,choices.value))
+const unmatched=computed(()=>axes.flatMap(axis=>{
+ const mapping=choices.value[axis]
+ const values=sales.value.find(a=>a.attrId===mapping.attr)?.values||[]
+ return variantOptions(d,axis).filter(v=>!values.some(o=>o.id===mapping.values[v.code]))
+}))
 const keyword=reactive<Record<string,string>>({})
 const custom=ref<Record<string,string>>(JSON.parse(JSON.stringify(record(saved.custom))))
 function filteredValues(a:Attribute){
@@ -149,10 +155,17 @@ async function readSample(){
   }catch{message.value='未能核对样板、店铺或类目，请检查详情编号'}
   finally{reading.value=false}
 }
+const undoSample=ref<()=>void>()
 function fillSample(){
   const item=sample.value
   if(!item)return
   if(category.value&&String(item.cid)!==cid.value){message.value='样板类目不同，请先核对类目';return}
+  const before=JSON.stringify({cid:cid.value,choices:choices.value,weight:d.weight_g,logistics:d.logistics,cod:form.cod})
+  undoSample.value=()=>{
+    const prior=JSON.parse(before)
+    cid.value=prior.cid;choices.value=prior.choices;d.weight_g=prior.weight;d.logistics=prior.logistics;form.cod=prior.cod
+    undoSample.value=undefined;message.value='已撤回样板预填'
+  }
   cid.value=String(item.cid)
   for(const k of ['packageLength','packageWidth','packageHeight'])if(!d.logistics[k]&&Number(item[k])>0)d.logistics[k]=Number(item[k])
   if(!d.weight_g&&Number(item.weight)>0)d.weight_g=Math.round(Number(item.weight)*1000)
@@ -165,6 +178,7 @@ function fillSample(){
 }
 function stash(){
   d.attributes.pending_tk=JSON.parse(JSON.stringify({version:2,cid:cid.value,choices:choices.value,custom:custom.value,shop_ids:ids.value,stock:form.stock,cod:form.cod,values,warehouses:warehouseIds,price_template_id:priceId.value}))
+  undoSample.value=undefined
   emit('save')
 }
 const scope=computed(()=>[category.value?.cid,...selected.value.map(s=>s.external_shop_id).sort(),missingShops.value.length,props.staleTree].join('|'))
@@ -217,6 +231,7 @@ function save(){
   message.value=''
   if(!category.value||!ready.value||warning.value||props.staleTree||props.treeError||loading.value||props.busy)return
   try{
+    if(certificates.value.length)throw Error('关联认证待核实，请暂存配置')
     if(Object.values(custom.value).some(v=>v.trim()))throw Error('自定义值的传法待核实，请暂存或改用标准选项')
     const attrs=buildAttributes(d,sales.value,products.value,choices.value)
     const wh:Record<string,string>={}
@@ -240,6 +255,7 @@ function save(){
     if(codAllowed.value)config.isCodOpen=form.cod?'1':'0'
     d.logistics.tk_warehouses=wh
     d.attributes.miaoshou=config
+    undoSample.value=undefined
     delete d.attributes.pending_tk
     d.attributes.miaoshou_metadata={version:2,source:'miaoshou',site:'TH',cid:cid.value,path:category.value.path,shop_ids:Object.keys(wh),
       choices:JSON.parse(JSON.stringify(choices.value)),stock:form.stock,warehouses:wh,fetched_at:checked.value,price_template_id:priceId.value,size_chart_required:sizesRequired.value}
@@ -265,6 +281,7 @@ function save(){
     </div>
     <details v-if="selected.length===1" class="fees"><summary>参考已有采集箱商品</summary>
       <div class="grid"><label>详情编号<input inputmode="numeric" v-model.trim="sampleID"></label><button type="button" :disabled="reading||!sampleID" @click="readSample">{{reading?'正在核对':'读取样板'}}</button></div>
+      <button v-if="undoSample" type="button" @click="undoSample()">撤回样板预填</button>
       <p v-if="sample">类目 {{sample.cid}} · {{list(sample.productAttributes).length}} 项属性 · {{sample.weight}} kg · {{sample.packageLength}} × {{sample.packageWidth}} × {{sample.packageHeight}} cm · COD {{sample.isCodOpen}}
       <button type="button" @click="fillSample">仅补空缺</button><button type="button" @click="sample=undefined">取消</button></p>
     </details>
@@ -298,7 +315,8 @@ function save(){
       </div>
     </section>
     <section>
-      <h3>颜色与尺码 <small>{{d.variants.length}} 个基础 SKU</small></h3>
+      <p v-if="certificates.length" role="alert">所选属性需要 {{certificates.length}} 项认证，暂不能确认配置。</p>
+      <h3>颜色与尺码 <small>{{d.variants.length}} 个基础 SKU · 待匹配 {{unmatched.length}} 项</small></h3>
       <div class="grid two">
         <div v-for="axis in axes" :key="axis" class="axis">
           <label>{{axis==='color'?'颜色':'尺码'}}对应的销售属性
@@ -310,7 +328,7 @@ function save(){
           <label v-for="v in variantOptions(d,axis)" :key="v.code" class="pair">
             <span>{{v.name}}</span>
             <select v-model="choices[axis].values[v.code]" :aria-label="v.name" required>
-              <option :value="undefined" disabled>请选择对应值</option>
+              <option value="">请选择对应值</option>
               <option v-for="item in sales.find(a=>a.attrId===choices[axis].attr)?.values" :key="item.id" :value="item.id">{{item.valueNameAlias||item.name}}</option>
             </select>
           </label>

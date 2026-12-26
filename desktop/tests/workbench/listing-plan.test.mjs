@@ -6,6 +6,30 @@ import {randomUUID} from 'node:crypto'
 import {createRequire} from 'node:module'
 const require=createRequire(import.meta.url)
 const source=path=>readFileSync(new URL(path,import.meta.url),'utf8')
+import {requiredCertificates,requiredAttributes,buildAttributes,buildSKUMap,suggest} from '../../renderer/catalog/tk.ts'
+test('多来源必填和联动认证按所有已选项重算，不因撤回一个来源解除',()=>{
+ const attr=id=>({attrId:id,valueIdAndRequiredAttrIdsMap:{1:['33']},valueIdAndRequiredCertificationIdsMap:{1:['54']}})
+ const choices={product:{11:['1'],22:['1']}}
+ const attrs=[attr('11'),attr('22')]
+ for(const key of ['11','22']){
+  assert.deepEqual([...requiredAttributes(attrs,choices)],['33'])
+  assert.deepEqual(requiredCertificates(attrs,choices),['54'])
+  choices.product[key]=[]
+ }
+ assert.deepEqual(requiredCertificates(attrs,choices),[])
+ assert.equal(requiredAttributes(attrs,choices).size,0)
+})
+test('两个白色销售选项不能共用同一编号，主动清空不会被建议值覆盖',()=>{
+ const product={attributes:{excluded_variants:['BK+M']},variants:['WH','PL','BK'].map(color_code=>({color_code,color_label:'白色',size_code:'M'}))}
+ const sales=[{attrId:'11',name:'Color',values:[{id:'31',name:'白色'}]},{attrId:'12',name:'Size',values:[{id:'8',name:'M'}]}]
+ const choices={color:{attr:'11',values:{WH:'',PL:'31'}},size:{attr:'12',values:{M:'8'}},product:{}}
+ suggest(product,'color',sales,choices.color)
+ assert.equal(choices.color.values.WH,'')
+ assert.throws(()=>buildAttributes(product,sales,[],choices),/缺少/)
+ choices.color.values.WH='31'
+ assert.throws(()=>buildAttributes(product,sales,[],choices),/重复/)
+ assert.throws(()=>buildSKUMap([{sku:'demo',color_code:'WH',size_code:'M'}],{...choices,size:{values:{M:'31'}}},{},0,1,1),/请核对/)
+})
 const colors=['white','black','red','blue','yellow','grey','purple','pink','green','brown']
 const rows=colors.flatMap(color_code=>Array.from({length:7},(_,i)=>({color_code,size_code:String(100+i*10)})))
 const samples={

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -197,5 +198,57 @@ func TestSanitizeSourceNameHandlesSpecialCharsAndFallback(t *testing.T) {
 	}
 	if defaultName := sanitizeSourceName("   ", "///"); defaultName != "商品图片" {
 		t.Fatalf("全部非法时未回退默认名称: %q", defaultName)
+	}
+}
+
+func TestRunExtractionAnalysisWithFallbackHandlesSuccessAndAbortedTx(t *testing.T) {
+	// 正常流程：主事务成功时不应调用新事务收尾。
+	fallbackCalled := false
+	err := runExtractionAnalysisWithFallback(
+		func() (string, error) { return "", nil },
+		func(string) error {
+			fallbackCalled = true
+			return nil
+		},
+	)
+	if err != nil || fallbackCalled {
+		t.Fatalf("正常提交时不应触发失败回退: err=%v fallbackCalled=%v", err, fallbackCalled)
+	}
+
+	// 异常流程 1：主事务因 25P02 中止，应保留原始业务错误并开启新事务写入 failed。
+	txErr := errors.New("ERROR: current transaction is aborted (SQLSTATE 25P02)")
+	var recordedReason string
+	err = runExtractionAnalysisWithFallback(
+		func() (string, error) {
+			return "资产完成审计失败：request_id 不能为空", txErr
+		},
+		func(reason string) error {
+			recordedReason = reason
+			return nil
+		},
+	)
+	if !errors.Is(err, txErr) {
+		t.Fatalf("应返回主事务错误以便记录告警: %v", err)
+	}
+	if recordedReason != "资产完成审计失败：request_id 不能为空" {
+		t.Fatalf("新事务收尾应优先记录原始失败原因，got=%q", recordedReason)
+	}
+
+	// 异常流程 2：未捕获到具体业务原因且新事务收尾也失败时，应回退到事务错误并合并返回。
+	promoteErr := errors.New("promote failed")
+	freshErr := errors.New("fresh tx failed")
+	recordedReason = ""
+	err = runExtractionAnalysisWithFallback(
+		func() (string, error) { return "", promoteErr },
+		func(reason string) error {
+			recordedReason = reason
+			return freshErr
+		},
+	)
+	if recordedReason != "promote failed" {
+		t.Fatalf("无业务原因时应回退到主事务错误文本，got=%q", recordedReason)
+	}
+	if !errors.Is(err, promoteErr) || !errors.Is(err, freshErr) {
+		t.Fatalf("兜底事务失败时应同时保留两个错误: %v", err)
 	}
 }

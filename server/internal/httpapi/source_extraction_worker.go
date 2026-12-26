@@ -70,35 +70,82 @@ func takeExtractionAnalysis(ctx context.Context, pool *pgxpool.Pool, org uuid.UU
 }
 
 func processExtractionAnalysis(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, assetService *assets.Service, work db.CreativeWork) error {
+	return runExtractionAnalysisWithFallback(
+		func() (string, error) {
+			var failReason string
+			err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+				q := db.New(tx)
+				if err := q.BindOrganization(ctx, work.Org.String()); err != nil {
+					return err
+				}
+				if len(work.Input.Faces) != 1 || work.Input.Faces[0].Asset == uuid.Nil || work.Input.Source == nil {
+					failReason = "抠图分析任务参数不完整"
+					return q.FailExtractionAnalysis(ctx, work, failReason)
+				}
+				var settings creative.Settings
+				if err := json.Unmarshal(work.Settings, &settings); err != nil || strings.TrimSpace(settings.ProductID) == "" {
+					failReason = "抠图分析任务设置无效"
+					return q.FailExtractionAnalysis(ctx, work, failReason)
+				}
+				data, mimeType, err := readExtractionAsset(ctx, q, store, work.Org, work.Input.Faces[0].Asset)
+				if err != nil {
+					failReason = "参考图片读取失败：" + err.Error()
+					return q.FailExtractionAnalysis(ctx, work, failReason)
+				}
+				sc := identity.NewBackgroundScope(q, work.Org, work.Member)
+				panels, err := prepareExtractionPanels(ctx, sc, assetService, *work.Input.Source, work.Input.Faces[0].Asset, data, mimeType, settings.ProductID)
+				if err != nil {
+					// prepareExtractionPanels 正常业务失败时会把分析记录写入同一事务；
+					// 先尝试在同一事务里标记步骤失败，若事务已因数据库异常中止，外层会开启新事务收尾。
+					failReason = err.Error()
+					return q.FailExtractionAnalysis(ctx, work, failReason)
+				}
+				inputs := buildExtractionStepInputs(work.Input, panels)
+				if len(inputs) == 0 {
+					failReason = "未识别到可抠取的正面或背面印花区域"
+					return q.FailExtractionAnalysis(ctx, work, failReason)
+				}
+				return q.PromoteExtractionAnalysis(ctx, work, inputs)
+			})
+			return failReason, err
+		},
+		func(reason string) error {
+			return failExtractionAnalysisFreshTx(ctx, pool, work, reason)
+		},
+	)
+}
+
+// runExtractionAnalysisWithFallback 执行前置分析事务；一旦事务本身出错或因数据库约束中止，
+// 自动触发独立新事务将步骤收尾为 failed，避免步骤长期卡在 running/5%。
+func runExtractionAnalysisWithFallback(runTx func() (string, error), failFresh func(reason string) error) error {
+	failReason, err := runTx()
+	if err == nil {
+		return nil
+	}
+	reason := strings.TrimSpace(failReason)
+	if reason == "" {
+		reason = strings.TrimSpace(err.Error())
+	}
+	if reason == "" {
+		reason = "抠图前置分析处理失败"
+	}
+	if fallbackErr := failFresh(reason); fallbackErr != nil {
+		return errors.Join(err, fallbackErr)
+	}
+	return err
+}
+
+func failExtractionAnalysisFreshTx(ctx context.Context, pool *pgxpool.Pool, work db.CreativeWork, reason string) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		q := db.New(tx)
 		if err := q.BindOrganization(ctx, work.Org.String()); err != nil {
 			return err
 		}
-		if len(work.Input.Faces) != 1 || work.Input.Faces[0].Asset == uuid.Nil || work.Input.Source == nil {
-			reason := "抠图分析任务参数不完整"
-			return q.FailExtractionAnalysis(ctx, work, reason)
+		err := q.FailExtractionAnalysis(ctx, work, reason)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
 		}
-		var settings creative.Settings
-		if err := json.Unmarshal(work.Settings, &settings); err != nil || strings.TrimSpace(settings.ProductID) == "" {
-			reason := "抠图分析任务设置无效"
-			return q.FailExtractionAnalysis(ctx, work, reason)
-		}
-		data, mimeType, err := readExtractionAsset(ctx, q, store, work.Org, work.Input.Faces[0].Asset)
-		if err != nil {
-			return q.FailExtractionAnalysis(ctx, work, "参考图片读取失败："+err.Error())
-		}
-		sc := identity.NewBackgroundScope(q, work.Org, work.Member)
-		panels, err := prepareExtractionPanels(ctx, sc, assetService, *work.Input.Source, work.Input.Faces[0].Asset, data, mimeType, settings.ProductID)
-		if err != nil {
-			// prepareExtractionPanels 已经把成功/失败分析记录写入同一事务；保留该记录并结束步骤。
-			return q.FailExtractionAnalysis(ctx, work, err.Error())
-		}
-		inputs := buildExtractionStepInputs(work.Input, panels)
-		if len(inputs) == 0 {
-			return q.FailExtractionAnalysis(ctx, work, "未识别到可抠取的正面或背面印花区域")
-		}
-		return q.PromoteExtractionAnalysis(ctx, work, inputs)
+		return err
 	})
 }
 

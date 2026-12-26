@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -110,8 +111,9 @@ type Scope struct {
 
 // NewBackgroundScope 为服务端持久化后台任务创建组织作用域。
 // 调用方必须先在同一数据库事务中绑定组织，不能把它用于用户请求鉴权。
+// 自动生成非空请求 ID，满足审计表 app.audit_events.request_id 的非空约束。
 func NewBackgroundScope(q *db.Queries, org, member uuid.UUID) *Scope {
-	return &Scope{q: q, user: Account{Org: org, Member: member}}
+	return &Scope{q: q, user: Account{Org: org, Member: member}, request: "bg:" + uuid.NewString()}
 }
 
 func (s *Service) within(ctx context.Context, kind, raw, request, op string, fn func(*Scope) error) error {
@@ -148,7 +150,11 @@ func (sc *Scope) audit(ctx context.Context, event uuid.UUID, action, entity stri
 	if changes == nil {
 		changes = []byte("{}")
 	}
-	return sc.q.RecordAudit(ctx, db.RecordAuditParams{ID: id(event), OrgID: id(sc.user.Org), ActorID: id(sc.user.Member), DeviceID: id(sc.user.Device), RequestID: sc.request, Action: action, EntityType: entity, EntityID: id(target), Changes: changes})
+	requestID := strings.TrimSpace(sc.request)
+	if requestID == "" {
+		requestID = "bg:" + uuid.NewString()
+	}
+	return sc.q.RecordAudit(ctx, db.RecordAuditParams{ID: id(event), OrgID: id(sc.user.Org), ActorID: id(sc.user.Member), DeviceID: id(sc.user.Device), RequestID: requestID, Action: action, EntityType: entity, EntityID: id(target), Changes: changes})
 }
 
 func (s *Service) Login(ctx context.Context, in Login, request string) (Session, error) {
@@ -231,6 +237,9 @@ func (s *Service) Authenticate(ctx context.Context, raw, request string) (Accoun
 }
 
 func (sc *Scope) Account() Account { return sc.user }
+
+// RequestID 返回当前作用域的审计请求 ID。
+func (sc *Scope) RequestID() string { return sc.request }
 
 // OrganizationID 返回当前请求所属组织。调用方只能在 Authorized 回调内使用。
 func (sc *Scope) OrganizationID() uuid.UUID { return sc.user.Org }

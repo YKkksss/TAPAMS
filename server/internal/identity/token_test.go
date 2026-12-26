@@ -2,6 +2,7 @@ package identity
 
 import (
 	"encoding/hex"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,5 +46,21 @@ func TestTokenSignatureRejectsMutation(t *testing.T) {
 	body[len(body)-1] ^= 1
 	if _, err := key.parse("login", string(body)); err != ErrCredential {
 		t.Fatalf("篡改后的凭据未被拒绝: %v", err)
+	}
+}
+
+func TestNewBackgroundScopeInitializesNonEmptyUniqueRequestID(t *testing.T) {
+	org := uuid.New()
+	member := uuid.New()
+	first := NewBackgroundScope(nil, org, member)
+	second := NewBackgroundScope(nil, org, member)
+	if first.OrganizationID() != org || first.Account().Member != member {
+		t.Fatalf("后台作用域组织或成员信息不正确: %+v", first.Account())
+	}
+	if strings.TrimSpace(first.RequestID()) == "" || !strings.HasPrefix(first.RequestID(), "bg:") {
+		t.Fatalf("后台作用域未生成有效的非空 request_id: %q", first.RequestID())
+	}
+	if first.RequestID() == second.RequestID() {
+		t.Fatalf("两次后台作用域不应复用到相同 request_id: %q", first.RequestID())
 	}
 }

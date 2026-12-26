@@ -38,6 +38,15 @@ const same = (a, b) => ['organization_id','member_id','device_id'].every(k => a[
 // 不能因为旧会话缺少新权限就把本次刷新判成无效。
 const sameAccess = (a,b) => same(a,b) && a.role === b.role;
 
+// 抠图提交会同步执行一次通用 AI 图片分析，服务端允许最长 3 分钟。
+// 客户端不能继续使用默认 8 秒，否则会在分析完成前主动取消请求。
+function requestTimeoutMs(path) {
+  if (path === '/temu/recover') return 120000;
+  if (path === '/echotik/extract-ai' || path === '/temu/extract-ai' || path === '/sources/extract-ai') return 180000;
+  if (path.startsWith('/temu/items') || path.startsWith('/assets/')) return 60000;
+  return 8000;
+}
+
 function createSession({origin, version, store, accountStore, deviceKey = randomUUID, transport = fetch, notify = () => {}, ...runtimeOptions}) {
   const url = new URL(origin);
   const local = url.protocol === 'http:' && ['127.0.0.1','localhost'].includes(url.hostname);
@@ -91,7 +100,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
     if (options.key) headers['Idempotency-Key'] = options.key;
     if (options.ifMatch) headers['If-Match'] = options.ifMatch;
     const signals = options.signal ? [options.signal] : [];
-    if (!options.stream) signals.push(AbortSignal.timeout(path === '/temu/recover' ? 120000 : path.startsWith('/temu/items') ? 60000 : path.startsWith('/assets/') ? 60000 : 8000));
+    if (!options.stream) signals.push(AbortSignal.timeout(requestTimeoutMs(path)));
     const started = performance.now();
     const response = await transport(origin + '/api/v1' + path, {
       method, headers, body: JSON.stringify(body), redirect:'error', signal:AbortSignal.any(signals)
@@ -615,4 +624,4 @@ function createSession({origin, version, store, accountStore, deviceKey = random
   call.close = () => clear(current);
   return call;
 }
-module.exports = {createSession, templateDirectoryMatchesStyle};
+module.exports = {createSession, templateDirectoryMatchesStyle, requestTimeoutMs};

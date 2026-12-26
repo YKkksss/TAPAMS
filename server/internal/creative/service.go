@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"strings"
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
@@ -19,22 +19,30 @@ var ErrExtractionInProgress = errors.New("当前商品已有抠图任务进行�
 var ErrExtractionAlreadySucceeded = errors.New("当前商品已有成功抠取印花记录")
 
 type Settings struct {
-	Key         uuid.UUID   `json:"request_key"`
-	Mode        string      `json:"mode"`
-	Model       string      `json:"model"`
-	Versions    []uuid.UUID `json:"versions"`
-	Reference   []uuid.UUID `json:"reference"`
-	Prompt      string      `json:"prompt"`
-	Negative    string      `json:"negative"`
-	Style       string      `json:"style"`
-	Count       int         `json:"count"`
-	Width       int         `json:"width"`
-	Height      int         `json:"height"`
-	Strength    int         `json:"strength"`
-	Seed        int64       `json:"seed"`
-	Transparent bool        `json:"transparent"`
-	ProductID   string      `json:"product_id,omitempty"`
-	SystemPrompt string     `json:"system_prompt,omitempty"`
+	Key          uuid.UUID   `json:"request_key"`
+	Mode         string      `json:"mode"`
+	Model        string      `json:"model"`
+	Versions     []uuid.UUID `json:"versions"`
+	Reference    []uuid.UUID `json:"reference"`
+	Prompt       string      `json:"prompt"`
+	Negative     string      `json:"negative"`
+	Style        string      `json:"style"`
+	Count        int         `json:"count"`
+	Width        int         `json:"width"`
+	Height       int         `json:"height"`
+	Strength     int         `json:"strength"`
+	Seed         int64       `json:"seed"`
+	Transparent  bool        `json:"transparent"`
+	ProductID    string      `json:"product_id,omitempty"`
+	SystemPrompt string      `json:"system_prompt,omitempty"`
+}
+
+// ExtractionPanel 描述一张独立抠图参考图及其相对于衣服区域的定位数据。
+// Placement 保存在 CreativeFace 中，后续采纳到印花库时会原样带入 design_faces。
+type ExtractionPanel struct {
+	Asset     uuid.UUID
+	Side      string
+	Placement json.RawMessage
 }
 
 func (s Settings) valid() bool {
@@ -143,6 +151,20 @@ func CreateExtraction(ctx context.Context, sc *identity.Scope, source, asset uui
 	if source == uuid.Nil || asset == uuid.Nil || strings.TrimSpace(productID) == "" {
 		return uuid.Nil, Invalid
 	}
+	org := sc.OrganizationID()
+	refImage, err := sc.Queries().FindPrimarySourceImageID(ctx, db.FindPrimarySourceImageIDParams{OrgID: pg(org), SourceID: pg(source)})
+	if err != nil {
+		return uuid.Nil, Invalid
+	}
+	return CreateExtractionBatch(ctx, sc, source, uuid.UUID(refImage.Bytes), productID, allowDuplicate, []ExtractionPanel{{Asset: asset, Side: "front"}})
+}
+
+// CreateExtractionBatch 为同一张来源图片创建一个抠图批次。正反面拼图会在同一批次
+// 中创建两个独立步骤，状态中心可以分别展示，同时只做一次商品级的处理中/成功校验。
+func CreateExtractionBatch(ctx context.Context, sc *identity.Scope, source, refImageID uuid.UUID, productID string, allowDuplicate bool, panels []ExtractionPanel) (uuid.UUID, error) {
+	if source == uuid.Nil || refImageID == uuid.Nil || strings.TrimSpace(productID) == "" || len(panels) < 1 || len(panels) > 4 {
+		return uuid.Nil, Invalid
+	}
 	org, member := sc.OrganizationID(), sc.Account().Member
 	active, succeeded, err := sc.Queries().CreativeExtractionStatus(ctx, org, productID)
 	if err != nil {
@@ -154,11 +176,6 @@ func CreateExtraction(ctx context.Context, sc *identity.Scope, source, asset uui
 	if succeeded && !allowDuplicate {
 		return uuid.Nil, ErrExtractionAlreadySucceeded
 	}
-	refImage, err := sc.Queries().FindPrimarySourceImageID(ctx, db.FindPrimarySourceImageIDParams{OrgID: pg(org), SourceID: pg(source)})
-	if err != nil {
-		return uuid.Nil, Invalid
-	}
-	refImageID := uuid.UUID(refImage.Bytes)
 	settings := Settings{
 		Key: uuid.New(), ProductID: productID, Mode: "extract", Model: "gpt-image-2", Count: 1,
 		Width: 1024, Height: 1024, Strength: 0, Transparent: true,
@@ -175,14 +192,20 @@ func CreateExtraction(ctx context.Context, sc *identity.Scope, source, asset uui
 	}
 	digest := sha256.Sum256(raw)
 	id := uuid.New()
-	input := db.CreativeInput{
-		Label: "AI 抠图",
-		Mode: "front",
-		Faces: []db.CreativeFace{{Side: "front", Asset: asset, Reference: &refImageID}},
+	inputs := make([]db.CreativeInput, 0, len(panels))
+	for _, panel := range panels {
+		if panel.Asset == uuid.Nil || (panel.Side != "front" && panel.Side != "back") {
+			return uuid.Nil, Invalid
+		}
+		inputs = append(inputs, db.CreativeInput{
+			Label: "AI 抠图",
+			Mode:  panel.Side,
+			Faces: []db.CreativeFace{{Side: panel.Side, Asset: panel.Asset, Reference: &refImageID, Placement: panel.Placement}},
+		})
 	}
 	// 使用源素材做幂等键，重复点击不会重复创建任务。
 	key := "studio:extract:" + source.String() + ":" + uuid.New().String()
-	created, err := sc.Queries().CreateCreative(ctx, org, member, id, key, digest[:], raw, []db.CreativeInput{input})
+	created, err := sc.Queries().CreateCreative(ctx, org, member, id, key, digest[:], raw, inputs)
 	if err != nil {
 		return uuid.Nil, err
 	}

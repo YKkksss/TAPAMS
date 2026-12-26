@@ -276,7 +276,7 @@ type echoTikExtractImage struct {
 
 func echoTikExtractHandler(service *identity.Service, assetService *assets.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Minute)
 		defer cancel()
 		raw, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 		var in echoTikExtractInput
@@ -327,6 +327,12 @@ func echoTikExtractHandler(service *identity.Service, assetService *assets.Servi
 			fail(c, 409, "EXTRACTION_IN_PROGRESS", "当前商品已有抠图任务进行中，请等本次任务结束后再进行抠图操作。", "wait")
 		case errors.Is(err, creative.ErrExtractionAlreadySucceeded):
 			fail(c, 409, "EXTRACTION_ALREADY_SUCCEEDED", "当前商品已有成功抠取印花记录，是否再次进行抠取印花操作？", "confirm")
+		case errors.Is(err, errExtractionNeedsReview):
+			fail(c, 422, "EXTRACTION_NEEDS_REVIEW", "图片中的衣服展示区域或正反面无法可靠确认，请调整图片后重试。", "review")
+		case errors.Is(err, errExtractionAnalysisFailed):
+			fail(c, 502, "EXTRACTION_ANALYSIS_FAILED", "抠图前置图片分析失败，请稍后重试。", "retry")
+		case errors.Is(err, errGeneralAINotConfigured):
+			fail(c, 409, "GENERAL_AI_NOT_CONFIGURED", "请先在设置中配置算舟通用 AI 密钥。", "settings")
 		default:
 			slog.Error("EchoTik AI 抠图提交失败", "request_id", c.Writer.Header().Get("X-Request-ID"), "error_type", fmt.Sprintf("%T", err), "error", err.Error())
 			fail(c, 503, "UPSTREAM_UNAVAILABLE", "AI 抠图任务暂时无法提交，请稍后重试", "wait")
@@ -359,6 +365,16 @@ func createSourceExtraction(ctx context.Context, sc *identity.Scope, assetServic
 	parsed, err := url.Parse(imageURL)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || !allowedHost(parsed) {
 		return uuid.Nil, identity.ErrInput
+	}
+	active, succeeded, err := sc.Queries().CreativeExtractionStatus(ctx, sc.OrganizationID(), productID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if active {
+		return uuid.Nil, creative.ErrExtractionInProgress
+	}
+	if succeeded && !allowDuplicate {
+		return uuid.Nil, creative.ErrExtractionAlreadySucceeded
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
 	if err != nil {
@@ -405,7 +421,15 @@ func createSourceExtraction(ctx context.Context, sc *identity.Scope, assetServic
 	if err != nil {
 		return uuid.Nil, err
 	}
-	return creative.CreateExtraction(ctx, sc, receipt.Item.ID, asset.ID, productID, allowDuplicate)
+	refImage, err := sc.Queries().FindPrimarySourceImageID(ctx, db.FindPrimarySourceImageIDParams{OrgID: pgUUID(sc.OrganizationID()), SourceID: pgUUID(receipt.Item.ID)})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	panels, err := prepareExtractionPanels(ctx, sc, assetService, receipt.Item.ID, asset.ID, data, mimeType, productID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return creative.CreateExtractionBatch(ctx, sc, receipt.Item.ID, uuid.UUID(refImage.Bytes), productID, allowDuplicate, panels)
 }
 
 func putEchoTikAsset(ctx context.Context, uploadURL, mimeType string, data []byte) error {

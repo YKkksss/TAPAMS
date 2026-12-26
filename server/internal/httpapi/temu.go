@@ -133,7 +133,7 @@ func registerTemu(r *gin.Engine, service *identity.Service, assetService *assets
 // temuExtractHandler 复用 EchoTik 的真实 AI 抠图队列，但按 Temu 商品记录校验图片和商品 ID。
 func temuExtractHandler(service *identity.Service, assetService *assets.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Minute)
 		defer cancel()
 		raw, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 		var in echoTikExtractInput
@@ -187,6 +187,12 @@ func temuExtractHandler(service *identity.Service, assetService *assets.Service)
 			fail(c, 409, "EXTRACTION_IN_PROGRESS", "当前商品已有抠图任务进行中，请等本次任务结束后再进行抠图操作。", "wait")
 		case errors.Is(err, creative.ErrExtractionAlreadySucceeded):
 			fail(c, 409, "EXTRACTION_ALREADY_SUCCEEDED", "当前商品已有成功抠取印花记录，是否再次进行抠取印花操作？", "confirm")
+		case errors.Is(err, errExtractionNeedsReview):
+			fail(c, 422, "EXTRACTION_NEEDS_REVIEW", "图片中的衣服展示区域或正反面无法可靠确认，请调整图片后重试。", "review")
+		case errors.Is(err, errExtractionAnalysisFailed):
+			fail(c, 502, "EXTRACTION_ANALYSIS_FAILED", "抠图前置图片分析失败，请稍后重试。", "retry")
+		case errors.Is(err, errGeneralAINotConfigured):
+			fail(c, 409, "GENERAL_AI_NOT_CONFIGURED", "请先在设置中配置算舟通用 AI 密钥。", "settings")
 		default:
 			slog.Error("Temu AI 抠图提交失败", "request_id", c.Writer.Header().Get("X-Request-ID"), "error_type", fmt.Sprintf("%T", err), "error", err.Error())
 			fail(c, 503, "UPSTREAM_UNAVAILABLE", "AI 抠图任务暂时无法提交，请稍后重试", "wait")

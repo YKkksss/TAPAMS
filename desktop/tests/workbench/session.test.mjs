@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createSession, templateDirectoryMatchesStyle} from '../../workbench/session.cjs'
+import {createSession, templateDirectoryMatchesStyle, requestTimeoutMs} from '../../workbench/session.cjs'
 
 const user = {member_id:'m',organization_id:'org',device_id:'device',display_name:'成员',role:'viewer',permissions:['listBatches']}
 const session = account => ({access_token:'first',refresh_token:'refresh',account})
@@ -10,6 +10,13 @@ test('模板目录必须与当前商品款号匹配', () => {
   assert.equal(templateDirectoryMatchesStyle('连帽卫衣高清版', 'LM03'), true)
   assert.equal(templateDirectoryMatchesStyle('短袖T恤-模板1高清版', 'LM03'), false)
   assert.equal(templateDirectoryMatchesStyle('未定义款式目录', 'CUSTOM'), true)
+})
+test('抠图提交必须等待服务端通用 AI 分析完成', () => {
+  assert.equal(requestTimeoutMs('/echotik/extract-ai'), 180000)
+  assert.equal(requestTimeoutMs('/temu/extract-ai'), 180000)
+  assert.equal(requestTimeoutMs('/sources/extract-ai'), 180000)
+  assert.equal(requestTimeoutMs('/temu/recover'), 120000)
+  assert.equal(requestTimeoutMs('/batches'), 8000)
 })
 test('重启断网保留密文，恢复后轮换，撤销后清除',async()=>{
   let stored={refresh:'initial',identity:user}

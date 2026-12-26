@@ -40,14 +40,9 @@ func registerGeneralAI(r *gin.Engine, service *identity.Service) {
 		}
 		var output suanzhou.ChatResult
 		err := service.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "confirmSources", func(sc *identity.Scope) error {
-			key, err := generalAICredential(ctx, sc)
+			client, err := generalAIClient(ctx, sc)
 			if err != nil {
 				return err
-			}
-			client := suanzhou.Client{
-				Key:     key,
-				BaseURL: strings.TrimSpace(os.Getenv("SUANZHOU_GENERAL_BASE_URL")),
-				Model:   strings.TrimSpace(os.Getenv("SUANZHOU_GENERAL_MODEL")),
 			}
 			output, err = client.Chat(ctx, suanzhou.ChatRequest{Prompt: input.Prompt, ImageDataURL: input.ImageDataURL, MaxTokens: input.MaxTokens, Temperature: input.Temperature})
 			if err != nil {
@@ -71,6 +66,20 @@ func registerGeneralAI(r *gin.Engine, service *identity.Service) {
 			fail(c, http.StatusBadGateway, "GENERAL_AI_UNAVAILABLE", "算舟通用 AI 暂时不可用，请稍后重试", "wait")
 		}
 	})
+}
+
+// generalAIClient 返回组织级通用 AI 客户端。它同时供通用 AI 接口和抠图前置分析复用，
+// 凭据始终从服务端加密凭据库读取，不下发到桌面端。
+func generalAIClient(ctx context.Context, sc *identity.Scope) (suanzhou.Client, error) {
+	key, err := generalAICredential(ctx, sc)
+	if err != nil {
+		return suanzhou.Client{}, err
+	}
+	return suanzhou.Client{
+		Key:     key,
+		BaseURL: strings.TrimSpace(os.Getenv("SUANZHOU_GENERAL_BASE_URL")),
+		Model:   strings.TrimSpace(os.Getenv("SUANZHOU_GENERAL_MODEL")),
+	}, nil
 }
 
 func generalAICredential(ctx context.Context, sc *identity.Scope) (string, error) {

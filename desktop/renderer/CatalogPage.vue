@@ -7,6 +7,7 @@ import {validateStyleBase, switchStyleContext} from './catalog/style'
 import {garmentCodeFor, resolveSelectedVariants} from './catalog/variants'
 import {precheckFields} from './catalog/fields'
 import {validateTemplateWrite} from './catalog/templates'
+import type {ImageKind} from './catalog/templates'
 import {captureTemplateEditBase, decideTemplateEdit, pickLatestTemplateVersion} from './catalog/versions'
 import {createProductInfoSeed, importedProductsToRecords, parseProductInfoWorkbook} from './catalog/product-info'
 import type {CatalogFieldError, CatalogRules, ProductMaterial, ProductMaterialKind, ProductRecord, TemplateDraft} from './catalog/page'
@@ -120,6 +121,10 @@ const visibleProductMaterials = computed(() => {
     return kindMatch && textMatch
   })
 })
+const templateAssetPickerMaterials = computed(() => {
+  const kinds = templateKindMaterialKinds(templateAssetPickerKind.value)
+  return productMaterials.value.filter(item => kinds.includes(item.kind))
+})
 const activeDraft = computed(() => {
   return activeTemplateDraft(state)
 })
@@ -178,6 +183,14 @@ const templateImportMessage = ref('')
 const templateImportWarnings = ref<string[]>([])
 const templateImageInput = ref<HTMLInputElement | null>(null)
 const templateImageUploading = ref(false)
+const templateUploadDialogOpen = ref(false)
+const templateUploadTargetKind = ref<ImageKind>('main')
+const templateUploadFiles = ref<File[]>([])
+const templateUploadAddToMaterials = ref(true)
+const templateAssetPickerOpen = ref(false)
+const templateAssetPickerKind = ref<ImageKind>('main')
+const templateAssetPickerSelected = ref<string[]>([])
+const templateAssetPickerReplaceIndex = ref<number | null>(null)
 const materialImageInput = ref<HTMLInputElement | null>(null)
 const materialUploading = ref(false)
 const materialSaveState = ref<'saved' | 'pending' | 'saving'>('saved')
@@ -352,6 +365,7 @@ async function loadRemoteCatalog(preferredId = ''): Promise<void> {
       // 上传成功但商品版本保存失败时，保留本地素材登记，避免切页重新加载后图片消失。
       const localDraft = state.product_drafts[product.id]
       const localMaterials = localDraft?.attributes?.product_materials
+      const localTemplateAssets = localDraft?.attributes?.template_asset_ids
       const remoteMaterials = product.attributes?.product_materials
       state.product_drafts[product.id] = draftFromProduct(product)
       if (Array.isArray(localMaterials) && JSON.stringify(localMaterials) !== JSON.stringify(remoteMaterials)) {
@@ -360,6 +374,7 @@ async function loadRemoteCatalog(preferredId = ''): Promise<void> {
       } else if (product.id === state.selected_key) {
         materialSaveState.value = 'saved'
       }
+      if (Array.isArray(localTemplateAssets)) state.product_drafts[product.id].attributes.template_asset_ids = localTemplateAssets
       await loadRemoteTemplates(product)
     }
     closeTemplateEditor(state, false)
@@ -410,8 +425,137 @@ function defaultTemplateRegion() {
   return []
 }
 
-function openTemplateImagePicker(): void {
+function templateKindLabel(kind: ImageKind): string {
+  return kind === 'main' ? '展示模板图' : kind === 'sku' ? '各颜色 SKU 图' : '详情图与尺码'
+}
+
+function templateKindMaterialKinds(kind: ImageKind): ProductMaterialKind[] {
+  if (kind === 'main') return ['model', 'blank']
+  if (kind === 'detail') return ['detail', 'size']
+  return ['model', 'blank']
+}
+
+function slotsForKind(kind: ImageKind): Array<{slot: NonNullable<typeof activeDraft.value>['slots'][number]; index: number}> {
+  const editor = activeDraft.value
+  if (!editor) return []
+  return editor.slots
+    .map((slot, index) => ({slot, index}))
+    .filter(item => item.slot.kind === kind)
+}
+
+function colorLabel(colorCode: string | undefined): string {
+  if (!colorCode) return '未指定颜色'
+  const row = draft.value.variants.find(item => item.color_code === colorCode)
+  return row ? `${row.color_label} · ${colorCode}` : colorCode
+}
+
+function materialForAsset(assetID: string): ProductMaterial | undefined {
+  return productMaterials.value.find(item => item.asset_id === assetID)
+}
+
+function slotPosition(kind: ImageKind, index: number): number {
+  return slotsForKind(kind).findIndex(item => item.index === index) + 1
+}
+
+function openTemplateImagePicker(kind: ImageKind = 'main'): void {
+  if (!activeDraft.value || activeFrozen.value) return
+  templateUploadTargetKind.value = kind
+  templateUploadFiles.value = []
+  templateUploadAddToMaterials.value = true
+  templateUploadDialogOpen.value = true
+}
+
+function chooseTemplateImageFiles(): void {
   templateImageInput.value?.click()
+}
+
+function setTemplateUploadFiles(files: File[]): void {
+  templateUploadFiles.value = files.filter(file => file.type.startsWith('image/'))
+  if (templateUploadFiles.value.length !== files.length) {
+    templateImportWarnings.value = ['已忽略非图片文件，请只选择 PNG、JPEG、WebP 等图片。']
+  } else {
+    templateImportWarnings.value = []
+  }
+}
+
+function selectTemplateImageFiles(event: Event): void {
+  const input = event.target as HTMLInputElement
+  setTemplateUploadFiles(Array.from(input.files || []))
+  input.value = ''
+}
+
+function dropTemplateImageFiles(event: DragEvent): void {
+  setTemplateUploadFiles(Array.from(event.dataTransfer?.files || []))
+}
+
+function closeTemplateUploadDialog(): void {
+  if (templateImageUploading.value) return
+  templateUploadDialogOpen.value = false
+  templateUploadFiles.value = []
+}
+
+function openTemplateAssetPicker(kind: ImageKind, replaceIndex: number | null = null): void {
+  if (!activeDraft.value || activeFrozen.value) return
+  templateAssetPickerKind.value = kind
+  templateAssetPickerReplaceIndex.value = replaceIndex
+  templateAssetPickerSelected.value = []
+  templateAssetPickerOpen.value = true
+}
+
+function toggleTemplateAssetSelection(assetID: string): void {
+  templateAssetPickerSelected.value = templateAssetPickerSelected.value.includes(assetID)
+    ? templateAssetPickerSelected.value.filter(id => id !== assetID)
+    : [...templateAssetPickerSelected.value, assetID]
+}
+
+function closeTemplateAssetPicker(): void {
+  templateAssetPickerOpen.value = false
+  templateAssetPickerSelected.value = []
+  templateAssetPickerReplaceIndex.value = null
+}
+
+function appendTemplateSlot(kind: ImageKind, asset: ProductMaterial | null, assetID = ''): boolean {
+  const editor = activeDraft.value
+  if (!editor) return false
+  if (kind === 'main' && slotsForKind('main').length >= 9) {
+    templateMessage.value = '展示模板最多选择 9 张图片，请先移除一张再添加。'
+    return false
+  }
+  const resolvedID = assetID || asset?.asset_id || ''
+  const colorCode = kind === 'sku' ? asset?.color_code : undefined
+  const slotIndex = editor.slots.length
+  editor.slots.push({
+    slot_key: `${kind}-${Date.now().toString(36)}-${slotIndex + 1}`,
+    kind,
+    ...(colorCode ? {color_code: colorCode} : {}),
+    base_asset_id: resolvedID,
+    sort_no: slotIndex,
+    regions: kind === 'detail' ? [] : [{side: 'front', placement: {x: 0.1, y: 0.1, width: 0.8, height: 0.8, rotation_deg: 0}}],
+  })
+  return true
+}
+
+function confirmTemplateAssetPicker(): void {
+  const editor = activeDraft.value
+  if (!editor || !templateAssetPickerSelected.value.length) return
+  const kind = templateAssetPickerKind.value
+  const replaceIndex = templateAssetPickerReplaceIndex.value
+  if (replaceIndex !== null && editor.slots[replaceIndex]) {
+    const assetID = templateAssetPickerSelected.value[0]
+    const asset = productMaterials.value.find(item => item.asset_id === assetID)
+    editor.slots[replaceIndex].base_asset_id = assetID
+    if (kind === 'sku' && asset?.color_code) editor.slots[replaceIndex].color_code = asset.color_code
+    closeTemplateAssetPicker()
+    return
+  }
+  const existing = new Set(editor.slots.filter(slot => slot.kind === kind).map(slot => slot.base_asset_id))
+  for (const assetID of templateAssetPickerSelected.value) {
+    if (existing.has(assetID)) continue
+    const asset = productMaterials.value.find(item => item.asset_id === assetID)
+    appendTemplateSlot(kind, asset || null, assetID)
+    existing.add(assetID)
+  }
+  closeTemplateAssetPicker()
 }
 
 async function openMaterialImagePicker(): Promise<void> {
@@ -589,54 +733,66 @@ async function removeMaterial(index: number): Promise<void> {
   await saveMaterialList(materials)
 }
 
-async function uploadTemplateImages(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement
-  const files = Array.from(input.files || [])
-  input.value = ''
+async function confirmTemplateImageUpload(): Promise<void> {
   const editor = activeDraft.value
+  const files = templateUploadFiles.value.slice()
   if (!editor || !files.length || templateImageUploading.value) return
+  if (templateUploadTargetKind.value === 'main' && slotsForKind('main').length >= 9) {
+    templateImportWarnings.value = ['展示模板最多选择 9 张图片，请先移除一张再上传。']
+    return
+  }
   templateImageUploading.value = true
   templateImportWarnings.value = []
   let uploaded = 0
   const materials = materialListForEdit()
   const knownMaterialIDs = new Set(materials.map(item => item.asset_id))
+  const kind = templateUploadTargetKind.value
   try {
     for (const file of files) {
       const reply = await window.pod.catalogFile(file, {kind: 'template'})
       if (!reply.ok || !reply.value || typeof reply.value !== 'object' || typeof (reply.value as any).id !== 'string') {
-        templateImportWarnings.value.push(`${file.name}：上传失败，请检查格式、大小和对象存储连接`)
+        const failure = reply as unknown as {error?: string; code?: string; detail?: string}
+        const reason = failure.detail || failure.code || failure.error || '未知错误'
+        templateImportWarnings.value.push(`${file.name}：上传失败（${reason}），请检查格式、大小和对象存储连接`)
         continue
       }
-      const asset = reply.value as {id: string}
-      const index = editor.slots.length
-      editor.slots.push({
-        slot_key: `uploaded-${Date.now().toString(36)}-${index}`,
-        kind: 'main',
-        base_asset_id: asset.id,
-        sort_no: index,
-        regions: [],
-      })
-      if (!knownMaterialIDs.has(asset.id)) {
-        const guessedColor = colorForTemplateFile(file.name, productRecord.value!)
+      const asset = reply.value as {id: string; file_name?: string}
+      const fileName = asset.file_name || file.name
+      const guessedColor = colorForTemplateFile(fileName, productRecord.value!)
+      if (!appendTemplateSlot(kind, null, asset.id)) {
+        templateImportWarnings.value.push(`${fileName}：展示模板已达到 9 张上限，未加入当前模板。`)
+        continue
+      }
+      if (kind === 'sku' && guessedColor) editor.slots[editor.slots.length - 1].color_code = guessedColor
+      const shouldAddToMaterials = templateUploadAddToMaterials.value
+      if (!shouldAddToMaterials) {
+        const currentTemplateAssets = Array.isArray(draft.value.attributes.template_asset_ids)
+          ? draft.value.attributes.template_asset_ids.filter((item: unknown): item is string => typeof item === 'string')
+          : []
+        if (!currentTemplateAssets.includes(asset.id)) currentTemplateAssets.push(asset.id)
+        draft.value.attributes.template_asset_ids = currentTemplateAssets
+      }
+      if (shouldAddToMaterials && !knownMaterialIDs.has(asset.id)) {
         materials.push({
           asset_id: asset.id,
-          file_name: file.name,
-          kind: 'model',
+          file_name: fileName,
+          kind: kind === 'main' ? 'model' : kind === 'sku' ? 'blank' : 'detail',
           ...(guessedColor ? {color_code: guessedColor} : {}),
           side: 'unknown',
-          processing: 'pending',
+          processing: kind === 'detail' ? 'original' : 'pending',
           sort_no: materials.length,
         })
         knownMaterialIDs.add(asset.id)
       }
       uploaded += 1
     }
-    if (uploaded && !await saveMaterialList(materials)) {
+    if (uploaded && templateUploadAddToMaterials.value && !await saveMaterialList(materials)) {
       templateImportWarnings.value.push('模板图片已加入编辑器，但商品素材独立登记保存失败，请修复商品字段后重试。')
     }
     templateImportMessage.value = uploaded
-      ? `已上传 ${uploaded} 张模板图片，请在下方逐个设置用途、颜色、正背面和可印区域。`
+      ? `已上传 ${uploaded} 张${templateKindLabel(kind)}，${templateUploadAddToMaterials.value ? '并已加入本商品素材图库。' : '仅作为当前模板图片使用。'}`
       : '没有上传模板图片。'
+    if (uploaded) closeTemplateUploadDialog()
   } finally {
     templateImageUploading.value = false
   }
@@ -1379,6 +1535,20 @@ function moveSlot(index: number, direction: -1 | 1): void {
   editor.slots[target] = current
   editor.slots.forEach((slot, slotIndex) => { slot.sort_no = slotIndex })
 }
+
+function moveSlotWithinKind(index: number, direction: -1 | 1): void {
+  const editor = activeDraft.value
+  const slot = editor?.slots[index]
+  if (!editor || !slot) return
+  const indexes = editor.slots.map((item, itemIndex) => item.kind === slot.kind ? itemIndex : -1).filter(itemIndex => itemIndex >= 0)
+  const position = indexes.indexOf(index)
+  const target = indexes[position + direction]
+  if (position < 0 || target === undefined) return
+  const current = editor.slots[index]
+  editor.slots[index] = editor.slots[target]
+  editor.slots[target] = current
+  editor.slots.forEach((item, itemIndex) => { item.sort_no = itemIndex })
+}
 function addRegion(slotIndex: number): void {
   if (activeDraft.value) addTemplateRegion(activeDraft.value, slotIndex)
 }
@@ -1694,7 +1864,7 @@ function variantDraftSummary(): string {
               </div>
             </fieldset>
 
-            <div class="form-actions">
+               <div class="form-actions">
               <button type="submit" class="primary"><Save/>保存商品</button>
               <button type="button" @click="cancelProduct"><RotateCcw/>取消编辑</button>
               <small v-if="draft.variants.length" :class="{danger:previewInvalid()}">保存前将同时校验款式基础资料、组合规则和字段字典</small>
@@ -1890,8 +2060,8 @@ function variantDraftSummary(): string {
               <div class="editor-head">
                 <h2>{{ activeDraft.is_new_set ? '新增模板套系' : `编辑模板套系 · ${activeDraft.set_key}` }}</h2>
                 <span v-if="activeFrozen" class="badge frozen"><Snowflake/>当前版本已冻结，直接保存会被阻止，只能另存新版本</span>
-                 <button type="button" :disabled="templateImageUploading || activeFrozen" @click="openTemplateImagePicker"><Upload/>{{ templateImageUploading ? '上传中…' : '上传模板图片' }}</button>
-                 <input ref="templateImageInput" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择模板图片" @change="uploadTemplateImages" />
+                  <button type="button" :disabled="templateImageUploading || activeFrozen" @click="openTemplateImagePicker()"><Upload/>{{ templateImageUploading ? '上传中…' : '上传模板图片' }}</button>
+                  <input class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择模板图片" @change="selectTemplateImageFiles" />
               </div>
               <div class="form-grid">
                 <label>
@@ -1905,7 +2075,57 @@ function variantDraftSummary(): string {
                   <small v-for="(error, n) in topTemplateErrors().filter(item => item.field==='name')" :key="n" class="field-error">{{ error.message }}</small>
                 </label>
               </div>
-              <div class="required-sides">
+               <div class="template-builder-intro">
+                 <div><strong>按发布用途整理图片，系统会在组合贴图后自动归类。</strong><small>展示图最多 9 张；SKU 图按颜色绑定；详情图与尺码独立维护。</small></div>
+                 <span class="template-builder-count">{{ activeDraft.slots.length }} 张已配置</span>
+               </div>
+
+               <section class="template-builder-section">
+                 <header class="template-builder-section-head">
+                   <div><span class="template-section-index">01</span><div><h3>展示模板图</h3><small>第 1 张作为主图，其余按顺序作为轮播图。</small></div></div>
+                   <div class="template-section-actions"><button type="button" @click="openTemplateAssetPicker('main')"><Layers :size="15"/>从素材库添加</button><button type="button" @click="openTemplateImagePicker('main')"><Upload :size="15"/>上传模板图片</button></div>
+                 </header>
+                 <div v-if="slotsForKind('main').length" class="template-image-grid">
+                   <article v-for="entry in slotsForKind('main')" :key="entry.slot.slot_key" class="template-image-card">
+                     <div class="template-image-preview" :style="{backgroundColor: shadowItem(entry.slot.base_asset_id)?.color || '#25384a'}"><AssetPreview v-if="entry.slot.base_asset_id && !isLocalBaseAsset(entry.slot.base_asset_id)" :id="entry.slot.base_asset_id" :alt="`展示图 ${slotPosition('main', entry.index)}`" /><span v-else>{{ shadowItem(entry.slot.base_asset_id)?.label || '请选择图片' }}</span><b>{{ slotPosition('main', entry.index) === 1 ? '主图' : `轮播 ${slotPosition('main', entry.index)}` }}</b></div>
+                     <div class="template-image-card-body"><strong>展示图 {{ slotPosition('main', entry.index) }}</strong><small>{{ materialForAsset(entry.slot.base_asset_id)?.file_name || (entry.slot.base_asset_id ? '当前模板图片' : '尚未选择素材') }}</small><select v-model="entry.slot.base_asset_id" :aria-label="`展示图 ${slotPosition('main', entry.index)} 素材`"><option value="">请选择素材</option><option v-if="entry.slot.base_asset_id && !materialForAsset(entry.slot.base_asset_id)" :value="entry.slot.base_asset_id">当前模板图片</option><option v-for="asset in productMaterials" :key="asset.asset_id" :value="asset.asset_id">{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }} · {{ asset.file_name }}</option></select></div>
+                     <div class="template-image-card-actions"><button type="button" @click="openTemplateAssetPicker('main', entry.index)"><Pencil :size="14"/>更换</button><button type="button" class="icon-button" title="上移" :aria-label="`上移展示图 ${slotPosition('main', entry.index)}`" :disabled="slotPosition('main', entry.index)===1" @click="moveSlotWithinKind(entry.index,-1)">↑</button><button type="button" class="icon-button" title="下移" :aria-label="`下移展示图 ${slotPosition('main', entry.index)}`" :disabled="slotPosition('main', entry.index)===slotsForKind('main').length" @click="moveSlotWithinKind(entry.index,1)">↓</button><button type="button" class="icon-button danger-button" title="移除" :aria-label="`移除展示图 ${slotPosition('main', entry.index)}`" @click="removeSlot(entry.index)"><Trash2 :size="14"/></button></div>
+                   </article>
+                 </div>
+                 <div v-else class="template-section-empty"><Layers :size="20"/><span>还没有展示图片</span><small>从本商品素材中选择，或上传一张新的模板图片。</small></div>
+               </section>
+
+               <section class="template-builder-section">
+                 <header class="template-builder-section-head">
+                   <div><span class="template-section-index">02</span><div><h3>各颜色 SKU 图</h3><small>每个颜色绑定一张选色图，发布时按颜色属性自动匹配。</small></div></div>
+                   <div class="template-section-actions"><button type="button" @click="openTemplateAssetPicker('sku')"><Layers :size="15"/>从素材库添加</button><button type="button" @click="openTemplateImagePicker('sku')"><Upload :size="15"/>上传 SKU 图</button></div>
+                 </header>
+                 <div v-if="slotsForKind('sku').length" class="sku-image-grid">
+                   <article v-for="entry in slotsForKind('sku')" :key="entry.slot.slot_key" class="sku-image-card"><div class="sku-image-preview" :style="{backgroundColor: shadowItem(entry.slot.base_asset_id)?.color || '#25384a'}"><AssetPreview v-if="entry.slot.base_asset_id && !isLocalBaseAsset(entry.slot.base_asset_id)" :id="entry.slot.base_asset_id" :alt="colorLabel(entry.slot.color_code)" /><span v-else>{{ shadowItem(entry.slot.base_asset_id)?.label || '选择图片' }}</span></div><div class="sku-image-content"><strong>{{ colorLabel(entry.slot.color_code) }}</strong><small>{{ materialForAsset(entry.slot.base_asset_id)?.file_name || '尚未绑定选色图' }}</small><select :value="entry.slot.color_code || ''" :aria-label="`SKU 图 ${entry.index + 1} 颜色`" @change="setSlotColor(entry.index, $event)"><option value="">请选择颜色</option><option v-for="color in allowedColors" :key="color" :value="color">{{ colorLabel(color) }}</option></select><button type="button" class="text-button" @click="openTemplateAssetPicker('sku', entry.index)"><Pencil :size="14"/>更换图片</button></div><button type="button" class="icon-button danger-button" title="移除 SKU 图" aria-label="移除 SKU 图" @click="removeSlot(entry.index)"><Trash2 :size="14"/></button></article>
+                 </div>
+                 <div v-else class="template-section-empty"><Layers :size="20"/><span>还没有 SKU 图</span><small>可以先配置部分颜色，剩余颜色稍后补齐。</small></div>
+               </section>
+
+               <section class="template-builder-section">
+                 <header class="template-builder-section-head">
+                   <div><span class="template-section-index">03</span><div><h3>详情图与尺码</h3><small>详情图、面料图和尺码表独立维护；尺码图默认原样保留。</small></div></div>
+                   <div class="template-section-actions"><button type="button" @click="openTemplateAssetPicker('detail')"><Layers :size="15"/>从素材库添加</button><button type="button" @click="openTemplateImagePicker('detail')"><Upload :size="15"/>上传详情图</button></div>
+                 </header>
+                 <div v-if="slotsForKind('detail').length" class="detail-image-list">
+                   <article v-for="entry in slotsForKind('detail')" :key="entry.slot.slot_key" class="detail-image-row"><div class="detail-image-preview" :style="{backgroundColor: shadowItem(entry.slot.base_asset_id)?.color || '#25384a'}"><AssetPreview v-if="entry.slot.base_asset_id && !isLocalBaseAsset(entry.slot.base_asset_id)" :id="entry.slot.base_asset_id" :alt="`详情图 ${slotPosition('detail', entry.index)}`" /><span v-else>{{ shadowItem(entry.slot.base_asset_id)?.label || '选择图片' }}</span></div><div class="detail-image-content"><strong>{{ materialKindLabel(materialForAsset(entry.slot.base_asset_id)?.kind || 'detail') }}</strong><small>{{ materialForAsset(entry.slot.base_asset_id)?.file_name || (entry.slot.base_asset_id ? '当前模板图片' : '尚未选择详情素材') }}</small><select v-model="entry.slot.base_asset_id" :aria-label="`详情图 ${slotPosition('detail', entry.index)} 素材`"><option value="">请选择素材</option><option v-if="entry.slot.base_asset_id && !materialForAsset(entry.slot.base_asset_id)" :value="entry.slot.base_asset_id">当前模板图片</option><option v-for="asset in productMaterials" :key="asset.asset_id" :value="asset.asset_id">{{ materialKindLabel(asset.kind) }} · {{ asset.file_name }}</option></select></div><button type="button" @click="openTemplateAssetPicker('detail', entry.index)"><Pencil :size="14"/>更换</button><button type="button" class="icon-button danger-button" title="移除详情图" aria-label="移除详情图" @click="removeSlot(entry.index)"><Trash2 :size="14"/></button></article>
+                 </div>
+                 <div v-else class="template-section-empty"><FileText :size="20"/><span>还没有详情图或尺码图</span><small>可以从素材图库选择，也可以直接上传。</small></div>
+               </section>
+
+               <details class="advanced-template-settings">
+                 <summary>高级设置：可印面别、可印区和内部字段</summary>
+                 <div class="advanced-template-body">
+                   <div class="required-sides"><span>所需可印面别：</span><label class="check"><input type="checkbox" :checked="activeDraft.required_sides.includes('front')" @change="toggleRequiredSide('front', eventChecked($event))"/>正面</label><label class="check"><input type="checkbox" :checked="activeDraft.required_sides.includes('back')" @change="toggleRequiredSide('back', eventChecked($event))"/>背面</label></div>
+                 </div>
+               </details>
+
+               <div v-if="activeDraft" class="legacy-template-editor">
+               <div class="required-sides">
                 <span>所需可印面别：</span>
                 <label class="check"><input type="checkbox" :checked="activeDraft.required_sides.includes('front')" @change="toggleRequiredSide('front', eventChecked($event))"/>正面</label>
                 <label class="check"><input type="checkbox" :checked="activeDraft.required_sides.includes('back')" @change="toggleRequiredSide('back', eventChecked($event))"/>背面</label>
@@ -2032,6 +2252,7 @@ function variantDraftSummary(): string {
                 </article>
                 <button type="button" @click="addSlot"><Plus/>添加槽位</button>
               </div>
+               </div>
 
               <div class="form-actions">
                 <button type="submit" class="primary"><Save/>保存模板</button>
@@ -2046,6 +2267,20 @@ function variantDraftSummary(): string {
         </template>
       </div>
     </div>
+  <div v-if="templateAssetPickerOpen" class="material-dialog-backdrop" role="presentation" @click.self="closeTemplateAssetPicker">
+    <section class="template-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="template-picker-title">
+      <header class="material-dialog-head"><div><span class="section-kicker">选择已有素材</span><h2 id="template-picker-title">添加{{ templateKindLabel(templateAssetPickerKind) }}</h2></div><button type="button" class="icon-button" title="关闭" aria-label="关闭素材选择" @click="closeTemplateAssetPicker"><X :size="18"/></button></header>
+      <div class="template-picker-body"><p class="template-picker-help">从本商品素材图库中选择图片。可以多选，选中的图片会按当前顺序加入模板。</p><div v-if="!templateAssetPickerMaterials.length" class="template-section-empty"><Layers :size="20"/><span>暂无可用素材</span><small>请先上传到本商品素材图库，或使用“上传模板图片”。</small></div><div v-else class="template-picker-grid"><button v-for="asset in templateAssetPickerMaterials" :key="asset.asset_id" type="button" class="template-picker-card" :class="{selected:templateAssetPickerSelected.includes(asset.asset_id)}" @click="toggleTemplateAssetSelection(asset.asset_id)"><span class="template-picker-check"><Check v-if="templateAssetPickerSelected.includes(asset.asset_id)" :size="14"/></span><span class="template-picker-preview"><AssetPreview :id="asset.asset_id" :alt="asset.file_name" /></span><strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong><small>{{ asset.file_name }}</small></button></div></div>
+      <footer class="material-dialog-actions"><span class="template-picker-selected">已选 {{ templateAssetPickerSelected.length }} 张</span><div><button type="button" @click="closeTemplateAssetPicker">取消</button><button type="button" class="primary" :disabled="!templateAssetPickerSelected.length" @click="confirmTemplateAssetPicker"><Check :size="15"/>添加到模板</button></div></footer>
+    </section>
+  </div>
+  <div v-if="templateUploadDialogOpen" class="material-dialog-backdrop" role="presentation" @click.self="closeTemplateUploadDialog">
+    <section class="template-picker-dialog upload-template-dialog" role="dialog" aria-modal="true" aria-labelledby="template-upload-title">
+      <header class="material-dialog-head"><div><span class="section-kicker">上传新图片</span><h2 id="template-upload-title">上传{{ templateKindLabel(templateUploadTargetKind) }}</h2></div><button type="button" class="icon-button" title="关闭" aria-label="关闭模板图片上传" :disabled="templateImageUploading" @click="closeTemplateUploadDialog"><X :size="18"/></button></header>
+      <div class="template-picker-body"><button type="button" class="template-upload-dropzone" :disabled="templateImageUploading" @click="chooseTemplateImageFiles" @dragover.prevent @drop.prevent="dropTemplateImageFiles"><Upload :size="24"/><strong>点击选择图片，或拖拽到这里</strong><small>支持单选或多选图片，上传后会自动加入当前模板。</small></button><input ref="templateImageInput" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择模板图片" @change="selectTemplateImageFiles" /><div v-if="templateUploadFiles.length" class="template-upload-file-list"><div v-for="file in templateUploadFiles" :key="`${file.name}-${file.size}-${file.lastModified}`" class="template-upload-file"><FileText :size="16"/><span>{{ file.name }}</span><small>{{ (file.size / 1024 / 1024).toFixed(2) }} MB</small></div></div><label class="template-upload-toggle"><input v-model="templateUploadAddToMaterials" type="checkbox" />同时添加到本商品素材图库<span>勾选后，图片会同时出现在商品素材区，后续其他模板也可以复用。</span></label><p v-if="templateImportWarnings.length" class="field-error" role="alert">{{ templateImportWarnings[0] }}</p></div>
+      <footer class="material-dialog-actions"><span class="template-picker-selected">{{ templateUploadFiles.length ? `已选择 ${templateUploadFiles.length} 张` : '尚未选择图片' }}</span><div><button type="button" :disabled="templateImageUploading" @click="closeTemplateUploadDialog">取消</button><button type="button" class="primary" :disabled="!templateUploadFiles.length || templateImageUploading" @click="confirmTemplateImageUpload"><Upload :size="15"/>{{ templateImageUploading ? '上传中…' : '开始上传' }}</button></div></footer>
+    </section>
+  </div>
   <div v-if="materialEdit" class="material-dialog-backdrop" role="presentation" @click.self="closeMaterialEditor">
     <section class="material-dialog" role="dialog" aria-modal="true" aria-labelledby="material-dialog-title">
       <header class="material-dialog-head">
@@ -2214,4 +2449,13 @@ function variantDraftSummary(): string {
 .catalog .empty {min-height:140px}
 @media(max-width:980px){.catalog-layout{grid-template-columns:1fr}.product-side{border-right:none;border-bottom:1px solid var(--line);padding:0 0 12px;flex-direction:row;flex-wrap:wrap}.product-item{flex:1 1 220px}.variant-row{grid-template-columns:repeat(2,minmax(0,1fr))}.variant-side{grid-column:1/-1}}
 @media(max-width:640px){.form-grid,.attributes-grid,.region-grid,.slot-preview{grid-template-columns:1fr}.slot-preview{grid-template-columns:repeat(2,minmax(0,1fr))}.catalog-toolbar{align-items:stretch;flex-direction:column}.catalog-toolbar .primary{align-self:flex-start}}
+
+.template-builder-intro{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:16px 0;padding:14px 16px;border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));border-radius:8px;background:color-mix(in srgb,var(--accent) 6%,var(--panel))}.template-builder-intro strong{display:block;font-size:14px}.template-builder-intro small{display:block;margin-top:4px;color:var(--muted)}.template-builder-count{white-space:nowrap;color:var(--accent);font-size:12px;border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:999px;padding:5px 9px}
+.legacy-template-editor{display:none}
+.template-builder-section{margin-top:14px;padding:16px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}.template-builder-section-head{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:14px}.template-builder-section-head>div:first-child{display:flex;align-items:flex-start;gap:10px}.template-section-index{display:grid;place-items:center;width:28px;height:28px;border-radius:7px;background:var(--accent);color:#071015;font-size:11px;font-weight:700}.template-builder-section h3{margin:0;font-size:15px}.template-builder-section-head small{display:block;margin-top:4px;color:var(--muted)}.template-section-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.template-section-actions button{display:inline-flex;align-items:center;gap:6px;padding:7px 10px;font-size:12px}
+.template-image-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}.template-image-card{overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}.template-image-preview{position:relative;display:grid;place-items:center;aspect-ratio:1;overflow:hidden;color:var(--muted);font-size:12px}.template-image-preview>.asset-preview,.sku-image-preview>.asset-preview,.detail-image-preview>.asset-preview{position:absolute;inset:0}.template-image-preview>b{position:absolute;left:8px;top:8px;padding:4px 7px;border-radius:999px;background:rgba(7,16,21,.78);color:#fff;font-size:11px}.template-image-card-body{display:grid;gap:5px;padding:10px}.template-image-card-body strong{font-size:13px}.template-image-card-body small,.sku-image-content small,.detail-image-content small{overflow:hidden;color:var(--muted);text-overflow:ellipsis;white-space:nowrap}.template-image-card-body select,.sku-image-content select,.detail-image-content select{width:100%;min-width:0}.template-image-card-actions{display:flex;align-items:center;gap:5px;padding:0 10px 10px}.template-image-card-actions>button:first-child,.text-button{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:transparent;color:var(--cockpit-text);font-size:12px}.template-image-card-actions>button:first-child:hover,.text-button:hover{border-color:var(--accent);color:var(--accent)}.template-image-card-actions .icon-button{width:30px;height:30px;padding:5px}.template-section-empty{display:grid;place-items:center;gap:6px;min-height:130px;padding:18px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);text-align:center}.template-section-empty span{color:var(--cockpit-text);font-size:13px}.template-section-empty small{font-size:12px}
+.sku-image-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}.sku-image-card{display:grid;grid-template-columns:82px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}.sku-image-preview{position:relative;display:grid;place-items:center;aspect-ratio:1;overflow:hidden;border-radius:6px;color:var(--muted);font-size:11px}.sku-image-content{display:grid;gap:5px;min-width:0}.sku-image-content strong{font-size:13px}.text-button{justify-self:start;padding:4px 0;border:0}.sku-image-card>.icon-button{width:28px;height:28px;padding:5px}
+.detail-image-list{display:grid;gap:9px}.detail-image-row{display:grid;grid-template-columns:76px minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}.detail-image-preview{position:relative;display:grid;place-items:center;aspect-ratio:1;overflow:hidden;border-radius:6px;color:var(--muted);font-size:11px}.detail-image-content{display:grid;gap:5px;min-width:0}.detail-image-content strong{font-size:13px}.detail-image-row>button:not(.icon-button){display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:transparent;color:var(--cockpit-text);font-size:12px}.detail-image-row>button:not(.icon-button):hover{border-color:var(--accent);color:var(--accent)}.advanced-template-settings{margin-top:14px;border:1px dashed var(--line);border-radius:8px;background:color-mix(in srgb,var(--cockpit-input) 55%,transparent)}.advanced-template-settings summary{cursor:pointer;padding:11px 13px;color:var(--muted);font-size:12px}.advanced-template-body{padding:0 13px 13px}.advanced-slot-row{padding:12px 0;border-top:1px solid var(--line)}.advanced-slot-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.advanced-slot-head>div{display:flex;align-items:center;gap:6px}.advanced-slot-fields{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:10px;margin:10px 0}.advanced-slot-fields label{display:grid;gap:5px}.advanced-slot-fields span{color:var(--muted);font-size:11px}.advanced-region-list{display:grid;gap:8px}
+.material-dialog-backdrop{z-index:20}.template-picker-dialog{width:min(760px,calc(100vw - 32px));max-height:min(760px,calc(100vh - 40px));display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:0 22px 70px rgba(0,0,0,.35)}.template-picker-body{overflow:auto;padding:16px}.template-picker-help{margin:0 0 14px;color:var(--muted);font-size:13px}.template-picker-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.template-picker-card{position:relative;display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input);color:var(--cockpit-text);text-align:left}.template-picker-card:hover,.template-picker-card.selected{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--cockpit-input))}.template-picker-card strong,.template-picker-card small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.template-picker-card small{color:var(--muted);font-size:11px}.template-picker-preview{position:relative;display:block;aspect-ratio:1;overflow:hidden;border-radius:6px;background:#25384a}.template-picker-preview>.asset-preview{position:absolute;inset:0}.template-picker-check{position:absolute;z-index:1;right:10px;top:10px;display:grid;place-items:center;width:22px;height:22px;border:1px solid var(--line);border-radius:50%;background:var(--panel);color:var(--accent)}.template-picker-selected{color:var(--muted);font-size:12px}.template-upload-dropzone{display:grid;place-items:center;gap:8px;width:100%;min-height:170px;border:1px dashed color-mix(in srgb,var(--accent) 55%,var(--line));border-radius:8px;background:color-mix(in srgb,var(--accent) 5%,var(--cockpit-input));color:var(--cockpit-text);cursor:pointer}.template-upload-dropzone:hover:not(:disabled){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-input))}.template-upload-dropzone small{color:var(--muted)}.template-upload-file-list{display:grid;gap:6px;margin-top:12px}.template-upload-file{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);font-size:12px}.template-upload-file span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.template-upload-file small{margin-left:auto;color:var(--muted)}.template-upload-toggle{display:grid;grid-template-columns:auto 1fr;gap:4px 8px;align-items:start;margin-top:14px;padding:11px 12px;border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input);font-size:13px}.template-upload-toggle span{grid-column:2;color:var(--muted);font-size:11px}
+@media(max-width:720px){.template-builder-section-head{align-items:stretch;flex-direction:column}.template-section-actions{justify-content:flex-start}.template-builder-intro{align-items:flex-start;flex-direction:column}.sku-image-card{grid-template-columns:68px minmax(0,1fr) auto}.detail-image-row{grid-template-columns:64px minmax(0,1fr) auto}.detail-image-row>.icon-button{grid-column:3;grid-row:1}.detail-image-row>button:not(.icon-button){grid-column:2;justify-self:start}.advanced-slot-fields{grid-template-columns:1fr}}
 </style>

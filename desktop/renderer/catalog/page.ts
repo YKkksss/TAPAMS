@@ -872,9 +872,29 @@ export function validateTemplateDraft(
       coverage: null,
     }
   }
+  const productDraft = state.product_drafts[product.id]
+  const registeredMaterialIDs = productDraft?.attributes && Array.isArray(productDraft.attributes.product_materials)
+    ? productDraft.attributes.product_materials
+      .map((item: unknown) => {
+        if (!item || typeof item !== 'object') return ''
+        const assetID = (item as {asset_id?: unknown}).asset_id
+        return typeof assetID === 'string' ? assetID.trim() : ''
+      })
+      .filter(Boolean)
+    : []
+  const templateOnlyAssetIDs = productDraft?.attributes && Array.isArray(productDraft.attributes.template_asset_ids)
+    ? productDraft.attributes.template_asset_ids
+      .map((item: unknown) => typeof item === 'string' ? item.trim() : '')
+      .filter(Boolean)
+    : []
+  const existingTemplateAssetIDs = product.templates
+    .flatMap(template => template.slots)
+    .map(slot => typeof slot.base_asset_id === 'string' ? slot.base_asset_id.trim() : '')
+    .filter(Boolean)
   const context: TemplateRuleContext = {
     allowedColorCodes: Array.from(new Set(product.variants.map(variant => variant.color_code))),
-    baseAssetIds: LOCAL_BASE_ASSETS.map(asset => asset.id),
+    // 商品素材与当前模板刚上传的独立底图都可以作为槽位引用；模板不应强制素材必须另存到图库。
+    baseAssetIds: Array.from(new Set([...LOCAL_BASE_ASSETS.map(asset => asset.id), ...registeredMaterialIDs, ...templateOnlyAssetIDs, ...existingTemplateAssetIDs])),
     requiredSides: draft.required_sides,
   }
   const write: TemplateWrite = {

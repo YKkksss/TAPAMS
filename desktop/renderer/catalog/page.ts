@@ -1168,3 +1168,23 @@ export function templateRegionSummary(region: TemplateRegionIn): string {
   const p = region.placement
   return `${region.side === 'front' ? '正面' : '背面'} x=${p.x} y=${p.y} 宽=${p.width} 高=${p.height} 旋转=${p.rotation_deg}°${p.print_width_mm !== undefined ? ` 宽${p.print_width_mm}mm` : ''}`
 }
+
+const PINNED_PRODUCT_STYLE_CODES = ['DS01', 'LM03', 'JRLM'] as const
+const PINNED_PRODUCT_NAMES = ['短袖', '连帽卫衣', '加绒卫衣'] as const
+
+function productDisplayRank(product: Pick<ProductRecord, 'style_code' | 'name'>): number {
+  const code = product.style_code.trim().toUpperCase()
+  const codeIndex = PINNED_PRODUCT_STYLE_CODES.indexOf(code as (typeof PINNED_PRODUCT_STYLE_CODES)[number])
+  if (codeIndex >= 0) return codeIndex
+  const name = product.name.trim()
+  const nameIndex = PINNED_PRODUCT_NAMES.indexOf(name as (typeof PINNED_PRODUCT_NAMES)[number])
+  return nameIndex >= 0 ? nameIndex : PINNED_PRODUCT_STYLE_CODES.length
+}
+
+/** 按常用款式顺序排列商品列表：短袖、连帽卫衣、加绒卫衣置顶，其余保持原顺序。 */
+export function sortCatalogProducts<T extends Pick<ProductRecord, 'style_code' | 'name'>>(products: readonly T[]): T[] {
+  return products
+    .map((item, index) => ({item, index, rank: productDisplayRank(item)}))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(entry => entry.item)
+}

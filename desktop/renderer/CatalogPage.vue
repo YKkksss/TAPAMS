@@ -41,6 +41,7 @@ import {
   selectCatalogKey,
   selectCatalogTab,
   selectedProduct,
+  sortCatalogProducts,
   startNewProduct,
   validateProductDraft,
 } from './catalog/page'
@@ -71,7 +72,7 @@ onUnmounted(() => {
   endRegionPointer()
 })
 
-const products = computed(() => state.products)
+const products = computed(() => sortCatalogProducts(state.products))
 const draft = computed(() => activeProductDraft(state))
 const productRecord = computed(() => selectedProduct(state))
 const isNew = computed(() => state.selected_key === 'new')
@@ -266,7 +267,7 @@ type RegionDrag = {
 const regionDrag = ref<RegionDrag | null>(null)
 
 if (state.products.length === 0) {
-  const seed = createProductInfoSeed()
+  const seed = sortCatalogProducts(createProductInfoSeed())
   state.products.push(...seed)
   for (const product of seed) state.product_drafts[product.id] = draftFromProduct(product)
   state.selected_key = seed[0]?.id ?? 'new'
@@ -394,7 +395,9 @@ async function loadRemoteCatalog(preferredId = ''): Promise<void> {
     remoteSyncing.value = false
     return
   }
-  const remote = reply.value.map(remoteStyleToProduct).filter((item): item is ProductRecord => !!item)
+  const remote = sortCatalogProducts(
+    reply.value.map(remoteStyleToProduct).filter((item): item is ProductRecord => !!item),
+  )
   if (remote.length) {
     state.products = remote
     for (const product of remote) {

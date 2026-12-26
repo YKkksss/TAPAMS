@@ -178,9 +178,9 @@ onUnmounted(() => {
           <a href="#/prints" :aria-current="page==='prints'?'page':undefined"><Palette/>印花中心<i v-if="page==='prints'" class="ws-shell-active-dot"/></a>
           <a href="#/studio" :aria-current="page==='studio'?'page':undefined"><Sparkles/>AI 创作中心<i v-if="page==='studio'" class="ws-shell-active-dot"/></a>
           <a href="#/catalog" :aria-current="page==='catalog'?'page':undefined"><PackageOpen/>商品库<i v-if="page==='catalog'" class="ws-shell-active-dot"/></a>
-          <a href="#/shops" :aria-current="page==='shops'?'page':undefined"><Store/>店铺库<i v-if="page==='shops'" class="ws-shell-active-dot"/></a>
           <a href="#/compose" :aria-current="page==='compose'?'page':undefined"><Layers/>组合与发布稿<i v-if="page==='compose'" class="ws-shell-active-dot"/></a>
           <a href="#/inbox" :aria-current="page==='inbox'?'page':undefined"><Inbox/>任务中心<i v-if="page==='inbox'" class="ws-shell-active-dot"/></a>
+          <a href="#/shops" :aria-current="page==='shops'?'page':undefined"><Store/>店铺库<i v-if="page==='shops'" class="ws-shell-active-dot"/></a>
           <a href="#/settings" :aria-current="page==='settings'?'page':undefined"><Settings2/>设置<i v-if="page==='settings'" class="ws-shell-active-dot"/></a>
         </nav>
         <div class="ws-shell-bottom">

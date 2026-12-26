@@ -36,6 +36,7 @@ import {
   saveTemplateDraft,
   selectCatalogKey,
   selectCatalogTab,
+  sortCatalogProducts,
   validateProductDraft,
   validateTemplateDraft,
 } from '../../renderer/catalog/page.ts'
@@ -619,6 +620,30 @@ test('AC01/AC04 页面接线与边界：App 导航、CatalogPage 复用规则并
   assert.match(app, /商品库/)
   assert.match(app, /import CatalogPage from '\.\/CatalogPage\.vue'/)
   assert.match(app, /CatalogPage v-else-if="page==='catalog'"/)
+  const navMatch = app.match(/<nav class="workbench-nav"[\s\S]*?<\/nav>/)
+  assert.ok(navMatch, 'App.vue 缺少左侧导航栏')
+  const navHrefs = Array.from(navMatch[0].matchAll(/href="(#\/[^"]+)"/g), item => item[1])
+  assert.deepEqual(navHrefs, [
+    '#/home',
+    '#/sources',
+    '#/prints',
+    '#/studio',
+    '#/catalog',
+    '#/compose',
+    '#/inbox',
+    '#/shops',
+    '#/settings',
+  ])
+  const sorted = sortCatalogProducts([
+    {style_code: 'BS02', name: '冰丝裤'},
+    {style_code: 'FS05', name: '防晒衣'},
+    {style_code: 'JRLM', name: '加绒卫衣'},
+    {style_code: 'TT02', name: '圆领卫衣'},
+    {style_code: 'DS01', name: '短袖'},
+    {style_code: 'LM03', name: '连帽卫衣'},
+  ])
+  assert.deepEqual(sorted.map(item => item.style_code), ['DS01', 'LM03', 'JRLM', 'BS02', 'FS05', 'TT02'])
+  assert.deepEqual(sortCatalogProducts([{style_code: 'X1', name: '新品A'}, {style_code: 'X2', name: '新品B'}]).map(item => item.style_code), ['X1', 'X2'])
   for (const text of ['新建商品', '商品库', '模板与版本', '新增模板套系', '保存模板', '另存新版本', '冻结当前版本', '已冻结', '取消编辑', '类目属性']) {
     assert.ok(pageVue.includes(text), `CatalogPage 缺少界面入口：${text}`)
   }

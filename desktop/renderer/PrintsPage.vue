@@ -49,7 +49,7 @@ const download=computed(()=>{
 })
 const canDownload=computed(()=>['assetRead','assetDownload'].every(p=>props.profile.permissions.includes(p)))
 const numbered=(item:Design)=>item.state==='approved' && item.review_decision==='approve' && /^\d+$/.test(item.print_code||'')
-const canCompose=(item:Design)=>numbered(item)&&(item.origin==='uploaded'||item.origin==='generated')
+const canCompose=(item:Design)=>numbered(item)&&['uploaded','generated','extracted','ai_extraction'].includes(item.origin)
 const filtered=computed(()=>{
   const text=query.value.trim().toLowerCase()
   return designs.value.filter(d=>(!origin.value||d.origin===origin.value)

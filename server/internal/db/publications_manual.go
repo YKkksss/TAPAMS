@@ -202,7 +202,7 @@ func (q *Queries) CreatePublicationMatrix(ctx context.Context, org, member uuid.
    JOIN app.print_codes pc ON pc.org_id=p.org_id AND pc.id=p.print_code_id
    JOIN app.design_versions dv ON dv.org_id=pc.org_id AND dv.id=pc.design_version_id
    JOIN app.designs d ON d.org_id=dv.org_id AND d.id=dv.design_id
-   WHERE p.org_id=$1 AND p.id=$2 AND p.state <> 'retired' AND d.origin IN ('uploaded','generated')
+   WHERE p.org_id=$1 AND p.id=$2 AND p.state <> 'retired' AND d.origin IN ('uploaded','generated','extracted','ai_extraction')
  )`, org, in.DraftID).Scan(&productExists); err != nil {
 		return PublicationMatrixResult{}, err
 	}

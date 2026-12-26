@@ -25,7 +25,8 @@ const search=ref(''),draftFilter=ref<'all'|'unpublished'|'failed'|'pending'|'com
 const draftPublications=(draft:Draft)=>publicationRows.value.filter(row=>row.product_id===draft.id)
 const collectBoxStateLabels:Record<string,string>={submitting:'提交中',created:'已创建',failed:'失败',uncertain:'待核实'}
 const printOriginLabels:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取',ai_extraction:'商品提取'}
-const composableDesign=(design:Design):boolean=>design.origin==='uploaded'||design.origin==='generated'
+// 已审核的本地上传、AI 创作和商品提取印花都可以参与组合贴图。
+const composableDesign=(design:Design):boolean=>['uploaded','generated','extracted','ai_extraction'].includes(design.origin)
 function collectBoxConfigFor(draft:Draft):Record<string,unknown>|null {
  const raw=draft.base.style.attributes?.miaoshou
  if(!raw||typeof raw!=='object'||Array.isArray(raw))return null
@@ -208,9 +209,7 @@ async function load(){
  const a=await window.pod.source<Design[]>('designs',{state:'approved'})
  if(!a.ok)throw Error('无法读取印花')
   const approved=a.value.filter(p=>p.state==='approved'&&p.print_code&&p.review_decision==='approve')
-  const blocked=approved.filter(p=>!composableDesign(p)).length
   prints.value=approved.filter(composableDesign)
-  if(blocked) notice.value=`已排除 ${blocked} 个商品提取印花：商品提取素材仅用于查看和追溯，不可用于组合发布。`
  const valid=art.value.filter(id=>prints.value.some(p=>p.version_id===id))
  if(valid.length!==art.value.length)notice.value='部分印花已不可用，已从选择中移除。'
  art.value=valid

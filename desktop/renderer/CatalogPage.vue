@@ -91,6 +91,18 @@ const legacyProductAssets = computed(() => {
 })
 const materialFilter = ref<'all' | ProductMaterialKind>('all')
 const materialSearch = ref('')
+type MaterialUploadItem = {
+  key: string
+  file: File
+  file_name: string
+  kind: ProductMaterialKind
+  side: 'front' | 'back' | 'pair' | 'unknown'
+  color_code?: string
+  state: 'queued' | 'uploading' | 'uploaded' | 'failed' | 'save_failed'
+  asset?: ProductMaterial
+  error?: string
+}
+const materialUploads = ref<MaterialUploadItem[]>([])
 const productMaterials = computed<ProductMaterial[]>(() => {
   const raw = draft.value?.attributes?.product_materials
   if (Array.isArray(raw)) {
@@ -115,12 +127,24 @@ const productMaterials = computed<ProductMaterial[]>(() => {
 })
 const visibleProductMaterials = computed(() => {
   const keyword = materialSearch.value.trim().toLowerCase()
+  const activeUploadAssetIDs = new Set(materialUploads.value.map(item => item.asset?.asset_id).filter(Boolean))
   return productMaterials.value.filter(item => {
+    if (activeUploadAssetIDs.has(item.asset_id)) return false
     const kindMatch = materialFilter.value === 'all' || item.kind === materialFilter.value
     const textMatch = !keyword || `${item.file_name} ${item.color_code || ''}`.toLowerCase().includes(keyword)
     return kindMatch && textMatch
   })
 })
+const visibleMaterialUploads = computed(() => {
+  const keyword = materialSearch.value.trim().toLowerCase()
+  return materialUploads.value.filter(item => {
+    const kindMatch = materialFilter.value === 'all' || item.kind === materialFilter.value
+    const textMatch = !keyword || `${item.file_name} ${item.color_code || ''}`.toLowerCase().includes(keyword)
+    return kindMatch && textMatch
+  })
+})
+const materialPendingCount = computed(() => materialUploads.value.filter(item => !item.asset && (item.state === 'queued' || item.state === 'uploading')).length)
+const materialTotalCount = computed(() => productMaterials.value.length + materialUploads.value.filter(item => !item.asset).length)
 const templateAssetPickerMaterials = computed(() => {
   const kinds = templateKindMaterialKinds(templateAssetPickerKind.value)
   return productMaterials.value.filter(item => kinds.includes(item.kind))
@@ -558,43 +582,10 @@ function confirmTemplateAssetPicker(): void {
   closeTemplateAssetPicker()
 }
 
-async function openMaterialImagePicker(): Promise<void> {
+function openMaterialImagePicker(): void {
   if (materialUploading.value || !productRecord.value) return
-  materialUploading.value = true
   templateImportWarnings.value = []
-  try {
-    const reply = await window.pod.catalogFile(null, {kind: 'template', multiple: true})
-    if (!reply.ok || !reply.value || typeof reply.value !== 'object' || !Array.isArray((reply.value as any).assets)) {
-      if (reply.ok && !reply.value) return
-      const failure = reply as unknown as {error?: string; code?: string; detail?: string}
-      const reason = failure.detail || failure.code || failure.error || '未知错误'
-      templateImportWarnings.value.push(`商品素材上传失败（${reason}），请检查格式、大小和对象存储连接`)
-      return
-    }
-    const materials = materialListForEdit()
-    const result = reply.value as {assets: Array<{id: string; file_name?: string}>; failures?: Array<{file_name?: string; reason?: string}>}
-    for (const asset of result.assets) {
-      if (!asset?.id) continue
-      const fileName = asset.file_name || '商品素材'
-      const guessedColor = materialColor.value.trim() || colorForTemplateFile(fileName, productRecord.value)
-      materials.push({
-        asset_id: asset.id,
-        file_name: fileName,
-        kind: materialKind.value,
-        ...(guessedColor ? {color_code: guessedColor} : {}),
-        side: materialSide.value,
-        processing: materialKind.value === 'size' || materialKind.value === 'detail' ? 'original' : 'pending',
-        sort_no: materials.length,
-      })
-    }
-    for (const failure of result.failures || []) {
-      templateImportWarnings.value.push(`${failure.file_name || '商品素材'}：素材上传失败（${failure.reason || '未知错误'}），请检查格式、大小和对象存储连接`)
-    }
-    if (result.assets.length && await saveMaterialList(materials)) templateMessage.value = `已上传并保存 ${result.assets.length} 张商品素材，可在下方模板中任意选图。`
-    else if (result.assets.length) templateImportWarnings.value.push('图片已上传，但商品素材独立登记保存失败；请检查连接后重新上传或联系管理员。')
-  } finally {
-    materialUploading.value = false
-  }
+  materialImageInput.value?.click()
 }
 
 function materialKindLabel(kind: ProductMaterialKind): string {
@@ -660,35 +651,114 @@ async function uploadProductMaterials(event: Event): Promise<void> {
   const files = Array.from(input.files || [])
   input.value = ''
   if (!productRecord.value || !files.length || materialUploading.value) return
+  const product = productRecord.value
+  const selectedKind = materialKind.value
+  const selectedSide = materialSide.value
+  const selectedColor = materialColor.value.trim()
+  const batch = files.map((file, index): MaterialUploadItem => {
+    const guessedColor = selectedColor || colorForTemplateFile(file.name, product)
+    return {
+      key: `${Date.now().toString(36)}-${index}-${Math.random().toString(36).slice(2, 8)}`,
+      file,
+      file_name: file.name,
+      kind: selectedKind,
+      ...(guessedColor ? {color_code: guessedColor} : {}),
+      side: selectedSide,
+      state: 'queued',
+    }
+  })
+  materialUploads.value.push(...batch)
   materialUploading.value = true
-  const materials = materialListForEdit()
+  const originalMaterials = materialListForEdit()
+  const uploadedMaterials = new Map<string, ProductMaterial>()
   try {
-    for (const file of files) {
-      const reply = await window.pod.catalogFile(file, {kind: 'template'})
+    for (const item of batch) {
+      item.state = 'uploading'
+      const reply = await window.pod.catalogFile(item.file, {kind: 'template'})
       if (!reply.ok || !reply.value || typeof reply.value !== 'object' || typeof (reply.value as any).id !== 'string') {
         const failure = reply as unknown as {error?: string; code?: string; detail?: string}
         const reason = failure.detail || failure.code || failure.error || '未知错误'
-        templateImportWarnings.value.push(`${file.name}：素材上传失败（${reason}），请检查格式、大小和对象存储连接`)
+        item.state = 'failed'
+        item.error = reason
+        templateImportWarnings.value.push(`${item.file_name}：素材上传失败（${reason}），请检查格式、大小和对象存储连接`)
         continue
       }
-      const guessedColor = materialColor.value.trim() || colorForTemplateFile(file.name, productRecord.value)
-      materials.push({
+      const material: ProductMaterial = {
         asset_id: String((reply.value as any).id),
-        file_name: file.name,
-        kind: materialKind.value,
-        ...(guessedColor ? {color_code: guessedColor} : {}),
-        side: materialSide.value,
-        processing: materialKind.value === 'size' || materialKind.value === 'detail' ? 'original' : 'pending',
-        sort_no: materials.length,
-      })
-    }
-    if (materials.length !== productMaterials.value.length) {
-      if (await saveMaterialList(materials)) templateMessage.value = '商品素材已保存到服务器，可在下方模板中任意选图。'
-      else templateImportWarnings.value.push('图片已上传，但商品素材自动登记失败；请检查连接后重新上传或联系管理员。')
+        file_name: item.file_name,
+        kind: item.kind,
+        ...(item.color_code ? {color_code: item.color_code} : {}),
+        side: item.side,
+        processing: item.kind === 'size' || item.kind === 'detail' ? 'original' : 'pending',
+        sort_no: originalMaterials.length + uploadedMaterials.size,
+      }
+      item.asset = material
+      item.state = 'uploaded'
+      uploadedMaterials.set(item.key, material)
+      // 保持用户选择顺序，即使某张图片先上传完成，也不会改变最终素材顺序。
+      const materials = mergeProductMaterials(originalMaterials, batch.filter(upload => upload.asset).map(upload => upload.asset!))
+      if (await saveMaterialList(materials)) {
+        for (const upload of batch) {
+          if (upload.state === 'save_failed' && upload.asset) upload.state = 'uploaded'
+        }
+        templateMessage.value = `已上传并保存 ${uploadedMaterials.size} 张商品素材，可在下方模板中任意选图。`
+      } else {
+        item.state = 'save_failed'
+        item.error = '服务器未完成素材登记'
+        templateImportWarnings.value.push(`${item.file_name}：图片已上传，但商品素材登记失败；系统会保留图片并允许稍后重试。`)
+      }
     }
   } finally {
     materialUploading.value = false
   }
+}
+
+async function retryMaterialUpload(key: string): Promise<void> {
+  const item = materialUploads.value.find(upload => upload.key === key)
+  if (!item || materialUploading.value || !productRecord.value || !['failed', 'save_failed'].includes(item.state)) return
+  if (item.state === 'save_failed' && item.asset) {
+    materialUploading.value = true
+    item.state = 'uploading'
+    try {
+      if (await saveMaterialList(mergeProductMaterials(materialListForEdit(), [item.asset]))) {
+        item.state = 'uploaded'
+        item.error = undefined
+      } else {
+        item.state = 'save_failed'
+      }
+    } finally {
+      materialUploading.value = false
+    }
+    return
+  }
+  materialUploading.value = true
+  item.state = 'uploading'
+  item.error = undefined
+  try {
+    const reply = await window.pod.catalogFile(item.file, {kind: 'template'})
+    if (!reply.ok || !reply.value || typeof reply.value !== 'object' || typeof (reply.value as any).id !== 'string') {
+      const failure = reply as unknown as {error?: string; code?: string; detail?: string}
+      item.state = 'failed'
+      item.error = failure.detail || failure.error || failure.code || '未知错误'
+      return
+    }
+    item.asset = {
+      asset_id: String((reply.value as any).id), file_name: item.file_name, kind: item.kind,
+      ...(item.color_code ? {color_code: item.color_code} : {}), side: item.side,
+      processing: item.kind === 'size' || item.kind === 'detail' ? 'original' : 'pending', sort_no: productMaterials.value.length,
+    }
+    if (await saveMaterialList(mergeProductMaterials(materialListForEdit(), [item.asset]))) item.state = 'uploaded'
+    else { item.state = 'save_failed'; item.error = '服务器未完成素材登记' }
+  } finally {
+    materialUploading.value = false
+  }
+}
+
+function removeMaterialUpload(key: string): void {
+  const index = materialUploads.value.findIndex(upload => upload.key === key)
+  const item = index >= 0 ? materialUploads.value[index] : undefined
+  if (!item || item.asset || item.state === 'uploading') return
+  materialUploads.value.splice(index, 1)
 }
 
 function openMaterialEditor(index: number): void {
@@ -985,6 +1055,11 @@ function variantGeneralErrors(): CatalogFieldError[] {
 }
 
 function chooseProduct(key: string): void {
+  if (materialUploading.value) {
+    productMessage.value = '当前还有商品素材正在上传，请完成后再切换商品。'
+    return
+  }
+  materialUploads.value = []
   // 切换商品时关闭当前编辑器，但保留草稿；不能让上一个商品的编辑器继续显示。
   closeTemplateEditor(state, false)
   if (!selectCatalogKey(state, key)) return
@@ -1009,6 +1084,11 @@ function chooseProduct(key: string): void {
   syncDetailAndSizeText()
 }
 function newProduct(): void {
+  if (materialUploading.value) {
+    productMessage.value = '当前还有商品素材正在上传，请完成后再新建商品。'
+    return
+  }
+  materialUploads.value = []
   startNewProduct(state)
   productErrors.value = []
   productWarnings.value = []
@@ -1992,17 +2072,28 @@ function variantDraftSummary(): string {
                   <button type="button" :disabled="materialUploading" @click="openMaterialImagePicker"><Upload/>{{ materialUploading ? '上传中…' : '上传商品素材' }}</button>
                   <input ref="materialImageInput" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择商品素材" @change="uploadProductMaterials" />
                 </div>
-                 <div class="asset-save-state" :class="materialSaveState"><span>{{ materialSaveState==='saving' ? '正在自动保存到服务器' : materialSaveState==='pending' ? '等待自动同步' : '已自动保存到服务器' }}</span><span class="badge">{{ productMaterials.length }} 张素材</span></div>
+                  <div class="asset-save-state" :class="materialSaveState"><span>{{ materialSaveState==='saving' ? '正在自动保存到服务器' : materialSaveState==='pending' ? '等待自动同步' : '已自动保存到服务器' }}</span><span class="badge">{{ materialTotalCount }} 张素材<span v-if="materialPendingCount"> · {{ materialPendingCount }} 张处理中</span></span></div>
                  <p v-if="materialSaveError" class="asset-save-error" role="alert"><X/>{{ materialSaveError }}</p>
               </div>
-              <div v-if="productMaterials.length" class="asset-library-filter" aria-label="筛选商品素材">
-                <div class="asset-filter-tabs"><button type="button" :aria-pressed="materialFilter==='all'" @click="materialFilter='all'">全部 {{ productMaterials.length }}</button><button type="button" :aria-pressed="materialFilter==='model'" @click="materialFilter='model'">模特图</button><button type="button" :aria-pressed="materialFilter==='blank'" @click="materialFilter='blank'">光板图</button><button type="button" :aria-pressed="materialFilter==='size'" @click="materialFilter='size'">尺码图</button><button type="button" :aria-pressed="materialFilter==='detail'" @click="materialFilter='detail'">详情图</button></div>
+               <div v-if="productMaterials.length || materialUploads.length" class="asset-library-filter" aria-label="筛选商品素材">
+                 <div class="asset-filter-tabs"><button type="button" :aria-pressed="materialFilter==='all'" @click="materialFilter='all'">全部 {{ materialTotalCount }}</button><button type="button" :aria-pressed="materialFilter==='model'" @click="materialFilter='model'">模特图</button><button type="button" :aria-pressed="materialFilter==='blank'" @click="materialFilter='blank'">光板图</button><button type="button" :aria-pressed="materialFilter==='size'" @click="materialFilter='size'">尺码图</button><button type="button" :aria-pressed="materialFilter==='detail'" @click="materialFilter='detail'">详情图</button></div>
                 <input v-model="materialSearch" type="search" placeholder="搜索文件名或颜色" aria-label="搜索商品素材" />
-                <small v-if="visibleProductMaterials.length!==productMaterials.length">显示 {{ visibleProductMaterials.length }} 张</small>
+                 <small v-if="visibleProductMaterials.length!==productMaterials.length || visibleMaterialUploads.length!==materialUploads.length">显示 {{ visibleProductMaterials.length + visibleMaterialUploads.length }} 张</small>
               </div>
-              <div v-if="!productMaterials.length" class="asset-library-empty">暂无商品素材。先上传模特图、光板图或尺码图，再创建展示模板。</div>
-              <div v-else-if="!visibleProductMaterials.length" class="asset-library-empty">没有匹配的商品素材，请清空筛选或修改关键词。</div>
+               <div v-if="!productMaterials.length && !materialUploads.length" class="asset-library-empty">暂无商品素材。先上传模特图、光板图或尺码图，再创建展示模板。</div>
+               <div v-else-if="!visibleProductMaterials.length && !visibleMaterialUploads.length" class="asset-library-empty">没有匹配的商品素材，请清空筛选或修改关键词。</div>
               <div v-else class="asset-library-grid">
+                 <article v-for="upload in visibleMaterialUploads" :key="upload.key" class="asset-library-card asset-upload-card" :class="{uploaded: upload.state==='uploaded', failed: upload.state==='failed' || upload.state==='save_failed'}">
+                   <div class="asset-upload-preview">
+                     <AssetPreview v-if="upload.asset" :id="upload.asset.asset_id" :alt="`${materialKindLabel(upload.kind)} ${upload.file_name}`" />
+                     <div v-else class="asset-upload-status"><Upload :size="22"/><strong>{{ upload.state==='queued' ? '等待上传' : '上传中…' }}</strong><small>请稍候，完成后会自动显示图片</small></div>
+                   </div>
+                   <div><strong>{{ materialKindLabel(upload.kind) }} · {{ upload.color_code || '通用' }}</strong><small>{{ upload.file_name }} · {{ upload.side === 'front' ? '正面' : upload.side === 'back' ? '背面' : upload.side === 'pair' ? '正背同框' : '未指定面别' }} · {{ upload.state === 'failed' ? `上传失败：${upload.error || '未知错误'}` : upload.state === 'save_failed' ? '图片已上传，等待登记' : upload.state === 'uploaded' ? '已上传' : '正在处理' }}</small></div>
+                   <div v-if="upload.state==='failed' || upload.state==='save_failed'" class="asset-library-card-actions">
+                     <button type="button" class="material-card-action" :disabled="materialUploading" @click="retryMaterialUpload(upload.key)"><RotateCcw :size="15"/>重试</button>
+                     <button v-if="!upload.asset" type="button" class="material-card-action danger" :disabled="materialUploading" @click="removeMaterialUpload(upload.key)"><Trash2 :size="15"/>移除</button>
+                   </div>
+                 </article>
                 <article v-for="asset in visibleProductMaterials" :key="asset.asset_id" class="asset-library-card">
                   <AssetPreview :id="asset.asset_id" :alt="`${materialKindLabel(asset.kind)} ${asset.file_name}`" />
                   <div><strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong><small>{{ asset.file_name }} · {{ asset.side === 'front' ? '正面' : asset.side === 'back' ? '背面' : asset.side === 'pair' ? '正背同框' : '未指定面别' }} · {{ asset.processing === 'original' ? '原样保留' : asset.processing === 'print' ? '需要贴图' : '待确认' }}</small></div>
@@ -2330,6 +2421,14 @@ function variantDraftSummary(): string {
 .asset-library-grid {display:grid;grid-template-columns:repeat(auto-fill,200px);justify-content:start;gap:16px}
 .asset-library-card {width:200px;min-width:0;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--cockpit-input);box-shadow:0 4px 14px rgba(0,0,0,.12)}
 .asset-library-card .asset-preview {aspect-ratio:1;background:#fff;min-height:200px}
+.asset-upload-card {border-color:color-mix(in srgb,var(--cockpit-danger) 72%,var(--line));transition:border-color .18s ease,box-shadow .18s ease}
+.asset-upload-card.uploaded {border-color:color-mix(in srgb,var(--accent) 62%,var(--line))}
+.asset-upload-card.failed {border-color:var(--cockpit-danger);box-shadow:0 0 0 1px color-mix(in srgb,var(--cockpit-danger) 22%,transparent)}
+.asset-upload-preview {position:relative;display:grid;place-items:center;aspect-ratio:1;min-height:200px;background:color-mix(in srgb,var(--cockpit-danger) 5%,var(--cockpit-input));color:var(--cockpit-danger)}
+.asset-upload-preview>.asset-preview {position:absolute;inset:0}
+.asset-upload-status {display:grid;place-items:center;gap:8px;padding:20px;text-align:center}
+.asset-upload-status strong {font-size:13px;color:var(--cockpit-text)}
+.asset-upload-status small {min-height:0;color:var(--muted);font-size:11px}
 .asset-library-card>div:not(.asset-library-card-actions) {padding:11px 12px;min-width:0}
 .asset-library-card strong {display:block;font-size:13px;line-height:1.4;min-height:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .asset-library-card small {display:block;margin-top:5px;color:var(--muted);font-size:11px;line-height:1.45;min-height:32px;overflow:hidden;white-space:normal;overflow-wrap:anywhere}

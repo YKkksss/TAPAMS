@@ -173,6 +173,7 @@ func (s *Service) materializeBytes(ctx context.Context, sc *identity.Scope, obje
 	if err != nil || int64(len(data)) > s.store.MaxObjectBytes() {
 		return Asset{}, ErrInvalidImage
 	}
+	digest := sha256.Sum256(data)
 	org := sc.OrganizationID()
 	assetID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(org.String()+":"+objectKey))
 	existing, err := sc.Queries().GetAssetObject(ctx, db.GetAssetObjectParams{OrgID: pgtype.UUID{Bytes: org, Valid: true}, ID: pgtype.UUID{Bytes: assetID, Valid: true}})
@@ -183,10 +184,18 @@ func (s *Service) materializeBytes(ctx context.Context, sc *identity.Scope, obje
 		if existing.ObjectKey != objectKey {
 			return Asset{}, ErrConflict
 		}
+		// 旧版本在格式核验失败后可能留下 pending 记录，记录中的哈希、
+		// MIME 和大小对应原始 WebP/AVIF。重试时删除旧元数据并重新登记，
+		// 否则 CompleteAsset 会把已经转成 PNG 的对象误判为完整性错误。
+		if existing.State == "pending" && (existing.SizeBytes.Int64 != int64(len(data)) || existing.MimeType.String != contentType || !equalBytes(existing.Sha256, digest[:])) {
+			if deleteErr := sc.Queries().DeletePendingAsset(ctx, db.DeletePendingAssetParams{OrgID: pgtype.UUID{Bytes: org, Valid: true}, ID: pgtype.UUID{Bytes: assetID, Valid: true}}); deleteErr != nil {
+				return Asset{}, deleteErr
+			}
+			err = pgx.ErrNoRows
+		}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return Asset{}, err
 	}
-	digest := sha256.Sum256(data)
 	if err != nil {
 		_, createErr := sc.Queries().CreateAsset(ctx, db.CreateAssetParams{
 			ID: pgtype.UUID{Bytes: assetID, Valid: true}, OrgID: pgtype.UUID{Bytes: org, Valid: true},

@@ -1,10 +1,48 @@
 const {createExecutor} = require('./executor.cjs');
 const {createFiles} = require('./files.cjs');
+const sharp = require('sharp');
 const path = require('node:path');
 const {preview} = require('./classify.cjs');
 const {createImageCache} = require('./image-cache.cjs');
 const {createSourcing} = require('./sourcing.cjs');
 const {subscribe} = require('./events.cjs');
+
+const directPreviewMimes = new Set(['image/png','image/jpeg']);
+const supportedPreviewMimes = new Set([
+  'image/png','image/jpeg','image/jpg','image/webp','image/avif','image/gif',
+  'image/bmp','image/tiff','image/svg+xml','image/heic','image/heif'
+]);
+
+function previewMime(mimeType) {
+  return String(mimeType || '').toLowerCase().split(';',1)[0];
+}
+
+function validPreviewMime(mimeType) {
+  return supportedPreviewMimes.has(previewMime(mimeType));
+}
+
+async function normalizeDesktopImage(data, mimeType) {
+  const mime = previewMime(mimeType);
+  if (directPreviewMimes.has(mime)) return {data, mime};
+  const converted = await sharp(data, {animated:false, limitInputPixels:32000000})
+    .png()
+    .toBuffer();
+  if (!converted.length) throw Error('integrity');
+  return {data:converted, mime:'image/png'};
+}
+
+async function decodeDesktopImage(data, mimeType) {
+  const {nativeImage} = require('electron');
+  const mime = previewMime(mimeType);
+  if (directPreviewMimes.has(mime)) {
+    const image = nativeImage.createFromBuffer(data);
+    if (!image.isEmpty()) return image;
+  }
+  const normalized = await normalizeDesktopImage(data, mime);
+  const image = nativeImage.createFromBuffer(normalized.data);
+  if (image.isEmpty()) throw Error('integrity');
+  return image;
+}
 
 function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,transport,cacheOptions,heartbeatMs=30000}) {
   const controller = new AbortController();
@@ -40,7 +78,7 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
     const {id}=meta;
     if (meta.state !== 'ready' || !['template','print_art','source','main','sku','detail'].includes(meta.kind) ||
         !/^[a-f0-9]{64}$/.test(meta.sha256) || !Number.isSafeInteger(meta.size_bytes) || meta.size_bytes<=0 ||
-        !['image/png','image/jpeg','image/webp'].includes(meta.mime_type) ||
+        !validPreviewMime(meta.mime_type) ||
         !(meta.width_px > 0 && meta.height_px > 0 && meta.width_px*meta.height_px <= 32000000)) {
       throw Error('integrity');
     }
@@ -49,8 +87,7 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
       const bytes=meta.kind==='template'
         ? await disk.get(meta,'raw',()=>receive(signal),epoch)
         : await receive(signal);
-      const image = require('electron').nativeImage.createFromBuffer(bytes);
-      if (image.isEmpty()) throw Error('integrity');
+      const image = await decodeDesktopImage(bytes,meta.mime_type);
       return Buffer.from(preview(image,384));
     },epoch);
     return thumbnail.toString();
@@ -60,11 +97,12 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
     const meta=metadata.get(id) || await api('/assets/'+id);
     if (meta?.id!==id || meta.state!=='ready' || epoch!==disk.revision) throw Error('invalid');
     if (original) {
-      if (!['print_art','source'].includes(meta.kind) || !['image/png','image/jpeg','image/webp'].includes(meta.mime_type)
+      if (!['print_art','source'].includes(meta.kind) || !validPreviewMime(meta.mime_type)
         || !(meta.width_px>0 && meta.height_px>0 && meta.width_px*meta.height_px<=32000000)) throw Error('invalid');
       const receive=createFiles({api,signal,storageOrigin,transport,source:{preview:true,job:{id,meta}}});
       const bytes=await disk.get(meta,'raw',()=>receive(signal),epoch);
-      return 'data:'+meta.mime_type+';base64,'+bytes.toString('base64');
+      const normalized=await normalizeDesktopImage(bytes,meta.mime_type);
+      return 'data:'+normalized.mime+';base64,'+normalized.data.toString('base64');
     }
     const key=[id,meta.sha256,meta.size_bytes].join(':');
     if (thumbnails.has(key)) return thumbnails.get(key);
@@ -157,4 +195,4 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
     signal
   };
 }
-module.exports = {startRuntime};
+module.exports = {startRuntime, normalizeDesktopImage};

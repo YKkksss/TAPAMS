@@ -2092,6 +2092,17 @@ function variantDraftSummary(): string {
 .catalog label {display:flex;flex-direction:column;gap:5px;font-size:13px;min-width:0}
 .catalog label > span {color:var(--muted)}
 .catalog label b {color:var(--cockpit-danger);font-weight:600}
+.catalog .material-edit-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 14px;align-content:start}
+.catalog .material-edit-grid label {display:grid;grid-template-rows:auto 42px;gap:7px;align-content:start;min-width:0}
+.catalog .material-edit-grid label:first-child {grid-column:1/-1}
+.catalog .material-edit-grid label > span {display:block;color:var(--cockpit-text);font-size:12px;font-weight:600;line-height:1.35}
+.catalog .material-edit-grid input,.catalog .material-edit-grid select {height:42px;width:100%;padding:0 12px;border:1px solid color-mix(in srgb,var(--accent) 18%,var(--line));border-radius:8px;background:var(--cockpit-input);color:var(--cockpit-text);box-shadow:inset 0 1px 0 rgba(255,255,255,.025);outline:none;transition:border-color .15s,box-shadow .15s,background-color .15s}
+.catalog .material-edit-grid input::placeholder {color:var(--muted)}
+.catalog .material-edit-grid select {appearance:none;padding-right:36px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='m4 6 4 4 4-4' stroke='%2367ddd5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;background-size:16px}
+.catalog .material-edit-grid input:hover,.catalog .material-edit-grid select:hover {border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background-color:color-mix(in srgb,var(--cockpit-input) 88%,var(--accent))}
+.catalog .material-edit-grid input:focus,.catalog .material-edit-grid select:focus {border-color:var(--accent);box-shadow:0 0 0 3px var(--soft);background-color:var(--cockpit-input)}
+.catalog .material-dialog-help {margin:18px 0 0;color:var(--muted);font-size:12px;line-height:1.55}
+.catalog .material-dialog-actions {min-height:64px}
 .catalog .check {flex-direction:row;align-items:center;gap:6px;color:inherit}
 .catalog .check input {width:16px;height:16px;padding:0;accent-color:var(--accent)}
 .catalog-layout {display:grid;grid-template-columns:minmax(210px,250px) minmax(0,1fr);gap:22px;align-items:start}

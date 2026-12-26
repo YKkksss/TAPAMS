@@ -21,6 +21,8 @@ import (
 
 	_ "github.com/gen2brain/avif"
 	"github.com/google/uuid"
+	_ "golang.org/x/image/bmp"
+	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
 
 	"tapams/server/internal/assets"
@@ -198,7 +200,7 @@ func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value
 func normalizeExtractionImage(data []byte) ([]byte, int, int, error) {
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("图片无法解码（支持 PNG、JPEG、WebP、GIF、AVIF）：%w", err)
+		return nil, 0, 0, fmt.Errorf("图片无法解码（支持 PNG、JPEG、WebP、GIF、BMP、TIFF、AVIF）：%w", err)
 	}
 	if img.Bounds().Dx() <= 0 || img.Bounds().Dy() <= 0 || img.Bounds().Dx() > 32000 || img.Bounds().Dy() > 32000 {
 		return nil, 0, 0, errors.New("图片尺寸超出支持范围")

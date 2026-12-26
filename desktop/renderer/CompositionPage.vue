@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {record,validShop,type DraftSKU} from './catalog/tk'
 import {previewListing,titleCandidates,description} from './catalog/listing'
-import {computed,onMounted,ref,watch} from 'vue'
+import {computed,nextTick,onMounted,ref,watch} from 'vue'
 import {Layers,Download,RefreshCw,Image,RotateCcw,Send,Search,Store,CheckSquare} from '@lucide/vue'
 import AssetPreview from './AssetPreview.vue'
 import type {CollectBoxItem,Design,Profile,Publication,Shop} from './model'
@@ -123,8 +123,19 @@ watch(item,v=>{
 let seq=0
 watch([item,color,side,colors,()=>edit.value?.adjust,()=>edit.value?.adjustments],()=>{preview.value=undefined;seq++},{deep:true,flush:'post'})
 watch(colors,()=>{if(!colors.value.includes(color.value))color.value=colors.value[0]||''},{deep:true})
+const oldRegions=ref<{key:string;items:RegionAdjustment[]}>()
+function backupRegions(){
+ if(edit.value&&item.value)oldRegions.value={key:item.value.key,items:JSON.parse(JSON.stringify(edit.value.adjustments))}
+}
+function undoRegions(){
+ if(edit.value&&item.value&&oldRegions.value?.key===item.value.key){
+  edit.value.adjustments=oldRegions.value.items
+  oldRegions.value=undefined
+ }
+}
 function resetRegionAdjustments():void {
  if(!item.value||!edit.value)return
+ backupRegions()
  edit.value.adjustments=defaultRegionAdjustments(item.value.template)
 }
 function copyRegionAdjustment(index:number, scope:'same-side'|'all'):void {
@@ -135,6 +146,7 @@ function copyRegionAdjustment(index:number, scope:'same-side'|'all'):void {
  if(!targets.length){notice.value='没有找到可复制的其他可印区。';return}
  if(!window.confirm('将覆盖另外 '+targets.length+' 个区域的位置和尺寸，继续吗？'))return
  const placement={...source.placement}
+ backupRegions()
  targets.forEach(target=>{target.placement={...placement}})
  notice.value=`已复制到 ${targets.length} 个${scope==='all'?'可印区':'同面可印区'}，请检查不同版型的边界。`
 }
@@ -340,8 +352,35 @@ function cloneDraft(d:Draft):Draft{
  for(const row of d.skus)copy.overrides[row.sku]??={}
  return copy
 }
+const groupColor=ref(''),rowPrice=ref(''),rowStock=ref<number|string>('')
+const filteredSkus=computed(()=>editing.value?.skus.filter(row=>(!groupColor.value||row.color_code===groupColor.value)&&row.sku.toLowerCase().includes(skuSearch.value.trim().toLowerCase()))||[])
+function applyRows(){
+ const values=editing.value?.overrides
+ if(!values)return
+ for(const row of filteredSkus.value){
+  if(rowPrice.value)values[row.sku].price=rowPrice.value
+  if(rowStock.value!=='')values[row.sku].stock=Number(rowStock.value)
+ }
+ rowPrice.value='';rowStock.value=''
+}
+function range(d:Draft){
+ const prices=d.skus.map(row=>Number(d.overrides?.[row.sku]?.price||d.base.style.price))
+ const min=Math.min(...prices),max=Math.max(...prices)
+ return !prices.length?'未定价':(min===max?min:min+' ~ '+max)+' '+d.base.style.currency
+}
+let scrollState:{element:Element;top:number}[]=[]
+function leaveEdit(){
+ editing.value=undefined
+ void nextTick(()=>{for(const s of scrollState)s.element.scrollTop=s.top})
+}
 function startEdit(d:Draft){
+ const ancestors=[]
+ let element:Element|null=document.querySelector('.compose')
+ while(element){ancestors.push({element,top:element.scrollTop});element=element.parentElement}
+ if(!editing.value)scrollState=ancestors
+ void nextTick(()=>document.querySelector('.revision')?.scrollIntoView({block:'start'}))
  editing.value=cloneDraft(d);skuSearch.value='';publishDrafts.value=[]
+ groupColor.value='';rowPrice.value='';rowStock.value=''
 }
 async function saveRevision(d:Draft){
  const overrides=Object.fromEntries(Object.entries(d.overrides||{}).map(([k,v])=>[k,{price:v.price?String(v.price):undefined,stock:String(v.stock)===''?undefined:v.stock}]))
@@ -357,17 +396,32 @@ function finishEdit(mode:string){
  const next=matches.value.slice(matches.value.findIndex(row=>row.id===d.id)+1).find(row=>!locked(row))
  void run(async()=>{
   try{await saveRevision(d)}catch{throw Error('保存未确认，请核对价格、库存或刷新稿件版本。')}
-  editing.value=undefined
+  if(mode==='save'||(mode==='next'&&!next))leaveEdit()
+  else if(mode==='shops')editing.value=undefined
   if(mode==='next'&&next)startEdit(next)
   if(mode==='shops')openPublish(d)
   notice.value='已保存修订 v'+d.revision
  })
 }
+const bulkUndo=ref<Draft[]>([])
+async function revertBatch(){
+ if(!window.confirm('将为 '+bulkUndo.value.length+' 份发布稿新增修订以恢复原价和库存，继续吗？'))return
+ for(const old of bulkUndo.value.slice()){
+  const current=drafts.value.find(d=>d.id===old.id)
+  if(!current||locked(current)||current.revision!==(old.revision||1)+1)continue
+  try{
+   await saveRevision({...old,revision:current.revision})
+   bulkUndo.value=bulkUndo.value.filter(d=>d.id!==old.id)
+  }catch{continue}
+ }
+ notice.value=bulkUndo.value.length?'部分稿件已锁定或版本变更，未覆盖':'已另存修订并恢复原价和库存'
+}
 async function bulkEdit(){
  const selected=drafts.value.filter(d=>selectedDraftIDs.value.includes(d.id))
  const rows=selected.filter(d=>!locked(d))
- if(!rows.length||new Set(rows.map(d=>d.base.style.currency)).size!==1)throw Error('请选择同一币种、未锁定的发布稿')
+ if(!rows.length||new Set(rows.map(d=>[d.base.style.currency,record(d.base.style.attributes?.miaoshou_metadata).cid].join(':'))).size!==1)throw Error('请选择同类目、同币种的可编辑发布稿')
  if(!window.confirm('更新 '+rows.length+' 份稿件，跳过 '+(selected.length-rows.length)+' 份锁定稿。保留已有单行修改。'))return
+ bulkUndo.value=[]
  let count=0
  for(const row of rows){
   const d=cloneDraft(row)
@@ -375,7 +429,7 @@ async function bulkEdit(){
    if(batchPrice.value&&!v.price)v.price=String(batchPrice.value)
    if(batchStock.value!==''&&v.stock==null)v.stock=Number(batchStock.value)
   }
-  try{await saveRevision(d);toggleDraftSelection(row.id);count++}catch{continue}
+  try{await saveRevision(d);bulkUndo.value.push(row);toggleDraftSelection(row.id);count++}catch{continue}
  }
  notice.value='已保存 '+count+' 份，其余保留选中，请核对版本与锁定状态'
 }
@@ -445,6 +499,7 @@ async function revise(d:Draft){
  <label>垂直 {{edit.adjust.y}}%<input type="range" min="-50" max="50" v-model.number="edit.adjust.y"></label>
  <label>大小 {{edit.adjust.scale}}%<input type="range" min="10" max="200" v-model.number="edit.adjust.scale"></label>
   <section v-if="edit.adjustments.length" class="region-adjustments" aria-label="逐区微调">
+   <button v-if="oldRegions?.key===item.key" type="button" @click="undoRegions"><RotateCcw :size="14"/>撤销区域修改</button>
    <div class="line"><b>逐区微调</b><button type="button" class="link-button" @click="resetRegionAdjustments"><RotateCcw :size="14"/>恢复模板默认</button></div>
    <small>只影响选中的槽位、面别和颜色，不会改动商品模板源文件。</small>
     <div v-for="(region, regionIndex) in edit.adjustments" :key="`${region.slot_key}-${region.side}-${region.region_index}-${region.color_code||''}`" class="region-adjustment">
@@ -469,21 +524,25 @@ async function revise(d:Draft){
  <label>商品描述<textarea required rows="4" maxlength="10000" v-model="editing.description_th"/></label>
  <div class="tiles"><label v-for="image in editing.images.filter(i=>i.kind==='main')" :key="image.asset_id"><AssetPreview :id="image.asset_id" alt="展示图"/><input type="radio" v-model="editing.cover" :value="image.asset_id">主图</label></div>
  <div class="bar"><label>包裹重量（克）<input required type="number" min="1" max="100000" v-model.number="editing.weight_g"></label><label>筛选 SKU<input type="search" v-model="skuSearch"></label></div>
- <div class="sku-lines"><div class="bar" v-for="v in editing.skus.filter(row=>row.sku.includes(skuSearch))" :key="v.sku"><strong>{{v.sku}}</strong>
+ <div class="bar"><select aria-label="按颜色筛选" v-model="groupColor"><option value="">全部颜色</option><option v-for="code in new Set(editing.skus.map(s=>s.color_code))" :key="code">{{code}}</option></select>
+ <input v-model.trim="rowPrice" placeholder="统一售价" inputmode="decimal"><input type="number" min="0" placeholder="统一库存" v-model.number="rowStock">
+ <button type="button" :disabled="!filteredSkus.length||(!rowPrice&&rowStock==='')" @click="applyRows">应用到 {{filteredSkus.length}} 个 SKU</button></div>
+ <div class="sku-lines"><div class="bar" v-for="v in filteredSkus" :key="v.sku"><strong>{{v.sku}}</strong>
  <label>售价 {{editing.base.style.currency}}<input inputmode="decimal" :placeholder="String(editing.base.style.price)" v-model="editing.overrides[v.sku].price"></label>
  <label>库存<input type="number" min="0" :placeholder="String(record(editing.base.style.attributes?.miaoshou_metadata).stock??'未设置')" v-model.number="editing.overrides[v.sku].stock"></label></div></div>
- <div class="bar"><button type="button" @click="editing=undefined">放弃修改</button><button type="submit">保存本稿</button><button type="button" @click="finishEdit('next')">保存并下一份</button><button class="primary" type="button" @click="finishEdit('shops')">保存并选店</button></div>
+ <div class="bar"><button type="button" @click="leaveEdit">放弃修改</button><button type="submit">保存本稿</button><button type="button" @click="finishEdit('next')">保存并下一份</button><button class="primary" type="button" @click="finishEdit('shops')">保存并选店</button></div>
  </fieldset>
  </form>
  <template v-else>
  <div class="bar"><input type="search" v-model="search" placeholder="完整 SKU、印花编号、商品、店铺或稿号" aria-label="查找发布稿" size="34"><select v-model="draftFilter" aria-label="发布稿结果筛选"><option value="all">全部结果</option><option value="unpublished">未投店</option><option value="pending">进行中</option><option value="failed">失败或待核实</option><option value="completed">已完成</option></select><small>{{matches.length}} 份 · 已选 {{selectedDraftIDs.length}} 份</small><button :disabled="busy||!selectedDraftIDs.length" @click="openSelectedPublish"><Store :size="16"/>批量选择店铺</button><a href="#/inbox">打开任务中心</a></div>
+ <button v-if="bulkUndo.length" :disabled="busy" @click="run(revertBatch)"><RotateCcw :size="14"/>撤销上次批量修改</button>
  <div v-if="selectedDraftIDs.length" class="bar"><input aria-label="统一售价" inputmode="decimal" v-model="batchPrice" placeholder="统一售价"><input aria-label="统一库存" type="number" min="0" v-model.number="batchStock" placeholder="统一库存"><button :disabled="busy||(!batchPrice&&batchStock==='')" @click="run(bulkEdit)">批量修改</button></div>
  <p v-if="!matches.length&&!busy">{{search?'没有匹配的发布稿':'暂无发布稿'}}</p>
  <section v-if="collectBoxItems.length" class="collect-box-status" aria-label="妙手采集箱记录"><div class="bar"><b>妙手采集箱记录</b><small>最近 {{collectBoxItems.length}} 条</small></div><div class="collect-box-grid"><div v-for="item in collectBoxItems.slice(0,20)" :key="item.id" class="collect-box-row"><span>{{item.draft_id.slice(0,8)}} · 店铺 {{item.shop_id.slice(0,8)}}</span><strong :class="{ready:item.state==='created',blocked:['failed','uncertain'].includes(item.state)}">{{collectBoxStateLabels[item.state]||item.state}}</strong><small v-if="item.detail_id">详情 {{item.detail_id}}</small><small v-if="item.last_error" class="blocked">{{item.last_error}}</small></div></div></section>
  <details v-for="d in matches" :key="d.id" class="draft">
- <summary><AssetPreview v-if="main(d)" :id="main(d)!.asset_id" alt="主图"/>{{d.base.name}} · {{d.print_code}} · {{d.base.template_name}} v{{d.base.template_version}} · 修订 {{d.revision||1}} · 稿号 {{d.id.slice(0,8)}} · {{d.skus.length}} SKU</summary>
+ <summary><AssetPreview v-if="main(d)" :id="main(d)!.asset_id" alt="主图"/>{{d.base.name}} · {{d.print_code}} · {{d.base.template_name}} v{{d.base.template_version}} · 修订 {{d.revision||1}} · 稿号 {{d.id.slice(0,8)}} · {{d.skus.length}} SKU · {{range(d)}}</summary>
  <div class="bar"><label class="draft-pick"><input type="checkbox" :checked="selectedDraftIDs.includes(d.id)" @change="toggleDraftSelection(d.id)"/>批量选择</label><button :disabled="busy||locked(d)" @click="startEdit(d)">编辑本稿</button><b>{{d.title_th}}</b><button :disabled="busy" @click="run(()=>revise(d))"><Layers :size="16"/>微调另存</button><button :disabled="busy" @click="run(()=>download(d.id))"><Download :size="16"/>导出资料包</button><button class="primary" :disabled="busy" @click="openPublish(d)"><Send :size="16"/>选店预检</button></div>
- <p>{{d.description_th}}</p><small>{{d.base.style.price}} {{d.base.style.currency}} · {{d.weight_g??d.base.style.weight_g}} g</small>
+ <p>{{d.description_th}}</p><small>{{range(d)}} · {{d.weight_g??d.base.style.weight_g}} g</small>
  <div class="draft-meta"><span>详情：{{d.product_detail?.title||'未维护'}}</span><span>尺码：{{d.size_chart?.rows?.length||0}} 行</span><span>历史投店：{{draftPublications(d).length?`${draftPublications(d).filter(row=>row.state==='published').length}/${draftPublications(d).length} 已完成`:'未投店'}}</span></div>
  <div class="tiles"><div v-for="img in d.images" :key="img.asset_id"><AssetPreview :id="img.asset_id" alt="发布图片"/>{{img.kind==='main'?'主图':img.kind==='detail'?'详情':'SKU'}} {{img.color_code}} {{img.transform.side==='front'?'正面':'背面'}}{{img.transform.fallback?' · 复用':''}}</div></div>
  <p>{{d.skus.map(s=>s.sku).join(' · ')}}</p></details>

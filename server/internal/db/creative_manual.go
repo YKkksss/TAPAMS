@@ -212,6 +212,23 @@ type CreativeWork struct {
 	Epoch                    int64
 }
 
+// SaveExtractionAnalysis 保存一次抠图前置分析，无论成功还是失败都保留记录，
+// 便于任务中心解释失败原因以及后续重试时定位问题。
+func (q *Queries) SaveExtractionAnalysis(ctx context.Context, org, source, asset uuid.UUID, productID, layout, status string, analysis []byte, reason, model, promptVersion string, width, height int) error {
+	if layout == "" {
+		layout = "unknown"
+	}
+	if status == "" {
+		status = "failed"
+	}
+	_, err := q.db.Exec(ctx, `
+INSERT INTO app.extraction_analyses
+ (id,org_id,source_id,asset_id,product_id,layout,status,analysis,reason,model,prompt_version,width_px,height_px)
+VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8::text,'')::jsonb,NULLIF($9::text,''),$10,$11,NULLIF($12::int,0),NULLIF($13::int,0))`,
+		uuid.New(), org, source, asset, productID, layout, status, string(analysis), reason, model, promptVersion, width, height)
+	return err
+}
+
 // 执行上限为 18 分钟。超时通常意味着进程被中断，不能假设供应商未扣费。
 func (q *Queries) ExpirePaidCreative(ctx context.Context, org uuid.UUID) (uuid.UUID, error) {
 	var batch uuid.UUID

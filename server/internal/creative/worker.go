@@ -25,7 +25,9 @@ import (
 type Provider interface {
 	Render(context.Context, Settings, db.CreativeInput, []image.Image) ([]image.Image, error)
 }
+
 var ErrReferenceAsset = errors.New("参考图资产不可读")
+
 func within(ctx context.Context, pool *pgxpool.Pool, org uuid.UUID, fn func(*db.Queries) error) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		q := db.New(tx)
@@ -135,6 +137,66 @@ type outputFile struct {
 	alpha bool
 }
 
+// transparentBounds 根据最终 PNG 的非透明像素重新计算内容边界。AI 返回的画布
+// 经常带有透明留白，记录这个边界后，后续贴图可以使用真实印花尺寸而不是整张画布。
+func transparentBounds(img image.Image) (bbox [4]float64, visible, hasPartialAlpha bool) {
+	b := img.Bounds()
+	minX, minY, maxX, maxY := b.Max.X, b.Max.Y, b.Min.X, b.Min.Y
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			_, _, _, a := img.At(x, y).RGBA()
+			if a != 0 {
+				visible = true
+				if x < minX {
+					minX = x
+				}
+				if y < minY {
+					minY = y
+				}
+				if x+1 > maxX {
+					maxX = x + 1
+				}
+				if y+1 > maxY {
+					maxY = y + 1
+				}
+			}
+			if a != 65535 {
+				hasPartialAlpha = true
+			}
+		}
+	}
+	if !visible || b.Dx() <= 0 || b.Dy() <= 0 {
+		return [4]float64{}, false, hasPartialAlpha
+	}
+	bbox = [4]float64{
+		float64(minX-b.Min.X) / float64(b.Dx()),
+		float64(minY-b.Min.Y) / float64(b.Dy()),
+		float64(maxX-minX) / float64(b.Dx()),
+		float64(maxY-minY) / float64(b.Dy()),
+	}
+	return bbox, true, hasPartialAlpha
+}
+
+func correctPlacement(raw json.RawMessage, bbox [4]float64) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var value map[string]any
+	if json.Unmarshal(raw, &value) != nil {
+		return raw
+	}
+	value["transparent_bbox"] = map[string]float64{"x": bbox[0], "y": bbox[1], "width": bbox[2], "height": bbox[3]}
+	value["boundary_correction"] = map[string]any{
+		"method":  "alpha_nontransparent_bounds",
+		"applied": true,
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return raw
+	}
+	return encoded
+}
+
 func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, provider Provider, w db.CreativeWork) error {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(parent, 18*time.Minute)
@@ -202,6 +264,10 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 			} else if img.Bounds().Dx() != resultWidth || img.Bounds().Dy() != resultHeight {
 				return Invalid
 			}
+			alphaBBox, visible, alpha := transparentBounds(img)
+			if !visible || alphaBBox[2] <= 0 || alphaBBox[3] <= 0 || alphaBBox[2]*alphaBBox[3] < 0.0001 {
+				return Invalid
+			}
 			var data bytes.Buffer
 			if err = png.Encode(&data, img); err != nil {
 				return err
@@ -210,19 +276,11 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 			if len(w.Input.Faces) > 0 {
 				f = w.Input.Faces[i]
 			}
+			if s.Mode == "extract" {
+				f.Placement = correctPlacement(f.Placement, alphaBBox)
+			}
 			f.Asset = uuid.New()
 			key := w.Org.String() + "/print_art/" + f.Asset.String() + ".png"
-			visible, alpha := false, false
-			for y := 0; y < resultHeight && !(visible && alpha); y++ {
-				for x := 0; x < resultWidth; x++ {
-					_, _, _, a := img.At(x, y).RGBA()
-					visible = visible || a != 0
-					alpha = alpha || a != 65535
-				}
-			}
-			if !visible {
-				return Invalid
-			}
 			if err = store.SavePNG(ctx, key, data.Bytes()); err != nil {
 				return err
 			}

@@ -6,7 +6,7 @@ COPY cmd ./cmd
 COPY db ./db
 COPY internal ./internal
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    go build -mod=readonly -trimpath -o /out/ ./cmd/...
+    go build -mod=readonly -tags nodynamic -trimpath -o /out/ ./cmd/...
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/

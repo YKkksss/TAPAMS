@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"net/http"
 	"testing"
 )
 
@@ -22,9 +23,9 @@ func TestBuildPlacementUsesGarmentRelativeCoordinates(t *testing.T) {
 		t.Fatal(err)
 	}
 	var value struct {
-		Available       bool                   `json:"available"`
-		GarmentRelative map[string]float64     `json:"garment_relative"`
-		CoordinateSpace string                 `json:"coordinate_space"`
+		Available       bool               `json:"available"`
+		GarmentRelative map[string]float64 `json:"garment_relative"`
+		CoordinateSpace string             `json:"coordinate_space"`
 	}
 	if err := json.Unmarshal(placement, &value); err != nil {
 		t.Fatal(err)
@@ -43,6 +44,48 @@ func TestValidateExtractionAnalysisRequiresTwoPanelsForFrontBack(t *testing.T) {
 	}}}
 	if err := validateExtractionAnalysis(value); err == nil {
 		t.Fatal("正反面分析缺少第二个区域时应拒绝自动拆图")
+	}
+}
+
+func TestValidateExtractionAnalysisRejectsPrintOutsideGarment(t *testing.T) {
+	value := extractionAnalysis{Layout: "single", Panels: []analysisPanel{{
+		PanelBBox: []float64{0, 0, 1, 1}, GarmentBBox: []float64{0.2, 0.2, 0.5, 0.5},
+		PrintBBox: []float64{0.8, 0.8, 0.1, 0.1}, Confidence: 0.9,
+	}}}
+	if err := validateExtractionAnalysis(value); err == nil {
+		t.Fatal("印花超出衣服区域时应拒绝自动处理")
+	}
+}
+
+func TestValidateExtractionAnalysisRejectsOverlappingPanelsAndLowConfidence(t *testing.T) {
+	base := analysisPanel{GarmentBBox: []float64{0, 0, 1, 1}, PrintBBox: []float64{0.2, 0.2, 0.2, 0.2}}
+	value := extractionAnalysis{Layout: "multi_panel", Panels: []analysisPanel{
+		{Surface: "front", PanelBBox: []float64{0, 0, 0.7, 1}, GarmentBBox: base.GarmentBBox, PrintBBox: base.PrintBBox, Confidence: 0.9},
+		{Surface: "back", PanelBBox: []float64{0.4, 0, 0.6, 1}, GarmentBBox: base.GarmentBBox, PrintBBox: base.PrintBBox, Confidence: 0.9},
+	}}
+	if err := validateExtractionAnalysis(value); err == nil {
+		t.Fatal("明显重叠的展示区域应拒绝")
+	}
+	value.Panels[1].PanelBBox = []float64{0.7, 0, 0.3, 1}
+	value.Panels[1].Confidence = 0.4
+	if err := validateExtractionAnalysis(value); err == nil {
+		t.Fatal("低置信度区域应拒绝自动处理")
+	}
+}
+
+func TestNormalizeExtractionImageAlwaysReturnsPNG(t *testing.T) {
+	var input bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 4, 3))
+	img.Set(1, 1, color.RGBA{R: 255, A: 200})
+	if err := png.Encode(&input, img); err != nil {
+		t.Fatal(err)
+	}
+	out, width, height, err := normalizeExtractionImage(input.Bytes())
+	if err != nil || width != 4 || height != 3 {
+		t.Fatalf("PNG 标准化失败: %d×%d, %v", width, height, err)
+	}
+	if got := http.DetectContentType(out); got != "image/png" {
+		t.Fatalf("标准化结果不是 PNG: %s", got)
 	}
 }
 

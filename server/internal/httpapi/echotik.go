@@ -392,13 +392,12 @@ func createSourceExtraction(ctx context.Context, sc *identity.Scope, assetServic
 	if err != nil || len(data) == 0 || len(data) > 64*1024*1024 {
 		return uuid.Nil, errors.New("商品图片大小无效")
 	}
-	mimeType := http.DetectContentType(data)
-	if mimeType == "application/octet-stream" && len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
-		mimeType = "image/webp"
+	// 先在服务端统一转换为 PNG，覆盖 PNG/JPEG/WebP/GIF/AVIF 等常见格式。
+	data, _, _, err = normalizeExtractionImage(data)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("商品图片格式不支持：%w", err)
 	}
-	if mimeType != "image/png" && mimeType != "image/jpeg" && mimeType != "image/webp" {
-		return uuid.Nil, errors.New("商品图片格式不支持")
-	}
+	mimeType := "image/png"
 	hash := sha256.Sum256(data)
 	hexHash := hex.EncodeToString(hash[:])
 	// 旧版本只按商品和内容哈希幂等；同一图片的 MIME/长度发生变化时会与旧失败记录冲突，

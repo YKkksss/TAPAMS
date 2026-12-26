@@ -11,12 +11,15 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
+	_ "github.com/gen2brain/avif"
 	"github.com/google/uuid"
 	_ "golang.org/x/image/webp"
 
@@ -63,23 +66,35 @@ func analyzeExtractionImage(ctx context.Context, sc *identity.Scope, data []byte
 		return extractionAnalysis{}, fmt.Errorf("%w：分析图片超过通用 AI 的 12MB 限制", errExtractionAnalysisFailed)
 	}
 	encoded := base64.StdEncoding.EncodeToString(data)
-	result, err := client.Chat(ctx, suanzhou.ChatRequest{
-		Prompt:       extractionAnalysisPrompt,
-		ImageDataURL: "data:" + mimeType + ";base64," + encoded,
-		MaxTokens:    1800,
-		Temperature:  0.1,
-	})
-	if err != nil {
-		return extractionAnalysis{}, fmt.Errorf("%w：%v", errExtractionAnalysisFailed, err)
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		result, err := client.Chat(ctx, suanzhou.ChatRequest{
+			Prompt:       extractionAnalysisPrompt,
+			ImageDataURL: "data:" + mimeType + ";base64," + encoded,
+			MaxTokens:    1800,
+			Temperature:  0.1,
+		})
+		if err != nil {
+			lastErr = err
+		} else {
+			var analysis extractionAnalysis
+			if err := json.Unmarshal([]byte(extractJSON(result.Content)), &analysis); err != nil {
+				lastErr = errors.New("通用 AI 返回的分析结果不是有效 JSON")
+			} else if err := validateExtractionAnalysis(analysis); err != nil {
+				return extractionAnalysis{}, fmt.Errorf("%w：%v", errExtractionNeedsReview, err)
+			} else {
+				return analysis, nil
+			}
+		}
+		if attempt == 0 {
+			select {
+			case <-ctx.Done():
+				return extractionAnalysis{}, fmt.Errorf("%w：%v", errExtractionAnalysisFailed, ctx.Err())
+			case <-time.After(350 * time.Millisecond):
+			}
+		}
 	}
-	var analysis extractionAnalysis
-	if err := json.Unmarshal([]byte(extractJSON(result.Content)), &analysis); err != nil {
-		return extractionAnalysis{}, fmt.Errorf("%w：通用 AI 返回的分析结果不是有效 JSON", errExtractionAnalysisFailed)
-	}
-	if err := validateExtractionAnalysis(analysis); err != nil {
-		return extractionAnalysis{}, fmt.Errorf("%w：%v", errExtractionNeedsReview, err)
-	}
-	return analysis, nil
+	return extractionAnalysis{}, fmt.Errorf("%w：%v", errExtractionAnalysisFailed, lastErr)
 }
 
 func extractJSON(value string) string {
@@ -104,18 +119,71 @@ func validateExtractionAnalysis(value extractionAnalysis) error {
 	if value.Layout == "front_back" && len(value.Panels) < 2 {
 		return errors.New("判断为正反面展示，但没有返回两个独立区域")
 	}
+	if value.Layout == "single" && len(value.Panels) != 1 {
+		return errors.New("单面展示必须只返回一个区域")
+	}
+	surfaces := map[string]bool{}
 	for i, panel := range value.Panels {
 		if !validBox(panel.PanelBBox) || !validBox(panel.GarmentBBox) {
 			return fmt.Errorf("第 %d 个衣服区域坐标无效", i+1)
 		}
+		if !boxContained(panel.GarmentBBox, []float64{0, 0, 1, 1}, 0) {
+			return fmt.Errorf("第 %d 个衣服区域超出展示区域", i+1)
+		}
 		if panel.PrintBBox != nil && !validBox(panel.PrintBBox) {
 			return fmt.Errorf("第 %d 个印花区域坐标无效", i+1)
+		}
+		if panel.PrintBBox != nil && !boxContained(panel.PrintBBox, panel.GarmentBBox, 0.025) {
+			return fmt.Errorf("第 %d 个印花区域超出衣服区域允许范围", i+1)
 		}
 		if panel.Confidence < 0 || panel.Confidence > 1 {
 			return fmt.Errorf("第 %d 个区域置信度无效", i+1)
 		}
+		if panel.Confidence < extractionAutoConfidence {
+			return fmt.Errorf("第 %d 个区域置信度 %.2f 低于自动处理阈值 %.2f", i+1, panel.Confidence, extractionAutoConfidence)
+		}
+		if panel.Surface != "" && panel.Surface != "unknown" {
+			if surfaces[panel.Surface] && value.Layout == "front_back" {
+				return fmt.Errorf("正反面区域重复标记为 %s", panel.Surface)
+			}
+			surfaces[panel.Surface] = true
+		}
+	}
+	for i := 0; i < len(value.Panels); i++ {
+		for j := i + 1; j < len(value.Panels); j++ {
+			if overlapRatio(value.Panels[i].PanelBBox, value.Panels[j].PanelBBox) > extractionPanelOverlapLimit {
+				return fmt.Errorf("第 %d、%d 个展示区域明显重叠", i+1, j+1)
+			}
+		}
 	}
 	return nil
+}
+
+const (
+	extractionAutoConfidence    = 0.55
+	extractionPanelOverlapLimit = 0.35
+)
+
+// boxContained 判断内框相对外框的越界量是否在允许误差内。
+func boxContained(inner, outer []float64, tolerance float64) bool {
+	if !validBox(inner) || !validBox(outer) {
+		return false
+	}
+	return inner[0] >= outer[0]-tolerance && inner[1] >= outer[1]-tolerance &&
+		inner[0]+inner[2] <= outer[0]+outer[2]+tolerance && inner[1]+inner[3] <= outer[1]+outer[3]+tolerance
+}
+
+func overlapRatio(a, b []float64) float64 {
+	if !validBox(a) || !validBox(b) {
+		return 0
+	}
+	x1, y1 := math.Max(a[0], b[0]), math.Max(a[1], b[1])
+	x2, y2 := math.Min(a[0]+a[2], b[0]+b[2]), math.Min(a[1]+a[3], b[1]+b[3])
+	if x2 <= x1 || y2 <= y1 {
+		return 0
+	}
+	intersection := (x2 - x1) * (y2 - y1)
+	return intersection / math.Min(a[2]*a[3], b[2]*b[3])
 }
 
 func validBox(box []float64) bool {
@@ -124,6 +192,23 @@ func validBox(box []float64) bool {
 }
 
 func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
+
+// normalizeExtractionImage 统一将常见栅格图片转换成 PNG。这样通用 AI、裁剪器和
+// 对象存储只需要处理一种稳定格式，同时保留原图内容和透明通道。
+func normalizeExtractionImage(data []byte) ([]byte, int, int, error) {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("图片无法解码（支持 PNG、JPEG、WebP、GIF、AVIF）：%w", err)
+	}
+	if img.Bounds().Dx() <= 0 || img.Bounds().Dy() <= 0 || img.Bounds().Dx() > 32000 || img.Bounds().Dy() > 32000 {
+		return nil, 0, 0, errors.New("图片尺寸超出支持范围")
+	}
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, img); err != nil {
+		return nil, 0, 0, fmt.Errorf("图片转换 PNG 失败：%w", err)
+	}
+	return encoded.Bytes(), img.Bounds().Dx(), img.Bounds().Dy(), nil
+}
 
 func buildPlacement(panel analysisPanel, layout, surface string) (json.RawMessage, error) {
 	bindingID := uuid.NewString()
@@ -176,7 +261,21 @@ func clamp(value float64) float64 {
 func prepareExtractionPanels(ctx context.Context, sc *identity.Scope, assetService *assets.Service, source uuid.UUID, originalAsset uuid.UUID, data []byte, mimeType string, productID string) ([]creative.ExtractionPanel, error) {
 	analysis, err := analyzeExtractionImage(ctx, sc, data, mimeType)
 	if err != nil {
+		status := "failed"
+		if errors.Is(err, errExtractionNeedsReview) {
+			status = "needs_review"
+		}
+		width, height := imageDimensions(data)
+		_ = sc.Queries().SaveExtractionAnalysis(ctx, sc.OrganizationID(), source, originalAsset, productID, "unknown", status, nil, err.Error(), "suanzhou-general", extractionPromptVersion, width, height)
 		return nil, err
+	}
+	encoded, marshalErr := json.Marshal(analysis)
+	if marshalErr != nil {
+		return nil, fmt.Errorf("%w：分析结果无法保存", errExtractionAnalysisFailed)
+	}
+	width, height := imageDimensions(data)
+	if err := sc.Queries().SaveExtractionAnalysis(ctx, sc.OrganizationID(), source, originalAsset, productID, analysis.Layout, "succeeded", encoded, "", "suanzhou-general", extractionPromptVersion, width, height); err != nil {
+		return nil, fmt.Errorf("抠图分析记录保存失败：%w", err)
 	}
 	if analysis.Layout == "unknown" || len(analysis.Panels) == 0 {
 		return nil, fmt.Errorf("%w：无法确认图片中的衣服展示区域", errExtractionNeedsReview)
@@ -224,6 +323,16 @@ func prepareExtractionPanels(ctx context.Context, sc *identity.Scope, assetServi
 		panels = append(panels, creative.ExtractionPanel{Asset: assetID, Side: surface, Placement: placement})
 	}
 	return panels, nil
+}
+
+const extractionPromptVersion = "garment-layout-v2"
+
+func imageDimensions(data []byte) (int, int) {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return 0, 0
+	}
+	return config.Width, config.Height
 }
 
 func cropPanel(data []byte, box []float64) ([]byte, error) {

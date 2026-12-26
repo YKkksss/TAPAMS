@@ -4,6 +4,9 @@ import {previewListing,titleCandidates,description} from './catalog/listing'
 import {computed,nextTick,onMounted,ref,watch} from 'vue'
 import {Layers,Download,RefreshCw,Image,RotateCcw,Send,Search,Store,CheckSquare} from '@lucide/vue'
 import AssetPreview from './AssetPreview.vue'
+import TkPublish from './catalog/TkPublish.vue'
+import type {ProductDraft} from './catalog/page'
+import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
 import type {CollectBoxItem,Design,Profile,Publication,Shop} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
 type Style={id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
@@ -13,7 +16,7 @@ type Template={name:string;template_version_id:string;version_no:number;slots:Te
 type ProductDetail={title:string;description:string;asset_ids:string[]}
 type SizeChart={rows:{size:string;chest:string;length:string}[]}
 type Override={price?:string;stock?:number}
-type Draft={revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{asset_id:string;kind:string;color_code:string;transform:{side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
+type Draft={settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{asset_id:string;kind:string;color_code:string;transform:{side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
 type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
 type RegionAdjustment={slot_key:string;region_index?:number;side:'front'|'back';color_code?:string;placement:Placement}
 type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number};adjustments:RegionAdjustment[]}
@@ -179,9 +182,15 @@ async function choose(){
   templates.value=(r.value as Template[]).map(template=>({...template,slots:template.slots.map(slot=>({...slot,side:sides.get(slot.base_asset_id),processing:(modes.get(slot.base_asset_id)||(slot.kind==='detail'?'original':'print')) as Template['slots'][number]['processing']}))}))
  sets.value=templates.value.slice(0,1).map(t=>t.template_version_id)
 }
+const more=ref(false)
+async function loadDrafts(append=false){
+ const rows=await api<Draft[]>('list',{limit:50,offset:append?drafts.value.length:0})
+ more.value=rows.length===50
+ drafts.value=append?[...new Map([...drafts.value,...rows].map(d=>[d.id,d])).values()]:rows
+}
 async function load(){
  if(history.value){
-  drafts.value=await api<Draft[]>('list')
+  await loadDrafts()
   const latest=new Map(drafts.value.map(d=>[d.id,d]))
   if(publishDrafts.value.length){
    const ids=new Set(publishDrafts.value.filter(d=>latest.get(d.id)?.revision!==d.revision).map(d=>d.id))
@@ -270,7 +279,7 @@ const targets=computed(()=>publishDrafts.value.flatMap(draft=>(draftShopSelectio
  const others=publishDrafts.value.filter(o=>o.id!==draft.id&&isDraftShopSelected(o.id,id))
  if(others.some(o=>o.title_th.trim()===draft.title_th.trim()))issues.push('同店标题重复')
  if(others.some(o=>o.print_code===draft.print_code&&o.style_version_id===draft.style_version_id))issues.push('同款同印花，需复核展示差异')
- const preview=shop?previewListing(draft,shop,exceptions.value[key]||{},issues):undefined
+ const preview=shop?previewListing(effectiveDraft(draft),shop,exceptions.value[key]||{},issues):undefined
  return {key,id,shop,draft,issues,preview}
 })))
 function changeException(key:string,field:'price'|'stock',event:Event){
@@ -344,6 +353,63 @@ function locked(d:Draft){
  return collectBoxItems.value.some(r=>r.draft_id===d.id&&r.state!=='failed')||draftPublications(d).some(p=>p.state!=='failed')
 }
 function main(d:Draft){return d.images.find(i=>i.kind==='main'&&i.asset_id===d.cover)||d.images.find(i=>i.kind==='main')}
+function effectiveDraft(row:Draft){
+ const value=row.settings
+ if(!value)return row
+ const style=row.base.style
+ const attributes={...style.attributes,...value.attributes}
+ if(!value.attributes.pending_tk)delete attributes.pending_tk
+ return {...row,base:{...row.base,style:{...style,attributes,logistics:{...style.logistics,...value.package}}}}
+}
+const configDraft=ref<ProductDraft>(),categoryRows=ref<ReturnType<typeof flattenMiaoshouCategoryTree>>([])
+const loadingTree=ref(false),oldTree=ref(false),treeFailure=ref('')
+let treeRequest=0
+async function readCategories(refresh=false){
+ const run=++treeRequest
+ loadingTree.value=true;treeFailure.value=''
+ try{
+  const result=await window.pod.miaoshouCategoryTree({site:'TH',refresh})
+  if(run!==treeRequest)return
+  if(!result.ok)throw Error()
+  oldTree.value=record(result.value).source==='fallback'
+  categoryRows.value=flattenMiaoshouCategoryTree(unwrapMiaoshouCategoryTree(result.value))
+  if(!categoryRows.value.length)throw Error()
+ }catch{if(run===treeRequest)treeFailure.value='类目读取失败，请刷新'}
+ finally{if(run===treeRequest)loadingTree.value=false}
+}
+function configure(d:Draft){
+ const style=effectiveDraft(d).base.style
+ configDraft.value=JSON.parse(JSON.stringify({platform:'Tiktok shop',site:'TH',category_id:d.settings?.category_id||record(style.attributes?.miaoshou).cid||'',schema_version:'catalog-v1',
+  style_code:d.base.style_code,name:d.base.name,weight_g:d.weight_g??style.weight_g,price:String(style.price),currency:style.currency,
+  logistics:style.logistics||{},attributes:style.attributes||{},variants:d.skus.map(s=>({...s,color_label:s.color_code,size_label:s.size_code}))}))
+ void readCategories()
+}
+const packageKeys={packageLength:'长',packageWidth:'宽',packageHeight:'高'}
+function applyConfig(){
+ const d=editing.value,c=configDraft.value
+ if(!d||!c)return
+ const values:Record<string,number>={}
+ for(const key of Object.keys(packageKeys)){
+  const n=Number(c.logistics[key])
+  if(n>0&&n<=1000)values[key]=n
+ }
+ d.settings={category_id:String(c.category_id),package:values,attributes:Object.fromEntries(Object.entries(c.attributes).filter(([k])=>['miaoshou','miaoshou_metadata','pending_tk'].includes(k)))}
+ d.weight_g=c.weight_g;configDraft.value=undefined
+ notice.value='已应用至当前稿件，尚未保存'
+}
+const prior=ref<Draft>(),revisionNo=ref(1)
+async function lookup(d:Draft){
+ const [row]=await api<Draft[]>('list',{id:d.id,revision:revisionNo.value})
+ if(!row||row.id!==d.id||row.revision!==revisionNo.value)throw Error('未找到这个修订')
+ prior.value=row
+}
+function restore(d:Draft){
+ if(!prior.value||prior.value.id!==d.id)return
+ const old=cloneDraft(prior.value)
+ old.revision=d.revision
+ editing.value=old;prior.value=undefined
+ notice.value='已载入历史内容，保存后将新增修订'
+}
 function cloneDraft(d:Draft):Draft{
  const copy:Draft=JSON.parse(JSON.stringify(d))
  copy.cover=main(d)?.asset_id
@@ -380,6 +446,7 @@ function startEdit(d:Draft){
  if(!editing.value)scrollState=ancestors
  void nextTick(()=>document.querySelector('.revision')?.scrollIntoView({block:'start'}))
  editing.value=cloneDraft(d);skuSearch.value='';publishDrafts.value=[]
+ configDraft.value=prior.value=undefined;revisionNo.value=Math.max(1,(d.revision||1)-1)
  groupColor.value='';rowPrice.value='';rowStock.value=''
 }
 async function saveRevision(d:Draft){
@@ -515,9 +582,20 @@ async function revise(d:Draft){
  </div><div v-else class="preview">尚未选择组合</div></div>
  </template>
  <template v-else>
- <form v-if="editing&&editing.overrides" class="revision" @submit.prevent="finishEdit('save')">
+ <section v-if="editing&&configDraft" class="revision">
+  <div class="bar"><h3>{{editing.base.name}} · 本稿发布配置</h3><button @click="configDraft=undefined">取消</button></div>
+  <div class="bar"><label v-for="(title,k) in packageKeys" :key="k">包装{{title}}（cm）<input type="number" min="1" max="1000" step="0.1" v-model="configDraft.logistics[k]"></label></div>
+  <TkPublish revision :draft="configDraft" :categories="categoryRows" :tree-error="treeFailure" :tree-busy="loadingTree" :stale-tree="oldTree" :busy="busy" @reload="readCategories(true)" @save="applyConfig"/>
+ </section>
+ <form v-else-if="editing&&editing.overrides" class="revision" @submit.prevent="finishEdit('save')">
  <h3>{{editing.base.name}} · {{editing.print_code}} · v{{editing.revision||1}}</h3>
  <fieldset :disabled="busy">
+ <div class="bar"><button type="button" @click="configure(editing)">修改本稿类目与发布配置</button>
+ <span>{{record(effectiveDraft(editing).base.style.attributes?.miaoshou_metadata).path||'类目待配置'}}</span>
+ <button type="button" v-if="editing.settings" @click="editing.settings=undefined">恢复初稿配置</button></div>
+ <div v-if="(editing.revision||1)>1" class="bar"><label>历史版本<input type="number" min="1" :max="(editing.revision||1)-1" v-model.number="revisionNo" @input="prior=undefined"></label>
+ <button type="button" @click="run(()=>lookup(editing!))">查看历史</button>
+ <template v-if="prior"><span>v{{prior.revision}} · {{prior.title_th}} · {{range(prior)}}</span><button type="button" @click="restore(editing)">载入此版</button></template></div>
  <label>泰语标题<input required maxlength="255" v-model="editing.title_th"></label>
  <div class="bar"><button type="button" :disabled="!!generating" @click="draftTitles">{{generating===editing.id?'生成中…':candidates[editing.id]?'重新生成':'AI 生成候选'}}</button><small>{{Array.from(editing.title_th).length}} / 255</small></div>
  <button v-for="title in candidates[editing.id]" type="button" :key="title" :aria-pressed="editing.title_th===title" @click="editing.title_th=title">{{title}}</button>
@@ -546,6 +624,7 @@ async function revise(d:Draft){
  <div class="draft-meta"><span>详情：{{d.product_detail?.title||'未维护'}}</span><span>尺码：{{d.size_chart?.rows?.length||0}} 行</span><span>历史投店：{{draftPublications(d).length?`${draftPublications(d).filter(row=>row.state==='published').length}/${draftPublications(d).length} 已完成`:'未投店'}}</span></div>
  <div class="tiles"><div v-for="img in d.images" :key="img.asset_id"><AssetPreview :id="img.asset_id" alt="发布图片"/>{{img.kind==='main'?'主图':img.kind==='detail'?'详情':'SKU'}} {{img.color_code}} {{img.transform.side==='front'?'正面':'背面'}}{{img.transform.fallback?' · 复用':''}}</div></div>
  <p>{{d.skus.map(s=>s.sku).join(' · ')}}</p></details>
+ <button v-if="more" :disabled="busy" @click="run(()=>loadDrafts(true))">加载更多发布稿</button>
  </template>
  <div v-if="publishDrafts.length" class="publish-panel">
    <div class="bar"><div><b><Store :size="16"/>选择目标店铺</b><small>{{publishDrafts.length}} 份发布稿 · {{selectedPublishShopIDs.length}} 家店铺 · {{matrixTaskCount}} 条任务</small></div><button title="关闭" aria-label="关闭投店面板" @click="publishDrafts=[]">×</button></div>

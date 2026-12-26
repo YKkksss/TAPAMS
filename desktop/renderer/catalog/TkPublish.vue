@@ -6,7 +6,7 @@ import type {ProductDraft} from './page'
 import {requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildSKUMap,axes,variantOptions,suggest} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
 
-const props=defineProps<{draft:ProductDraft; busy:boolean; categories:{cid:string;path:string;disabled:boolean}[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
+const props=defineProps<{revision?:boolean;draft:ProductDraft; busy:boolean; categories:{cid:string;path:string;disabled:boolean}[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
 const emit=defineEmits<{save:[];reload:[];basics:[]}>()
 const d=props.draft
 const old=record(d.attributes.miaoshou)
@@ -365,7 +365,7 @@ function save(){
     <div class="grid three">
       <label>基准售价<strong>{{d.price}} {{d.currency}}</strong>货源价 {{d.logistics.originPrice??'未填'}} {{d.logistics.originCurrency}}</label>
       <label>每个 SKU 库存<input type="number" min="0" required v-model.number="form.stock"/></label>
-      <label>包装 · {{d.weight_g}} g<strong>{{d.logistics.packageLength||'–'}} × {{d.logistics.packageWidth||'–'}} × {{d.logistics.packageHeight||'–'}} cm</strong><button type="button" @click="emit('basics')">修改基础资料</button></label>
+      <label>包装 · {{d.weight_g}} g<strong>{{d.logistics.packageLength||'–'}} × {{d.logistics.packageWidth||'–'}} × {{d.logistics.packageHeight||'–'}} cm</strong><button v-if="!revision" type="button" @click="emit('basics')">修改基础资料</button></label>
       <label v-if="codAllowed" class="check"><input type="checkbox" v-model="form.cod"/>支持货到付款</label>
     </div>
     <details class="fees" @toggle="($event.target as HTMLDetailsElement).open&&!pricePage&&!priceBusy&&pricing()">
@@ -385,7 +385,7 @@ function save(){
     <span v-if="message" role="alert">{{message}}</span>
     <small v-else-if="!ready||warning||treeError">{{error||warning||treeError||(!selected.length?'请选择店铺':!category?'请选择末级类目':'等待妙手资料核对')}}</small>
     <button type="button" :disabled="busy||loading" @click="stash">暂存配置</button>
-    <button class="primary" type="submit" :disabled="busy||reloading||treeBusy||!ready||loading||!!warning||!!treeError||staleTree"><Save/>{{busy?'保存中…':'保存发布配置'}}</button>
+    <button class="primary" type="submit" :disabled="busy||reloading||treeBusy||!ready||loading||!!warning||!!treeError||staleTree"><Save/>{{busy?'保存中…':revision?'应用到本稿':'保存发布配置'}}</button>
   </footer>
 </form>
 </template>

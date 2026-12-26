@@ -91,6 +91,7 @@ func TestPublicationDraft(t *testing.T) {
 	}
 	zero := 0
 	edit := DraftRevision{ID: d.ID, Previous: 1, Request: uuid.New(), Title: "เสื้อใหม่", Description: strings.Repeat("ก", 9000), Weight: 200, Cover: d.Images[0].Asset,
+		Settings:  &DraftSettings{Category: "3456", Package: map[string]float64{"packageLength": 30}},
 		Overrides: map[string]DraftOverride{"DS01+black+100+@123": {Price: "19.99", Stock: &zero}}}
 	for i := 0; i < 2; i++ {
 		if err = q.SaveRevision(ctx, id, id, edit); err != nil {
@@ -98,6 +99,12 @@ func TestPublicationDraft(t *testing.T) {
 		}
 	}
 
+	for _, v := range []int{1, 2} {
+		page, e := q.DraftPage(ctx, id, d.ID, v, 1, 0)
+		if e != nil || len(page) != 1 || strings.Contains(string(page[0]), `"category_id": "3456"`) != (v == 2) {
+			t.Fatal("独立修订配置与历史", v, e)
+		}
+	}
 	check, err := q.PreflightDraft(ctx, id, DraftTarget{Draft: d.ID, Shop: id, Revision: 2})
 	if err != nil || len(check.Reasons) > 0 {
 		t.Fatal("核对现行稿件", err, check)

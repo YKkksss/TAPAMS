@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"strconv"
 	"strings"
@@ -25,7 +26,20 @@ func registerDrafts(r *gin.Engine, service *identity.Service) {
 		err := service.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), permission, func(sc *identity.Scope) error {
 			if c.Request.Method == "GET" {
 				var e error
-				result, e = sc.Queries().Drafts(ctx, sc.OrganizationID())
+				var id uuid.UUID
+				if raw := c.Query("id"); raw != "" {
+					id, e = uuid.Parse(raw)
+					if e != nil || id == uuid.Nil {
+						return identity.ErrInput
+					}
+				}
+				version, ve := strconv.Atoi(c.DefaultQuery("revision", "0"))
+				limit, le := strconv.Atoi(c.DefaultQuery("limit", "0"))
+				offset, oe := strconv.Atoi(c.DefaultQuery("offset", "0"))
+				if ve != nil || le != nil || oe != nil || version < 0 || version > 100001 || (version > 0 && id == uuid.Nil) || limit < 0 || limit > 100 || offset < 0 || offset > 1000000 {
+					return identity.ErrInput
+				}
+				result, e = sc.Queries().DraftPage(ctx, sc.OrganizationID(), id, version, limit, offset)
 				return e
 			}
 

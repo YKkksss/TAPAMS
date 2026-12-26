@@ -2843,6 +2843,7 @@
                     "type": "string",
                     "format": "uuid"
                   },
+                  "settings": {"$ref":"#/components/schemas/DraftSettings"},
                   "overrides": {
                     "type": "object",
                     "additionalProperties": {
@@ -2997,6 +2998,12 @@
     "/publication-drafts": {
       "get": {
         "operationId": "listPublicationDrafts",
+        "parameters": [
+          {"in":"query","name":"id","schema":{"type":"string","format":"uuid"}},
+          {"in":"query","name":"revision","description":"指定修订时必须提供 id","schema":{"type":"integer","minimum":1}},
+          {"in":"query","name":"limit","schema":{"type":"integer","minimum":1,"maximum":100}},
+          {"in":"query","name":"offset","schema":{"type":"integer","minimum":0,"maximum":1000000}}
+        ],
         "summary": "查询本组织保存的独立发布稿",
         "responses": {
           "200": {
@@ -10299,6 +10306,14 @@
           }
         }
       },
+      "DraftSettings": {
+        "type":"object",
+        "properties":{
+          "category_id":{"type":"string","maxLength":32},
+          "package":{"type":"object","additionalProperties":{"type":"number","maximum":1000}},
+          "attributes":{"type":"object","description":"仅允许本稿的 miaoshou、miaoshou_metadata 和 pending_tk；不得用于直发"}
+        }
+      },
       "PublicationDraft": {
         "allOf": [
           {
@@ -10313,6 +10328,7 @@
             ],
             "properties": {
               "revision": {"type": "integer", "minimum": 1},
+              "settings": {"$ref":"#/components/schemas/DraftSettings"},
               "cover": {"type": "string", "format": "uuid"},
               "weight_g": {"type": "integer"},
               "overrides": {"type": "object"},

@@ -127,7 +127,7 @@ test('资料包导出作为任务进入共享任务列表并完成', {timeout:10
  t.after(()=>fs.rm(root,{recursive:true,force:true}))
  const draft={id:randomUUID(),base:{name:'任务中心验收',style:{price:1,currency:'THB'}},title_th:'标题',description_th:'描述',skus:[],images:[]}
  const jobs=[],snapshots=[]
- const api=async route=>route==='/publication-drafts'?[draft]:null
+ const api=async route=>route==='/publication-drafts?id='+draft.id?[draft]:null
  const options={api,signal:new AbortController().signal,dialogs:{draftDirectory:async()=>root},allowed:()=>true}
  const run=createComposition(options,jobs,()=>snapshots.push(jobs.map(({state,progress,kind})=>({state,progress,kind}))))
  assert.equal(await run({op:'export',id:draft.id}),true)

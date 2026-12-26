@@ -196,6 +196,10 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
 	return e
 }
 func (q *Queries) Drafts(ctx context.Context, org uuid.UUID) ([]json.RawMessage, error) {
+	return q.DraftPage(ctx, org, uuid.Nil, 0, 0, 0)
+}
+
+func (q *Queries) DraftPage(ctx context.Context, org, id uuid.UUID, revision, limit, offset int) ([]json.RawMessage, error) {
 	rows, err := q.db.Query(ctx, `SELECT b.selection||coalesce(rev.selection,'{}'::jsonb)||jsonb_build_object('revision',coalesce(rev.version,1))||jsonb_build_object('base',s.input,'skus',s.result,'created_at',b.created_at)
  FROM app.batches b JOIN app.steps s ON s.org_id=b.org_id AND s.batch_id=b.id AND s.step_key='draft'
   JOIN app.products p ON p.org_id=b.org_id AND p.batch_id=b.id
@@ -205,9 +209,12 @@ func (q *Queries) Drafts(ctx context.Context, org uuid.UUID) ([]json.RawMessage,
   LEFT JOIN LATERAL (
     SELECT x.selection,(x.selection->>'previous')::int+1 AS version
     FROM app.batches x WHERE x.org_id=b.org_id AND x.request_key LIKE 'revision:'||b.id::text||':%'
+    AND ($3::int=0 OR (x.selection->>'previous')::int+1=$3)
     ORDER BY version DESC LIMIT 1
   ) rev ON true
-  WHERE b.org_id=$1 AND b.kind='compose' AND b.request_key LIKE 'draft:%' AND d.origin IN ('uploaded','generated','extracted','ai_extraction') ORDER BY b.created_at DESC`, org)
+  WHERE b.org_id=$1 AND b.kind='compose' AND b.request_key LIKE 'draft:%' AND d.origin IN ('uploaded','generated','extracted','ai_extraction') AND ($2::uuid='00000000-0000-0000-0000-000000000000' OR b.id=$2)
+ AND ($3::int<=1 OR rev.version=$3)
+ ORDER BY b.created_at DESC,b.id DESC LIMIT nullif($4::int,0) OFFSET $5`, org, id, revision, limit, offset)
 	if err != nil {
 		return nil, err
 	}

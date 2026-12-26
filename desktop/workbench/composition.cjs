@@ -108,7 +108,8 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
  try{
  const rows=[]
  onProgress(5)
- for(const [i,item] of draft.images.entries()){
+ const images=[...draft.images].sort((a,b)=>Number(b.asset_id===draft.cover)-Number(a.asset_id===draft.cover))
+ for(const [i,item] of images.entries()){
   signal?.throwIfAborted()
  const file=item.kind+'-'+(i+1)+'.jpg'
  await fs.writeFile(path.join(destination,file),await read(item.asset_id),{flag:'wx'})
@@ -121,13 +122,14 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
   signal?.throwIfAborted()
   const data=await read(id)
   const file='detail-'+(i+1)+'.'+imageExtension(data)
-  await fs.writeFile(path.join(destination,file),data,{flag:'wx'})
-  detailRows.push({文件:file,类型:'商品详情素材',颜色:'',面别:''})
+  const output=rows.some(row=>row.文件===file)?'material-'+file:file
+  await fs.writeFile(path.join(destination,output),data,{flag:'wx'})
+  detailRows.push({文件:output,类型:'商品详情素材',颜色:'',面别:''})
   onProgress(78+Math.round(((i+1)/Math.max(detailAssets.length,1))*10))
  }
  signal?.throwIfAborted()
  const book=xlsx.utils.book_new()
- xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(draft.skus.map(v=>({稿号:draft.id,商品:draft.base.name,泰语标题:draft.title_th,描述:draft.description_th,颜色:v.color_code,尺码:v.size_code,SKU:v.sku,价格:draft.overrides?.[v.sku]?.price||draft.base.style.price,库存:draft.overrides?.[v.sku]?.stock??draft.base.style.attributes?.miaoshou_metadata?.stock,币种:draft.base.style.currency}))),'SKU')
+ xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(draft.skus.map(v=>({稿号:draft.id,修订:draft.revision||1,重量克:draft.weight_g??draft.base.style.weight_g,类目:draft.settings?.category_id??draft.base.style.category_id,商品:draft.base.name,泰语标题:draft.title_th,描述:draft.description_th,颜色:v.color_code,尺码:v.size_code,SKU:v.sku,价格:draft.overrides?.[v.sku]?.price||draft.base.style.price,库存:draft.overrides?.[v.sku]?.stock??draft.settings?.attributes?.miaoshou_metadata?.stock??draft.base.style.attributes?.miaoshou_metadata?.stock,币种:draft.base.style.currency}))),'SKU')
  xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet([...rows,...detailRows]),'图片')
  xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet([
   {项目:'详情标题',内容:draft.product_detail?.title||''},
@@ -229,7 +231,12 @@ function createComposition(options,jobs,publish){
  }
  return async input=>{
  if(!allowed('listCatalog')||!allowed('assetRead')||!allowed('assetDownload'))throw Error('denied')
- if(input.op==='list')return api('/publication-drafts')
+ if(input.op==='list'){
+  const params=new URLSearchParams()
+  if(uuid.test(input.id))params.set('id',input.id)
+  for(const key of ['revision','limit','offset'])if(Number.isSafeInteger(input[key]))params.set(key,String(input[key]))
+  return api('/publication-drafts'+(params.size?'?'+params:''))
+ }
  if(input.op==='preflight'){
   if(!allowed('confirmSources'))throw Error('denied')
   return api('/publication-drafts/preflight','POST',{targets:input.targets})
@@ -239,7 +246,8 @@ function createComposition(options,jobs,publish){
   return api('/publication-drafts/revisions','POST',input.revision)
  }
  if(input.op==='export'){
- const draft=(await api('/publication-drafts')).find(d=>d.id===input.id)
+ if(!uuid.test(input.id))throw Error('invalid')
+ const draft=(await api('/publication-drafts?id='+input.id)).find(d=>d.id===input.id)
  if(!draft)throw Error('invalid')
  const folder=await dialogs.draftDirectory()
  if(!folder)return null

@@ -17,7 +17,15 @@ type DraftOverride struct {
 	Price string `json:"price,omitempty"`
 	Stock *int   `json:"stock,omitempty"`
 }
+
+// 仅保存稿件自己的表单值；不作为可直发的妙手请求。
+type DraftSettings struct {
+	Category   string                     `json:"category_id"`
+	Package    map[string]float64         `json:"package"`
+	Attributes map[string]json.RawMessage `json:"attributes"`
+}
 type DraftRevision struct {
+	Settings    *DraftSettings           `json:"settings,omitempty"`
 	ID          uuid.UUID                `json:"id"`
 	Request     uuid.UUID                `json:"request_id"`
 	Previous    int                      `json:"previous"`
@@ -34,6 +42,21 @@ func (r DraftRevision) valid() bool {
 	if r.ID == uuid.Nil || r.Request == uuid.Nil || r.Previous < 1 || r.Previous > 100000 || r.Weight < 1 || r.Weight > 100000 ||
 		strings.TrimSpace(r.Title) == "" || utf8.RuneCountInString(r.Title) > 255 || strings.TrimSpace(r.Description) == "" || utf8.RuneCountInString(r.Description) > 10000 {
 		return false
+	}
+	if p := r.Settings; p != nil {
+		if len(p.Category) > 32 {
+			return false
+		}
+		for key, n := range p.Package {
+			if (key != "packageLength" && key != "packageWidth" && key != "packageHeight") || n <= 0 || n > 1000 {
+				return false
+			}
+		}
+		for k, v := range p.Attributes {
+			if (k != "miaoshou" && k != "miaoshou_metadata" && k != "pending_tk") || len(v) == 0 || v[0] != '{' {
+				return false
+			}
+		}
 	}
 	for _, v := range r.Overrides {
 		if v.Price != "" && (!listingAmount.MatchString(v.Price) || strings.Trim(v.Price, "0.") == "") {

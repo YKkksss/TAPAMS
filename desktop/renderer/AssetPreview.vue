@@ -11,6 +11,7 @@ const failed=ref(false)
 const observer=new IntersectionObserver(entries=>{
   visible.value=entries.some(entry=>entry.isIntersecting)
 },{rootMargin:'180px'})
+const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
 onMounted(()=>{if(frame.value) observer.observe(frame.value)})
 onUnmounted(()=>observer.disconnect())
 
@@ -22,12 +23,17 @@ watch([()=>props.id,visible,attempt,()=>props.original],async ([id,show,,origina
   if (!show || url.value || failed.value) return
   let stale=false
   onCleanup(()=>{stale=true})
-  try {
-    const result=await (original ? window.pod.assetOriginal(id) : window.pod.assetPreview(id))
-    if (stale) return
-    if (result.ok) url.value=result.value
-    else failed.value=true
-  } catch { if (!stale) failed.value=true }
+  for(let retry=0;retry<3;retry++){
+    try {
+      const result=await (original ? window.pod.assetOriginal(id) : window.pod.assetPreview(id))
+      if (stale) return
+      if (result.ok){url.value=result.value;return}
+    } catch {
+      if (stale) return
+    }
+    if(retry<2) await wait(450*(retry+1))
+  }
+  if (!stale) failed.value=true
 })
 </script>
 

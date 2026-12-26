@@ -148,7 +148,7 @@ func (q *Queries) TakeExtractionAnalysis(ctx context.Context, org uuid.UUID) (Cr
 	w := CreativeWork{Org: org}
 	err := q.db.QueryRow(ctx, `WITH next AS (
  SELECT s.id,b.selection,b.created_by FROM app.steps s JOIN app.batches b ON b.org_id=s.org_id AND b.id=s.batch_id
- WHERE s.org_id=$1 AND s.kind='extract_analysis'
+ WHERE s.org_id=$1 AND s.kind='generate' AND b.selection->>'mode'='extract'
    AND (s.state='analyzing' OR (s.state='running' AND s.updated_at < now()-interval '15 minutes'))
  ORDER BY s.created_at,s.id FOR UPDATE OF s SKIP LOCKED LIMIT 1)
  UPDATE app.steps s SET state='running',updated_at=now(),row_version=s.row_version+1,progress=5
@@ -160,7 +160,7 @@ func (q *Queries) TakeExtractionAnalysis(ctx context.Context, org uuid.UUID) (Cr
 // PromoteExtractionAnalysis 将分析完成后的面板转换为真实抠图步骤。
 func (q *Queries) PromoteExtractionAnalysis(ctx context.Context, w CreativeWork, input CreativeInput) error {
 	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET kind='generate',state='waiting_external',input=$4,progress=20,last_error=NULL,updated_at=now(),row_version=row_version+1
-WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='extract_analysis' AND state='running'`, w.Org, w.Step, w.Epoch, input)
+WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='generate' AND state='running'`, w.Org, w.Step, w.Epoch, input)
 	if err != nil {
 		return err
 	}
@@ -174,7 +174,7 @@ WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='extract_analysis' AND sta
 // FailExtractionAnalysis 记录前置分析失败，供任务中心展示可读原因。
 func (q *Queries) FailExtractionAnalysis(ctx context.Context, w CreativeWork, reason string) error {
 	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET state='failed',progress=0,last_error=$4,updated_at=now(),row_version=row_version+1
-WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='extract_analysis' AND state='running'`, w.Org, w.Step, w.Epoch, reason)
+WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='generate' AND state='running'`, w.Org, w.Step, w.Epoch, reason)
 	if err != nil {
 		return err
 	}
@@ -201,7 +201,8 @@ WHERE b.org_id=$1 AND b.kind='generate' AND b.selection->>'mode'='extract'
 }
 func (q *Queries) CreativeHistory(ctx context.Context, org, id uuid.UUID, before time.Time) ([]CreativeJob, error) {
 	rows, err := q.db.Query(ctx, `SELECT b.id,b.created_by,b.created_at,b.selection,b.state,
- jsonb_agg(jsonb_build_object('id',s.id,'state',s.state,'input',s.input,
+ jsonb_agg(jsonb_build_object('id',s.id,'state',s.state,'input',CASE WHEN b.selection->>'mode'='variation'
+ THEN jsonb_set(s.input,'{label}','"印花裂变"'::jsonb) ELSE s.input END,
  'result',CASE WHEN s.state='succeeded' THEN s.result END,'error',coalesce(s.last_error,''),
  'provider_request_id',s.result->>'request_id',
  'can_recheck',s.state='uncertain' AND s.result ? 'cipher' AND NOT (s.result @> '{"scheduled":true}'),

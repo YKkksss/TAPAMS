@@ -11,17 +11,22 @@ const failed=ref(false)
 const attempt=ref(0)
 const original=ref(false)
 let observer:IntersectionObserver|undefined
+const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
 
 async function materialize(){
   if(loading.value||assetID.value)return
   loading.value=true
   failed.value=false
   try {
-    const result=await window.pod.sourceImageAsset(props.source,props.itemId,props.index)
-    if(result.ok) assetID.value=result.value.asset_id
-    else failed.value=true
-  } catch { failed.value=true }
-  finally { loading.value=false }
+    for(let retry=0;retry<3;retry++){
+      try {
+        const result=await window.pod.sourceImageAsset(props.source,props.itemId,props.index)
+        if(result.ok){assetID.value=result.value.asset_id;return}
+      } catch {}
+      if(retry<2) await wait(450*(retry+1))
+    }
+    failed.value=true
+  } finally { loading.value=false }
 }
 function toggleOriginal(event:MouseEvent){
   const inDetail=(event.currentTarget as HTMLElement).closest('.detail-images')!==null

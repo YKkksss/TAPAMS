@@ -433,47 +433,42 @@ async function saveMaterialList(materials: ProductMaterial[]): Promise<boolean> 
   materialSaveError.value = ''
   const product = productRecord.value
   let saved = false
-  if (product.id.startsWith('local-')) {
-    // 新建商品尚未有服务端 ID，先走完整商品保存以创建商品版本。
-    saved = await saveProduct()
-  } else {
-    const reply = await window.pod.catalog('saveMaterials', {
-      id: product.id,
-      product_materials: draft.value.attributes.product_materials,
-    })
-    if (reply.ok) {
-      const remote = remoteStyleToProduct(reply.value)
-      if (remote) {
-        product.attributes = {...product.attributes, product_materials: draft.value.attributes.product_materials}
-        product.updated_at = remote.updated_at
-      }
-      productMessage.value = '已保存商品素材。'
-      saved = true
+  try {
+    if (product.id.startsWith('local-')) {
+      // 新建商品尚未有服务端 ID，先走完整商品保存以创建商品版本。
+      saved = await saveProduct()
     } else {
-      const failure = reply as unknown as {error?: string; detail?: string; code?: string}
-      const reason = failure.detail || failure.error || failure.code || '服务器未接受素材登记'
-      materialSaveError.value = `商品素材登记失败：${reason}`
+      const reply = await window.pod.catalog('saveMaterials', {
+        id: product.id,
+        product_materials: draft.value.attributes.product_materials,
+      })
+      if (reply.ok) {
+        const remote = remoteStyleToProduct(reply.value)
+        if (remote) {
+          product.attributes = {...product.attributes, product_materials: draft.value.attributes.product_materials}
+          product.updated_at = remote.updated_at
+        }
+        productMessage.value = '已自动保存商品素材。'
+        saved = true
+      } else {
+        const failure = reply as unknown as {error?: string; detail?: string; code?: string}
+        const reason = failure.detail || failure.error || failure.code || '服务器未接受素材登记'
+        materialSaveError.value = `商品素材自动保存失败：${reason}`
+      }
     }
+  } catch (error) {
+    const failure = error as {detail?: string; error?: string; code?: string; message?: string}
+    const reason = failure.detail || failure.error || failure.code || failure.message || '服务器请求未完成'
+    materialSaveError.value = `商品素材自动保存失败：${reason}`
   }
   if (!saved && !materialSaveError.value) {
     const reason = productErrors.value.map(error => error.message).filter(Boolean).join('；')
       || remoteError.value
       || '服务器未接受素材登记'
-    materialSaveError.value = `商品素材登记失败：${reason}`
+    materialSaveError.value = `商品素材自动保存失败：${reason}`
   }
   materialSaveState.value = saved ? 'saved' : 'pending'
   return saved
-}
-
-async function retrySaveMaterials(): Promise<void> {
-  if (materialSaveState.value !== 'pending' || materialUploading.value) return
-  templateMessage.value = ''
-  templateImportWarnings.value = []
-  if (await saveMaterialList(materialListForEdit())) {
-    templateMessage.value = '商品素材已保存到服务器。'
-  } else {
-    templateImportWarnings.value.push(materialSaveError.value || '商品素材登记失败，请稍后重试。')
-  }
 }
 
 async function uploadProductMaterials(event: Event): Promise<void> {
@@ -503,7 +498,7 @@ async function uploadProductMaterials(event: Event): Promise<void> {
     }
     if (materials.length !== productMaterials.value.length) {
       if (await saveMaterialList(materials)) templateMessage.value = '商品素材已保存到服务器，可在下方模板中任意选图。'
-      else templateImportWarnings.value.push('图片已上传，但商品素材登记尚未保存到服务器；请点击“保存素材”重试。')
+      else templateImportWarnings.value.push('图片已上传，但商品素材自动登记失败；请检查连接后重新上传或联系管理员。')
     }
   } finally {
     materialUploading.value = false
@@ -1783,10 +1778,9 @@ function variantDraftSummary(): string {
                   </select>
                   <input v-model="materialColor" placeholder="颜色编码（可选）" aria-label="上传素材颜色编码" />
                   <button type="button" :disabled="materialUploading" @click="openMaterialImagePicker"><Upload/>{{ materialUploading ? '上传中…' : '上传商品素材' }}</button>
-                   <button type="button" class="material-save-button" :class="{pending: materialSaveState==='pending'}" :disabled="materialSaveState!=='pending' || materialUploading" @click="retrySaveMaterials"><Save/>{{ materialSaveState==='saving' ? '保存中…' : materialSaveState==='pending' ? '保存素材' : '已保存' }}</button>
                   <input ref="materialImageInput" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择商品素材" @change="uploadProductMaterials" />
                 </div>
-                 <div class="asset-save-state" :class="materialSaveState"><span>{{ materialSaveState==='saving' ? '正在保存到服务器' : materialSaveState==='pending' ? '未保存到服务器' : '已保存到服务器' }}</span><span class="badge">{{ productMaterials.length }} 张素材</span></div>
+                 <div class="asset-save-state" :class="materialSaveState"><span>{{ materialSaveState==='saving' ? '正在自动保存到服务器' : materialSaveState==='pending' ? '等待自动同步' : '已自动保存到服务器' }}</span><span class="badge">{{ productMaterials.length }} 张素材</span></div>
                  <p v-if="materialSaveError" class="asset-save-error" role="alert"><X/>{{ materialSaveError }}</p>
               </div>
               <div v-if="productMaterials.length" class="asset-library-filter" aria-label="筛选商品素材">
@@ -2054,7 +2048,7 @@ function variantDraftSummary(): string {
 .asset-library-head h3 {margin:0 0 4px;font-size:15px}
 .asset-library-head small,.asset-library-card small {display:block;color:var(--muted);font-size:12px}
  .asset-library-filter{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 0;margin-bottom:12px}.asset-filter-tabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.asset-filter-tabs button{border:1px solid var(--line);border-radius:6px;padding:6px 9px;color:var(--muted);background:var(--cockpit-input);font-size:12px}.asset-filter-tabs button[aria-pressed=true]{border-color:var(--accent);background:var(--soft);color:var(--accent)}.asset-library-filter>input{max-width:220px;margin-left:auto}.asset-library-filter>small{color:var(--muted)}
-.asset-library-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}.asset-library-actions input,.asset-library-actions select {max-width:150px}.material-save-button{display:inline-flex;align-items:center;gap:6px}.material-save-button.pending{border-color:var(--accent);color:var(--accent);background:var(--soft)}.material-save-button:disabled:not(.pending){opacity:.72}.asset-save-state{display:flex;align-items:center;gap:8px;color:var(--accent);font-size:12px;white-space:nowrap}.asset-save-state.pending{color:#d98c62}.asset-save-state.saving{color:var(--muted)}.asset-library-card-actions {display:flex;align-items:center;gap:8px;padding:0 12px 12px!important}.material-card-action {display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:1;min-width:0;padding:8px 9px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);color:var(--cockpit-text);font-size:12px}.material-card-action:hover:not(:disabled) {border-color:var(--accent);color:var(--accent);background:var(--soft)}.material-card-action.danger:hover:not(:disabled) {border-color:var(--cockpit-danger);color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 8%,transparent)}
+.asset-library-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}.asset-library-actions input,.asset-library-actions select {max-width:150px}.asset-save-state{display:flex;align-items:center;gap:8px;color:var(--accent);font-size:12px;white-space:nowrap}.asset-save-state.pending{color:#d98c62}.asset-save-state.saving{color:var(--muted)}.asset-library-card-actions {display:flex;align-items:center;gap:8px;padding:0 12px 12px!important}.material-card-action {display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:1;min-width:0;padding:8px 9px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);color:var(--cockpit-text);font-size:12px}.material-card-action:hover:not(:disabled) {border-color:var(--accent);color:var(--accent);background:var(--soft)}.material-card-action.danger:hover:not(:disabled) {border-color:var(--cockpit-danger);color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 8%,transparent)}
 .asset-save-error {display:flex;align-items:flex-start;gap:6px;flex-basis:100%;margin:4px 0 0;color:var(--cockpit-danger);font-size:12px}
 .asset-library-grid {display:grid;grid-template-columns:repeat(auto-fill,200px);justify-content:start;gap:16px}
 .asset-library-card {width:200px;min-width:0;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--cockpit-input);box-shadow:0 4px 14px rgba(0,0,0,.12)}

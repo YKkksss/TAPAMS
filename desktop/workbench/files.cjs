@@ -108,7 +108,8 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
         ['http://107.151.245.182:19000', 'http://191.40.41.139:19000'].includes(addr.origin)));
     verify(Date.parse(ticket.expires_at) > Date.now());
     const response = await transport(addr, {
-      method, body, signal:AbortSignal.any([cancel, AbortSignal.timeout(90000)]),
+      // 对象存储图片读写统一使用 60 秒超时，与图片 API 请求保持一致。
+      method, body, signal:AbortSignal.any([cancel, AbortSignal.timeout(60000)]),
       headers:body ? {'Content-Type':job.meta.mime_type} : {}, redirect:'error', credentials:'omit'
     });
     if (!response.ok) throw Error('transfer');

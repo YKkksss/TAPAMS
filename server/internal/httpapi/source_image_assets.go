@@ -28,7 +28,8 @@ func registerSourceImageAssets(r *gin.Engine, service *identity.Service, assetSe
 
 func sourceImageAssetHandler(service *identity.Service, assetService *assets.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 35*time.Second)
+		// 选品图片可能需要从第三方 CDN 首次下载并写入对象存储，给图片链路完整 60 秒。
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
 		defer cancel()
 		raw, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 		index, err := strconv.Atoi(c.Param("index"))

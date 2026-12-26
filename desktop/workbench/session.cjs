@@ -43,7 +43,8 @@ const sameAccess = (a,b) => same(a,b) && a.role === b.role;
 function requestTimeoutMs(path) {
   if (path === '/temu/recover') return 120000;
   if (path === '/echotik/extract-ai' || path === '/temu/extract-ai' || path === '/sources/extract-ai') return 180000;
-  if (path.startsWith('/temu/items') || path.startsWith('/assets/')) return 60000;
+  // 图片元数据和选品图片懒加载都允许完整等待 60 秒，避免并发加载时过早判定失败。
+  if (path.startsWith('/temu/items') || path.startsWith('/assets/') || path.startsWith('/source-image-assets/')) return 60000;
   return 8000;
 }
 

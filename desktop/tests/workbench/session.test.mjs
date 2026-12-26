@@ -16,6 +16,8 @@ test('抠图提交必须等待服务端通用 AI 分析完成', () => {
   assert.equal(requestTimeoutMs('/temu/extract-ai'), 180000)
   assert.equal(requestTimeoutMs('/sources/extract-ai'), 180000)
   assert.equal(requestTimeoutMs('/temu/recover'), 120000)
+  assert.equal(requestTimeoutMs('/source-image-assets/temu/item/0'), 60000)
+  assert.equal(requestTimeoutMs('/assets/preview'), 60000)
   assert.equal(requestTimeoutMs('/batches'), 8000)
 })
 test('重启断网保留密文，恢复后轮换，撤销后清除',async()=>{

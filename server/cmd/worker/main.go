@@ -10,6 +10,7 @@ import (
 	"github.com/hibiken/asynq"
 
 	"tapams/server/internal/creative"
+	"tapams/server/internal/assets"
 	"tapams/server/internal/httpapi"
 	"tapams/server/internal/platform"
 	"tapams/server/internal/queue"
@@ -50,7 +51,7 @@ func run() error {
 		}
 	}()
 	go func() {
-		if err := httpapi.RunEchoTikScheduler(ctx, services.Postgres); err != nil && !errors.Is(err, context.Canceled) {
+		if err := httpapi.RunEchoTikScheduler(ctx, services.Postgres, assets.New(services.Storage)); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("EchoTik 定时调度器退出", "error", err)
 		}
 	}()

@@ -114,6 +114,12 @@ func (q *Queries) FindEchoTikItemByExternalID(ctx context.Context, orgID pgtype.
 	return q.db.QueryRow(ctx, `SELECT id,external_product_id,product_name,region,category_key,keyword,board,rank_no,status,payload,detail,image_urls,last_error,failure_count,first_seen_at,last_seen_at,collected_at FROM app.echotik_items WHERE org_id=$1 AND provider='echotik' AND external_product_id=$2`, orgID, externalID).Scan(&out.ID,&out.ExternalProductID,&out.ProductName,&out.Region,&out.CategoryKey,&out.Keyword,&out.Board,&out.RankNo,&out.Status,&out.Payload,&out.Detail,&out.ImageURLs,&out.LastError,&out.FailureCount,&out.FirstSeenAt,&out.LastSeenAt,&out.CollectedAt)
 }
 
+// UpdateEchoTikItemImages 将临时供应商图片替换为组织私有对象键。
+func (q *Queries) UpdateEchoTikItemImages(ctx context.Context, orgID, id pgtype.UUID, imageURLs []byte) error {
+	_, err := q.db.Exec(ctx, `UPDATE app.echotik_items SET image_urls=$3,updated_at=clock_timestamp() WHERE org_id=$1 AND id=$2`, orgID, id, imageURLs)
+	return err
+}
+
 func (q *Queries) GetEchoTikRun(ctx context.Context, orgID, id pgtype.UUID, out *EchoTikRunRow) error {
 	return q.db.QueryRow(ctx, `SELECT id,strategy_id,config,state,total_count,new_count,skipped_count,failed_count,last_error,created_at,started_at,finished_at FROM app.echotik_collection_runs WHERE org_id=$1 AND id=$2`, orgID, id).Scan(&out.ID,&out.StrategyID,&out.Config,&out.State,&out.TotalCount,&out.NewCount,&out.SkippedCount,&out.FailedCount,&out.LastError,&out.CreatedAt,&out.StartedAt,&out.FinishedAt)
 }

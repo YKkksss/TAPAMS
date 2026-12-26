@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +53,10 @@ func sourceImageAssetHandler(service *identity.Service, assetService *assets.Ser
 				output, e = assetService.MaterializeObject(ctx, sc, value)
 			} else {
 				output, e = assetService.MaterializeRemoteImage(ctx, sc, value)
+				if e != nil && strings.EqualFold(strings.TrimSpace(c.Param("source")), "echotik") {
+					// 旧记录可能仍保存 EchoTik 的过期签名 URL；刷新商品详情后迁移整组图片。
+					output, e = refreshEchoTikImage(ctx, sc, assetService, itemID, index)
+				}
 			}
 			return e
 		})
@@ -74,6 +79,42 @@ func sourceImageAssetHandler(service *identity.Service, assetService *assets.Ser
 	}
 }
 
+func refreshEchoTikImage(ctx context.Context, sc *identity.Scope, assetService *assets.Service, itemID uuid.UUID, index int) (assets.Asset, error) {
+	row, err := sc.Queries().GetEchoTikItem(ctx, pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, pgtype.UUID{Bytes: itemID, Valid: true})
+	if err != nil {
+		return assets.Asset{}, err
+	}
+	vault, err := newCredentialVault(os.Getenv("TAPAMS_CREDENTIAL_KEY"))
+	if err != nil {
+		return assets.Asset{}, err
+	}
+	credentials, err := loadEchoTikCredentialsFromQueries(ctx, sc.Queries(), pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, vault)
+	if err != nil {
+		return assets.Asset{}, err
+	}
+	detail, err := fetchEchoTikDetail(ctx, credentials, row.ExternalProductID)
+	if err != nil {
+		return assets.Asset{}, err
+	}
+	images, err := downloadEchoTikCovers(ctx, credentials, assetService, sc.OrganizationID(), extractEchoTikImages(detail))
+	if err != nil || index >= len(images) {
+		if err != nil {
+			return assets.Asset{}, err
+		}
+		return assets.Asset{}, ErrSourceImageMissing
+	}
+	encoded, err := json.Marshal(images)
+	if err != nil {
+		return assets.Asset{}, err
+	}
+	if err := sc.Queries().UpdateEchoTikItemImages(ctx, pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, itemIDPG(itemID), encoded); err != nil {
+		return assets.Asset{}, err
+	}
+	return assetService.MaterializeObject(ctx, sc, images[index])
+}
+
+func itemIDPG(id uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: id, Valid: true} }
+
 var ErrSourceImageMissing = errors.New("选品图片不存在")
 
 func sourceImagePermission(source string) string {
@@ -88,7 +129,7 @@ func sourceImageValue(ctx context.Context, sc *identity.Scope, source string, it
 		return "", identity.ErrInput
 	}
 	var raw []byte
-	var objectPrefix string
+	objectPrefix := "org/" + sc.OrganizationID().String() + "/"
 	if source == "echotik" {
 		row, err := sc.Queries().GetEchoTikItem(ctx, pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, pgtype.UUID{Bytes: itemID, Valid: true})
 		if err != nil {
@@ -101,7 +142,6 @@ func sourceImageValue(ctx context.Context, sc *identity.Scope, source string, it
 			return "", err
 		}
 		raw = row.ImageURLs
-		objectPrefix = "org/" + sc.OrganizationID().String() + "/"
 	}
 	var images []string
 	if err := json.Unmarshal(raw, &images); err != nil || index >= len(images) || strings.TrimSpace(images[index]) == "" {

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"tapams/server/internal/assets"
 	"tapams/server/internal/db"
 )
 
@@ -39,14 +40,14 @@ type echoTikScheduledRun struct {
 
 // RunEchoTikScheduler 在 Worker 中持续扫描到期的 EchoTik 策略。
 // 每次创建任务都在组织事务中完成，外部采集请求在事务提交后异步执行。
-func RunEchoTikScheduler(ctx context.Context, pool *pgxpool.Pool) error {
+func RunEchoTikScheduler(ctx context.Context, pool *pgxpool.Pool, assetService *assets.Service) error {
 	interval := echoTikSchedulerInterval()
 	slog.Info("EchoTik 定时调度器已启动", "interval_seconds", int(interval/time.Second))
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
-		if err := scheduleEchoTikOnce(ctx, pool); err != nil && !errors.Is(err, context.Canceled) {
+		if err := scheduleEchoTikOnce(ctx, pool, assetService); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Warn("EchoTik 定时调度轮次失败", "error", err)
 		}
 		select {
@@ -69,7 +70,7 @@ func echoTikSchedulerInterval() time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-func scheduleEchoTikOnce(ctx context.Context, pool *pgxpool.Pool) error {
+func scheduleEchoTikOnce(ctx context.Context, pool *pgxpool.Pool, assetService *assets.Service) error {
 	started := time.Now()
 	orgIDs, err := listEchoTikOrganizations(ctx, pool)
 	if err != nil {
@@ -77,7 +78,7 @@ func scheduleEchoTikOnce(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	slog.Debug("EchoTik 定时调度扫描开始", "organizations", len(orgIDs))
 	for _, orgID := range orgIDs {
-		if err := scheduleEchoTikOrganization(ctx, pool, orgID); err != nil && !errors.Is(err, context.Canceled) {
+		if err := scheduleEchoTikOrganization(ctx, pool, orgID, assetService); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Warn("EchoTik 组织调度失败", "organization_id", orgID, "error", err)
 		}
 	}
@@ -104,7 +105,7 @@ func listEchoTikOrganizations(ctx context.Context, pool *pgxpool.Pool) ([]uuid.U
 	return result, rows.Err()
 }
 
-func scheduleEchoTikOrganization(ctx context.Context, pool *pgxpool.Pool, orgID uuid.UUID) error {
+func scheduleEchoTikOrganization(ctx context.Context, pool *pgxpool.Pool, orgID uuid.UUID, assetService *assets.Service) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -201,7 +202,7 @@ func scheduleEchoTikOrganization(ctx context.Context, pool *pgxpool.Pool, orgID 
 		run := run
 		go func() {
 			slog.Info("EchoTik 定时任务开始执行", "organization_id", run.org, "strategy_id", run.strategyID, "run_id", run.runID)
-			executeEchoTik(ctx, pool, run.org, run.runID, run.strategyID, run.config, run.credentials)
+			executeEchoTik(ctx, pool, run.org, run.runID, run.strategyID, run.config, run.credentials, assetService)
 			slog.Info("EchoTik 定时任务执行结束", "organization_id", run.org, "strategy_id", run.strategyID, "run_id", run.runID)
 		}()
 	}

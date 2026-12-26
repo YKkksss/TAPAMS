@@ -283,6 +283,10 @@ sequenceDiagram
 
 - `POST /publication-drafts`：confirmSources，正文 PublicationDraftInput（最多 256 KiB）。桌面端合成、上传后提交稿号、款式/模板/印花版本、编号、标题、描述、详情描述及详情素材、尺码表、颜色与图片变换。每稿 1～100 色、最多 300 张；校验审批、面别、资产及规格。成功 200 返回 id；同稿同内容复用，冲突或图片不合格 409。不能用 SKU 代替稿号。
 - `GET /publication-drafts`：listCatalog，返回组织内的 PublicationDraft 数组，含商品与模板快照、详情描述、详情素材、尺码表、颜色尺码 SKU 和创建时间。桌面端按完整 SKU 过滤、微调另存和导出；导出资料包包含详情素材和“详情尺码”工作表。
+- `POST /publication-drafts/revisions`：confirmSources，提交稿号 id、previous、request_id、title_th、description_th、weight_g、cover 和按生产码索引的 overrides（price 为十进制字符串，stock 为整数，0 不是未填）。初稿版本 1；基线过期、主图或 SKU 不属于该稿、锁定及存在非失败采集记录时 409。相同内容和请求号重试复用，修订以独立 compose 批次追加。列表按原稿号返回最新修订；原始商品资料和生产关联不改。
+- `POST /publication-drafts/preflight`：confirmSources，targets 为 1～400 个 {draft_id, revision, shop_id}，店号为工作台 UUID。按序返回每个目标和 reasons 数组。检查组织、TH 授权、版本、印花审批、成品与重复记录。只读，不生成任务；空 reasons 不表示官方协议、计价或媒体地址通过。
+- `POST /publications/collect-box`：本阶段固定 403 PREVIEW_ONLY，不调用第三方。预览中的 asset: 标记不是可发送的 URL。
+- `PUT /styles/{id}`：带 expected_version_id 时校验当前商品版本，沿用最新登记的 product_materials；素材仍从专用接口更新。
 - P09 的 `POST /generations` 还支持算舟 gpt-image-2、gpt-image-2.5-sunburst（1024×1024、1024×1536、1536×1024）。从组织 image_generation 读取 api_key，缺少密钥时拒绝受理。真实请求走 API 进程后台队列，已提交但结果未知的步骤标为 uncertain，不自动重试；只重试 failed。模拟仍由 Worker 消费。
 - 生图兼容内联图片及 HTTPS 下载地址。仅按响应给出的同源 /v1/ 查询地址（202 Location 或 status_url）或图片地址发 GET，下载不携带密钥。可恢复的暂时错误按 5、10、20、40、60、60 秒间隔排队，最多自动回查 6 次；双面必须有完整的两面回执才可整组回查。没有地址时不能凭请求号推测接口。
 - 详情与历史按步骤区分 checking（回查中）、can_recheck（可手动查）及可选 provider_request_id（对账参考）。仅 succeeded 返回 result。待核对步骤不代表已受理或已扣费；若无活动步骤但仍有 uncertain，页面显示待核对并停止轮询。

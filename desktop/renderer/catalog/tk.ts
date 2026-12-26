@@ -30,7 +30,9 @@ export type Axis=typeof axes[number]
 export type Mapping={attr:string; values:Record<string,string>}
 export type Choices={color:Mapping;size:Mapping;product:Record<string,string[]>}
 export function variantOptions(d:ProductDraft,axis:Axis){
-  return Array.from(new Map(d.variants.map(v=>[v[axis+'_code' as 'color_code'|'size_code'],v[axis+'_label' as 'color_label'|'size_label']])).entries(),
+  const excluded=d.attributes?.excluded_variants
+  const active=d.variants.filter(v=>!Array.isArray(excluded)||!excluded.includes(v.color_code+'+'+v.size_code))
+  return Array.from(new Map(active.map(v=>[v[axis+'_code' as 'color_code'|'size_code'],v[axis+'_label' as 'color_label'|'size_label']])).entries(),
     ([code,name])=>({code,name:name||code}))
 }
 
@@ -47,16 +49,23 @@ export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mappi
   }
 }
 
-export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attribute[],choices:Choices){
+export function requiredAttributes(products:Attribute[],choices:Choices){
   const required=new Set(products.filter(a=>flag(a.isMandatory)).map(a=>a.attrId))
+  for(const a of products){
+    const links=record(record(a).valueIdAndRequiredAttrIdsMap)
+    for(const v of choices.product[a.attrId]||[]){
+      const ids=links[v]
+      if(Array.isArray(ids))for(const id of ids)required.add(String(id))
+    }
+  }
+  return required
+}
+export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attribute[],choices:Choices){
+  const required=requiredAttributes(products,choices)
   const productAttributes=products.map(a=>{
     const selected=choices.product[a.attrId]||[]
     const values=(a.values||[]).filter(v=>selected.includes(v.id))
     if(values.length!==selected.length||(!flag(a.isMultipleSelected)&&values.length>1))throw Error('请重新选择'+label(a))
-    for(const v of values){
-      const linked=record(record(a).valueIdAndRequiredAttrIdsMap)[v.id]
-      if(Array.isArray(linked)) for(const id of linked)required.add(String(id))
-    }
     return {attributeId:a.attrId,attributeName:a.name,attributeNameAlias:a.attributeNameAlias,
       attributeValues:values.map(v=>({valueId:v.id,valueName:v.name||v.valueNameAlias}))}
   }).filter(a=>a.attributeValues.length)
@@ -92,7 +101,7 @@ export function buildSKUMap(rows:DraftSKU[],choices:Choices,warehouses:Record<st
   const skuMap:Data={}
   for(const row of rows){
     const ids=[choices.color.values[row.color_code],choices.size.values[row.size_code]]
-    if(!row.sku||row.sku.length>50||ids.some(id=>!/^\d{1,20}$/.test(id)))throw Error('请核对 SKU 与颜色尺码映射')
+    if(!row.sku||row.sku.length>50||ids[0]===ids[1]||ids.some(id=>!/^[1-9]\d{0,19}$/.test(id)))throw Error('请核对 SKU 与颜色尺码映射')
     // 妙手要求值 ID 按数值排序，不能将长 ID 转成浮点数。
     const key=';'+ids.sort((a,b)=>a.length-b.length||a.localeCompare(b)).join(';')+';'
     if(skuMap[key])throw Error('颜色尺码组合重复')

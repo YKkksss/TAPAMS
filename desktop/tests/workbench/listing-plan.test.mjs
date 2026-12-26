@@ -1,0 +1,58 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {stripTypeScriptTypes} from 'node:module'
+import {randomUUID} from 'node:crypto'
+import {createRequire} from 'node:module'
+const require=createRequire(import.meta.url)
+const source=path=>readFileSync(new URL(path,import.meta.url),'utf8')
+const colors=['white','black','red','blue','yellow','grey','purple','pink','green','brown']
+const rows=colors.flatMap(color_code=>Array.from({length:7},(_,i)=>({color_code,size_code:String(100+i*10)})))
+const samples={
+  S1:rows.slice(2), S2:[...rows,...rows.slice(0,7).map(r=>({...r,plain:true}))],
+  S3:['A1','A2','B1','B2','B3'],S4:['1a','1b','2b','3a','3c'],
+  S5:Array.from({length:400},(_,i)=>({draft:Math.floor(i/8),shop:i%8}))
+}
+test('S1-S5 受控样本及桌面外发边界',()=>{
+ assert.deepEqual(Object.values(samples).map(x=>x.length),[68,77,5,5,400])
+ assert.doesNotMatch(source('../../workbench/session.cjs'),/authorized\('\/publications\/collect-box'/)
+ assert.match(source('../../../server/internal/httpapi/collect_box.go'),/PREVIEW_ONLY/)
+})
+const ts=stripTypeScriptTypes(source('../../renderer/catalog/listing.ts')).replace("'./tk'","'"+new URL('../../renderer/catalog/tk.ts',import.meta.url).href+"'")
+const {previewListing,titleCandidates}=await import('data:text/javascript;base64,'+Buffer.from(ts).toString('base64'))
+const title='เสื้อแขนสั้นสำหรับเด็กพิมพ์ลายกราฟิก'
+test('AI 标题要求三个候选且拒绝违规和重复',()=>{
+ assert.throws(()=>titleCandidates('{"titles":[]}',[],'123'))
+ assert.deepEqual(titleCandidates(JSON.stringify({titles:[title,title,'Nike']}),[],'123'),[title+' 123'])
+ assert.throws(()=>titleCandidates(JSON.stringify({titles:[title,title,title]}),[title+' 124'],'123'))
+})
+test('单店草稿预览保留 0 库存、消除跨店数据、转义图文与主图排序',()=>{
+ const shop={external_shop_id:'1',site:'TH',platform:'tiktok',enabled:true,provider:'miaoshou',auth_state:'active'}
+ const images=['main','sku','main','detail'].map(kind=>({kind,asset_id:randomUUID(),color_code:'BK',transform:{}}))
+ const choices={color:{values:{BK:'31'}},size:{values:{M:'8'}}}
+ const attrs={miaoshou_metadata:{version:2,choices,stock:1,warehouses:{1:'200',2:'300'},fetched_at:new Date().toISOString()},
+ miaoshou:{cid:'10',skuImageColorByValue:{31:'BK'},deliveryOptionSetType:'default',
+ skuPropertyList:['31','8'].map(id=>({attrValueList:[{attrValueId:id}]})),collectBoxDetailShopList:[{shopId:1,site:'TH'},{shopId:2,site:'TH'}]}}
+ const d={title_th:title,images,cover:images[2].asset_id,description_th:'<script>',base:{style:{attributes:attrs,price:88,weight_g:100,currency:'THB',logistics:{packageLength:1,packageWidth:2,packageHeight:3}}},skus:[{color_code:'BK',size_code:'M',sku:'DS01+BK+M+@1'}]}
+ const issues=[]
+ const {itemDetail:i}=previewListing(d,shop,{stock:'0',price:'89.2'},issues)
+ assert.equal(issues.length,1)
+ assert.equal(i.imgUrls[0],'asset:'+images[2].asset_id)
+ assert.match(i.notes,/&lt;script&gt;/)
+ assert.equal(i.skuMap[';8;31;'].price,89.2)
+ assert.deepEqual(i.skuMap[';8;31;'].shopIdToWarehouseIdAndStockMap,{1:{200:'0'}})
+ assert.equal(i.collectBoxDetailShopList.length,1)
+ assert.equal(previewListing(d,{...shop,enabled:false},{},[]),undefined)
+ assert.doesNotMatch(source('../../renderer/CompositionPage.vue'),/publications\('(collectBox|matrix)'/)
+})
+test('同面多区域独立微调，长详情不强制方形',async()=>{
+ const {plan,render}=require('../../workbench/composition.cjs')
+ const placement={x:0,y:0,width:.2,height:.2},region={side:'front',placement}
+ const slot={kind:'sku',slot_key:'s',regions:[region,region]}
+ const [first]=plan({slots:[slot]},{print_code:'123',state:'approved',faces:[{side:'front'}]},['BK'],{scale:100,x:0,y:0},[{region_index:1,side:'front',slot_key:'s',placement:{...placement,x:.5}}])
+ assert.deepEqual(first.transforms.map(t=>t.x),[.1,.6])
+ const sharp=require('sharp')
+ const image=await sharp({create:{width:400,height:900,channels:3,background:'white'}}).png().toBuffer()
+ const meta=await sharp(await render(image,null,[],'detail')).metadata()
+ assert.deepEqual([meta.width,meta.height],[400,900])
+})

@@ -37,18 +37,19 @@ type VariantInput struct {
 	SizeLabel  string `json:"size_label"`
 }
 type StyleWrite struct {
-	StyleCode     string          `json:"style_code"`
-	Name          string          `json:"name"`
-	Platform      string          `json:"platform"`
-	Site          string          `json:"site"`
-	CategoryID    string          `json:"category_id"`
-	Price         string          `json:"price"`
-	Currency      string          `json:"currency"`
-	WeightG       int32           `json:"weight_g"`
-	Logistics     json.RawMessage `json:"logistics"`
-	Attributes    json.RawMessage `json:"attributes"`
-	SchemaVersion string          `json:"schema_version"`
-	Variants      []VariantInput  `json:"variants"`
+	ExpectedVersion uuid.UUID       `json:"expected_version_id,omitempty"`
+	StyleCode       string          `json:"style_code"`
+	Name            string          `json:"name"`
+	Platform        string          `json:"platform"`
+	Site            string          `json:"site"`
+	CategoryID      string          `json:"category_id"`
+	Price           string          `json:"price"`
+	Currency        string          `json:"currency"`
+	WeightG         int32           `json:"weight_g"`
+	Logistics       json.RawMessage `json:"logistics"`
+	Attributes      json.RawMessage `json:"attributes"`
+	SchemaVersion   string          `json:"schema_version"`
+	Variants        []VariantInput  `json:"variants"`
 }
 
 // ProductMaterialWrite 是商品素材登记的最小写入模型。
@@ -327,6 +328,24 @@ func (s *Service) UpdateStyle(ctx context.Context, sc *identity.Scope, id uuid.U
 	attrs, e := textJSON(in.Attributes, "{}")
 	if e != nil {
 		return Style{}, e
+	}
+	if in.ExpectedVersion != uuid.Nil {
+		if in.ExpectedVersion != uuid.UUID(latest.ID.Bytes) {
+			return Style{}, ErrConflict
+		}
+		// 素材只通过专用登记接口维护，普通编辑不能回写旧列表。
+		var incoming, stored map[string]json.RawMessage
+		if json.Unmarshal(attrs, &incoming) != nil || incoming == nil || json.Unmarshal(latest.Attributes, &stored) != nil {
+			return Style{}, ErrInvalid
+		}
+		delete(incoming, "product_materials")
+		if current, ok := stored["product_materials"]; ok {
+			incoming["product_materials"] = current
+		}
+		attrs, e = json.Marshal(incoming)
+		if e != nil {
+			return Style{}, e
+		}
 	}
 	if e = sc.Queries().CatalogUpdateStyle(ctx, org, row.ID, strings.TrimSpace(in.Name)); e != nil {
 		return Style{}, e

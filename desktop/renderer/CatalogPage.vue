@@ -159,9 +159,19 @@ const visibleMaterialUploads = computed(() => {
 })
 const materialPendingCount = computed(() => materialUploads.value.filter(item => !item.asset && (item.state === 'queued' || item.state === 'uploading')).length)
 const materialTotalCount = computed(() => productMaterials.value.length + materialUploads.value.filter(item => !item.asset).length)
-const templateAssetPickerMaterials = computed(() => {
-  return productMaterials.value.filter(item => templateAssetPickerFilter.value === 'all' || item.kind === templateAssetPickerFilter.value)
-})
+const assetSearch=ref('')
+const templateAssetPickerMaterials = computed(() => productMaterials.value.filter(item =>
+  (templateAssetPickerFilter.value==='all'||item.kind===templateAssetPickerFilter.value)&&
+  (item.file_name+' '+(item.color_code||'')).toLowerCase().includes(assetSearch.value.trim().toLowerCase())))
+type Rule={mode:'base'|'fixed'|'delta';amount:string}
+const priceRules=computed(()=>record(draft.value.attributes.template_prices) as Record<string,Rule>)
+function changeRule(id:string,patch:Partial<Rule>){
+  draft.value.attributes.template_prices={...priceRules.value,[id]:{mode:'base',amount:'',...record(priceRules.value[id]),...patch}}
+}
+function amountFor(id:string){
+ const rule=priceRules.value[id]
+ return (!rule||rule.mode==='base'?Number(draft.value.price):(rule.mode==='fixed'?0:Number(draft.value.price))+Number(rule.amount)).toFixed(2)
+}
 const activeDraft = computed(() => {
   return activeTemplateDraft(state)
 })
@@ -254,7 +264,51 @@ const miaoshouCategoryTreeError = ref('')
 const detailTitle = ref('')
 const detailDescription = ref('')
 const detailAssetIDs = ref<string[]>([])
-const sizeChartText = ref('')
+const chartAsset=ref('')
+const chartRows=ref<{size:string;chest:string;length:string}[]>([])
+const styleSearch=ref(''),bulkColors=ref(''),bulkSizes=ref('')
+const sections=ref<string[]>([])
+function parseCodes(raw:string){
+  return Array.from(new Map(raw.split(/[,，\n]+/).map(t=>t.trim()).filter(Boolean).map(t=>{
+    const [code,...label]=t.split(/[:：]/)
+    return [code.trim(),label.join(':').trim()||code.trim()] as const
+  })))
+}
+const additions=computed(()=>parseCodes(bulkColors.value).flatMap(([color_code,color_label])=>
+  parseCodes(bulkSizes.value).map(([size_code,size_label])=>({color_code,color_label,size_code,size_label}))))
+const missing=computed(()=>additions.value.filter(a=>!draft.value.variants.some(b=>a.color_code===b.color_code&&a.size_code===b.size_code)))
+function addMissing(){
+  const rows=missing.value
+  draft.value.variants=draft.value.variants.filter(v=>v.color_code||v.size_code||v.color_label||v.size_label).concat(rows)
+  bulkColors.value=bulkSizes.value=''
+}
+const salesOptions=computed(()=>Array.from(new Set(draft.value.variants.map(v=>v.color_code).filter(Boolean))))
+const sizes=computed(()=>Array.from(new Set(draft.value.variants.map(v=>v.size_code).filter(Boolean))))
+function includeSizes(){
+  for(const size of sizes.value)if(!chartRows.value.some(r=>r.size===size))chartRows.value.push({size,chest:'',length:''})
+}
+function setRange(color:string,size:string,checked:boolean){
+  const rows=draft.value.variants
+  const excluded=new Set(exclusions.value)
+  for(const row of rows)if((!color||row.color_code===color)&&(!size||row.size_code===size)){
+    const key=row.color_code+'+'+row.size_code
+    if(checked)excluded.delete(key);else excluded.add(key)
+  }
+  draft.value.attributes.excluded_variants=Array.from(excluded)
+}
+const exclusions=computed(()=>Array.isArray(draft.value.attributes.excluded_variants)?draft.value.attributes.excluded_variants as string[]:[])
+const selectCount=computed(()=>draft.value.variants.filter(v=>!exclusions.value.includes(v.color_code+'+'+v.size_code)).length)
+const packageFields={packageLength:'长',packageWidth:'宽',packageHeight:'高'}
+function initBasics(){
+ const d=draft.value
+ d.platform||='Tiktok shop'
+ d.site||='TH'
+ d.category_id||='pending'
+ const old=record(d.attributes.miaoshou)
+ for(const k of Object.keys(packageFields))if(d.logistics[k]==null&&old[k]!=null)d.logistics[k]=old[k]
+ if(!Array.isArray(d.attributes.plain_colors))d.attributes.plain_colors=[]
+}
+watch(draft,initBasics,{immediate:true})
 type RegionHandle = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 type RegionDrag = {
   slotIndex: number; regionIndex: number; handle: RegionHandle
@@ -276,8 +330,10 @@ function inputValue(event: Event): string {
   return (event.target as HTMLInputElement | HTMLSelectElement).value
 }
 
+const styleVersions=new Map<string,string>()
 function remoteStyleToProduct(raw: any): ProductRecord | null {
   if (!raw || typeof raw.id !== 'string' || typeof raw.style_code !== 'string') return null
+  if(typeof raw.style_version_id==='string')styleVersions.set(raw.id,raw.style_version_id)
   const now = new Date().toISOString()
   return {
     id: raw.id, style_code: raw.style_code, name: raw.name || raw.style_code,
@@ -1028,7 +1084,7 @@ async function saveRemoteProduct(product: ProductRecord): Promise<ProductRecord 
     variants: product.variants.map(v => ({color_code: v.color_code, color_label: v.color_label, size_code: v.size_code, size_label: v.size_label})),
   })
   const action = product.id.startsWith('local-') ? 'createStyle' : 'updateStyle'
-  const input = action === 'createStyle' ? payload : {id: product.id, ...payload}
+  const input = action === 'createStyle' ? payload : {id: product.id,expected_version_id:styleVersions.get(product.id), ...payload}
   const reply = await window.pod.catalog(action, input)
   if (!reply.ok) return null
   return remoteStyleToProduct(reply.value)
@@ -1094,6 +1150,9 @@ function variantGeneralErrors(): CatalogFieldError[] {
 }
 
 function chooseProduct(key: string): void {
+  if(remoteSyncing.value)return
+  applyDetailAndSizeText()
+  bulkColors.value=bulkSizes.value=''
   if (materialUploading.value) {
     productMessage.value = '当前还有商品素材正在上传，请完成后再切换商品。'
     return
@@ -1182,22 +1241,20 @@ function syncDetailAndSizeText(): void {
   detailAssetIDs.value = detail && typeof detail === 'object' && !Array.isArray(detail) && Array.isArray((detail as any).asset_ids)
     ? (detail as any).asset_ids.filter((id: unknown): id is string => typeof id === 'string')
     : []
+  const parts=record(detail).sections
+  sections.value=Array.isArray(parts)?parts.filter((v):v is string=>typeof v==='string'):[]
   const chart = draft.value?.attributes?.size_chart
-  sizeChartText.value = chart && typeof chart === 'object' && !Array.isArray(chart) && Array.isArray((chart as any).rows)
-    ? (chart as any).rows.map((row: any) => [row.size || '', row.chest || '', row.length || ''].join(' | ')).join('\n')
-    : ''
+  const rows=record(chart).rows
+  chartAsset.value=String(record(chart).asset_id||'')
+  chartRows.value=Array.isArray(rows)?rows.map(r=>({size:String(r.size??''),chest:String(r.chest??''),length:String(r.length??'')})):[]
 }
 
 function applyDetailAndSizeText(): void {
   if (activeTab.value === 'detail') {
-    draft.value.attributes.product_detail = {title: detailTitle.value.trim(), description: detailDescription.value.trim(), asset_ids: detailAssetIDs.value}
+    draft.value.attributes.product_detail = {...record(draft.value.attributes.product_detail),sections:sections.value.filter(v=>v.trim()),title: detailTitle.value.trim(), description: detailDescription.value.trim(), asset_ids: detailAssetIDs.value}
   }
   if (activeTab.value === 'size') {
-    const rows = sizeChartText.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
-      const [size = '', chest = '', length = ''] = line.split('|').map(value => value.trim())
-      return {size, chest, length}
-    }).filter(row => row.size)
-    draft.value.attributes.size_chart = {rows}
+    draft.value.attributes.size_chart = {...record(draft.value.attributes.size_chart),asset_id:chartAsset.value,unit:'cm',rows:chartRows.value.filter(row=>row.size.trim()).map(row=>({...row,size:row.size.trim()}))}
   }
 }
 
@@ -1243,6 +1300,7 @@ async function importProductWorkbook(event: Event): Promise<void> {
   }
 }
 function switchTab(tab: 'product' | 'template' | 'detail' | 'size' | 'publish'): void {
+  applyDetailAndSizeText()
   if (!selectCatalogTab(state, tab)) {
     productMessage.value = '请先保存商品，再维护模板。'
     return
@@ -1266,6 +1324,15 @@ async function saveProduct(): Promise<boolean> {
   if (remoteSyncing.value) return false
   const publishing=activeTab.value==='publish'
   applyDetailAndSizeText()
+  initBasics()
+  const {originPrice,originCurrency}=draft.value.logistics
+  if(originPrice!=null&&originPrice!==''&&(!originCurrency||!/^\d{1,9}(\.\d{1,4})?$/.test(String(originPrice))||Number(originPrice)<=0)){productMessage.value='请填写正数货源价和币种，最多四位小数';return false}
+  if(products.value.some(p=>p.id!==state.selected_key&&p.style_code===draft.value.style_code.trim())){productMessage.value='此款号已存在';return false}
+  if(Object.keys(packageFields).some(k=>{const v=draft.value.logistics[k];return v!=null&&v!==''&&!(Number(v)>0&&Number(v)<=1000)})){productMessage.value='请检查包装尺寸';return false}
+  if(Object.entries(priceRules.value).some(([key,rule])=>rule.mode!=='base'&&(!/^-?\d{1,10}(\.\d{1,4})?$/.test(rule.amount)||Number(amountFor(key))<=0))){productMessage.value='请检查套系价格，最终售价必须大于零';return false}
+  if(!selectCount.value&&draft.value.variants.length){productMessage.value='请至少保留一种在售规格';return false}
+  if(activeTab.value==='size'&&new Set(chartRows.value.map(r=>r.size.trim())).size!==chartRows.value.length){productMessage.value='尺码表存在重复尺码';return false}
+  if(draft.value.variants.some(v=>/\s/.test(v.color_code))){productMessage.value='生产色码不能包含空格，请将颜色名称与生产码分开';return false}
   const result = saveProductDraft(state, rules)
   if (!result.ok) {
     productErrors.value = result.errors
@@ -1295,6 +1362,9 @@ async function saveProduct(): Promise<boolean> {
     if (index >= 0) state.products[index] = remote
   }
   remoteError.value=''
+  if(state.selected_key!==remote.id)return true
+  const current=state.product_drafts[remote.id]
+  if(current&&Array.isArray(remote.attributes.product_materials))current.attributes.product_materials=remote.attributes.product_materials
   if(publishing){state.selected_tab='publish';await loadRemoteTemplates(remote)}
   productMessage.value = `已保存到服务器：${remote.style_code} · ${remote.name}`
   return true
@@ -1736,13 +1806,14 @@ function variantDraftSummary(): string {
             <small>{{ state.product_drafts.new ? '填写基础资料与规格' : '点击新建' }}</small>
           </span>
         </button>
+        <input type="search" v-model="styleSearch" aria-label="搜索商品" placeholder="搜索款号或名称">
         <div v-if="!products.length" class="empty small-empty">
           <PackageOpen :size="34"/>
           <span>暂无已保存商品</span>
           <small>填写右侧表单并保存后，商品会显示在这里</small>
         </div>
         <button
-          v-for="item in products"
+          v-for="item in products.filter(p=>(p.style_code+p.name).toLowerCase().includes(styleSearch.trim().toLowerCase()))"
           :key="item.id"
           type="button"
           class="product-item"
@@ -1752,7 +1823,7 @@ function variantDraftSummary(): string {
           <span class="item-icon"><PackageOpen/></span>
           <span class="item-copy">
             <strong>{{ item.style_code }} · {{ item.name }}</strong>
-            <small>{{ item.platform }} / {{ item.site }} · {{ item.variants.length }} 个规格 · {{ item.templates.length }} 个模板版本</small>
+            <small>{{item.templates.length?'可组合 · '+item.templates.length+' 个模板版本':'待配模板'}} · {{record(item.attributes.miaoshou_metadata).path||'待配类目'}}</small>
           </span>
         </button>
       </aside>
@@ -1809,52 +1880,32 @@ function variantDraftSummary(): string {
                   <small v-for="(error, index) in errorList('name')" :key="`name-${index}`" class="field-error">{{ error.message }}</small>
                 </label>
                 <label>
-                  <span>平台 <b>*</b></span>
-                  <input :value="draft.platform" placeholder="例如 miaoshou" aria-label="平台" @change="changeContext('platform', $event)" />
-                  <small v-for="(error, index) in errorList('platform')" :key="`platform-${index}`" class="field-error">{{ error.message }}</small>
+                  <span>平台类目与类目属性</span>
+                  <button type="button" class="inline-tool" @click="switchTab('publish')">{{record(draft.attributes.miaoshou_metadata).path||'去发布配置选择'}}</button>
                 </label>
                 <label>
-                  <span>站点 <b>*</b></span>
-                  <input :value="draft.site" placeholder="例如 TH" aria-label="站点" @change="changeContext('site', $event)" />
-                  <small v-for="(error, index) in errorList('site')" :key="`site-${index}`" class="field-error">{{ error.message }}</small>
-                </label>
-                <label>
-                  <span>类目 <b>*</b></span>
-                  <select v-if="miaoshouCategoryOptions.length" :value="draft.category_id" aria-label="妙手末级类目" @change="selectMiaoshouCategory(inputValue($event))">
-                    <option value="">请选择妙手末级类目</option>
-                    <option v-for="option in miaoshouCategoryOptions" :key="`base-${option.cid}`" :value="option.cid" :disabled="option.disabled">{{ option.label }}</option>
-                  </select>
-                  <span v-else>{{record(draft.attributes.miaoshou_metadata).path||'未选择妙手类目'}}</span>
-                  <button type="button" class="inline-tool" :disabled="miaoshouCategoryTreeBusy" @click="loadMiaoshouCategoryTree(true)"><RefreshCw :class="{spin:miaoshouCategoryTreeBusy}"/> {{ miaoshouCategoryTreeBusy ? '读取中…' : '读取妙手类目' }}</button>
-                  <small v-if="miaoshouCategoryTreeError" class="field-error">{{ miaoshouCategoryTreeError }}</small>
-                  <small v-for="(error, index) in errorList('category_id')" :key="`category-${index}`" class="field-error">{{ error.message }}</small>
-                </label>
-                <label>
-                  <span>字段版本 <b>*</b></span>
-                  <input :value="draft.schema_version" placeholder="catalog-v1" aria-label="字段版本" @change="changeContext('schema_version', $event)" />
-                  <small v-for="(error, index) in errorList('schema_version')" :key="`schema-${index}`" class="field-error">{{ error.message }}</small>
-                </label>
-                <label>
-                  <span>价格（十进制文本） <b>*</b></span>
+                  <span>基准售价 <b>*</b></span>
                   <input v-model="draft.price" placeholder="例如 199.00" inputmode="decimal" aria-label="价格" />
                   <small v-for="(error, index) in errorList('price')" :key="`price-${index}`" class="field-error">{{ error.message }}</small>
                 </label>
                 <label>
                   <span>币种 <b>*</b></span>
-                  <input v-model="draft.currency" placeholder="THB" maxlength="3" aria-label="币种" />
+                  <select v-model="draft.currency" aria-label="币种"><option>THB</option><option>CNY</option><option v-if="!['THB','CNY'].includes(draft.currency)">{{draft.currency}}</option></select>
                   <small v-for="(error, index) in errorList('currency')" :key="`currency-${index}`" class="field-error">{{ error.message }}</small>
                 </label>
                 <label>
-                  <span>克重（克） <b>*</b></span>
-                  <input v-model.number="draft.weight_g" type="number" min="1" step="1" aria-label="克重" />
+                  <span>包裹实重（克） <b>*</b></span>
+                  <input v-model.number="draft.weight_g" type="number" min="1" max="100000" step="1" aria-label="克重" />
                   <small v-for="(error, index) in errorList('weight_g')" :key="`weight-${index}`" class="field-error">{{ error.message }}</small>
                 </label>
+                <label><span>货源价</span><input type="number" min="0" step="0.0001" v-model="draft.logistics.originPrice" /></label>
+                <label><span>货源币种</span><select v-model="draft.logistics.originCurrency"><option>CNY</option><option>THB</option></select></label>
+                <label v-for="(title,k) in packageFields" :key="k"><span>包装{{title}}（cm）</span><input type="number" min="1" max="1000" step="0.1" v-model="draft.logistics[k]" /></label>
               </div>
-              <small>切换平台、站点、类目或字段版本时，将调用款式上下文规则清空旧类目属性。</small>
             </fieldset>
 
             <fieldset class="form-block">
-              <legend>类目属性 <small>本地字段字典 {{ LOCAL_FIELD_SPEC.schema_version }}，非平台真实字段</small></legend>
+              <legend>生产资料</legend>
               <div class="form-grid attributes-grid">
                 <label v-for="field in LOCAL_FIELD_SPEC.fields" :key="field.key">
                   <span>{{ field.label }} <b v-if="field.required">*</b> <small v-if="field.unit">{{ field.unit }}</small></span>
@@ -1893,7 +1944,17 @@ function variantDraftSummary(): string {
             </fieldset>
 
             <fieldset class="form-block">
-              <legend>颜色尺码组合 <small>{{ variantDraftSummary() }} · 只保存显式添加的组合</small></legend>
+              <legend>颜色尺码组合 <small>{{ variantDraftSummary() }} · 在售 {{selectCount}} 组</small></legend>
+              <div class="measure"><label>颜色编码与名称<input v-model="bulkColors" placeholder="black:黑色, white:白色"></label><label>尺码<input v-model="bulkSizes" placeholder="100,110,120"></label>
+                <button type="button" :disabled="!missing.length" @click="addMissing">添加 {{missing.length}} 组</button><small v-if="additions.length">已有 {{additions.length-missing.length}} 组</small></div>
+              <div class="sales-matrix" v-if="salesOptions.length && sizes.length"><table>
+                <thead><tr><th>颜色</th><th v-for="size in sizes" :key="size"><input type="checkbox" :aria-label="size+' 整列'" :checked="!exclusions.some(k=>k.endsWith('+'+size))" @change="setRange('',size,eventChecked($event))"> {{size}}</th><th>光板原款</th></tr></thead>
+                <tbody><tr v-for="color in salesOptions" :key="color"><th><input type="checkbox" :aria-label="color+' 整行'" :checked="!exclusions.some(k=>k.startsWith(color+'+'))" @change="setRange(color,'',eventChecked($event))"> {{color}}</th>
+                  <td v-for="size in sizes" :key="size"><input v-if="draft.variants.some(v=>v.color_code===color&&v.size_code===size)" type="checkbox" :aria-label="color+' '+size" :checked="!exclusions.includes(color+'+'+size)" @change="setRange(color,size,($event.target as HTMLInputElement).checked)" /></td>
+                  <td><input type="checkbox" :aria-label="color+' 光板原款'" v-model="draft.attributes.plain_colors" :value="color"></td>
+                </tr></tbody>
+              </table></div>
+              <details :open="!salesOptions.length || !!productErrors.length"><summary>维护生产编码与组合</summary>
               <div v-for="(row, index) in draft.variants" :key="index" class="variant-row">
                 <label>
                   <span>颜色编码</span>
@@ -1927,6 +1988,7 @@ function variantDraftSummary(): string {
                 <small v-if="draft.variants.length===0" class="field-error">至少显式选择一个有效组合</small>
                 <small v-for="(error, n) in variantGeneralErrors()" :key="`vg-${n}`" class="field-error">{{ error.message }}</small>
               </div>
+              </details>
             </fieldset>
 
                <div class="form-actions">
@@ -1940,7 +2002,7 @@ function variantDraftSummary(): string {
         <template v-else-if="activeTab==='detail'">
           <div class="editor-head"><h2><FileText/>商品详情</h2><small>{{ productRecord?.style_code }} · 描述和详情素材会随商品版本保存</small></div>
           <form class="product-form" @submit.prevent="saveProduct">
-            <fieldset class="form-block"><legend>详情文案</legend><div class="form-grid"><label><span>详情标题</span><input v-model="detailTitle" maxlength="255" placeholder="例如 女童纯棉短袖印花 T 恤" /></label><label class="json-field"><span>商品详情描述</span><textarea v-model="detailDescription" rows="8" maxlength="10000" placeholder="填写面料、版型、洗护和注意事项。"></textarea></label></div></fieldset>
+            <fieldset class="form-block"><legend>详情文案</legend><div class="form-grid"><label><span>详情标题</span><input v-model="detailTitle" maxlength="255" placeholder="例如 女童纯棉短袖印花 T 恤" /></label><label class="json-field"><span>商品详情描述</span><textarea v-model="detailDescription" rows="8" maxlength="10000" placeholder="填写面料、版型、洗护和注意事项。"></textarea></label></div><div v-for="(_,i) in sections" :key="i" class="inline-actions"><textarea v-model="sections[i]" :aria-label="'段落 '+(i+1)"/><button type="button" :disabled="!i" @click="sections.splice(i-1,0,...sections.splice(i,1))">上移</button><button type="button" title="移除段落" @click="sections.splice(i,1)"><Trash2/></button></div><button type="button" @click="sections.push('')"><Plus/>添加段落</button></fieldset>
             <fieldset class="form-block"><legend>详情素材</legend><div v-if="!productMaterials.length" class="asset-library-empty">暂无商品素材，请先到“图片与模板”上传详情图。</div><div v-else class="material-picker"><label v-for="asset in productMaterials" :key="asset.asset_id" class="material-choice"><input type="checkbox" v-model="detailAssetIDs" :value="asset.asset_id" /><AssetPreview :id="asset.asset_id" :alt="asset.file_name" /><span>{{ materialKindLabel(asset.kind) }} · {{ asset.file_name }}</span></label></div></fieldset>
             <div class="form-actions"><button type="submit" class="primary"><Save/>保存商品详情</button><button type="button" @click="switchTab('template')"><RotateCcw/>返回图片与模板</button></div>
           </form>
@@ -1949,8 +2011,15 @@ function variantDraftSummary(): string {
         <template v-else-if="activeTab==='size'">
           <div class="editor-head"><h2><Ruler/>尺码表</h2><small>{{ productRecord?.style_code }} · 同款默认复用，跨款不会自动同步</small></div>
           <form class="product-form" @submit.prevent="saveProduct">
-            <fieldset class="form-block"><legend>尺码数据</legend><label class="json-field"><span>每行一条，格式：尺码 | 胸围 | 衣长</span><textarea v-model="sizeChartText" rows="12" placeholder="100 | 64 | 42&#10;110 | 68 | 45&#10;120 | 72 | 48"></textarea><small>系统按分隔符保存为结构化尺码表，空行会忽略。发布稿可继承这份同款尺码表。</small></label></fieldset>
-            <fieldset class="form-block"><legend>尺码图素材</legend><div class="material-picker"><label v-for="asset in productMaterials.filter(item=>item.kind==='size')" :key="asset.asset_id" class="material-choice"><AssetPreview :id="asset.asset_id" :alt="asset.file_name" /><span>{{asset.file_name}}</span></label><small v-if="!productMaterials.some(item=>item.kind==='size')">暂无尺码图，请先到“图片与模板”上传。</small></div></fieldset>
+            <fieldset class="form-block"><legend>尺码表 · cm</legend>
+              <div class="inline-actions"><button type="button" @click="includeSizes"><Plus/>补齐商品尺码</button><button type="button" @click="chartRows.push({size:'',chest:'',length:''})"><Plus/>新增尺码</button></div>
+              <small v-if="chartRows.some(r=>!r.length||!r.chest)||sizes.some(s=>!chartRows.some(r=>r.size===s))">尚有尺码或测量值未填写</small>
+              <div v-for="(row,i) in chartRows" :key="i" class="measure">
+                <label>尺码<input required v-model="row.size"></label><label>{{draft.name.includes('裤')?'腰围':'胸围'}}<input v-model="row.chest"></label><label>{{draft.name.includes('裤')?'裤长':'衣长'}}<input v-model="row.length"></label>
+                <button type="button" title="移除测量行" @click="chartRows.splice(i,1)"><Trash2/></button>
+              </div>
+            </fieldset>
+            <fieldset class="form-block"><legend>尺码图素材</legend><button v-if="chartAsset" type="button" @click="chartAsset=''">取消选择</button><div class="material-picker"><label v-for="asset in productMaterials.filter(item=>item.kind==='size')" :key="asset.asset_id" class="material-choice"><input type="radio" v-model="chartAsset" :value="asset.asset_id"><AssetPreview :id="asset.asset_id" :alt="asset.file_name" /><span>{{asset.file_name}}</span></label><small v-if="!productMaterials.some(item=>item.kind==='size')">暂无尺码图，请先到“图片与模板”上传。</small></div></fieldset>
             <div class="form-actions"><button type="submit" class="primary"><Save/>保存尺码表</button><button type="button" @click="switchTab('template')"><RotateCcw/>返回图片与模板</button></div>
           </form>
         </template>
@@ -1964,7 +2033,7 @@ function variantDraftSummary(): string {
           <p v-if="productErrors.length" class="error-summary" role="alert">{{productErrors.map(e=>e.message).join('；')}}</p>
           <TkPublish :key="state.selected_key" :draft="draft" :busy="remoteSyncing" :categories="miaoshouCategoryOptions"
             :stale-tree="staleTree" :tree-busy="miaoshouCategoryTreeBusy" :tree-error="miaoshouCategoryTreeError"
-            @reload="loadMiaoshouCategoryTree(true)" @save="saveProduct"/>
+            @basics="switchTab('product')" @reload="loadMiaoshouCategoryTree(true)" @save="saveProduct"/>
         </template>
 
         <template v-else>
@@ -2068,6 +2137,9 @@ function variantDraftSummary(): string {
               <article v-for="set in visibleTemplateSets" :key="set.set_key" class="set-card" :class="{frozen:set.frozen, 'is-editing': activeDraft?.set_key===set.set_key}">
                 <div class="set-head">
                   <div>
+                    <div class="template-thumbs" v-if="activeDraft?.set_key!==set.set_key&&set.latest.slots.length">
+                      <AssetPreview :id="(set.latest.slots.find(s=>s.kind==='main')||set.latest.slots[0]).base_asset_id" alt="模板预览"/>
+                    </div>
                     <strong>{{ set.set_key }} · {{ set.latest.name }}</strong>
                     <div class="badges">
                       <span class="badge">当前 v{{ set.latest.version_no }}</span>
@@ -2082,6 +2154,14 @@ function variantDraftSummary(): string {
                     <button v-else type="button" @click="freezeTemplate(set.set_key)"><Snowflake/>冻结当前版本</button>
                     <button type="button" class="danger-button" @click="deleteTemplate(set.set_key)"><Trash2/>删除模板</button>
                   </div>
+                </div>
+                <div class="inline-actions">
+                  <select aria-label="套系价格" :value="priceRules[set.latest.template_version_id]?.mode||'base'" @change="changeRule(set.latest.template_version_id,{mode:inputValue($event) as Rule['mode']})">
+                    <option value="base">跟随基础价</option><option value="fixed">固定售价</option><option value="delta">加减差价</option>
+                  </select>
+                  <input v-if="['fixed','delta'].includes(priceRules[set.latest.template_version_id]?.mode)" type="number" step="0.01" aria-label="金额" :value="priceRules[set.latest.template_version_id]?.amount" @input="changeRule(set.latest.template_version_id,{amount:inputValue($event)})">
+                  <strong>{{amountFor(set.latest.template_version_id)}} {{draft.currency}}</strong>
+                  <button type="button" :disabled="remoteSyncing||!(Number(amountFor(set.latest.template_version_id))>0)" @click="saveProduct">保存套系价</button>
                 </div>
                <form v-if="activeDraft && activeDraft.set_key===set.set_key" class="template-editor inline-template-editor" novalidate @submit.prevent="saveTemplate('save')">
               <div class="editor-head">
@@ -2303,7 +2383,7 @@ function variantDraftSummary(): string {
   <div v-if="templateAssetPickerOpen" class="material-dialog-backdrop" role="presentation" @click.self="closeTemplateAssetPicker">
     <section class="template-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="template-picker-title">
       <header class="material-dialog-head"><div><span class="section-kicker">选择已有素材</span><h2 id="template-picker-title">添加{{ templateKindLabel(templateAssetPickerKind) }}</h2></div><button type="button" class="icon-button" title="关闭" aria-label="关闭素材选择" @click="closeTemplateAssetPicker"><X :size="18"/></button></header>
-      <div class="template-picker-body"><p class="template-picker-help">默认展示本商品素材库中的全部图片。可以多选，选中的图片会按当前顺序加入模板。</p><div class="template-picker-controls"><label><span>素材类型</span><select v-model="templateAssetPickerFilter" aria-label="筛选模板素材类型"><option value="all">全部图片</option><option value="model">模特图</option><option value="blank">光板图 / SKU 图</option><option value="detail">详情图</option><option value="size">尺码图</option></select></label></div><div v-if="!templateAssetPickerMaterials.length" class="template-section-empty"><Layers :size="20"/><span>暂无可用素材</span><small>请先上传到本商品素材图库，或修改素材类型筛选。</small></div><div v-else class="template-picker-grid"><button v-for="asset in templateAssetPickerMaterials" :key="asset.asset_id" type="button" class="template-picker-card" :class="{selected:templateAssetPickerSelected.includes(asset.asset_id)}" @click="toggleTemplateAssetSelection(asset.asset_id)"><span class="template-picker-check"><Check v-if="templateAssetPickerSelected.includes(asset.asset_id)" :size="14"/></span><span class="template-picker-preview"><AssetPreview :id="asset.asset_id" :alt="displayFileName(asset.file_name)" /></span><strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong><small>{{ displayFileName(asset.file_name) }}</small></button></div></div>
+      <div class="template-picker-body"><p class="template-picker-help">默认展示本商品素材库中的全部图片。可以多选，选中的图片会按当前顺序加入模板。</p><div class="template-picker-controls"><input type="search" v-model="assetSearch" placeholder="搜索文件名或颜色"><label><span>素材类型</span><select v-model="templateAssetPickerFilter" aria-label="筛选模板素材类型"><option value="all">全部图片</option><option value="model">模特图</option><option value="blank">光板图 / SKU 图</option><option value="detail">详情图</option><option value="size">尺码图</option></select></label></div><div v-if="!templateAssetPickerMaterials.length" class="template-section-empty"><Layers :size="20"/><span>暂无可用素材</span><small>请先上传到本商品素材图库，或修改素材类型筛选。</small></div><div v-else class="template-picker-grid"><button v-for="asset in templateAssetPickerMaterials" :key="asset.asset_id" type="button" class="template-picker-card" :class="{selected:templateAssetPickerSelected.includes(asset.asset_id)}" @click="toggleTemplateAssetSelection(asset.asset_id)"><span class="template-picker-check"><Check v-if="templateAssetPickerSelected.includes(asset.asset_id)" :size="14"/></span><span class="template-picker-preview"><AssetPreview :id="asset.asset_id" :alt="displayFileName(asset.file_name)" /></span><strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong><small>{{ displayFileName(asset.file_name) }}</small></button></div></div>
       <footer class="material-dialog-actions"><span class="template-picker-selected">已选 {{ templateAssetPickerSelected.length }} 张</span><div><button type="button" @click="closeTemplateAssetPicker">取消</button><button type="button" class="primary" :disabled="!templateAssetPickerSelected.length" @click="confirmTemplateAssetPicker"><Check :size="15"/>添加到模板</button></div></footer>
     </section>
   </div>
@@ -2341,6 +2421,12 @@ function variantDraftSummary(): string {
 </template>
 
 <style scoped>
+.sales-matrix{overflow:auto;max-height:340px;margin:12px 0}
+.sales-matrix table{width:100%;border-collapse:collapse}
+.sales-matrix :is(th,td){padding:9px 12px;text-align:center;border-bottom:1px solid var(--line);white-space:nowrap}
+.sales-matrix input[type=checkbox]{width:17px;height:17px;min-height:0;accent-color:var(--accent)}
+.measure{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:12px;align-items:end;margin-top:10px}
+.measure label{display:grid;gap:6px;min-width:0}
 .catalog {min-height:65vh}
 .catalog-toolbar,.catalog-title,.catalog-toolbar button,.editor-head,.inline-actions,.form-actions,.template-toolbar,.set-head,.set-actions,.slot-head,.region-head,.checks,.check,.required-sides {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .catalog-toolbar {justify-content:space-between;align-items:flex-start;margin-bottom:16px}
@@ -2465,7 +2551,7 @@ function variantDraftSummary(): string {
 .history-item {border:1px solid var(--line);border-radius:5px;padding:1px 6px}
 .slot-summary {display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .slot-chip {font-size:12px;color:var(--muted);border:1px dashed var(--line);border-radius:6px;padding:2px 7px}
-.template-thumbs {display:grid;grid-template-columns:repeat(6,minmax(70px,1fr));gap:8px;margin-top:12px}
+.template-thumbs {display:inline-block;width:56px;vertical-align:middle;margin-right:10px}
 .template-thumbs .asset-preview {border:1px solid var(--line);border-radius:6px}
 .template-editor {border:1px solid var(--accent);border-radius:10px;padding:16px;background:var(--panel);margin-top:8px}
 .inline-template-editor {margin:16px -1px -1px;border-radius:0 0 9px 9px;border-left:0;border-right:0;border-bottom:0}

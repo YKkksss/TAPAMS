@@ -654,10 +654,8 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       if (!current.user.permissions.includes('authorizeSubmission')) throw new Failure('denied');
       check(uuid.test(input.draft_id) && Array.isArray(input.shop_ids) && input.shop_ids.length > 0 && input.shop_ids.length <= 100);
       const ids = input.shop_ids.map(id => { check(uuid.test(id)); return id; });
-      if (op === 'collectBox') {
-        check(input.config && typeof input.config === 'object' && !Array.isArray(input.config));
-        return await authorized('/publications/collect-box','POST',{draft_id:input.draft_id,shop_ids:ids,config:input.config});
-      }
+      // 本期仅预检，旧版渲染页也不能直接提交妙手。
+      if (op === 'collectBox') throw new Failure('denied');
       return await authorized('/publications/matrix','POST',{draft_id:input.draft_id,shop_ids:ids});
     }
     throw new Failure('denied');

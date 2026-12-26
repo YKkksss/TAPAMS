@@ -43,6 +43,8 @@ func TestPublicationDraft(t *testing.T) {
  INSERT INTO app.styles(id,org_id,style_code,name) VALUES($1,$1,'DS01','测试');
  INSERT INTO app.style_versions(id,org_id,style_id,version_no,platform,site,category_id,price,currency,weight_g,logistics,attributes,schema_version) VALUES($1,$1,$1,1,'test','th','1',1,'THB',1,'{}','{}','1');
  INSERT INTO app.variants(id,org_id,style_id,color_code,color_label,size_code,size_label,garment_code) VALUES($1,$1,$1,'black','黑','100','100','DS01+black+100');
+ INSERT INTO app.variants(id,org_id,style_id,color_code,color_label,size_code,size_label,garment_code) VALUES(gen_random_uuid(),$1,$1,'black','黑','110','110','DS01+black+110');
+ UPDATE app.style_versions SET attributes=jsonb_build_object('excluded_variants',jsonb_build_array('black+110'),'template_prices',jsonb_build_object($1::uuid::text,jsonb_build_object('mode','delta','amount','10.5'))) WHERE id=$1;
  INSERT INTO app.template_sets(id,org_id,style_id,set_key,name) VALUES($1,$1,$1,'test','test');
  INSERT INTO app.template_versions(id,org_id,set_id,version_no,layout_schema) VALUES($1,$1,$1,1,1);
  INSERT INTO app.assets(id,org_id,kind,bucket,object_key,sha256,mime_type,size_bytes,width_px,height_px,has_alpha,state,verified_at) VALUES($1,$1,'template','test','base',decode(repeat('a',64),'hex'),'image/png',100,1000,1000,false,'ready',now());
@@ -84,7 +86,32 @@ func TestPublicationDraft(t *testing.T) {
 		t.Fatal("不允许覆盖", err)
 	}
 	list, err := q.Drafts(ctx, id)
-	if err != nil || len(list) != 2 || !strings.Contains(string(list[0]), "DS01+black+100+@123") {
+	if err != nil || len(list) != 2 || strings.Contains(string(list[0]), "DS01+black+110+@123") || !strings.Contains(string(list[0]), "11.5") || !strings.Contains(string(list[0]), "DS01+black+100+@123") {
 		t.Fatal("稿件或 SKU 不匹配", err)
+	}
+	zero := 0
+	edit := DraftRevision{ID: d.ID, Previous: 1, Request: uuid.New(), Title: "เสื้อใหม่", Description: strings.Repeat("ก", 9000), Weight: 200, Cover: d.Images[0].Asset,
+		Overrides: map[string]DraftOverride{"DS01+black+100+@123": {Price: "19.99", Stock: &zero}}}
+	for i := 0; i < 2; i++ {
+		if err = q.SaveRevision(ctx, id, id, edit); err != nil {
+			t.Fatal("修订与重试", err)
+		}
+	}
+
+	check, err := q.PreflightDraft(ctx, id, DraftTarget{Draft: d.ID, Shop: id, Revision: 2})
+	if err != nil || len(check.Reasons) > 0 {
+		t.Fatal("核对现行稿件", err, check)
+	}
+	check, err = q.PreflightDraft(ctx, id, DraftTarget{Draft: d.ID, Shop: id, Revision: 1})
+	if err != nil || len(check.Reasons) != 1 || check.Reasons[0] != "STALE_REVISION" {
+		t.Fatal("拒绝过期修订", err, check)
+	}
+	edit.Request = uuid.New()
+	if err = q.SaveRevision(ctx, id, id, edit); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("旧版应冲突", err)
+	}
+	list, err = q.Drafts(ctx, id)
+	if err != nil || len(list) != 2 || strings.Count(string(list[0])+string(list[1]), "เสื้อใหม่") != 1 {
+		t.Fatal("修订污染其他稿件", err)
 	}
 }

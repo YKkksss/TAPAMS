@@ -108,11 +108,26 @@ func miaoshouCollectBoxDetailHandler(auth *identity.Service) gin.HandlerFunc {
 		if detailErr != nil || shopErr != nil || detailID <= 0 || shopID <= 0 { fail(c, 400, "INVALID_ARGUMENT", "采集箱详情编号无效", "correct"); return }
 		var output any
 		err := auth.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "listCatalog", func(sc *identity.Scope) error {
+			rows, err := sc.Queries().ListShops(ctx, sc.OrganizationID(), "", false)
+			if err != nil { return err }
+			query := tkQuery{site: "TH", shops: []int64{shopID}}
+			if !query.allowed(rows) { return identity.ErrInput }
 			client, clientErr := miaoshouClient(ctx, sc)
 			if clientErr != nil { return clientErr }
 			data, callErr := client.GetShopCollectItemInfo(ctx, detailID, shopID)
 			if callErr != nil { return callErr }
-			return json.Unmarshal(data, &output)
+			var sample struct {
+				Item struct {
+					Shop int64 `json:"shopId"`
+					Detail int64 `json:"detailId"`
+					Site string `json:"site"`
+				} `json:"shopCollectItemInfo"`
+			}
+			if json.Unmarshal(data, &sample) != nil || sample.Item.Shop != shopID || sample.Item.Detail != detailID || sample.Item.Site != "TH" {
+				return identity.ErrInput
+			}
+			output = json.RawMessage(data)
+			return nil
 		})
 		if err == nil { c.JSON(http.StatusOK, output); return }
 		writeMiaoshouReadError(c, err)

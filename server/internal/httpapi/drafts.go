@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
+	"strconv"
 	"strings"
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
@@ -26,6 +27,53 @@ func registerDrafts(r *gin.Engine, service *identity.Service) {
 				var e error
 				result, e = sc.Queries().Drafts(ctx, sc.OrganizationID())
 				return e
+			}
+
+			if strings.HasSuffix(c.Request.URL.Path, "/preflight") {
+				var input struct {
+					Targets []db.DraftTarget `json:"targets"`
+				}
+				if decodeLimitedJSON(c, &input, 256<<10) != nil || len(input.Targets) < 1 || len(input.Targets) > 400 {
+					return identity.ErrInput
+				}
+				shops, err := sc.Queries().ListShops(ctx, sc.OrganizationID(), "", false)
+				if err != nil {
+					return err
+				}
+				allowed := map[string]bool{}
+				for _, shop := range shops {
+					id, e := strconv.ParseInt(shop.ExternalShopID, 10, 64)
+					query := tkQuery{site: "TH", shops: []int64{id}}
+					if e == nil && id > 0 && query.allowed([]db.ShopRow{shop}) {
+						allowed[shop.ID.String()] = true
+					}
+				}
+				list := make([]db.DraftAssessment, 0, len(input.Targets))
+				for _, t := range input.Targets {
+					if !allowed[t.Shop.String()] {
+						list = append(list, db.DraftAssessment{DraftTarget: t, Reasons: []string{"SHOP_UNAVAILABLE"}})
+						continue
+					}
+					check, err := sc.Queries().PreflightDraft(ctx, sc.OrganizationID(), t)
+					if err != nil {
+						return err
+					}
+					list = append(list, check)
+				}
+				result = list
+				return nil
+			}
+
+			if strings.HasSuffix(c.Request.URL.Path, "/revisions") {
+				var edit db.DraftRevision
+				if decodeLimitedJSON(c, &edit, 256<<10) != nil {
+					return identity.ErrInput
+				}
+				if err := sc.Queries().SaveRevision(ctx, sc.OrganizationID(), sc.Account().Member, edit); err != nil {
+					return err
+				}
+				result = gin.H{"id": edit.ID, "revision": edit.Previous + 1}
+				return sc.Audit(ctx, "draft.revise", "product", edit.ID, []byte("{}"))
 			}
 			var d db.Draft
 			if decodeLimitedJSON(c, &d, 256<<10) != nil {
@@ -54,4 +102,6 @@ func registerDrafts(r *gin.Engine, service *identity.Service) {
 	}
 	r.GET("/api/v1/publication-drafts", handle)
 	r.POST("/api/v1/publication-drafts", handle)
+	r.POST("/api/v1/publication-drafts/revisions", handle)
+	r.POST("/api/v1/publication-drafts/preflight", handle)
 }

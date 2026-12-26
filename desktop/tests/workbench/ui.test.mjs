@@ -317,8 +317,13 @@ test('私有模板下载失败可重试，列表与编辑区显示已解码的�
   await login(page)
   await page.getByRole('link',{name:'商品库',exact:true}).click()
   await page.getByText(/TEST01 · 预览测试/).first().waitFor()
-  await page.getByRole('button',{name:'模板与版本'}).click()
-  await page.getByRole('button',{name:/重新加载 模板预览/}).click()
+  await page.getByRole('button',{name:'图片与模板'}).click()
+  // 当前组件会自动重试首次 403，验证恢复后能解码。
+  await page.getByRole('button',{name:'编辑模板'}).waitFor()
+  const thumb=page.locator('.template-thumbs')
+  assert.equal(await thumb.count(),1,(await page.locator('body').innerText()).slice(-500))
+  await thumb.scrollIntoViewIfNeeded()
+  await thumb.locator('img').waitFor()
   const checkImage=async locator=>{
     await locator.scrollIntoViewIfNeeded()
     const dims=await locator.locator('img').evaluate(async img=>{
@@ -329,8 +334,7 @@ test('私有模板下载失败可重试，列表与编辑区显示已解码的�
   }
   await checkImage(page.locator('.template-thumbs'))
   await page.getByRole('button',{name:'编辑模板'}).click()
-  await checkImage(page.locator('.preview-canvas').first())
-  await checkImage(page.locator('.preview-canvas').last())
+  await checkImage(page.locator('.template-image-preview').first())
   await page.getByRole('link',{name:'设置'}).click()
   await page.getByText('2 个文件',{exact:true}).waitFor()
   await page.getByLabel('容量上限').selectOption('2')
@@ -345,9 +349,10 @@ test('私有模板下载失败可重试，列表与编辑区显示已解码的�
   })
   const reopened=await app.firstWindow()
   reopened.setDefaultTimeout(5000)
+  if(await reopened.getByRole('link',{name:'商品库',exact:true}).count()===0)await login(reopened)
   await reopened.getByRole('link',{name:'商品库',exact:true}).click()
   await reopened.getByText(/TEST01 · 预览测试/).first().waitFor()
-  await reopened.getByRole('button',{name:'模板与版本'}).click()
+  await reopened.getByRole('button',{name:'图片与模板'}).click()
   await checkImage(reopened.locator('.template-thumbs'))
   await reopened.getByRole('link',{name:'设置'}).click()
   await reopened.getByText(/已用 .* \/ 2 GB/).waitFor()

@@ -15,11 +15,12 @@ function imageExtension(data){
 }
 function layout(slot,face,adjust,adjustments=[],color=''){
  const raw=slot.regions?.placements||slot.regions
- const regions=Array.isArray(raw)?raw.filter(region=>region?.side===face.side):[]
- return regions.map(region=>{
+ const regions=Array.isArray(raw)?raw:[]
+ return regions.map((region,regionIndex)=>{
+  if(region?.side!==face.side)return null
   const base=region?.placement||region
   if(!box(base))return null
-   const override=adjustments.find(item=>item&&item.slot_key===slot.slot_key&&item.side===face.side&&(!item.color_code||item.color_code===color)&&box(item.placement))
+   const override=adjustments.find(item=>item&&(item.region_index==null||item.region_index===regionIndex)&&item.slot_key===slot.slot_key&&item.side===face.side&&(!item.color_code||item.color_code===color)&&box(item.placement))
    const from=override?.placement||(adjust.original&&box(face.placement)?face.placement:base)
    const size=override?1:adjust.scale/100
   const width=clamp(from.width*size,.01,1),height=clamp(from.height*size,.01,1)
@@ -64,21 +65,33 @@ function plan(template,design,colors,adjust,adjustments=[]){
  images.push({...source,kind,transform:{...source.transform,fallback:true},transforms:source.transforms.map(transform=>({...transform,fallback:true}))})
  }
  }
+ // 同一图位的正背印花一次合成，不能把两个半成品当成两张成品。
+ for(const item of images.slice()){
+  if(item.original||item.face.side!=='front')continue
+  const back=images.find(i=>i.face.side==='back'&&i.slot===item.slot&&i.kind===item.kind&&i.color===item.color)
+  if(!back)continue
+  item.transforms=[...item.transforms,...back.transforms]
+  item.transform={...item.transform,placements:item.transforms}
+  item.back=back.face
+  images.splice(images.indexOf(back),1)
+ }
  if(images.length>300)throw Error('limit')
  return images
 }
-async function render(base,art,t){
+async function render(base,art,t,kind='main'){
  const sharp=require('sharp')
  const settings={limitInputPixels:32000000}
- const bg=await sharp(base,settings).rotate().resize(1000,1000,{fit:'contain',background:'#fff'}).flatten({background:'#fff'}).png().toBuffer()
+ const original=sharp(base,settings).rotate()
+ const source=kind==='detail'?original.resize({width:1500,withoutEnlargement:true}):original.resize(1000,1000,{fit:'contain',background:'#fff'})
+ const {data:bg,info:{width,height}}=await source.flatten({background:'#fff'}).png().toBuffer({resolveWithObject:true})
  const transforms=Array.isArray(t)?t:[t]
  const layers=[]
  for(const transform of transforms){
   if(!art)break
-  const resized=await sharp(art,settings).resize(Math.round(transform.width*1000),Math.round(transform.height*1000),{fit:'inside'}).png().toBuffer()
+  const resized=await sharp(art[transform.side]||art,settings).resize(Math.max(1,Math.round(transform.width*width)),Math.max(1,Math.round(transform.height*height)),{fit:'inside'}).png().toBuffer()
   const {data,info}=await sharp(resized).rotate(transform.angle,{background:'#00000000'}).png().toBuffer({resolveWithObject:true})
-  if(info.width>1000||info.height>1000)throw Error('bounds')
-  layers.push({input:data,left:clamp(Math.round(1000*transform.x-info.width/2),0,1000-info.width),top:clamp(Math.round(1000*transform.y-info.height/2),0,1000-info.height)})
+  if(info.width>width||info.height>height)throw Error('bounds')
+  layers.push({input:data,left:clamp(Math.round(width*transform.x-info.width/2),0,width-info.width),top:clamp(Math.round(height*transform.y-info.height/2),0,height-info.height)})
  }
  const jpeg=await sharp(bg).composite(layers).jpeg({quality:91}).toBuffer()
  // 统一写入 JFIF 英寸密度，保留 JPEG 像素和色彩。
@@ -114,7 +127,7 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
  }
  signal?.throwIfAborted()
  const book=xlsx.utils.book_new()
- xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(draft.skus.map(v=>({稿号:draft.id,商品:draft.base.name,泰语标题:draft.title_th,描述:draft.description_th,颜色:v.color_code,尺码:v.size_code,SKU:v.sku,价格:draft.base.style.price,币种:draft.base.style.currency}))),'SKU')
+ xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(draft.skus.map(v=>({稿号:draft.id,商品:draft.base.name,泰语标题:draft.title_th,描述:draft.description_th,颜色:v.color_code,尺码:v.size_code,SKU:v.sku,价格:draft.overrides?.[v.sku]?.price||draft.base.style.price,库存:draft.overrides?.[v.sku]?.stock??draft.base.style.attributes?.miaoshou_metadata?.stock,币种:draft.base.style.currency}))),'SKU')
  xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet([...rows,...detailRows]),'图片')
  xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet([
   {项目:'详情标题',内容:draft.product_detail?.title||''},
@@ -138,6 +151,12 @@ function createComposition(options,jobs,publish){
  if(meta.id!==id||meta.state!=='ready'||!['template','print_art','source','main','sku','detail'].includes(meta.kind))throw Error('invalid')
  const receive=createFiles({...options,source:{preview:true,job:{id,meta}}})
  return disk?disk.get(meta,'raw',()=>receive(abort),disk.revision):receive(abort)
+ }
+ async function renderItem(item,abort){
+  const base=await read(item.slot.base_asset_id,abort)
+  let art=item.original?null:await read(item.face.art_asset_id,abort)
+  if(item.back)art={front:art,back:await read(item.back.art_asset_id,abort)}
+  return render(base,art,item.transforms||item.transform,item.kind)
  }
  async function save(data,kind,abort){
  const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-compose-'))
@@ -164,10 +183,10 @@ function createComposition(options,jobs,publish){
  for(let i=draft.images.length;i<items.length;i++){
  stop.throwIfAborted()
  const item=items[i]
-  const data=await render(await read(item.slot.base_asset_id,stop),item.original?null:await read(item.face.art_asset_id,stop),item.transforms||item.transform)
+ const data=await renderItem(item,stop)
  stop.throwIfAborted()
  const asset_id=await save(data,item.kind,stop)
- draft.images.push({slot_id:item.slot.id,asset_id,kind:item.kind,color_code:item.color,transform:item.transform})
+ draft.images.push({slot_id:item.slot.id,asset_id,kind:item.kind,color_code:item.color,transform:{...item.transform,size_chart:item.kind==='detail'&&item.slot.base_asset_id===draft.size_chart?.asset_id}})
  task.progress=Math.floor(draft.images.length*95/items.length)
  publish()
  }
@@ -199,6 +218,14 @@ function createComposition(options,jobs,publish){
  return async input=>{
  if(!allowed('listCatalog')||!allowed('assetRead')||!allowed('assetDownload'))throw Error('denied')
  if(input.op==='list')return api('/publication-drafts')
+ if(input.op==='preflight'){
+  if(!allowed('confirmSources'))throw Error('denied')
+  return api('/publication-drafts/preflight','POST',{targets:input.targets})
+ }
+ if(input.op==='revision'){
+  if(!allowed('confirmSources'))throw Error('denied')
+  return api('/publication-drafts/revisions','POST',input.revision)
+ }
  if(input.op==='export'){
  const draft=(await api('/publication-drafts')).find(d=>d.id===input.id)
  if(!draft)throw Error('invalid')
@@ -235,13 +262,19 @@ function createComposition(options,jobs,publish){
  const batch=[]
  for(const pair of pairs){
  const design=designs.find(d=>d.version_id===pair.design)
- const template=templates.find(t=>t.template_version_id===pair.template)
+ let template=templates.find(t=>t.template_version_id===pair.template)
  if(!design||!template)throw Error('invalid')
+ if(design.origin&&!['uploaded','generated'].includes(design.origin))throw Error('denied')
+ const materials=new Map((input.materials||[]).map(m=>[m.asset_id,m]))
+ template={...template,slots:template.slots.map(slot=>{
+   const material=materials.get(slot.base_asset_id)
+   return {...slot,processing:material?.processing||slot.processing||(slot.kind==='detail'?'original':'print'),side:material?.side||slot.side}
+ })}
  let items
    try{items=plan(template,design,colors,pair.adjust||adjust,pair.adjustments||input.adjustments||[])}catch(error){return {error:'coverage',missing:Array.isArray(error?.missing)?error.missing:[]}}
  if(input.op==='preview'){
- const item=items.find(i=>i.color===input.color&&i.face.side===input.side)||items[0]
-  const data=await render(await read(item.slot.base_asset_id,signal),item.original?null:await read(item.face.art_asset_id,signal),item.transforms||item.transform)
+ const item=items.find(i=>i.color===input.color&&(i.face.side===input.side||i.back?.side===input.side))||items[0]
+ const data=await renderItem(item,signal)
  return {url:'data:image/jpeg;base64,'+data.toString('base64'),count:items.length,original:item.transform.original,fallback:items.some(i=>i.transform.fallback)}
  }
  if(input.op!=='create')throw Error('invalid')
@@ -251,6 +284,7 @@ function createComposition(options,jobs,publish){
   asset_ids:Array.isArray(input.product_detail.asset_ids)?input.product_detail.asset_ids.filter(id=>uuid.test(id)):[],
  }:undefined
  const sizeChart=input.size_chart&&typeof input.size_chart==='object'&&!Array.isArray(input.size_chart)?{
+  asset_id:uuid.test(input.size_chart.asset_id)?input.size_chart.asset_id:undefined,
   rows:Array.isArray(input.size_chart.rows)?input.size_chart.rows.filter(row=>row&&typeof row==='object').map(row=>({size:String(row.size||''),chest:String(row.chest||''),length:String(row.length||'')})).filter(row=>row.size):[],
  }:undefined
  const draft={id:randomUUID(),style_version_id:input.version,template_version_id:pair.template,version_id:pair.design,print_code:design.print_code,title_th:pair.title,description_th:pair.description,product_detail:productDetail,size_chart:sizeChart,colors,images:[]}

@@ -74,7 +74,10 @@ type collectDraftSnapshot struct {
 }
 
 func registerCollectBoxRoutes(r *gin.Engine, auth *identity.Service, assetService *assets.Service) {
-	r.POST("/api/v1/publications/collect-box", collectBoxCreateHandler(auth, assetService))
+	// 预检阶段对旧客户端也关闭真实写入。
+	r.POST("/api/v1/publications/collect-box", func(c *gin.Context) {
+		fail(c, http.StatusForbidden, "PREVIEW_ONLY", "当前仅支持采集箱请求预览", "correct")
+	})
 	r.GET("/api/v1/collect-box-items", collectBoxListHandler(auth))
 }
 

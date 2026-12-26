@@ -21,10 +21,12 @@ function candidateKey(item:Pick<ShopCandidate,'platform'|'site'|'external_shop_i
 function toggleCandidate(item:ShopCandidate){const key=candidateKey(item);selectedKeys.value=selectedKeys.value.includes(key)?selectedKeys.value.filter(value=>value!==key):[...selectedKeys.value,key]}
 function formatDate(value?:string){if(!value)return '未同步'; const date=new Date(value); return Number.isNaN(date.getTime())?'未知':date.toLocaleString('zh-CN',{hour12:false})}
 function hasFutureExpiry(expiresAt?:string):boolean { if(!expiresAt)return false; const time=Date.parse(expiresAt); return Number.isFinite(time)&&time>Date.now() }
-function authLabel(state:string,expiresAt?:string){const value=state.toLowerCase(); if((value==='expired'||value==='revoked')&&hasFutureExpiry(expiresAt))return '状态异常，待核实'; return value==='active'?'已授权':value==='expired'?'已过期':value==='revoked'?'已失效':'待确认'}
+function authLabel(state:string,expiresAt?:string){const value=state.toLowerCase(); if((value==='expired'||value==='revoked')&&hasFutureExpiry(expiresAt))return '授权状态待核实'; return value==='active'?'已授权':value==='expired'?'已过期':value==='revoked'?'已失效':'待确认'}
 function authClass(state:string,expiresAt?:string){const value=state.toLowerCase(); if((value==='expired'||value==='revoked')&&hasFutureExpiry(expiresAt))return 'pending'; return value==='active'?'good':value==='expired'||value==='revoked'?'bad':'pending'}
 function bindingLabel(shop:Shop){return Object.values(browserBindings.value).some(item=>item.shopId===shop.id)?'已绑定浏览器':'未绑定浏览器'}
 function bindingClass(shop:Shop){return bindingLabel(shop)==='已绑定浏览器'?'good':'pending'}
+function syncLabel(shop:Shop){return !shop.last_synced_at?'未同步':shop.sync_stale?'同步已超过24小时':'已同步'}
+function syncClass(shop:Shop){return shop.sync_stale||!shop.last_synced_at?'bad':'good'}
 function startEdit(shop:Shop){editor.value=shop;draft.value={name:shop.name,enabled:shop.enabled};dialogOpen.value=true;error.value='';notice.value=''}
 
 async function load(){
@@ -73,7 +75,7 @@ onMounted(()=>void load())
    <div><p class="eyebrow">工作空间资源</p><h2><Store/>店铺库</h2><p class="muted">只维护本工作台的发布目标；妙手店铺资料仅通过只读接口同步。</p></div>
    <div class="toolbar-actions"><button :disabled="syncing" class="primary" @click="openCandidates"><RefreshCw :class="{spin:syncing}"/>同步授权店铺</button></div>
   </div>
-  <p v-if="hasStaleSync" class="sync-warning"><Clock3/>店铺授权资料尚未同步或已超过 24 小时，当前列表保留上次成功数据。</p>
+  <p v-if="hasStaleSync" class="sync-warning"><Clock3/>店铺同步资料尚未同步或已超过 24 小时；这不等于妙手授权已过期。</p>
   <p v-if="error" class="notice error" role="alert">{{error}}</p><p v-if="notice" class="notice" role="status">{{notice}}</p>
   <div class="toolbar-row"><input v-model="keyword" type="search" placeholder="搜索店铺名称、外部店铺 ID 或平台" @keyup.enter="load"><button @click="load" :disabled="loading">查询</button><label class="check"><input v-model="includeRemoved" type="checkbox" @change="load">显示已移除</label><span class="toolbar-meta">{{visible.length}} 家店铺</span></div>
   <div class="shop-table">
@@ -84,7 +86,7 @@ onMounted(()=>void load())
     <div><strong>{{shop.name}}</strong><small>外部店号：<code>{{shop.external_shop_id}}</code></small></div>
     <div><b>{{shop.platform}}</b><small>{{shop.site}}</small></div>
     <div><span class="status" :class="authClass(shop.auth_state,shop.auth_expires_at)">{{authLabel(shop.auth_state,shop.auth_expires_at)}}</span><small>到期：{{formatDate(shop.auth_expires_at)}}</small></div>
-    <div><span :class="shop.sync_stale?'status bad':'status good'">{{shop.sync_stale?'已过期':'已同步'}}</span><small>{{formatDate(shop.last_synced_at)}}</small></div>
+    <div><span class="status" :class="syncClass(shop)">{{syncLabel(shop)}}</span><small>{{formatDate(shop.last_synced_at)}}</small></div>
     <div><span class="status" :class="bindingClass(shop)">{{bindingLabel(shop)}}</span><small>需浏览器操作时使用</small></div>
     <div class="row-actions"><button class="tool" title="编辑本地资料" :aria-label="`编辑 ${shop.name}`" :disabled="shop.removed" @click="startEdit(shop)"><Save/></button><button v-if="shop.removed" class="tool" title="恢复到店铺库" :aria-label="`恢复 ${shop.name}`" @click="restore(shop)"><RotateCcw/></button><button v-else class="tool danger" title="从本工作台移除" :aria-label="`移除 ${shop.name}`" @click="remove(shop)"><Trash2/></button></div>
    </div>
@@ -94,7 +96,7 @@ onMounted(()=>void load())
    <section class="candidate-dialog" role="dialog" aria-modal="true" aria-labelledby="candidate-title">
     <header class="dialog-head"><div><p class="eyebrow">妙手只读授权</p><h3 id="candidate-title">选择要加入店铺库的店铺</h3><p class="muted">候选来自妙手授权店铺，不会修改妙手数据。已移除店铺可勾选后恢复。</p></div><button class="tool" aria-label="关闭候选窗口" @click="candidateOpen=false"><X/></button></header>
     <div class="candidate-filters"><label>平台<select v-model="candidatePlatform" @change="resetSite"><option value="all">全部平台</option><option v-for="item in candidatePlatforms" :key="item" :value="item">{{item}}</option></select></label><label>站点<select v-model="candidateSite"><option value="all">全部站点</option><option v-for="item in candidateSites" :key="item" :value="item">{{item}}</option></select></label><span class="candidate-count">已选 {{selectedCandidates.length}} 家</span></div>
-    <p v-if="candidateWarning" class="candidate-warning">{{candidateWarning}}</p>
+    <p v-if="candidateWarning" class="candidate-warning">同步提示：{{candidateWarning}}</p>
     <div v-if="candidateLoading" class="candidate-empty"><RefreshCw class="spin"/>正在读取妙手授权店铺…</div>
     <div v-else-if="!filteredCandidates.length" class="candidate-empty"><Store/><span>没有可用授权候选，请检查妙手授权或筛选条件。</span></div>
     <div v-else class="candidate-list"><label v-for="item in filteredCandidates" :key="candidateKey(item)" class="candidate-item"><input type="checkbox" :checked="selectedKeys.includes(candidateKey(item))" :disabled="item.selected" @change="toggleCandidate(item)"><span class="candidate-main"><strong>{{item.name}}</strong><small>{{item.platform}} · {{item.site}} · 外部店号 {{item.external_shop_id}}</small></span><span class="candidate-state" :class="item.removed?'restore':'selected'">{{item.selected?'已在店铺库':item.removed?'已移除，可恢复':'可加入'}}</span><ChevronRight/></label></div>

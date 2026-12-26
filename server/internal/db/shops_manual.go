@@ -79,8 +79,8 @@ func (q *Queries) UpsertSyncedShops(ctx context.Context, org uuid.UUID, items []
 	return count,nil
 }
 
-// MarkMissingSyncedShops 将本次同步范围内未被接口返回的店铺标为失效，
-// 不删除历史记录，避免发布稿和审计记录失去关联。
+// MarkMissingSyncedShops 仅供未来具备“完整同步证明”的专用流程使用。
+// 普通妙手同步不得调用它：店铺列表接口没有返回完整性标志，未返回不等于已撤销。
 func (q *Queries) MarkMissingSyncedShops(ctx context.Context, org, integration uuid.UUID, platform, site string, syncedAt time.Time) error {
 	_, err := q.db.Exec(ctx, `
 		UPDATE app.shops

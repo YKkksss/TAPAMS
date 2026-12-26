@@ -44,6 +44,16 @@ func registerShops(r *gin.Engine, service *identity.Service) {
 
 type shopSyncTarget struct{ Platform, Site string }
 
+// shopSyncResult 记录每个妙手同步目标的观测结果。
+// 妙手店铺列表接口没有返回可验证的总数，因此 returned 只能表示观测到的数量，
+// 不能据此推断远端不存在其他店铺。
+type shopSyncResult struct {
+	Platform  string `json:"platform"`
+	Site      string `json:"site"`
+	Returned  int    `json:"returned"`
+	Refreshed int    `json:"refreshed"`
+}
+
 var defaultShopSyncTargets = []shopSyncTarget{
 	{Platform: "tiktok", Site: "TH"},
 	{Platform: "shopee", Site: "TH"},
@@ -197,6 +207,7 @@ func shopHandler(auth *identity.Service, op string) gin.HandlerFunc {
 				refreshed, targetCount := 0, 0
 				var lastRemoteErr error
 				warnings := make([]string, 0)
+				syncResults := make([]shopSyncResult, 0, len(shopTargetsFromRequest(in.Platform, in.Site)))
 				integrationRows, err := sc.Queries().ListIntegrationCredentials(ctx, pgUUID(org)); if err != nil { return err }
 				var integration db.IntegrationCredentialRow
 				for _, row := range integrationRows { if row.Provider == "miaoshou" && row.State == "active" { integration = row; break } }
@@ -205,8 +216,11 @@ func shopHandler(auth *identity.Service, op string) gin.HandlerFunc {
 				for _, target := range shopTargetsFromRequest(in.Platform,in.Site) {
 					remote, callErr := client.ListShops(ctx, target.Platform, target.Site); if callErr != nil { lastRemoteErr = callErr; warnings = append(warnings, target.Platform+" "+target.Site+" 暂时无法读取"); continue }
 					targetCount++
-					// 同一轮同步必须使用同一个时间戳；否则先写入的店铺会因为早于后续
-					// MarkMissingSyncedShops 的 time.Now()，被本轮同步立即误标为 revoked。
+					result := shopSyncResult{Platform: target.Platform, Site: target.Site, Returned: len(remote)}
+					if len(remote) == 0 {
+						warnings = append(warnings, target.Platform+" "+target.Site+" 返回 0 家，已保留本地授权状态")
+					}
+					// 同一轮同步使用同一个时间戳，保证本轮返回的店铺写入时间一致。
 					syncedAt := time.Now().UTC()
 					selected := make([]db.SyncedShop, 0, len(remote))
 					for _, item := range remote {
@@ -216,11 +230,13 @@ func shopHandler(auth *identity.Service, op string) gin.HandlerFunc {
 						}
 						candidates = append(candidates, shopCandidateFromRemote(item,target,local))
 					}
-					if len(selected) > 0 { n, upsertErr := sc.Queries().UpsertSyncedShops(ctx,org,selected); if upsertErr != nil { return upsertErr }; refreshed += n }
-					if markErr := sc.Queries().MarkMissingSyncedShops(ctx,org,integrationID,target.Platform,target.Site,syncedAt); markErr != nil { return markErr }
+					if len(selected) > 0 { n, upsertErr := sc.Queries().UpsertSyncedShops(ctx,org,selected); if upsertErr != nil { return upsertErr }; refreshed += n; result.Refreshed = n }
+					// 妙手接口没有返回完整性标志，空列表和部分列表都不能证明远端撤销了
+					// 历史店铺。自动同步只更新明确返回的店铺，保留未返回店铺的原状态。
+					syncResults = append(syncResults, result)
 				}
 				if targetCount == 0 && lastRemoteErr != nil { return lastRemoteErr }
-				output = gin.H{"candidates": candidates, "count": len(candidates), "refreshed": refreshed, "targets": targetCount, "warnings": warnings, "synced_at": time.Now()}
+				output = gin.H{"candidates": candidates, "count": len(candidates), "refreshed": refreshed, "targets": targetCount, "warnings": warnings, "sync_results": syncResults, "synced_at": time.Now()}
 				return sc.Audit(ctx,"shop.sync","shop",integrationID,nil)
 			case "select":
 				var in struct { Items []shopCandidateRequest `json:"items"` }

@@ -2,7 +2,7 @@
 import {onMounted,onUnmounted,ref,watch} from 'vue'
 import {Image,RotateCcw} from '@lucide/vue'
 
-const props=defineProps<{id:string;alt:string}>()
+const props=defineProps<{id:string;alt:string;original?:boolean}>()
 const frame=ref<HTMLSpanElement>()
 const visible=ref(false)
 const attempt=ref(0)
@@ -14,8 +14,8 @@ const observer=new IntersectionObserver(entries=>{
 onMounted(()=>{if(frame.value) observer.observe(frame.value)})
 onUnmounted(()=>observer.disconnect())
 
-watch([()=>props.id,visible,attempt],async ([id,show],previous,onCleanup)=>{
-  if (previous[0]!==id || previous[2]!==attempt.value) {
+watch([()=>props.id,visible,attempt,()=>props.original],async ([id,show,,original],previous,onCleanup)=>{
+  if (previous[0]!==id || previous[2]!==attempt.value || previous[3]!==original) {
     failed.value=false
     url.value=''
   }
@@ -23,7 +23,7 @@ watch([()=>props.id,visible,attempt],async ([id,show],previous,onCleanup)=>{
   let stale=false
   onCleanup(()=>{stale=true})
   try {
-    const result=await window.pod.assetPreview(id)
+    const result=await (original ? window.pod.assetOriginal(id) : window.pod.assetPreview(id))
     if (stale) return
     if (result.ok) url.value=result.value
     else failed.value=true

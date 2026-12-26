@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('pod', {
   steps: id => ipcRenderer.invoke('pod:steps',id),
   assetPreview: id => ipcRenderer.invoke('pod:assetPreview',id),
   assetOriginal: id => ipcRenderer.invoke('pod:assetPreview',{original:id}),
+  sourceImageAsset: (source,itemId,index) => ipcRenderer.invoke('pod:sourceImageAsset',{source,itemId,index}),
   imageCache: (action,limit) => ipcRenderer.invoke('pod:imageCache',{action,limit}),
   subscribe(callback) {
     const receiver = (_event, message) => callback(message);

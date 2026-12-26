@@ -12,7 +12,12 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/google/uuid"
+
+	"tapams/server/internal/db"
+	"tapams/server/internal/identity"
 )
 
 // SaveRemoteImage 下载第三方图片并写入对象存储，返回内部对象键。
@@ -61,6 +66,135 @@ func (s *Service) saveRemoteImage(ctx context.Context, org uuid.UUID, sourceURL 
 		return "", err
 	}
 	return key, nil
+}
+
+// MaterializeRemoteImage 下载并登记一个可复用的图片资产。
+// 资产 ID 和对象键由组织与规范化地址稳定生成，重复打开同一商品图片时不会重复下载。
+func (s *Service) MaterializeRemoteImage(ctx context.Context, sc *identity.Scope, sourceURL string) (Asset, error) {
+	if s == nil || s.store == nil || sc == nil || sc.OrganizationID() == uuid.Nil {
+		return Asset{}, ErrUnavailable
+	}
+	parsed, err := url.Parse(strings.TrimSpace(sourceURL))
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return Asset{}, ErrInput
+	}
+	requestURL := normalizeRemoteImageURL(parsed)
+	keyHash := sha256.Sum256([]byte(requestURL))
+	objectKey := fmt.Sprintf("org/%s/source-images/%s", sc.OrganizationID(), hex.EncodeToString(keyHash[:]))
+	if existing, getErr := sc.Queries().GetAssetObject(ctx, db.GetAssetObjectParams{OrgID: pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, ID: pgtype.UUID{Bytes: uuid.NewSHA1(uuid.NameSpaceURL, []byte(sc.OrganizationID().String()+":"+objectKey)), Valid: true}}); getErr == nil && existing.State == "ready" {
+		return FromObjectRow(existing), nil
+	} else if getErr != nil && !errors.Is(getErr, pgx.ErrNoRows) {
+		return Asset{}, getErr
+	}
+	requestURL, data, contentType, err := s.downloadRemoteImage(ctx, sourceURL)
+	if err != nil {
+		return Asset{}, err
+	}
+	// downloadRemoteImage 会再次规范化地址，确保对象键与实际请求保持一致。
+	if requestURL == "" {
+		return Asset{}, ErrInput
+	}
+	return s.materializeBytes(ctx, sc, objectKey, data, contentType)
+}
+
+// MaterializeObject 将已经存在于对象存储中的历史图片登记为资产，避免再次经过外部 CDN。
+func (s *Service) MaterializeObject(ctx context.Context, sc *identity.Scope, objectKey string) (Asset, error) {
+	if s == nil || s.store == nil || sc == nil || sc.OrganizationID() == uuid.Nil {
+		return Asset{}, ErrUnavailable
+	}
+	prefix := "org/" + sc.OrganizationID().String() + "/"
+	if !strings.HasPrefix(objectKey, prefix) || strings.ContainsAny(objectKey, "\r\n") {
+		return Asset{}, ErrInput
+	}
+	object, err := s.store.Open(ctx, objectKey)
+	if err != nil {
+		return Asset{}, err
+	}
+	data, readErr := io.ReadAll(io.LimitReader(object.Body, s.store.MaxObjectBytes()+1))
+	_ = object.Body.Close()
+	if readErr != nil || len(data) == 0 || int64(len(data)) > s.store.MaxObjectBytes() {
+		return Asset{}, ErrIntegrity
+	}
+	return s.materializeBytes(ctx, sc, objectKey, data, http.DetectContentType(data))
+}
+
+func (s *Service) downloadRemoteImage(ctx context.Context, sourceURL string) (string, []byte, string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(sourceURL))
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return "", nil, "", ErrInput
+	}
+	requestURL := normalizeRemoteImageURL(parsed)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+	if err != nil {
+		return "", nil, "", err
+	}
+	request.Header.Set("Accept", "image/webp,image/jpeg,image/png,image/*;q=0.8")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return "", nil, "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return "", nil, "", fmt.Errorf("远程图片返回 HTTP %d", response.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, s.store.MaxObjectBytes()+1))
+	if err != nil {
+		return "", nil, "", err
+	}
+	if len(data) == 0 || int64(len(data)) > s.store.MaxObjectBytes() {
+		return "", nil, "", errors.New("远程图片大小无效")
+	}
+	actual := http.DetectContentType(data)
+	if !strings.HasPrefix(actual, "image/") {
+		contentType := strings.TrimSpace(response.Header.Get("Content-Type"))
+		if parsedType, _, parseErr := mime.ParseMediaType(contentType); parseErr == nil {
+			actual = parsedType
+		}
+	}
+	if !strings.HasPrefix(actual, "image/") {
+		return "", nil, "", errors.New("远程响应不是图片")
+	}
+	return requestURL, data, actual, nil
+}
+
+func (s *Service) materializeBytes(ctx context.Context, sc *identity.Scope, objectKey string, data []byte, contentType string) (Asset, error) {
+	if len(data) == 0 || int64(len(data)) > s.store.MaxObjectBytes() || !strings.HasPrefix(contentType, "image/") {
+		return Asset{}, ErrInvalidImage
+	}
+	org := sc.OrganizationID()
+	assetID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(org.String()+":"+objectKey))
+	existing, err := sc.Queries().GetAssetObject(ctx, db.GetAssetObjectParams{OrgID: pgtype.UUID{Bytes: org, Valid: true}, ID: pgtype.UUID{Bytes: assetID, Valid: true}})
+	if err == nil {
+		if existing.State == "ready" {
+			return FromObjectRow(existing), nil
+		}
+		if existing.ObjectKey != objectKey {
+			return Asset{}, ErrConflict
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return Asset{}, err
+	}
+	digest := sha256.Sum256(data)
+	if err != nil {
+		_, createErr := sc.Queries().CreateAsset(ctx, db.CreateAssetParams{
+			ID: pgtype.UUID{Bytes: assetID, Valid: true}, OrgID: pgtype.UUID{Bytes: org, Valid: true},
+			Kind: "source", Bucket: s.store.Bucket(), ObjectKey: objectKey, Sha256: digest[:],
+			MimeType: pgtype.Text{String: contentType, Valid: true}, SizeBytes: pgtype.Int8{Int64: int64(len(data)), Valid: true},
+		})
+		if createErr != nil {
+			// 并发请求可能已经登记同一个确定性资产，重新读取即可复用。
+			row, getErr := sc.Queries().GetAssetObject(ctx, db.GetAssetObjectParams{OrgID: pgtype.UUID{Bytes: org, Valid: true}, ID: pgtype.UUID{Bytes: assetID, Valid: true}})
+			if getErr == nil && row.State == "ready" {
+				return FromObjectRow(row), nil
+			}
+			return Asset{}, createErr
+		}
+	}
+	if err := s.store.Put(ctx, objectKey, contentType, data); err != nil {
+		_ = sc.Queries().DeletePendingAsset(ctx, db.DeletePendingAssetParams{OrgID: pgtype.UUID{Bytes: org, Valid: true}, ID: pgtype.UUID{Bytes: assetID, Valid: true}})
+		return Asset{}, err
+	}
+	return s.Complete(ctx, sc, assetID)
 }
 
 func normalizeRemoteImageURL(parsed *url.URL) string {

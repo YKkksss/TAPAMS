@@ -277,6 +277,12 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       if (session !== current || session.runtime.signal.aborted) throw new Failure('expired');
       return image;
     }
+    if (action === 'sourceImageAsset') {
+      check(['echotik','temu'].includes(input?.source) && uuid.test(input?.itemId) && Number.isSafeInteger(input?.index) && input.index >= 0 && input.index <= 100);
+      const reply = await authorized('/source-image-assets/' + encodeURIComponent(input.source) + '/' + encodeURIComponent(input.itemId) + '/' + encodeURIComponent(String(input.index)));
+      check(uuid.test(reply?.asset_id));
+      return reply;
+    }
     if (action === 'batches' && current.user.permissions.includes('listBatches')) {
       const page = await authorized('/batches?limit=20');
       check(Array.isArray(page?.items));
@@ -610,7 +616,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
   let queue = Promise.resolve();
   function call(action, input) {
     // 私有预览下载不能阻塞退出、取消或会话刷新。
-    if (action==='assetPreview' || (action==='source' && input?.action==='picture')) {
+    if (action==='assetPreview' || action==='sourceImageAsset' || (action==='source' && input?.action==='picture')) {
       return run(action,input).then(value=>({ok:true,value}),()=>({ok:false,error:'offline'}));
     }
     // EchoTik 采集接口是独立的短请求，不能被素材传输、缓存迁移或其他长任务占住。

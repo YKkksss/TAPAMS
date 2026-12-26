@@ -563,29 +563,35 @@ async function openMaterialImagePicker(): Promise<void> {
   materialUploading.value = true
   templateImportWarnings.value = []
   try {
-    const reply = await window.pod.catalogFile(null, {kind: 'template'})
-    if (!reply.ok || !reply.value || typeof reply.value !== 'object' || typeof (reply.value as any).id !== 'string') {
+    const reply = await window.pod.catalogFile(null, {kind: 'template', multiple: true})
+    if (!reply.ok || !reply.value || typeof reply.value !== 'object' || !Array.isArray((reply.value as any).assets)) {
       if (reply.ok && !reply.value) return
       const failure = reply as unknown as {error?: string; code?: string; detail?: string}
       const reason = failure.detail || failure.code || failure.error || '未知错误'
       templateImportWarnings.value.push(`商品素材上传失败（${reason}），请检查格式、大小和对象存储连接`)
       return
     }
-    const asset = reply.value as {id: string; file_name?: string}
-    const fileName = asset.file_name || '商品素材'
     const materials = materialListForEdit()
-    const guessedColor = materialColor.value.trim() || colorForTemplateFile(fileName, productRecord.value)
-    materials.push({
-      asset_id: asset.id,
-      file_name: fileName,
-      kind: materialKind.value,
-      ...(guessedColor ? {color_code: guessedColor} : {}),
-      side: materialSide.value,
-      processing: materialKind.value === 'size' || materialKind.value === 'detail' ? 'original' : 'pending',
-      sort_no: materials.length,
-    })
-    if (await saveMaterialList(materials)) templateMessage.value = '商品素材已保存到服务器，可在下方模板中任意选图.'
-    else templateImportWarnings.value.push('图片已上传，但商品素材独立登记保存失败；请检查连接后重新上传或联系管理员。')
+    const result = reply.value as {assets: Array<{id: string; file_name?: string}>; failures?: Array<{file_name?: string; reason?: string}>}
+    for (const asset of result.assets) {
+      if (!asset?.id) continue
+      const fileName = asset.file_name || '商品素材'
+      const guessedColor = materialColor.value.trim() || colorForTemplateFile(fileName, productRecord.value)
+      materials.push({
+        asset_id: asset.id,
+        file_name: fileName,
+        kind: materialKind.value,
+        ...(guessedColor ? {color_code: guessedColor} : {}),
+        side: materialSide.value,
+        processing: materialKind.value === 'size' || materialKind.value === 'detail' ? 'original' : 'pending',
+        sort_no: materials.length,
+      })
+    }
+    for (const failure of result.failures || []) {
+      templateImportWarnings.value.push(`${failure.file_name || '商品素材'}：素材上传失败（${failure.reason || '未知错误'}），请检查格式、大小和对象存储连接`)
+    }
+    if (result.assets.length && await saveMaterialList(materials)) templateMessage.value = `已上传并保存 ${result.assets.length} 张商品素材，可在下方模板中任意选图。`
+    else if (result.assets.length) templateImportWarnings.value.push('图片已上传，但商品素材独立登记保存失败；请检查连接后重新上传或联系管理员。')
   } finally {
     materialUploading.value = false
   }

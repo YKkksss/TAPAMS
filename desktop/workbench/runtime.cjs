@@ -105,6 +105,24 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
       const asset = await files.uploadPath(filePath, kind);
       return {...asset, file_name:path.basename(filePath)};
     },
+    async chooseUploadAssets(kind = 'template') {
+      if (!allowed('assetUpload') || !allowed('assetComplete') || !allowed('assetRead')) throw Error('denied');
+      const filePaths = await dialogs?.multiple?.();
+      if (!filePaths?.length) return null;
+      const assets = [];
+      const failures = [];
+      for (const filePath of filePaths) {
+        const fileName = path.basename(filePath);
+        try {
+          const asset = await files.uploadPath(filePath, kind);
+          if (!asset?.id || asset.state !== 'ready') throw Error('offline');
+          assets.push({...asset, file_name:fileName});
+        } catch (error) {
+          failures.push({file_name:fileName, reason:error?.code || error?.message || 'upload_failed'});
+        }
+      }
+      return {assets, failures};
+    },
     chooseTemplateDirectory() {
       if (!dialogs?.templateDirectory) return null;
       return dialogs.templateDirectory();

@@ -515,6 +515,9 @@ function createSession({origin, version, store, accountStore, deviceKey = random
     }
     if (action === 'catalogFile') {
       if (!current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
+      if (input?.params?.multiple === true) {
+        return await current.runtime.chooseUploadAssets(input?.params?.kind === 'template' ? 'template' : 'template');
+      }
       const asset = valid(input?.path)
         ? await current.runtime.uploadAssetPath(input.path, input?.params?.kind === 'template' ? 'template' : 'template')
         : await current.runtime.chooseUploadAsset(input?.params?.kind === 'template' ? 'template' : 'template');

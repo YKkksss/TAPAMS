@@ -799,7 +799,11 @@ async function saveMaterialEdit(): Promise<void> {
   item.processing = edit.processing
   if (edit.color_code.trim()) item.color_code = edit.color_code.trim()
   else delete item.color_code
-  if (await saveMaterialList(materials)) materialEdit.value = null
+  if (await saveMaterialList(materials)) {
+    const pending = materialUploads.value.find(upload => upload.asset?.asset_id === item.asset_id)
+    if (pending) pending.asset = {...item}
+    materialEdit.value = null
+  }
 }
 
 async function removeMaterial(index: number): Promise<void> {
@@ -807,6 +811,19 @@ async function removeMaterial(index: number): Promise<void> {
   if (!item || !window.confirm(`确定从商品素材中移除“${item.file_name}”吗？历史发布稿不会受影响。`)) return
   const materials = materialListForEdit().filter((_, itemIndex) => itemIndex !== index)
   await saveMaterialList(materials)
+}
+
+async function removeUploadedMaterial(key: string): Promise<void> {
+  const upload = materialUploads.value.find(item => item.key === key)
+  const assetID = upload?.asset?.asset_id
+  if (!upload || !assetID) return
+  const index = productMaterials.value.findIndex(item => item.asset_id === assetID)
+  const item = productMaterials.value[index]
+  if (!item || !window.confirm(`确定从商品素材中移除“${item.file_name}”吗？历史发布稿不会受影响。`)) return
+  const materials = materialListForEdit().filter((_, itemIndex) => itemIndex !== index)
+  if (await saveMaterialList(materials)) {
+    materialUploads.value = materialUploads.value.filter(current => current.key !== key)
+  }
 }
 
 async function confirmTemplateImageUpload(): Promise<void> {
@@ -2089,9 +2106,15 @@ function variantDraftSummary(): string {
                      <div v-else class="asset-upload-status"><Upload :size="22"/><strong>{{ upload.state==='queued' ? '等待上传' : '上传中…' }}</strong><small>请稍候，完成后会自动显示图片</small></div>
                    </div>
                    <div><strong>{{ materialKindLabel(upload.kind) }} · {{ upload.color_code || '通用' }}</strong><small>{{ upload.file_name }} · {{ upload.side === 'front' ? '正面' : upload.side === 'back' ? '背面' : upload.side === 'pair' ? '正背同框' : '未指定面别' }} · {{ upload.state === 'failed' ? `上传失败：${upload.error || '未知错误'}` : upload.state === 'save_failed' ? '图片已上传，等待登记' : upload.state === 'uploaded' ? '已上传' : '正在处理' }}</small></div>
-                   <div v-if="upload.state==='failed' || upload.state==='save_failed'" class="asset-library-card-actions">
-                     <button type="button" class="material-card-action" :disabled="materialUploading" @click="retryMaterialUpload(upload.key)"><RotateCcw :size="15"/>重试</button>
-                     <button v-if="!upload.asset" type="button" class="material-card-action danger" :disabled="materialUploading" @click="removeMaterialUpload(upload.key)"><Trash2 :size="15"/>移除</button>
+                   <div v-if="upload.asset || upload.state==='failed' || upload.state==='save_failed'" class="asset-library-card-actions">
+                     <template v-if="upload.asset">
+                       <button type="button" class="material-card-action" :disabled="materialUploading" @click="openMaterialEditor(productMaterials.findIndex(item => item.asset_id===upload.asset?.asset_id))"><Pencil :size="15"/>编辑</button>
+                       <button type="button" class="material-card-action danger" :disabled="materialUploading" @click="removeUploadedMaterial(upload.key)"><Trash2 :size="15"/>删除</button>
+                     </template>
+                     <template v-else>
+                       <button type="button" class="material-card-action" :disabled="materialUploading" @click="retryMaterialUpload(upload.key)"><RotateCcw :size="15"/>重试</button>
+                       <button type="button" class="material-card-action danger" :disabled="materialUploading" @click="removeMaterialUpload(upload.key)"><Trash2 :size="15"/>移除</button>
+                     </template>
                    </div>
                  </article>
                 <article v-for="asset in visibleProductMaterials" :key="asset.asset_id" class="asset-library-card">

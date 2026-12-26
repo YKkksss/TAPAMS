@@ -28,29 +28,30 @@ type collectBoxCreateInput struct {
 	ShopIDs []string        `json:"shop_ids"`
 	Config  json.RawMessage `json:"config"`
 }
+
 // collectBoxConfig 使用妙手字段名保存“已核对的发布配置”。
 // 不在服务端猜测类目属性 ID、SKU 属性值 ID 或仓库 ID；缺少这些值时预检直接阻断。
 type collectBoxConfig struct {
-	Title                    string                              `json:"title,omitempty"`
-	Notes                    string                              `json:"notes,omitempty"`
-	BrandID                  string                              `json:"brandId,omitempty"`
-	Weight                   float64                             `json:"weight,omitempty"`
-	PackageLength            float64                             `json:"packageLength"`
-	PackageWidth             float64                             `json:"packageWidth"`
-	PackageHeight            float64                             `json:"packageHeight"`
-	MainImgVideoURL          string                              `json:"mainImgVideoUrl,omitempty"`
-	IsCODOpen                string                              `json:"isCodOpen,omitempty"`
-	CID                      string                              `json:"cid"`
-	EditModel                string                              `json:"editModel,omitempty"`
-	Version                  string                              `json:"version,omitempty"`
-	SizeChartType            string                              `json:"sizeChartType,omitempty"`
-	SizeChart                string                              `json:"sizeChart,omitempty"`
-	DeliveryOptionSetType    string                              `json:"deliveryOptionSetType,omitempty"`
-	SKUMap                   map[string]miaoshou.CollectBoxSKU  `json:"skuMap"`
-	SKUPropertyList          []miaoshou.CollectBoxSKUProperty   `json:"skuPropertyList"`
+	Title                    string                                `json:"title,omitempty"`
+	Notes                    string                                `json:"notes,omitempty"`
+	BrandID                  string                                `json:"brandId,omitempty"`
+	Weight                   float64                               `json:"weight,omitempty"`
+	PackageLength            float64                               `json:"packageLength"`
+	PackageWidth             float64                               `json:"packageWidth"`
+	PackageHeight            float64                               `json:"packageHeight"`
+	MainImgVideoURL          string                                `json:"mainImgVideoUrl,omitempty"`
+	IsCODOpen                string                                `json:"isCodOpen,omitempty"`
+	CID                      string                                `json:"cid"`
+	EditModel                string                                `json:"editModel,omitempty"`
+	Version                  string                                `json:"version,omitempty"`
+	SizeChartType            string                                `json:"sizeChartType,omitempty"`
+	SizeChart                string                                `json:"sizeChart,omitempty"`
+	DeliveryOptionSetType    string                                `json:"deliveryOptionSetType,omitempty"`
+	SKUMap                   map[string]miaoshou.CollectBoxSKU     `json:"skuMap"`
+	SKUPropertyList          []miaoshou.CollectBoxSKUProperty      `json:"skuPropertyList"`
 	ProductAttributes        []miaoshou.CollectBoxProductAttribute `json:"productAttributes"`
-	CollectBoxDetailShopList []miaoshou.CollectBoxDetailShop    `json:"collectBoxDetailShopList,omitempty"`
-	SKUImageColorByValue     map[string]string                   `json:"skuImageColorByValue,omitempty"`
+	CollectBoxDetailShopList []miaoshou.CollectBoxDetailShop       `json:"collectBoxDetailShopList,omitempty"`
+	SKUImageColorByValue     map[string]string                     `json:"skuImageColorByValue,omitempty"`
 }
 
 type collectDraftImage struct {
@@ -60,13 +61,13 @@ type collectDraftImage struct {
 }
 
 type collectDraftSnapshot struct {
-	ID          uuid.UUID `json:"id"`
-	Title       string    `json:"title_th"`
-	Description string    `json:"description_th"`
+	ID          uuid.UUID           `json:"id"`
+	Title       string              `json:"title_th"`
+	Description string              `json:"description_th"`
 	Images      []collectDraftImage `json:"images"`
 	Base        struct {
 		Style struct {
-			WeightG   int32           `json:"weight_g"`
+			WeightG    int32           `json:"weight_g"`
 			Attributes json.RawMessage `json:"attributes"`
 		} `json:"style"`
 	} `json:"base"`
@@ -178,7 +179,7 @@ func createCollectBoxItems(ctx context.Context, sc *identity.Scope, assetService
 		}
 		platform := strings.ToLower(strings.TrimSpace(shop.Platform))
 		isTikTok := strings.Contains(platform, "tiktok") || platform == "tk"
-		if !found || shop.RemovedAt != nil || shop.AuthState != "active" || !isTikTok {
+		if !found || shop.RemovedAt != nil || !shop.PublishEnabled || shop.AuthState != "active" || !isTikTok {
 			return db.ErrShopConflict
 		}
 		externalShopID, parseErr := strconv.ParseInt(strings.TrimSpace(shop.ExternalShopID), 10, 64)
@@ -186,10 +187,16 @@ func createCollectBoxItems(ctx context.Context, sc *identity.Scope, assetService
 			return fmt.Errorf("店铺外部 ID 无效: %w", identity.ErrInput)
 		}
 		item, itemErr := buildCollectBoxItem(ctx, sc, assetService, client, draftID, shop, externalShopID, draft, config)
-		if item != nil { *output = append(*output, item) }
-		if itemErr != nil && firstError == nil { firstError = itemErr }
+		if item != nil {
+			*output = append(*output, item)
+		}
+		if itemErr != nil && firstError == nil {
+			firstError = itemErr
+		}
 	}
-	if len(*output) == 0 && firstError != nil { return firstError }
+	if len(*output) == 0 && firstError != nil {
+		return firstError
+	}
 	return nil
 }
 
@@ -199,31 +206,37 @@ func buildCollectBoxItem(ctx context.Context, sc *identity.Scope, assetService *
 		return nil, err
 	}
 	itemDetail := miaoshou.CollectBoxItemDetail{
-		Title: config.Title,
-		Notes: config.Notes,
-		ImgURLs: imgURLs,
-		BrandID: config.BrandID,
-		Weight: config.Weight,
-		PackageLength: config.PackageLength,
-		PackageWidth: config.PackageWidth,
-		PackageHeight: config.PackageHeight,
-		MainImgVideoURL: config.MainImgVideoURL,
-		IsCODOpen: config.IsCODOpen,
-		CID: config.CID,
-		EditModel: config.EditModel,
-		Version: config.Version,
-		ShopID: externalShopID,
-		SizeChartType: config.SizeChartType,
-		SizeChart: config.SizeChart,
-		DeliveryOptionSetType: config.DeliveryOptionSetType,
-		SKUMap: config.SKUMap,
-		SKUPropertyList: config.SKUPropertyList,
-		ProductAttributes: config.ProductAttributes,
+		Title:                    config.Title,
+		Notes:                    config.Notes,
+		ImgURLs:                  imgURLs,
+		BrandID:                  config.BrandID,
+		Weight:                   config.Weight,
+		PackageLength:            config.PackageLength,
+		PackageWidth:             config.PackageWidth,
+		PackageHeight:            config.PackageHeight,
+		MainImgVideoURL:          config.MainImgVideoURL,
+		IsCODOpen:                config.IsCODOpen,
+		CID:                      config.CID,
+		EditModel:                config.EditModel,
+		Version:                  config.Version,
+		ShopID:                   externalShopID,
+		SizeChartType:            config.SizeChartType,
+		SizeChart:                config.SizeChart,
+		DeliveryOptionSetType:    config.DeliveryOptionSetType,
+		SKUMap:                   config.SKUMap,
+		SKUPropertyList:          config.SKUPropertyList,
+		ProductAttributes:        config.ProductAttributes,
 		CollectBoxDetailShopList: config.CollectBoxDetailShopList,
 	}
-	if itemDetail.Title == "" { itemDetail.Title = draft.Title }
-	if itemDetail.Notes == "" { itemDetail.Notes = draft.Description }
-	if itemDetail.Weight <= 0 && draft.Base.Style.WeightG > 0 { itemDetail.Weight = float64(draft.Base.Style.WeightG) / 1000 }
+	if itemDetail.Title == "" {
+		itemDetail.Title = draft.Title
+	}
+	if itemDetail.Notes == "" {
+		itemDetail.Notes = draft.Description
+	}
+	if itemDetail.Weight <= 0 && draft.Base.Style.WeightG > 0 {
+		itemDetail.Weight = float64(draft.Base.Style.WeightG) / 1000
+	}
 	if len(itemDetail.CollectBoxDetailShopList) == 0 {
 		itemDetail.CollectBoxDetailShopList = []miaoshou.CollectBoxDetailShop{{ShopID: externalShopID, Site: shop.Site}}
 	}
@@ -232,8 +245,12 @@ func buildCollectBoxItem(ctx context.Context, sc *identity.Scope, assetService *
 			value := &itemDetail.SKUPropertyList[i].AttrValueList[j]
 			if value.ImgURL == "" {
 				colorCode := config.SKUImageColorByValue[value.AttrValueID]
-				if colorCode == "" { colorCode = value.AttrValueID }
-				if url := skuImageURLs[colorCode]; url != "" { value.ImgURL = url }
+				if colorCode == "" {
+					colorCode = value.AttrValueID
+				}
+				if url := skuImageURLs[colorCode]; url != "" {
+					value.ImgURL = url
+				}
 			}
 		}
 	}
@@ -254,29 +271,39 @@ func buildCollectBoxItem(ctx context.Context, sc *identity.Scope, assetService *
 	hash := sha256.Sum256(snapshot)
 	requestKey := "collect-box:" + draftID.String() + ":" + shop.ID.String() + ":" + hex.EncodeToString(hash[:])
 	record, reused, err := sc.Queries().BeginCollectBoxItem(ctx, sc.OrganizationID(), sc.Account().Member, draftID, shop.ID, requestKey, hash[:], snapshot)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	if reused {
 		return collectBoxItemMap(record), nil
 	}
 	detailID, callErr := client.CreateCollectBoxProduct(ctx, miaoshou.CollectBoxCreateRequest{ShopIDs: []int64{externalShopID}, ItemDetail: itemDetail})
 	if callErr != nil {
 		state := "uncertain"
-		if strings.Contains(callErr.Error(), "接口返回错误") { state = "failed" }
+		if strings.Contains(callErr.Error(), "接口返回错误") {
+			state = "failed"
+		}
 		_ = sc.Queries().FailCollectBoxItem(ctx, sc.OrganizationID(), record.ID, state, "妙手创建采集箱失败", []byte(`{"error":"upstream"}`))
 		return collectBoxItemMap(db.CollectBoxItem{ID: record.ID, DraftID: draftID, ShopID: shop.ID, State: state, LastError: "妙手创建采集箱失败"}), callErr
 	}
 	response, _ := json.Marshal(map[string]any{"detail_id": strconv.FormatInt(detailID, 10)})
-	if err := sc.Queries().FinishCollectBoxItem(ctx, sc.OrganizationID(), record.ID, strconv.FormatInt(detailID, 10), response); err != nil { return nil, err }
+	if err := sc.Queries().FinishCollectBoxItem(ctx, sc.OrganizationID(), record.ID, strconv.FormatInt(detailID, 10), response); err != nil {
+		return nil, err
+	}
 	record.State, record.DetailID, record.ResponseSnapshot = "created", strconv.FormatInt(detailID, 10), response
 	return collectBoxItemMap(record), nil
 }
 
 func findCollectDraft(ctx context.Context, sc *identity.Scope, draftID uuid.UUID) (collectDraftSnapshot, error) {
 	rows, err := sc.Queries().Drafts(ctx, sc.OrganizationID())
-	if err != nil { return collectDraftSnapshot{}, err }
+	if err != nil {
+		return collectDraftSnapshot{}, err
+	}
 	for _, raw := range rows {
 		var draft collectDraftSnapshot
-		if json.Unmarshal(raw, &draft) == nil && draft.ID == draftID { return draft, nil }
+		if json.Unmarshal(raw, &draft) == nil && draft.ID == draftID {
+			return draft, nil
+		}
 	}
 	return collectDraftSnapshot{}, fmt.Errorf("发布稿不存在: %w", identity.ErrInput)
 }
@@ -286,15 +313,26 @@ func collectDraftAssetURLs(ctx context.Context, sc *identity.Scope, assetService
 	skuURLs := make(map[string]string)
 	seen := make(map[string]bool)
 	for _, image := range images {
-		if image.AssetID == uuid.Nil { return nil, nil, identity.ErrInput }
-		if image.Kind != "main" && image.Kind != "detail" && image.Kind != "sku" { continue }
-		url, _, err := assetService.Download(ctx, sc, image.AssetID)
-		if err != nil { return nil, nil, err }
-		if image.Kind == "sku" {
-			if image.ColorCode != "" && skuURLs[image.ColorCode] == "" { skuURLs[image.ColorCode] = url }
+		if image.AssetID == uuid.Nil {
+			return nil, nil, identity.ErrInput
+		}
+		if image.Kind != "main" && image.Kind != "detail" && image.Kind != "sku" {
 			continue
 		}
-		if !seen[url] && len(urls) < 15 { urls = append(urls, url); seen[url] = true }
+		url, _, err := assetService.Download(ctx, sc, image.AssetID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if image.Kind == "sku" {
+			if image.ColorCode != "" && skuURLs[image.ColorCode] == "" {
+				skuURLs[image.ColorCode] = url
+			}
+			continue
+		}
+		if !seen[url] && len(urls) < 15 {
+			urls = append(urls, url)
+			seen[url] = true
+		}
 	}
 	return urls, skuURLs, nil
 }
@@ -315,13 +353,21 @@ func validateCollectBoxItemDetail(item miaoshou.CollectBoxItemDetail) error {
 
 func miaoshouClient(ctx context.Context, sc *identity.Scope) (miaoshou.Client, error) {
 	vault, err := newCredentialVault(os.Getenv("TAPAMS_CREDENTIAL_KEY"))
-	if err != nil { return miaoshou.Client{}, err }
+	if err != nil {
+		return miaoshou.Client{}, err
+	}
 	rows, err := sc.Queries().ListIntegrationCredentials(ctx, pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true})
-	if err != nil { return miaoshou.Client{}, err }
+	if err != nil {
+		return miaoshou.Client{}, err
+	}
 	for _, row := range rows {
-		if row.Provider != "miaoshou" || row.State != "active" || len(row.CredentialCiphertext) == 0 { continue }
+		if row.Provider != "miaoshou" || row.State != "active" || len(row.CredentialCiphertext) == 0 {
+			continue
+		}
 		fields, openErr := vault.open(row.CredentialCiphertext)
-		if openErr != nil { return miaoshou.Client{}, openErr }
+		if openErr != nil {
+			return miaoshou.Client{}, openErr
+		}
 		return miaoshou.Client{AppKey: fields["app_key"], AppSecret: fields["app_secret"], BaseURL: fields["base_url"]}, nil
 	}
 	return miaoshou.Client{}, ErrMiaoshouNotConfigured
@@ -347,4 +393,3 @@ func writeCollectBoxError(c *gin.Context, err error) {
 		fail(c, http.StatusBadGateway, "COLLECT_BOX_FAILED", "创建妙手采集箱失败，请查看逐店记录", "reconcile")
 	}
 }
-

@@ -29,12 +29,12 @@ type PublicationMatrixResult struct {
 }
 
 type PublicationRow struct {
-	ID, BatchID, ProductID, ShopID, StepID uuid.UUID
+	ID, BatchID, ProductID, ShopID, StepID                                         uuid.UUID
 	ShopName, Platform, Site, ProductTitle, PrintCode, State, StepState, LastError string
-	Progress int
-	StepVersion int64
-	CreatedAt, UpdatedAt time.Time
-	RowVersion int64
+	Progress                                                                       int
+	StepVersion                                                                    int64
+	CreatedAt, UpdatedAt                                                           time.Time
+	RowVersion                                                                     int64
 }
 
 // PublicationAttemptHistory 是发布尝试的脱敏审计视图。
@@ -97,8 +97,8 @@ func (q *Queries) GetPublicationHistory(ctx context.Context, org, publicationID 
 	attempts := make([]PublicationAttemptHistory, 0)
 	for attemptRows.Next() {
 		var item PublicationAttemptHistory
-		if err := attemptRows.Scan(&item.ID,&item.AttemptNo,&item.CallID,&item.State,&item.Channel,&item.Operation,&item.OperationKey,
-			&item.CallState,&item.ProviderTaskID,&item.PayloadHash,&item.RequestedAt,&item.FinishedAt,&item.UpdatedAt); err != nil {
+		if err := attemptRows.Scan(&item.ID, &item.AttemptNo, &item.CallID, &item.State, &item.Channel, &item.Operation, &item.OperationKey,
+			&item.CallState, &item.ProviderTaskID, &item.PayloadHash, &item.RequestedAt, &item.FinishedAt, &item.UpdatedAt); err != nil {
 			attemptRows.Close()
 			return PublicationHistory{}, err
 		}
@@ -123,8 +123,8 @@ func (q *Queries) GetPublicationHistory(ctx context.Context, org, publicationID 
 	receipts := make([]PublicationReceiptHistory, 0)
 	for receiptRows.Next() {
 		var item PublicationReceiptHistory
-		if err := receiptRows.Scan(&item.ID,&item.AttemptID,&item.EventKey,&item.Source,&item.ProviderState,&item.MappedState,
-			&item.PlatformItemID,&item.ReasonCode,&item.ReasonText,&item.ObservedAt); err != nil {
+		if err := receiptRows.Scan(&item.ID, &item.AttemptID, &item.EventKey, &item.Source, &item.ProviderState, &item.MappedState,
+			&item.PlatformItemID, &item.ReasonCode, &item.ReasonText, &item.ObservedAt); err != nil {
 			receiptRows.Close()
 			return PublicationHistory{}, err
 		}
@@ -159,8 +159,8 @@ func (q *Queries) GetPublicationAttemptReceipts(ctx context.Context, org, attemp
 	items := make([]PublicationReceiptHistory, 0)
 	for rows.Next() {
 		var item PublicationReceiptHistory
-		if err := rows.Scan(&item.ID,&item.AttemptID,&item.EventKey,&item.Source,&item.ProviderState,&item.MappedState,
-			&item.PlatformItemID,&item.ReasonCode,&item.ReasonText,&item.ObservedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.AttemptID, &item.EventKey, &item.Source, &item.ProviderState, &item.MappedState,
+			&item.PlatformItemID, &item.ReasonCode, &item.ReasonText, &item.ObservedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -196,7 +196,7 @@ func (q *Queries) CreatePublicationMatrix(ctx context.Context, org, member uuid.
 	requestKey := "publish:" + in.DraftID.String() + ":" + hex.EncodeToString(sum[:])
 
 	var productExists bool
- if err = q.db.QueryRow(ctx, `SELECT EXISTS(
+	if err = q.db.QueryRow(ctx, `SELECT EXISTS(
    SELECT 1
    FROM app.products p
    JOIN app.print_codes pc ON pc.org_id=p.org_id AND pc.id=p.print_code_id
@@ -211,8 +211,10 @@ func (q *Queries) CreatePublicationMatrix(ctx context.Context, org, member uuid.
 	}
 	rows, err := q.db.Query(ctx, `
 		SELECT id,platform,site,external_shop_id,name
-		FROM app.shops
-		WHERE org_id=$1 AND id=ANY($2::uuid[]) AND removed_at IS NULL AND auth_state='active'`, org, shopIDs)
+		FROM app.shops s
+		LEFT JOIN app.shop_preferences pref ON pref.org_id=s.org_id AND pref.shop_id=s.id
+		WHERE s.org_id=$1 AND s.id=ANY($2::uuid[]) AND s.removed_at IS NULL
+		  AND COALESCE(pref.publish_enabled,true) AND s.auth_state='active'`, org, shopIDs)
 	if err != nil {
 		return PublicationMatrixResult{}, err
 	}
@@ -307,7 +309,7 @@ func (q *Queries) ListPublications(ctx context.Context, org uuid.UUID, state str
 	result := make([]PublicationRow, 0)
 	for rows.Next() {
 		var v PublicationRow
-		if err := rows.Scan(&v.ID,&v.BatchID,&v.ProductID,&v.ShopID,&v.StepID,&v.ShopName,&v.Platform,&v.Site,&v.ProductTitle,&v.PrintCode,&v.State,&v.StepState,&v.LastError,&v.Progress,&v.StepVersion,&v.CreatedAt,&v.UpdatedAt,&v.RowVersion); err != nil {
+		if err := rows.Scan(&v.ID, &v.BatchID, &v.ProductID, &v.ShopID, &v.StepID, &v.ShopName, &v.Platform, &v.Site, &v.ProductTitle, &v.PrintCode, &v.State, &v.StepState, &v.LastError, &v.Progress, &v.StepVersion, &v.CreatedAt, &v.UpdatedAt, &v.RowVersion); err != nil {
 			return nil, err
 		}
 		result = append(result, v)

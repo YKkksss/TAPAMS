@@ -306,6 +306,18 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       check(input.cutout_prompt.length <= 6000 && input.variation_prompt.length <= 6000);
       return await authorized('/creative-prompts','PUT',{cutout_prompt:input.cutout_prompt,variation_prompt:input.variation_prompt});
     }
+    if (action === 'collectionSettings' && current.user.permissions.includes('getIntegrationSettings')) {
+      return await authorized('/collection-settings');
+    }
+    if (action === 'saveCollectionSettings' && current.user.permissions.includes('saveIntegrationSettings')) {
+      check(Number.isSafeInteger(input?.echotik_retention_days) && Number.isSafeInteger(input?.temu_retention_days));
+      check(input.echotik_retention_days >= 1 && input.echotik_retention_days <= 3650);
+      check(input.temu_retention_days >= 1 && input.temu_retention_days <= 3650);
+      return await authorized('/collection-settings','PUT',{
+        echotik_retention_days:input.echotik_retention_days,
+        temu_retention_days:input.temu_retention_days,
+      });
+    }
     if (action === 'saveIntegration' && current.user.permissions.includes('saveIntegrationSettings')) {
       check(valid(input?.provider) && input.provider.length <= 64 && input.fields && typeof input.fields === 'object' && !Array.isArray(input.fields));
       const fields = {};

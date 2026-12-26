@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, reactive, ref} from 'vue'
 import {Sun,Moon,Check,Monitor,Palette,KeyRound,Save,Trash2,ShieldCheck,RefreshCw,HardDrive,FolderOpen,RotateCcw,Sparkles,AppWindow,PlugZap,Store,ExternalLink,ChevronDown} from '@lucide/vue'
-import type {Profile,Appearance,IntegrationConfig,ImageCacheStats,ImageCacheAction,CreativePromptSettings, MiaoshouBrowser, MiaoshouBrowserState, Shop, MiaoshouShopBinding} from './model'
+import type {Profile,Appearance,IntegrationConfig,ImageCacheStats,ImageCacheAction,CreativePromptSettings,CollectionSettings, MiaoshouBrowser, MiaoshouBrowserState, Shop, MiaoshouShopBinding} from './model'
 
 const props = defineProps<{profile:Profile|null; look:Appearance}>()
 defineEmits<{change:[Partial<Appearance>]}>()
@@ -163,6 +163,33 @@ async function saveCreativePrompts() {
   else promptFeedback.value=result.error==='denied'?'当前账号没有修改提示词的权限。':'保存提示词失败，请检查服务状态。'
   promptSaving.value=false
 }
+const collectionSettings=reactive<CollectionSettings>({echotik_retention_days:30,temu_retention_days:30})
+const collectionLoading=ref(false),collectionSaving=ref(false),collectionFeedback=ref(''),collectionError=ref('')
+async function loadCollectionSettings() {
+  collectionLoading.value=true
+  collectionError.value=''
+  const result=await window.pod.collectionSettings()
+  if(result.ok){
+    collectionSettings.echotik_retention_days=result.value.echotik_retention_days
+    collectionSettings.temu_retention_days=result.value.temu_retention_days
+  } else collectionError.value='读取采集设置失败，请稍后重试。'
+  collectionLoading.value=false
+}
+async function saveCollectionSettings() {
+  if(!canEdit.value||collectionSaving.value)return
+  if(!Number.isInteger(collectionSettings.echotik_retention_days)||!Number.isInteger(collectionSettings.temu_retention_days)||collectionSettings.echotik_retention_days<1||collectionSettings.temu_retention_days<1||collectionSettings.echotik_retention_days>3650||collectionSettings.temu_retention_days>3650){
+    collectionFeedback.value='留存天数必须是 1 到 3650 之间的整数。'
+    return
+  }
+  collectionSaving.value=true;collectionFeedback.value='';collectionError.value=''
+  const result=await window.pod.saveCollectionSettings({echotik_retention_days:collectionSettings.echotik_retention_days,temu_retention_days:collectionSettings.temu_retention_days})
+  if(result.ok){
+    collectionSettings.echotik_retention_days=result.value.echotik_retention_days
+    collectionSettings.temu_retention_days=result.value.temu_retention_days
+    collectionFeedback.value='采集留存规则已保存，后续清理任务将按新规则执行。'
+  } else collectionFeedback.value=result.error==='denied'?'当前账号没有修改采集设置的权限。':'保存采集设置失败，请检查服务状态。'
+  collectionSaving.value=false
+}
 const cache=ref<ImageCacheStats>()
 const cacheBusy=ref(false),cacheError=ref('')
 const cacheNotice=ref('')
@@ -201,7 +228,7 @@ async function manageCache(action:ImageCacheAction,limit?:number) {
   } catch { cacheError.value='本机缓存操作失败，请检查磁盘空间和目录权限。' }
   finally { movingCache.value=false; cacheBusy.value=false }
 }
-onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void manageCache('stats'); void loadMiaoshou() })
+onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void loadCollectionSettings(); void manageCache('stats'); void loadMiaoshou() })
 </script>
 
 <template>
@@ -231,6 +258,18 @@ onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void mana
         <div v-if="cache" class="cache-controls cache-directory"><div class="cache-path"><small>{{cache.custom?'自定义缓存目录':'默认缓存目录'}}</small><span>{{cache.directory}}</span></div><button :disabled="cacheBusy||cache.unreachable" @click="manageCache('choose')"><FolderOpen/>更改目录</button><button v-if="cache.custom" :disabled="cacheBusy" @click="manageCache(cache.unreachable?'resetUnavailable':'reset')"><RotateCcw/>恢复默认</button></div>
         <small v-if="cache?.unreachable" role="alert">缓存目录不可用，请重新连接磁盘后刷新。</small><small v-else-if="cache && !cache.available">本机安全存储不可用，仅使用内存缓存。</small><p v-if="movingCache" role="status">正在切换目录并校验缓存，请勿退出工作台。</p><p v-else-if="cacheNotice" role="status">{{cacheNotice}}</p><p v-if="cacheError" role="alert">{{cacheError}}</p>
       </section>
+    </div>
+  </details>
+  <details class="settings-accordion">
+    <summary class="settings-accordion-summary"><div><h2><HardDrive/>采集设置</h2><p>设置 EchoTik 和 Temu 采集商品原始数据的留存天数。</p></div><ChevronDown class="accordion-chevron"/></summary>
+    <div class="settings-accordion-body">
+      <div class="collection-settings-head"><div><h3>采集商品数据存储时间</h3><p>到期后仅清理对象存储中的原始图片和临时文件，采集记录、来源链接和处理状态仍会保留。</p></div><span class="settings-default-badge">默认 30 天</span></div>
+      <div v-if="collectionLoading" class="api-loading">正在读取采集设置…</div>
+      <div v-else class="collection-settings-grid">
+        <label class="retention-field"><span>EchoTik 采集商品数据存储时间</span><div class="retention-input"><input v-model.number="collectionSettings.echotik_retention_days" type="number" min="1" max="3650" step="1" :disabled="!canEdit||collectionSaving"/><b>天</b></div><small>用于 EchoTik 拉取的商品图片和临时详情数据。</small></label>
+        <label class="retention-field"><span>Temu 采集商品数据存储时间</span><div class="retention-input"><input v-model.number="collectionSettings.temu_retention_days" type="number" min="1" max="3650" step="1" :disabled="!canEdit||collectionSaving"/><b>天</b></div><small>用于 Temu 妙手插件采集的商品图片和临时详情数据。</small></label>
+      </div>
+      <div class="collection-settings-footer"><small v-if="!canEdit" class="settings-help">当前账号可以查看采集设置，但没有修改权限。</small><small v-else-if="collectionFeedback" class="api-feedback" :class="{error:collectionFeedback.includes('失败')||collectionFeedback.includes('必须')||collectionFeedback.includes('没有')}" role="status">{{collectionFeedback}}</small><small v-if="collectionError" class="api-feedback error" role="alert">{{collectionError}}</small><button class="primary" :disabled="!canEdit||collectionSaving||collectionLoading" @click="saveCollectionSettings"><Save/> {{collectionSaving?'保存中…':'保存采集设置'}}</button></div>
     </div>
   </details>
   <details class="settings-accordion">
@@ -305,6 +344,14 @@ onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void mana
 .cache-directory button {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .cache-directory button svg {width:16px;height:16px}
 .image-cache [role=status] {margin:10px 0 0;font-size:13px}
+.collection-settings-head {display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 0 14px}
+.collection-settings-head h3 {margin:0;font-size:15px}.collection-settings-head p {margin:5px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
+.settings-default-badge {border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:999px;padding:4px 9px;color:var(--accent);font-size:11px;white-space:nowrap}
+.collection-settings-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.retention-field {display:grid;gap:8px;padding:15px;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}
+.retention-field>span {font-weight:600;font-size:13px}.retention-field small {color:var(--muted);font-size:11px;line-height:1.45}
+.retention-input {display:flex;align-items:center;gap:8px}.retention-input input {width:130px;background:var(--cockpit-bg);color:inherit;border:1px solid var(--line);border-radius:7px;padding:10px 11px;font:inherit}.retention-input input:focus {outline:2px solid color-mix(in srgb,var(--accent) 35%,transparent);outline-offset:1px}.retention-input b {color:var(--muted);font-size:12px}
+.collection-settings-footer {display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap;margin-top:14px}.collection-settings-footer .settings-help,.collection-settings-footer .api-feedback {margin:0}.collection-settings-footer .primary {display:inline-flex;align-items:center;gap:6px}
 .prompt-settings {border:1px solid var(--line);border-radius:8px;background:var(--panel)}
 .prompt-section-head {display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 20px;border-bottom:1px solid var(--line)}
 .prompt-section-head h2 {display:flex;align-items:center;gap:9px;margin:0}
@@ -322,5 +369,5 @@ onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void mana
 .prompt-card-foot {display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:11px}.prompt-actions {display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap;padding:0 0 0}.prompt-actions .settings-help {margin:0}.prompt-feedback {color:var(--accent);font-size:12px}.prompt-feedback.error {color:var(--cockpit-danger)}
 @media(max-width:760px){.prompt-grid{grid-template-columns:1fr;padding:14px}.prompt-section-head{padding:15px 14px}.prompt-actions{padding:0 14px 15px;justify-content:flex-start}.prompt-actions .primary{margin-left:auto}}
 @media(max-width:760px){.miaoshou-grid{grid-template-columns:1fr;padding:14px}.section-head{padding:15px 14px}.connection-card-wide{grid-column:auto}.shop-bind-row{grid-template-columns:1fr}.integration-badge{display:none}}
-@media(max-width:760px){.settings-accordion-summary{padding:15px 14px}.settings-accordion-body{padding:0 14px 15px}.settings-accordion-summary h2{font-size:15px}.prompt-toolbar{padding-top:14px}}
+@media(max-width:760px){.settings-accordion-summary{padding:15px 14px}.settings-accordion-body{padding:0 14px 15px}.settings-accordion-summary h2{font-size:15px}.prompt-toolbar{padding-top:14px}.collection-settings-head{flex-direction:column}.collection-settings-grid{grid-template-columns:1fr}.collection-settings-footer{justify-content:flex-start}.collection-settings-footer .primary{margin-left:auto}}
 </style>

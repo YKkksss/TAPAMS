@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('pod', {
   integrations: () => ipcRenderer.invoke('pod:integrations'),
   creativePrompts: () => ipcRenderer.invoke('pod:creativePrompts'),
   saveCreativePrompts: prompts => ipcRenderer.invoke('pod:saveCreativePrompts',prompts),
+  collectionSettings: () => ipcRenderer.invoke('pod:collectionSettings'),
+  saveCollectionSettings: settings => ipcRenderer.invoke('pod:saveCollectionSettings',settings),
   echotik: (action, params) => ipcRenderer.invoke('pod:echotik', {action, params}),
   temu: (action, params) => ipcRenderer.invoke('pod:temu', {action, params}),
   saveIntegration: (provider, fields) => ipcRenderer.invoke('pod:saveIntegration',{provider,fields}),

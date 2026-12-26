@@ -749,6 +749,33 @@
         "responses": {"200": {"description": "成功，仅返回状态"}, "401": {"$ref": "#/components/responses/Error401"}, "403": {"$ref": "#/components/responses/Error403"}}
       }
     },
+    "/collection-settings": {
+      "get": {
+        "tags": ["采集设置"],
+        "summary": "查询组织级采集商品留存规则",
+        "operationId": "getCollectionSettings",
+        "x-actor": "已登录成员",
+        "responses": {
+          "200": {"description": "成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CollectionSettings"}}}},
+          "401": {"$ref": "#/components/responses/Error401"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      },
+      "put": {
+        "tags": ["采集设置"],
+        "summary": "保存组织级采集商品留存规则",
+        "operationId": "saveCollectionSettings",
+        "x-actor": "管理员或操作员",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CollectionSettingsPatch"}}}},
+        "responses": {
+          "200": {"description": "成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CollectionSettings"}}}},
+          "400": {"$ref": "#/components/responses/Error400"},
+          "401": {"$ref": "#/components/responses/Error401"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
     "/ai/general/chat": {
       "post": {
         "tags": ["AI 能力"],
@@ -8920,6 +8947,21 @@
             "description": "末页省略，翻页时不得改变筛选条件"
           }
         }
+      },
+      "CollectionSettingsPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["echotik_retention_days", "temu_retention_days"],
+        "properties": {
+          "echotik_retention_days": {"type": "integer", "minimum": 1, "maximum": 3650, "description": "EchoTik 采集商品原始数据留存天数"},
+          "temu_retention_days": {"type": "integer", "minimum": 1, "maximum": 3650, "description": "Temu 采集商品原始数据留存天数"}
+        }
+      },
+      "CollectionSettings": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CollectionSettingsPatch"},
+          {"type": "object", "properties": {"updated_at": {"type": "string", "format": "date-time"}}}
+        ]
       },
       "IntegrationCredentialPatch": {
         "type": "object",

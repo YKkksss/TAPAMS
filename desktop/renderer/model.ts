@@ -77,6 +77,7 @@ export type IntegrationConfig = {
 }
 export type GeneralAIResult = {id:string;content:string;finish_reason?:string;usage?:Record<string,unknown>}
 export type CreativePromptSettings = {cutout_prompt:string;variation_prompt:string;updated_at?:string}
+export type CollectionSettings = {echotik_retention_days:number;temu_retention_days:number;updated_at?:string}
 export type EchoTikStrategy = {id:string;name:string;config:{regions:string[];keywords:string[];boards:string[];target_count:number;max_pages:number;skip_collected:boolean;exclude_terms:string[];new_days:number;schedule_enabled?:boolean;schedule_interval_minutes?:number};enabled:boolean;updated_at?:string}
 export type EchoTikRun = {id:string;strategy_id:string;state:string;total_count:number;new_count:number;skipped_count:number;failed_count:number;last_error?:string;created_at?:string;started_at?:string;finished_at?:string}
 export type EchoTikItem = {id:string;product_id:string;product_name:string;region:string;category_key:string;keyword:string;board:string;rank_no?:number;status:string;payload:Record<string,unknown>;detail:Record<string,unknown>;image_urls:string[];last_error?:string;first_seen_at?:string;last_seen_at?:string;collected_at?:string}
@@ -107,6 +108,8 @@ declare global {
       integrations():Promise<Result<IntegrationConfig[]>>
       creativePrompts():Promise<Result<CreativePromptSettings>>
       saveCreativePrompts(prompts:Pick<CreativePromptSettings,'cutout_prompt'|'variation_prompt'>):Promise<Result<CreativePromptSettings>>
+      collectionSettings():Promise<Result<CollectionSettings>>
+      saveCollectionSettings(settings:Pick<CollectionSettings,'echotik_retention_days'|'temu_retention_days'>):Promise<Result<CollectionSettings>>
       echotik(action:'strategies'|'saveStrategy'|'createRun'|'getRun'|'items'|'item'|'extract'|'link',params?:unknown):Promise<Result<unknown>>
       temu(action:'items'|'item'|'createRun'|'getRun'|'updateRun'|'saveItem'|'recover'|'extract',params?:unknown):Promise<Result<unknown>>
       saveIntegration(provider:string,fields:Record<string,string>):Promise<Result<IntegrationConfig>>

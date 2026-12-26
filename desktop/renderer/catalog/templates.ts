@@ -571,7 +571,9 @@ export function validateTemplateWrite(
     addIssue(issues, 'INVALID_TYPE', 'slots', 'slots 必须为数组');
   } else if (rawSlotsValue.length === 0) {
     addIssue(issues, 'EMPTY_SLOTS', 'slots', '至少需要一个模板槽位');
-  } else if (rawSlotsValue.length > 9) {
+  } else if (rawSlotsValue.length > 1000) {
+    addIssue(issues, 'TOO_MANY_SLOTS', 'slots', '模板槽位总数不能超过 1000 个');
+  } else if (rawSlotsValue.filter((item) => isRecord(item) && item.kind === 'main').length > 9) {
     addIssue(issues, 'TOO_MANY_SLOTS', 'slots', '展示模板最多选择 9 张图片');
   } else {
     const rawSlots = rawSlotsValue;

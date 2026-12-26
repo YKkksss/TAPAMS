@@ -136,7 +136,7 @@ VALUES($1,$2,'generate',$3,$4,$5,$6,'running') ON CONFLICT(org_id,request_key) D
 		return id, err
 	}
 	_, err = q.db.Exec(ctx, `INSERT INTO app.steps(id,org_id,batch_id,step_key,kind,executor,state,input)
-VALUES($1,$2,$3,$4,'extract_analysis','cloud','analyzing',$5)`, uuid.New(), org, id, "studio:analysis:"+id.String(), input)
+VALUES($1,$2,$3,$4,'generate','cloud','analyzing',$5)`, uuid.New(), org, id, "studio:analysis:"+id.String(), input)
 	if err != nil {
 		return uuid.Nil, err
 	}

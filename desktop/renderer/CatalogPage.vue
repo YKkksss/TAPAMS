@@ -574,8 +574,12 @@ function confirmTemplateAssetPicker(): void {
   if (replaceIndex !== null && editor.slots[replaceIndex]) {
     const assetID = templateAssetPickerSelected.value[0]
     const asset = productMaterials.value.find(item => item.asset_id === assetID)
-    editor.slots[replaceIndex].base_asset_id = assetID
-    if (kind === 'sku' && asset?.color_code) editor.slots[replaceIndex].color_code = asset.color_code
+    const targetSlot = editor.slots[replaceIndex]
+    targetSlot.base_asset_id = assetID
+    if (kind === 'sku' && asset?.color_code) targetSlot.color_code = asset.color_code
+    if (targetSlot.kind !== 'detail' && targetSlot.regions.length === 0) {
+      targetSlot.regions = [{side: 'front', placement: {...DEFAULT_REGION_PLACEMENT}}]
+    }
     closeTemplateAssetPicker()
     return
   }
@@ -1462,7 +1466,7 @@ function openTemplate(setKey: string | null): void {
   canReloadTemplate.value = false
 }
 function templatePayload(template: CatalogTemplate) {
-  return {
+  return plainIpcValue({
     set_key: template.set_key,
     name: template.name,
     layout_schema: 1,
@@ -1474,18 +1478,51 @@ function templatePayload(template: CatalogTemplate) {
       sort_no: slot.sort_no,
       regions: slot.regions,
     })),
-  }
+  })
+}
+
+function prepareTemplateDraftForSave(product: ProductRecord | null | undefined, editor: TemplateDraft | null): CatalogFieldError[] {
+  if (!editor) return []
+  normalizeTemplateDraft(editor)
+  const precheckErrors: CatalogFieldError[] = []
+  editor.slots.forEach((slot, index) => {
+    slot.sort_no = index
+    // 兼容新增模板套系时默认槽位仅替换了真实素材、但未展开高级可印区编辑器的场景。
+    if (slot.kind !== 'detail' && slot.regions.length === 0 && slot.base_asset_id && !isLocalBaseAsset(slot.base_asset_id)) {
+      slot.regions = [{side: 'front', placement: {...DEFAULT_REGION_PLACEMENT}}]
+    }
+    if (product && !product.id.startsWith('local-') && isLocalBaseAsset(slot.base_asset_id)) {
+      precheckErrors.push({
+        field: `slots[${index}].base_asset_id`,
+        code: 'PLACEHOLDER_BASE_ASSET',
+        message: `第 ${index + 1} 张槽位仍使用本地占位图，请先更换为已上传素材或移除该槽位。`,
+      })
+    }
+  })
+  return precheckErrors
 }
 
 async function saveTemplate(mode: 'save' | 'save_as_new'): Promise<void> {
   if (templateSaving.value) return
   const product = productRecord.value
-  const beforeTemplates = product ? structuredClone(product.templates) : []
-  const beforeFrozen = product ? structuredClone(product.frozen_templates) : {}
   templateSaving.value = true
   templateErrors.value = []
   templateMessage.value = '正在保存模板…'
   try {
+    // Vue reactive 代理不能直接交给 structuredClone，统一使用 plainIpcValue 生成普通快照。
+    const beforeTemplates = product ? plainIpcValue(product.templates) : []
+    const beforeFrozen = product ? plainIpcValue(product.frozen_templates) : {}
+    const beforeTemplateDrafts = plainIpcValue(state.template_drafts)
+    const beforeActiveTemplateKey = state.active_template_key
+
+    const precheckErrors = prepareTemplateDraftForSave(product, activeDraft.value)
+    if (precheckErrors.length) {
+      templateErrors.value = precheckErrors
+      templateMessage.value = ''
+      canReloadTemplate.value = false
+      return
+    }
+
     const result = saveTemplateDraft(state, rules, {mode})
     if (!result.ok) {
       templateErrors.value = result.errors
@@ -1502,15 +1539,25 @@ async function saveTemplate(mode: 'save' | 'save_as_new'): Promise<void> {
       remoteReply = result.action === 'created'
         ? await window.pod.catalog('createTemplate', {style_id: product.id, ...templatePayload(result.template)})
         : await window.pod.catalog('saveTemplate', {id: result.template.id, ...templatePayload(result.template)})
-    } catch (_error) {
-      remoteReply = {ok: false, error: '服务器请求未完成'}
+    } catch (error) {
+      const detail = error instanceof Error && error.message ? error.message : '服务器请求未完成'
+      remoteReply = {ok: false, error: detail}
     }
     if (!remoteReply.ok) {
       product.templates = beforeTemplates
       product.frozen_templates = beforeFrozen
-      closeTemplateEditor(state, true)
-      templateErrors.value = [{field: 'template', code: 'REMOTE_SAVE_FAILED', message: '模板已通过本地校验，但服务器保存失败或连接超时，请检查连接后重试。'}]
-      templateMessage.value = '模板保存失败，未提交成功。'
+      state.template_drafts = beforeTemplateDrafts
+      state.active_template_key = beforeActiveTemplateKey
+      const failure = remoteReply as unknown as {detail?: string; error?: string; code?: string}
+      const reason = failure.detail || failure.error || failure.code || ''
+      templateErrors.value = [{
+        field: 'template',
+        code: 'REMOTE_SAVE_FAILED',
+        message: reason
+          ? `模板保存失败（${reason}），已保留当前编辑内容，请核对后重试。`
+          : '模板已通过本地校验，但服务器保存失败或连接超时，已保留当前编辑内容，请检查连接后重试。',
+      }]
+      templateMessage.value = ''
       return
     }
     const setKey = result.template.set_key
@@ -1534,6 +1581,10 @@ async function saveTemplate(mode: 'save' | 'save_as_new'): Promise<void> {
       : result.action === 'create_version'
         ? `已另存新版本 v${result.template.version_no}`
         : `已保存修改（版本 v${result.template.version_no}，行版本 ${result.template.row_version}）`
+  } catch (error) {
+    const detail = error instanceof Error && error.message ? error.message : '未知错误'
+    templateErrors.value = [{field: 'template', code: 'SAVE_EXCEPTION', message: `保存模板时发生异常：${detail}`}]
+    templateMessage.value = ''
   } finally {
     templateSaving.value = false
   }
@@ -2210,7 +2261,7 @@ function variantDraftSummary(): string {
                     <button type="button" class="danger-button" @click="deleteTemplate(set.set_key)"><Trash2/>删除模板</button>
                   </div>
                 </div>
-               <form v-if="activeDraft && activeDraft.set_key===set.set_key" class="template-editor inline-template-editor" @submit.prevent="saveTemplate('save')">
+               <form v-if="activeDraft && activeDraft.set_key===set.set_key" class="template-editor inline-template-editor" novalidate @submit.prevent="saveTemplate('save')">
               <div class="editor-head">
                 <h2>{{ activeDraft.is_new_set ? '新增模板套系' : `编辑模板套系 · ${activeDraft.set_key}` }}</h2>
                 <span v-if="activeFrozen" class="badge frozen"><Snowflake/>当前版本已冻结，直接保存会被阻止，只能另存新版本</span>
@@ -2408,6 +2459,12 @@ function variantDraftSummary(): string {
               </div>
                </div>
 
+              <p v-if="templateMessage" role="status" class="success"><Check/>{{ templateMessage }}</p>
+              <div v-if="templateErrors.length" class="error-summary" role="alert">
+                <strong>模板未能保存，请修正以下问题：</strong>
+                <span v-for="(error, index) in templateErrors" :key="`inline-te-${index}-${error.field}-${error.code}`">{{ error.message }}</span>
+                <button v-if="canReloadTemplate" type="button" @click="reloadTemplate"><RefreshCw/>重新加载最新版本</button>
+              </div>
               <div class="form-actions">
                 <button type="submit" class="primary" :disabled="templateSaving"><Save/>{{ templateSaving ? '保存中…' : '保存模板' }}</button>
                 <button v-if="!activeDraft.is_new_set" type="button" :disabled="templateSaving" @click="saveTemplate('save_as_new')"><Layers/>另存新版本</button>

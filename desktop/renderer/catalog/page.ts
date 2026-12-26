@@ -739,6 +739,32 @@ function defaultSlot(): TemplateSlotIn {
   }
 }
 
+// 去除服务端回传槽位中附带的展示扩展字段（如 asset_meta），避免严格契约校验报 UNKNOWN_FIELD。
+function cleanTemplateSlot(slot: TemplateSlotIn): TemplateSlotIn {
+  const cleaned: TemplateSlotIn = {
+    slot_key: slot.slot_key,
+    kind: slot.kind,
+    base_asset_id: slot.base_asset_id,
+    sort_no: slot.sort_no,
+    regions: cloneJson(slot.regions),
+  }
+  if (slot.color_code !== undefined) cleaned.color_code = slot.color_code
+  return cleaned
+}
+
+function cleanTemplateForRules(template: Template): Template {
+  return {
+    id: template.id,
+    style_id: template.style_id,
+    set_key: template.set_key,
+    name: template.name,
+    slots: template.slots.map(cleanTemplateSlot),
+    template_version_id: template.template_version_id,
+    version_no: template.version_no,
+    row_version: template.row_version,
+  }
+}
+
 function requiredSidesFromSlots(slots: readonly TemplateSlotIn[]): Side[] {
   const sides: Side[] = []
   for (const side of ['front', 'back'] as const) {
@@ -801,7 +827,7 @@ export function openTemplateEditor(
       product_id: product.id,
       set_key: setKey,
       name: latest.name,
-      slots: cloneJson(latest.slots),
+      slots: latest.slots.map(cleanTemplateSlot),
         required_sides: requiredSidesFromSlots(latest.slots),
       is_new_set: false,
       base: rules.captureTemplateEditBase(latest),
@@ -848,7 +874,7 @@ export function reloadTemplateDraft(
     }
   }
   draft.name = latest.name
-  draft.slots = cloneJson(latest.slots)
+  draft.slots = latest.slots.map(cleanTemplateSlot)
   draft.base = rules.captureTemplateEditBase(latest)
   state.active_template_key = mapKey
   state.selected_key = product.id
@@ -900,7 +926,7 @@ export function validateTemplateDraft(
   const write: TemplateWrite = {
     set_key: draft.set_key,
     name: draft.name,
-    slots: cloneJson(draft.slots),
+    slots: draft.slots.map(cleanTemplateSlot),
   }
   const validation = rules.validateTemplateWrite(write, context)
   const errors: CatalogFieldError[] = validation.issues.map(issue => ({
@@ -957,7 +983,7 @@ export function saveTemplateDraft(
       style_id: product.id,
       set_key: draft.set_key,
       name: draft.name,
-      slots: cloneJson(draft.slots),
+      slots: draft.slots.map(cleanTemplateSlot),
       template_version_id: idGenerator(),
       version_no: 1,
       row_version: 1,
@@ -991,13 +1017,13 @@ export function saveTemplateDraft(
     style_id: product.id,
     set_key: draft.set_key,
     base,
-    templates: cloneJson(product.templates),
+    templates: product.templates.map(cleanTemplateForRules),
     frozen,
     references: [],
     draft: {
       set_key: draft.set_key,
       name: draft.name,
-      slots: cloneJson(draft.slots),
+      slots: draft.slots.map(cleanTemplateSlot),
     },
   })
   if (!decision.ok) {
@@ -1033,7 +1059,7 @@ export function saveTemplateDraft(
     const updated: Template = {
       ...latest,
       name: draft.name,
-      slots: cloneJson(draft.slots),
+      slots: draft.slots.map(cleanTemplateSlot),
       row_version: latest.row_version + 1,
     }
     product.templates = product.templates.map(template =>
@@ -1049,7 +1075,7 @@ export function saveTemplateDraft(
     style_id: product.id,
     set_key: draft.set_key,
     name: draft.name,
-    slots: cloneJson(draft.slots),
+    slots: draft.slots.map(cleanTemplateSlot),
     template_version_id: idGenerator(),
     version_no: latest.version_no + 1,
     row_version: 1,

@@ -399,6 +399,81 @@ test('AC03 展示模板最多选择 9 张图片', () => {
   assert.equal(result.issues.some(issue => issue.code === 'TOO_MANY_SLOTS' && issue.path === 'slots'), true)
 })
 
+test('AC03 模板槽位按展示图限 9 张：2 张展示图 + 6 张 SKU 图 + 3 张详情图共 11 张可通过校验与保存', () => {
+  const storage = createMemoryStorage()
+  const {state} = loadCatalogState(storage)
+  const productDraft = activeProductDraft(state)
+  fillValidProduct(productDraft)
+  const colors = ['white', 'pink', 'black', 'red', 'dark-brown', 'dark-blue']
+  productDraft.variants = colors.map(color => ({
+    color_code: color,
+    color_label: color,
+    size_code: '100',
+    size_label: '100 码',
+  }))
+  const savedProduct = saveProductDraft(state, rules, deterministicOptions())
+  assert.equal(savedProduct.ok, true, JSON.stringify(savedProduct))
+  const product = savedProduct.product
+
+  const opened = openTemplateEditor(state, rules, product.id, null)
+  assert.equal(opened.ok, true)
+  const frontRegion = () => [{side: 'front', placement: {x: 0.1, y: 0.1, width: 0.8, height: 0.8, rotation_deg: 0}}]
+  opened.draft.slots = [
+    {slot_key: 'main-1', kind: 'main', base_asset_id: LOCAL_BASE_ASSETS[0].id, sort_no: 0, regions: frontRegion()},
+    {slot_key: 'main-2', kind: 'main', base_asset_id: LOCAL_BASE_ASSETS[1].id, sort_no: 1, regions: frontRegion()},
+    ...colors.map((color, index) => ({
+      slot_key: `sku-${index + 1}`,
+      kind: 'sku',
+      color_code: color,
+      base_asset_id: LOCAL_BASE_ASSETS[0].id,
+      sort_no: 2 + index,
+      regions: frontRegion(),
+    })),
+    {slot_key: 'detail-1', kind: 'detail', base_asset_id: LOCAL_BASE_ASSETS[2].id, sort_no: 8, regions: []},
+    {slot_key: 'detail-2', kind: 'detail', base_asset_id: LOCAL_BASE_ASSETS[2].id, sort_no: 9, regions: []},
+    {slot_key: 'detail-3', kind: 'detail', base_asset_id: LOCAL_BASE_ASSETS[2].id, sort_no: 10, regions: []},
+  ]
+  const saved = saveTemplateDraft(state, rules, deterministicOptions())
+  assert.equal(saved.ok, true, JSON.stringify(saved))
+  assert.equal(saved.action, 'created')
+  assert.equal(saved.template.slots.length, 11)
+})
+
+test('AC03 编辑已同步服务端模板时自动忽略槽位展示字段 asset_meta，不触发 UNKNOWN_FIELD', () => {
+  const {state, product} = savedProductState()
+  product.templates.push({
+    id: 'tpl-remote-1',
+    style_id: product.id,
+    set_key: 'set-1',
+    name: '服务端模板',
+    template_version_id: 'ver-remote-1',
+    version_no: 1,
+    row_version: 1,
+    slots: [
+      {
+        slot_key: 'main-1',
+        kind: 'main',
+        base_asset_id: LOCAL_BASE_ASSETS[0].id,
+        sort_no: 0,
+        asset_meta: {sha256: 'a'.repeat(64), mime_type: 'image/png', size_bytes: 1024},
+        regions: [{side: 'front', placement: {x: 0.1, y: 0.1, width: 0.8, height: 0.8, rotation_deg: 0}}],
+      },
+    ],
+  })
+  product.frozen_templates['ver-remote-1'] = false
+
+  const opened = openTemplateEditor(state, rules, product.id, 'set-1')
+  assert.equal(opened.ok, true, JSON.stringify(opened))
+  assert.equal(Object.hasOwn(opened.draft.slots[0], 'asset_meta'), false)
+  opened.draft.name = '服务端模板-已修改'
+
+  const updated = saveTemplateDraft(state, rules, deterministicOptions())
+  assert.equal(updated.ok, true, JSON.stringify(updated))
+  assert.equal(updated.action, 'overwrite')
+  assert.equal(updated.template.name, '服务端模板-已修改')
+  assert.equal(updated.template.row_version, 2)
+})
+
 test('AC03 可编辑版本更新后冻结，冻结版本直接修改被阻止，另存新版本保留旧版本', () => {
   const {state, product} = savedProductState()
   const initial = openTemplateEditor(state, rules, product.id, null)
@@ -557,6 +632,11 @@ test('AC01/AC04 页面接线与边界：App 导航、CatalogPage 复用规则并
   assert.match(pageVue, /window\.pod\.catalog/)
   assert.match(pageVue, /catalog\('saveTemplate'/)
   assert.match(pageVue, /catalog\('freezeTemplate'/)
+  assert.doesNotMatch(pageVue, /structuredClone\(/, 'Vue reactive 代理不能使用 structuredClone，需用 plainIpcValue')
+  assert.match(pageVue, /function templatePayload\([\s\S]*?return plainIpcValue\(/)
+  assert.match(pageVue, /class="template-editor inline-template-editor" novalidate/)
+  assert.match(pageVue, /inline-te-/, '模板表单底部按钮附近应有内联错误提示')
+  assert.match(pageVue, /state\.template_drafts = beforeTemplateDrafts/, '服务端保存失败时应恢复并保留用户模板草稿')
   assert.doesNotMatch(pageVue, /fetch\(|XMLHttpRequest|axios|WebSocket/)
   assert.doesNotMatch(pageModule, /window\.pod|fetch\(|XMLHttpRequest|axios|WebSocket|node:fs|process\.env/)
   assert.equal(LOCAL_FIELD_SPEC.schema_version, 'catalog-v1')

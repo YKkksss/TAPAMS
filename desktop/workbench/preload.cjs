@@ -33,7 +33,10 @@ contextBridge.exposeInMainWorld('pod', {
   deleteIntegration: provider => ipcRenderer.invoke('pod:deleteIntegration',provider),
   generalAI: params => ipcRenderer.invoke('pod:generalAI',params),
   catalog: (action, params) => ipcRenderer.invoke('pod:catalog',{action,params}),
-  catalogFile: (file, params) => ipcRenderer.invoke('pod:catalogFile',{path:webUtils.getPathForFile(file),params})
+  catalogFile: (file, params) => {
+    const path = file ? webUtils.getPathForFile(file) : '';
+    return ipcRenderer.invoke('pod:catalogFile',{path,params});
+  }
   ,shops: (action, params) => ipcRenderer.invoke('pod:shops',{action,params})
   ,miaoshouCategoryMetadata: (params) => ipcRenderer.invoke('pod:miaoshouCategoryMetadata',params)
   ,miaoshouCategoryTree: (params) => ipcRenderer.invoke('pod:miaoshouCategoryTree',params)

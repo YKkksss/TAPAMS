@@ -414,8 +414,37 @@ function openTemplateImagePicker(): void {
   templateImageInput.value?.click()
 }
 
-function openMaterialImagePicker(): void {
-  materialImageInput.value?.click()
+async function openMaterialImagePicker(): Promise<void> {
+  if (materialUploading.value || !productRecord.value) return
+  materialUploading.value = true
+  templateImportWarnings.value = []
+  try {
+    const reply = await window.pod.catalogFile(null, {kind: 'template'})
+    if (!reply.ok || !reply.value || typeof reply.value !== 'object' || typeof (reply.value as any).id !== 'string') {
+      if (reply.ok && !reply.value) return
+      const failure = reply as unknown as {error?: string; code?: string; detail?: string}
+      const reason = failure.detail || failure.code || failure.error || '未知错误'
+      templateImportWarnings.value.push(`商品素材上传失败（${reason}），请检查格式、大小和对象存储连接`)
+      return
+    }
+    const asset = reply.value as {id: string; file_name?: string}
+    const fileName = asset.file_name || '商品素材'
+    const materials = materialListForEdit()
+    const guessedColor = materialColor.value.trim() || colorForTemplateFile(fileName, productRecord.value)
+    materials.push({
+      asset_id: asset.id,
+      file_name: fileName,
+      kind: materialKind.value,
+      ...(guessedColor ? {color_code: guessedColor} : {}),
+      side: materialSide.value,
+      processing: materialKind.value === 'size' || materialKind.value === 'detail' ? 'original' : 'pending',
+      sort_no: materials.length,
+    })
+    if (await saveMaterialList(materials)) templateMessage.value = '商品素材已保存到服务器，可在下方模板中任意选图.'
+    else templateImportWarnings.value.push('图片已上传，但商品素材独立登记保存失败；请检查连接后重新上传或联系管理员。')
+  } finally {
+    materialUploading.value = false
+  }
 }
 
 function materialKindLabel(kind: ProductMaterialKind): string {
@@ -424,6 +453,11 @@ function materialKindLabel(kind: ProductMaterialKind): string {
 
 function materialListForEdit(): ProductMaterial[] {
   return productMaterials.value.map((item, index) => ({...item, sort_no: index}))
+}
+
+// Electron 的 contextBridge 不能传递 Vue 响应式代理；跨进程前统一生成普通 JSON 对象。
+function plainIpcValue<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
 }
 
 async function saveMaterialList(materials: ProductMaterial[]): Promise<boolean> {
@@ -440,7 +474,7 @@ async function saveMaterialList(materials: ProductMaterial[]): Promise<boolean> 
     } else {
       const reply = await window.pod.catalog('saveMaterials', {
         id: product.id,
-        product_materials: draft.value.attributes.product_materials,
+        product_materials: plainIpcValue(draft.value.attributes.product_materials),
       })
       if (reply.ok) {
         const remote = remoteStyleToProduct(reply.value)
@@ -482,7 +516,9 @@ async function uploadProductMaterials(event: Event): Promise<void> {
     for (const file of files) {
       const reply = await window.pod.catalogFile(file, {kind: 'template'})
       if (!reply.ok || !reply.value || typeof reply.value !== 'object' || typeof (reply.value as any).id !== 'string') {
-        templateImportWarnings.value.push(`${file.name}：素材上传失败，请检查格式、大小和对象存储连接`)
+        const failure = reply as unknown as {error?: string; code?: string; detail?: string}
+        const reason = failure.detail || failure.code || failure.error || '未知错误'
+        templateImportWarnings.value.push(`${file.name}：素材上传失败（${reason}），请检查格式、大小和对象存储连接`)
         continue
       }
       const guessedColor = materialColor.value.trim() || colorForTemplateFile(file.name, productRecord.value)
@@ -714,12 +750,12 @@ async function importClothingTemplates(): Promise<void> {
 }
 
 async function saveRemoteProduct(product: ProductRecord): Promise<ProductRecord | null> {
-  const payload = {
+  const payload = plainIpcValue({
     style_code: product.style_code, name: product.name, platform: product.platform, site: product.site,
     category_id: product.category_id, price: product.price, currency: product.currency, weight_g: product.weight_g,
     logistics: product.logistics, attributes: product.attributes, schema_version: product.schema_version,
     variants: product.variants.map(v => ({color_code: v.color_code, color_label: v.color_label, size_code: v.size_code, size_label: v.size_label})),
-  }
+  })
   const action = product.id.startsWith('local-') ? 'createStyle' : 'updateStyle'
   const input = action === 'createStyle' ? payload : {id: product.id, ...payload}
   const reply = await window.pod.catalog(action, input)

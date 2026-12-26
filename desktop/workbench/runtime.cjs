@@ -1,5 +1,6 @@
 const {createExecutor} = require('./executor.cjs');
 const {createFiles} = require('./files.cjs');
+const path = require('node:path');
 const {preview} = require('./classify.cjs');
 const {createImageCache} = require('./image-cache.cjs');
 const {createSourcing} = require('./sourcing.cjs');
@@ -96,6 +97,13 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
     uploadAssetPath(filePath, kind = 'template') {
       if (!allowed('assetUpload') || !allowed('assetComplete') || !allowed('assetRead')) throw Error('denied');
       return files.uploadPath(filePath, kind);
+    },
+    async chooseUploadAsset(kind = 'template') {
+      if (!allowed('assetUpload') || !allowed('assetComplete') || !allowed('assetRead')) throw Error('denied');
+      const filePath = await dialogs?.open?.();
+      if (!filePath) return null;
+      const asset = await files.uploadPath(filePath, kind);
+      return {...asset, file_name:path.basename(filePath)};
     },
     chooseTemplateDirectory() {
       if (!dialogs?.templateDirectory) return null;

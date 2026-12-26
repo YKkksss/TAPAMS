@@ -101,7 +101,9 @@ func New(ctx context.Context, c Config) (*Store, error) {
 			return nil, fmt.Errorf("初始化对象存储客户端: %w", err)
 		}
 		return s3.NewFromConfig(cfg, func(options *s3.Options) {
-			options.UsePathStyle = c.ForcePathStyle
+			// 雨云桶域名的证书在 Node/Electron 直传场景下会被重置，
+			// 统一使用 API 端点的 path-style URL，既保留签名校验，也避免桶域名 TLS 兼容性问题。
+			options.UsePathStyle = c.ForcePathStyle || isRainS3Endpoint(endpoint)
 		}), nil
 	}
 	client, err := makeClient(c.Endpoint)
@@ -120,6 +122,15 @@ func New(ctx context.Context, c Config) (*Store, error) {
 		publicClient: publicClient,
 		presign:      s3.NewPresignClient(publicClient),
 	}, nil
+}
+
+func isRainS3Endpoint(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "rains3.com" || strings.HasSuffix(host, ".rains3.com")
 }
 
 func (s *Store) Bucket() string { return s.bucket }

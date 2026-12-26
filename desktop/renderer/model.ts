@@ -116,7 +116,7 @@ declare global {
       deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
       generalAI(params:{prompt:string;image_data_url?:string;max_tokens?:number;temperature?:number}):Promise<Result<GeneralAIResult>>
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
-      catalogFile(file:File,params?:unknown):Promise<Result<unknown>>
+      catalogFile(file:File|null,params?:unknown):Promise<Result<unknown>>
       shops(action:'list'|'candidates'|'create'|'select'|'update'|'delete'|'restore'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|ShopCandidate[]|{candidates:ShopCandidate[];count:number;refreshed?:number;targets?:number;warnings?:string[];synced_at?:string}|{id:string;removed:boolean;count?:number;restored?:number;platform?:string;site?:string}>>
       miaoshouCategoryTree(params:{site:string}):Promise<Result<unknown>>
       miaoshouCategoryMetadata(params:{site:string;cid:number;shop_ids:number[]}):Promise<Result<unknown>>

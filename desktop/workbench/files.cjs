@@ -97,6 +97,7 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
     const addr = new URL(body ? ticket.upload_url : ticket.download_url);
     const allowedStorageOrigins = new Set([
       storageOrigin,
+      'https://cn-nb2.rains3.com',
       'https://tapams-assets.cn-nb2.rains3.com',
       'https://tapams-temp.cn-nb2.rains3.com',
       'http://107.151.245.182:19000',

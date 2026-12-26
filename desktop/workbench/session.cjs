@@ -490,7 +490,14 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       else if (op === 'getTemplate' || op === 'saveTemplate' || op === 'freezeTemplate' || op === 'unfreezeTemplate' || op === 'archiveTemplate') { check(valid(params.id)); requestPath = '/templates/' + encodeURIComponent(params.id) + (op === 'freezeTemplate' ? '/freeze' : op === 'unfreezeTemplate' ? '/unfreeze' : ''); }
       else throw new Failure('invalid');
       const method = ['createStyle','createTemplate','freezeTemplate','unfreezeTemplate'].includes(op) ? 'POST' : ['updateStyle','saveTemplate'].includes(op) ? 'PUT' : op === 'saveMaterials' ? 'PATCH' : ['archiveStyle','archiveTemplate'].includes(op) ? 'DELETE' : 'GET';
-      const body = ['POST','PATCH'].includes(method) ? (op === 'createTemplate' ? {...params, style_id:undefined} : params) : undefined;
+      // 路径参数只用于 URL，不能再混入严格解码的请求体；PUT 也必须携带业务字段。
+      const body = ['POST','PATCH','PUT'].includes(method)
+        ? op === 'createTemplate'
+          ? Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'style_id'))
+          : ['updateStyle','saveMaterials','saveTemplate','freezeTemplate','unfreezeTemplate'].includes(op)
+            ? Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'id'))
+            : params
+        : undefined;
       const session=current;
       const result=await authorized(requestPath,method,body);
       if (['listTemplates','getTemplate','createTemplate','saveTemplate','freezeTemplate','unfreezeTemplate'].includes(op)) {
@@ -502,8 +509,10 @@ function createSession({origin, version, store, accountStore, deviceKey = random
     }
     if (action === 'catalogFile') {
       if (!current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
-      check(valid(input?.path));
-      const asset = await current.runtime.uploadAssetPath(input.path, 'template');
+      const asset = valid(input?.path)
+        ? await current.runtime.uploadAssetPath(input.path, input?.params?.kind === 'template' ? 'template' : 'template')
+        : await current.runtime.chooseUploadAsset(input?.params?.kind === 'template' ? 'template' : 'template');
+      if (!asset) return null;
       if (!asset?.id || asset.state !== 'ready') throw new Failure('offline');
       return asset;
     }
@@ -616,9 +625,18 @@ function createSession({origin, version, store, accountStore, deviceKey = random
         }));
     }
     queue = queue.then(() => run(action,input)).then(value => ({ok:true,value}),
-      error => ({ok:false,error:error instanceof Failure ? error.message : 'offline',
-        ...(error instanceof Failure && error.code ? {code:error.code} : {}),
-        ...(error instanceof Failure && error.detail ? {detail:error.detail} : {})}));
+      error => {
+        // 传输层只返回白名单错误码，避免把路径、URL 或底层响应泄露到渲染进程，
+        // 同时让素材上传失败能够区分格式、完整性、对象存储和会话问题。
+        const safeCode = error instanceof Failure
+          ? error.code
+          : (['integrity','unsupported_format','invalid_file','size_limit','transfer','offline','denied','expired','busy'].includes(error?.code || error?.message)
+            ? (error.code || error.message)
+            : 'offline');
+        return {ok:false,error:error instanceof Failure ? error.message : (safeCode || 'offline'),
+          ...(error?.detail ? {detail:error.detail} : {}),
+          ...(safeCode ? {code:safeCode} : {})};
+      });
     return queue;
   }
   call.close = () => clear(current);

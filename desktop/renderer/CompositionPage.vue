@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {configForDraft,record,validShop,type DraftSKU} from './catalog/tk'
 import {computed,onMounted,ref,watch} from 'vue'
 import {Layers,Download,RefreshCw,Image,RotateCcw,Send,Search,Store,CheckSquare} from '@lucide/vue'
 import AssetPreview from './AssetPreview.vue'
@@ -10,7 +11,7 @@ type TemplateSlot={slot_key:string;base_asset_id:string;color_code?:string;kind?
 type Template={name:string;template_version_id:string;version_no:number;slots:TemplateSlot[]}
 type ProductDetail={title:string;description:string;asset_ids:string[]}
 type SizeChart={rows:{size:string;chest:string;length:string}[]}
-type Draft={id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{name:string;template_name:string;template_version:number;style:{price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{asset_id:string;kind:string;color_code:string;transform:{side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:{sku:string}[]}
+type Draft={id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{name:string;template_name:string;template_version:number;style:{price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{asset_id:string;kind:string;color_code:string;transform:{side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
 type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
 type RegionAdjustment={slot_key:string;side:'front'|'back';color_code?:string;placement:Placement}
 type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number};adjustments:RegionAdjustment[]}
@@ -30,11 +31,20 @@ const composableDesign=(design:Design):boolean=>['uploaded','generated','extract
 function collectBoxConfigFor(draft:Draft):Record<string,unknown>|null {
  const raw=draft.base.style.attributes?.miaoshou
  if(!raw||typeof raw!=='object'||Array.isArray(raw))return null
- return {...raw as Record<string,unknown>,title:draft.title_th,notes:draft.description_th,weight:Number(draft.base.style.weight_g||0)/1000}
+ const weight=Number(draft.base.style.weight_g||0)/1000
+ try{
+  return {...configForDraft(draft.base.style.attributes||{},draft.skus,Number(draft.base.style.price),weight),title:draft.title_th,notes:draft.description_th,weight}
+ }catch{return null}
 }
 function collectBoxConfigMessage(draft:Draft):string {
+ const metadata=record(draft.base.style.attributes?.miaoshou_metadata)
+ if(metadata.version===2){
+  const ids=draftShopSelections.value[draft.id]||[]
+  if(ids.some(id=>!metadata.warehouses||!record(metadata.warehouses)[shops.value.find(s=>s.id===id)?.external_shop_id||'']))return '所选店铺未配置仓库'
+  if(!(Date.parse(String(metadata.fetched_at))>Date.now()-86400000))return '妙手资料已超过一天，请刷新配置并更新发布稿'
+ }
  const config=collectBoxConfigFor(draft)
- if(!config)return '未保存妙手配置'
+ if(!config)return metadata.version===2?'请核对颜色尺码映射和库存':'未保存妙手配置'
  const missing=['cid','packageLength','packageWidth','packageHeight','skuPropertyList','skuMap'].filter(key=>{
   const value=config[key]
   return value===undefined||value===null||value===''||(Array.isArray(value)&&!value.length)||(typeof value==='object'&&!Array.isArray(value)&&!Object.keys(value as Record<string,unknown>).length)
@@ -56,7 +66,7 @@ const matches=computed(()=>drafts.value.filter(d=>{
 }))
 const shopGroups=computed(()=>{
  const keyword=shopSearch.value.trim().toLowerCase()
- const visible=shops.value.filter(shop=>shop.enabled&&!shop.removed&&(!keyword||[shop.name,shop.platform,shop.site,shop.external_shop_id].some(v=>v.toLowerCase().includes(keyword))))
+ const visible=shops.value.filter(shop=>validShop(shop)&&(!keyword||[shop.name,shop.platform,shop.site,shop.external_shop_id].some(v=>v.toLowerCase().includes(keyword))))
  const groups=new Map<string,Shop[]>()
  for(const shop of visible){const key=platformLabel(shop.platform);(groups.get(key)||groups.set(key,[]).get(key)!).push(shop)}
  return [...groups.entries()]
@@ -114,7 +124,7 @@ const collectBoxChecks=computed(()=>publishDrafts.value.map(draft=>({draft,ready
 const collectBoxReady=computed(()=>collectBoxChecks.value.length>0&&collectBoxChecks.value.every(item=>item.ready))
 const shopChecks=computed(()=>selectedPublishShopIDs.value.map(id=>{
  const shop=shops.value.find(item=>item.id===id)
- return {shop,ready:Boolean(shop&&shop.enabled&&!shop.removed&&shop.auth_state==='active')}
+ return {shop,ready:Boolean(shop&&validShop(shop))}
 }))
 const shopsReady=computed(()=>shopChecks.value.length>0&&shopChecks.value.every(item=>item.ready))
 const matrixTaskCount=computed(()=>Object.values(draftShopSelections.value).reduce((count,ids)=>count+ids.length,0))

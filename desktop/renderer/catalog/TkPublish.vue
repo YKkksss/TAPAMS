@@ -1,0 +1,349 @@
+<script setup lang="ts">
+import {computed,onMounted,ref,reactive,watch,onUnmounted} from 'vue'
+import {Store,RefreshCw,Save,Package,SlidersHorizontal,Search,ChevronDown} from '@lucide/vue'
+import type {Shop,Result,MiaoshouCategoryAttribute as Attribute} from '../model'
+import type {ProductDraft} from './page'
+import {record,list,flag,label,options,validShop,warehouses,buildAttributes,buildSKUMap,axes,variantOptions,suggest} from './tk'
+import type {Choices,Data,Option,Axis} from './tk'
+
+const props=defineProps<{draft:ProductDraft; busy:boolean; categories:{cid:string;path:string;disabled:boolean}[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
+const emit=defineEmits<{save:[];reload:[]}>()
+const d=props.draft
+const old=record(d.attributes.miaoshou)
+const saved=record(d.attributes.miaoshou_metadata)
+const shops=ref<Shop[]>([])
+const ids=ref<string[]>(Array.isArray(saved.shop_ids)?saved.shop_ids.map(String):[])
+const cid=ref(d.category_id)
+const search=ref('')
+const category=computed(()=>props.categories.find(c=>c.cid===cid.value&&!c.disabled))
+const filtered=computed(()=>props.categories.filter(o=>!o.disabled&&(o.cid===cid.value||o.path.toLowerCase().includes(search.value.trim().toLowerCase()))))
+const selected=computed(()=>shops.value.filter(s=>ids.value.includes(s.external_shop_id)))
+const form=reactive({
+  price:d.price,weight:d.weight_g,stock:Number(saved.stock??0),cod:flag(old.isCodOpen),
+  length:Number(old.packageLength||0)||undefined,width:Number(old.packageWidth||0)||undefined,height:Number(old.packageHeight||0)||undefined
+})
+const blank=():Choices=>({color:{attr:'',values:{}},size:{attr:'',values:{}},product:{}})
+const choices=ref<Choices>(saved.version===2?JSON.parse(JSON.stringify(saved.choices)):blank())
+const sales=ref<Attribute[]>([])
+const products=ref<Attribute[]>([])
+const rules=ref<Data>({})
+const codAllowed=computed(()=>flag(rules.value.codIsSupported??rules.value.isSuppCod))
+const sizesRequired=computed(()=>flag(rules.value.sizeChartIsRequired)||flag(rules.value.isSizeChartMandatory))
+const warehouseIds=reactive({...record(d.logistics.tk_warehouses)} as Record<string,string>)
+type StoreValues={brand:string;manufacturer:string;person:string}
+const values=reactive<Record<string,StoreValues>>({})
+const oldShops=list(old.collectBoxDetailShopList)
+const entries=ref<Record<string,{warehouses:Option[];brands:Option[];makers:Option[];people:Option[];next:string;keyword:string}>>({})
+const loading=ref(false), ready=ref(false), error=ref(''), warning=ref(''), message=ref('')
+const checked=ref(''),reloading=ref(false)
+let revision=0
+onUnmounted(()=>{revision++})
+function unwrap(result:Result<unknown>){
+  if(!result.ok)throw Error(result.detail||'读取失败，请检查妙手授权或稍后刷新')
+  const response=record(result.value)
+  if(!response.fetched_at||!response.source) throw Error('服务端未提供字典快照，请更新工作台服务')
+  return {data:record(response.data),at:String(response.fetched_at),fallback:response.source==='fallback'}
+}
+async function loadShops(){
+  reloading.value=true
+  error.value=''
+  try{
+    const result=await window.pod.shops('list')
+    if(!result.ok||!Array.isArray(result.value))throw Error('店铺列表读取失败')
+    shops.value=(result.value as Shop[]).filter(validShop)
+    if(!ids.value.length&&shops.value.length===1)ids.value=[shops.value[0].external_shop_id]
+    for(const s of shops.value){
+      const key=s.external_shop_id
+      const prior=oldShops.find(x=>String(x.shopId)===key)
+      values[key]??={brand:String(prior?.brandId||old.brandId||''),manufacturer:String((prior?.manufacturerIds as string[])?.[0]||''),person:String((prior?.responsiblePersonIds as string[])?.[0]||'')}
+    }
+  }catch(e){shops.value=[];error.value=String(e)}
+  finally{reloading.value=false}
+}
+onMounted(loadShops)
+const missingShops=computed(()=>ids.value.filter(id=>!shops.value.some(s=>s.external_shop_id===id)))
+function changeAxis(axis:Axis){
+  choices.value[axis].values={}
+  suggest(d,axis,sales.value,choices.value[axis])
+}
+function brandOptions(data:Data){
+  return options(list(data.brandList).filter(row=>row.authorizedStatus==='AUTHORIZED'),'brandId','brandName')
+}
+
+async function sync(refresh=false){
+  const run=++revision
+  error.value='';warning.value='';message.value='';checked.value=''
+  ready.value=false;loading.value=false
+  entries.value={};rules.value={};products.value=[];sales.value=[]
+  if(!selected.value.length||!category.value||missingShops.value.length||props.staleTree)return
+  const keys=selected.value.map(s=>s.external_shop_id)
+  const shop_ids=keys.map(Number)
+  loading.value=true
+  let subject='类目属性'
+  const times:string[]=[]
+  function data(reply:Result<unknown>){
+    if(run!==revision)throw Error('已切换')
+    const r=unwrap(reply)
+    times.push(r.at)
+    if(r.fallback)warning.value='妙手暂不可用，当前展示历史快照。请刷新后再保存。'
+    return r.data
+  }
+  try{
+    const meta=record(data(await window.pod.miaoshouCategoryMetadata({site:'TH',cid:Number(cid.value),shop_ids,refresh})).categoryMetadata)
+    if(!Array.isArray(meta.categorySaleAttrList))throw Error('未返回销售规格')
+    sales.value=meta.categorySaleAttrList as Attribute[]
+    products.value=Array.isArray(meta.categoryProductAttrList)?meta.categoryProductAttrList as Attribute[]:[]
+    rules.value=record(meta.categoryConfig)
+    for(const a of products.value)choices.value.product[a.attrId]??=[]
+    for(const axis of axes)suggest(d,axis,sales.value,choices.value[axis])
+    subject='仓库'
+    const wh=data(await window.pod.miaoshouTkWarehouses({shop_ids,refresh}))
+    for(const key of keys){
+      const shop_id=Number(key)
+      const available=warehouses(wh,key)
+      const possible=available.filter(w=>!w.disabled)
+      const defaults=possible.filter(w=>w.primary)
+      if(!warehouseIds[key])warehouseIds[key]=(defaults.length===1?defaults[0]:possible.length===1?possible[0]:null)?.id||''
+      subject='品牌'
+      const b=data(await window.pod.miaoshouTkBrands({shop_id,refresh}))
+      subject='制造商'
+      const makers=flag(rules.value.manufacturerIsRequired)?options(data(await window.pod.miaoshouTkManufacturers({shop_id,refresh})).manufacturerList):[]
+      subject='欧盟责任人'
+      const people=flag(rules.value.responsiblePersonIsRequired)?options(data(await window.pod.miaoshouTkResponsiblePersons({shop_id,refresh})).responsiblePersonList):[]
+      entries.value[key]={warehouses:available,brands:brandOptions(b),makers,people,next:String(b.nextPageToken||''),keyword:''}
+    }
+    checked.value=times.sort()[0]
+    ready.value=true
+  }catch(e){if(run===revision)error.value=subject+'：'+(e instanceof Error?e.message:'读取失败')}
+  finally{if(run===revision)loading.value=false}
+}
+watch(cid,()=>{choices.value=blank();form.cod=false})
+const scope=computed(()=>[category.value?.cid,...selected.value.map(s=>s.external_shop_id).sort(),missingShops.value.length,props.staleTree].join('|'))
+watch(scope,()=>void sync(),{immediate:true})
+async function refreshAll(){
+  emit('reload')
+  const before=scope.value
+  await loadShops()
+  if(before===scope.value&&!error.value)await sync(true)
+}
+async function searchBrands(key:string,more=false){
+  const entry=entries.value[key],run=revision
+  loading.value=true;error.value=''
+  try{
+    const r=unwrap(await window.pod.miaoshouTkBrands({shop_id:Number(key),brand_name:entry.keyword,next_page_token:more?entry.next:''}))
+    if(run!==revision)return
+    if(r.fallback)throw Error('品牌刷新失败')
+    const found=brandOptions(r.data)
+    const keep=more?entry.brands:entry.brands.filter(o=>o.id===values[key].brand)
+    entry.brands=[...keep,...found.filter(b=>!keep.some(v=>v.id===b.id))]
+    entry.next=String(r.data.nextPageToken||'')
+  }catch(e){if(run===revision)error.value=String(e)}
+  finally{if(run===revision)loading.value=false}
+}
+const priceInfo=ref<Data>({}), templates=ref<Data[]>([])
+const priceError=ref(''),priceBusy=ref(false),pricePage=ref(0),priceTotal=ref(0)
+const priceId=ref(String(saved.price_template_id||''))
+async function pricing(page=1){
+  priceError.value='';priceBusy.value=true
+  try{
+    if(page===1){
+      const defaults=unwrap(await window.pod.miaoshouTkSiteDefaults({refresh:!!pricePage.value}))
+      if(defaults.fallback)throw Error('站点费用刷新失败')
+      priceInfo.value=defaults.data
+    }
+    const result=unwrap(await window.pod.miaoshouTkPriceTemplates({site:'TH',page_no:page,page_size:20,refresh:page===1&&!!pricePage.value}))
+    if(result.fallback)throw Error('定价模板刷新失败')
+    pricePage.value=page
+    const items=list(result.data.priceTemplateList).filter(t=>t.site==='TH'&&t.priceTemplateId&&Number.isSafeInteger(Number(t.priceTemplateId)))
+    templates.value=page===1?items:[...templates.value,...items]
+    priceTotal.value=Number(result.data.total)
+  }catch(e){priceError.value=String(e)}
+  finally{priceBusy.value=false}
+}
+const fees=computed(()=>[
+  ['买家默认运费','siteAndBuyerLogisticDefaultChargeMap'],['基础设施费','siteAndDefaultPlatformInfrastructureChargeMap'],['平台支持费','siteAndDefaultPlatformSupportChargeMap']
+].map(([name,key])=>({name,value:record(priceInfo.value[key]).TH})).filter(f=>f.value!=null))
+const template=computed(()=>templates.value.find(t=>String(t.priceTemplateId)===priceId.value))
+function save(){
+  message.value=''
+  if(!category.value||!ready.value||warning.value||props.staleTree||props.treeError||loading.value||props.busy)return
+  try{
+    const attrs=buildAttributes(d,sales.value,products.value,choices.value)
+    const wh:Record<string,string>={}
+    const shopList=selected.value.map(s=>{
+      const key=s.external_shop_id, entry=entries.value[key], val=values[key]
+      if(!entry.warehouses.some(w=>w.id===warehouseIds[key]&&!w.disabled))throw Error(s.name+'：请重新选择有效仓库')
+      wh[key]=warehouseIds[key]
+      if(val.brand&&!entry.brands.some(b=>b.id===val.brand))throw Error(s.name+'：品牌未授权或未在列表中，请搜索后重选')
+      const maker=flag(rules.value.manufacturerIsRequired),person=flag(rules.value.responsiblePersonIsRequired)
+      if(maker&&!entry.makers.some(m=>m.id===val.manufacturer))throw Error(s.name+'：请选择制造商')
+      if(person&&!entry.people.some(p=>p.id===val.person))throw Error(s.name+'：请选择欧盟责任人')
+      return {shopId:Number(key),site:'TH',brandId:val.brand,manufacturerIds:maker?[val.manufacturer]:[],responsiblePersonIds:person?[val.person]:[]}
+    })
+    buildSKUMap(d.variants.map(v=>({...v,sku:v.color_code+'+'+v.size_code})),choices.value,wh,form.stock,Number(form.price),form.weight/1000)
+    const config:Data={...old,...attrs,cid:cid.value,packageLength:form.length,packageWidth:form.width,packageHeight:form.height,
+      collectBoxDetailShopList:shopList,deliveryOptionSetType:'default'}
+    delete config.skuMap
+    delete config.brandId
+    delete config.isCodOpen
+    if(codAllowed.value)config.isCodOpen=form.cod?'1':'0'
+    d.logistics.tk_warehouses=wh
+    d.attributes.miaoshou=config
+    d.attributes.miaoshou_metadata={version:2,source:'miaoshou',site:'TH',cid:cid.value,path:category.value.path,shop_ids:Object.keys(wh),
+      choices:JSON.parse(JSON.stringify(choices.value)),stock:form.stock,warehouses:wh,fetched_at:checked.value,price_template_id:priceId.value,size_chart_required:sizesRequired.value}
+    d.platform='Tiktok shop';d.site='TH';d.category_id=cid.value;d.price=String(form.price);d.currency='THB';d.weight_g=form.weight
+    emit('save')
+  }catch(e){message.value=e instanceof Error?e.message:'请核对发布配置'}
+}
+</script>
+
+<template>
+<form class="tk" @submit.prevent="save">
+  <header>
+    <strong><Store/> TikTok Shop · 泰国</strong>
+    <small v-if="checked">资料同步于 {{new Date(checked).toLocaleString('zh-CN')}}</small>
+    <button type="button" @click="refreshAll" :disabled="treeBusy||loading||reloading||busy"><RefreshCw :class="{spin:treeBusy||loading||reloading}"/>刷新妙手资料</button>
+  </header>
+  <section>
+    <h3>适用店铺 <small>已选 {{selected.length}} 家</small></h3>
+    <div class="line">
+      <label v-for="s in shops" :key="s.id" class="check"><input type="checkbox" v-model="ids" :value="s.external_shop_id"/>{{s.name}}</label>
+      <small v-if="!shops.length&&!reloading&&!error">暂无可用的泰国 TikTok 店铺，请先在店铺库核对授权和启用状态。</small>
+      <button v-if="missingShops.length&&!reloading&&shops.length" type="button" @click="ids=selected.map(s=>s.external_shop_id)">移除 {{missingShops.length}} 家不可用店铺</button>
+    </div>
+    <div class="grid categories">
+      <label>搜索类目<input type="search" v-model="search" placeholder="输入类目关键词"/></label>
+      <label>商品类目<select v-model="cid" :disabled="treeBusy" required>
+        <option v-if="!category" :value="cid" disabled>{{treeBusy?'读取中…':filtered.length?'请选择末级类目':'没有匹配的类目'}}</option>
+        <option v-for="o in filtered" :key="o.cid" :value="o.cid">{{o.path}}</option>
+      </select></label>
+    </div>
+    <p v-if="treeError||error||warning||staleTree" role="alert">{{treeError||error||warning||'当前为历史类目，请刷新后再保存'}}</p>
+    <small v-if="loading" role="status">正在核对店铺与类目资料…</small>
+  </section>
+  <template v-if="ready">
+    <section v-if="products.length">
+      <h3><SlidersHorizontal/>商品属性</h3>
+      <div class="grid">
+        <div v-for="a in products" :key="a.attrId" class="tk-field">
+          <span>{{label(a)}} <b v-if="flag(a.isMandatory)">*</b></span>
+          <small v-if="!a.values?.length">妙手未返回标准选项，暂不能匹配</small>
+          <details v-else-if="flag(a.isMultipleSelected)">
+            <summary>{{choices.product[a.attrId].length?'已选 '+choices.product[a.attrId].length+' 项':'请选择'}}<ChevronDown/></summary>
+            <div class="checks"><label v-for="v in a.values" :key="v.id" class="check"><input type="checkbox" v-model="choices.product[a.attrId]" :value="v.id"/>{{v.valueNameAlias||v.name}}</label></div>
+          </details>
+          <select v-else :aria-label="label(a)" :required="flag(a.isMandatory)" :value="choices.product[a.attrId][0]||''" @change="choices.product[a.attrId]=($event.target as HTMLSelectElement).value?[($event.target as HTMLSelectElement).value]:[]">
+            <option value="">请选择</option><option v-for="v in a.values" :key="v.id" :value="v.id">{{v.valueNameAlias||v.name}}</option>
+          </select>
+        </div>
+      </div>
+    </section>
+    <section>
+      <h3>颜色与尺码 <small>{{d.variants.length}} 个基础 SKU</small></h3>
+      <div class="grid two">
+        <div v-for="axis in axes" :key="axis" class="axis">
+          <label>{{axis==='color'?'颜色':'尺码'}}对应的销售属性
+            <select v-model="choices[axis].attr" @change="changeAxis(axis)" required>
+              <option value="">请选择销售属性</option>
+              <option v-for="a in sales" :key="a.attrId" :value="a.attrId">{{label(a)}}</option>
+            </select>
+          </label>
+          <label v-for="v in variantOptions(d,axis)" :key="v.code" class="pair">
+            <span>{{v.name}}</span>
+            <select v-model="choices[axis].values[v.code]" :aria-label="v.name" required>
+              <option :value="undefined" disabled>请选择对应值</option>
+              <option v-for="item in sales.find(a=>a.attrId===choices[axis].attr)?.values" :key="item.id" :value="item.id">{{item.valueNameAlias||item.name}}</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <small v-if="sizesRequired">此类目要求提供尺码表</small>
+    </section>
+    <section v-for="{external_shop_id:key,name} in selected" :key="key">
+      <h3><Store/>{{name}}</h3>
+      <div class="grid two">
+        <label>发货仓库<select v-model="warehouseIds[key]" required>
+          <option v-if="!entries[key].warehouses.some(o=>o.id===warehouseIds[key]&&!o.disabled)" :value="warehouseIds[key]" disabled>{{warehouseIds[key]?'原仓库不可用，请重选':'请选择仓库'}}</option>
+          <option v-for="w in entries[key].warehouses.filter(o=>!o.disabled)" :key="w.id" :value="w.id">{{w.name}}</option>
+        </select></label>
+        <div class="tk-field">
+          <label>品牌<select v-model="values[key].brand">
+            <option value="">无品牌</option>
+            <option v-if="values[key].brand&&!entries[key].brands.some(b=>b.id===values[key].brand)" :value="values[key].brand" disabled>原品牌待核对，请搜索</option>
+            <option v-for="b in entries[key].brands" :key="b.id" :value="b.id">{{b.name}}</option>
+          </select></label>
+          <details><summary>查找更多品牌 <Search/></summary>
+            <div class="line"><input type="search" placeholder="品牌名称" v-model="entries[key].keyword" @input="entries[key].next=''" @keydown.enter.prevent="searchBrands(key)"/>
+            <button type="button" @click="searchBrands(key)" :disabled="loading">搜索</button>
+            <button v-if="entries[key].next" type="button" :disabled="loading" @click="searchBrands(key,true)">更多</button></div>
+          </details>
+        </div>
+        <label v-if="flag(rules.manufacturerIsRequired)">制造商<select required v-model="values[key].manufacturer"><option value="">请选择</option><option v-for="o in entries[key].makers" :key="o.id" :value="o.id">{{o.name}}</option></select></label>
+        <label v-if="flag(rules.responsiblePersonIsRequired)">欧盟责任人<select required v-model="values[key].person"><option value="">请选择</option><option v-for="o in entries[key].people" :key="o.id" :value="o.id">{{o.name}}</option></select></label>
+      </div>
+    </section>
+  </template>
+  <section>
+    <h3><Package/>定价与配送 <small>妙手默认配送</small></h3>
+    <div class="grid three">
+      <label>默认售价（THB）<input type="number" min="0.01" step="0.01" required v-model="form.price"/></label>
+      <label>每个 SKU 库存<input type="number" min="0" required v-model.number="form.stock"/></label>
+      <label>包装重量（克）<input type="number" min="1" max="100000" required v-model.number="form.weight"/></label>
+      <label v-for="(name,field) in {length:'长',width:'宽',height:'高'}" :key="field">包装{{name}}（cm）<input type="number" min="1" step="0.1" required v-model.number="form[field]"/></label>
+      <label v-if="codAllowed" class="check"><input type="checkbox" v-model="form.cod"/>支持货到付款</label>
+    </div>
+    <details class="fees" @toggle="($event.target as HTMLDetailsElement).open&&!pricePage&&!priceBusy&&pricing()">
+      <summary>妙手定价模板与费用参考 <ChevronDown/></summary>
+      <p v-if="priceError" role="alert">{{priceError}}</p>
+      <div class="line"><small v-for="fee in fees" :key="fee.name">{{fee.name}} {{fee.value}} THB</small>
+        <button type="button" :disabled="priceBusy" @click="pricing()">{{priceBusy?'读取中…':'刷新费用'}}</button></div>
+      <label>参考模板<select v-model="priceId"><option value="">不使用</option>
+        <option v-if="priceId&&!template" :value="priceId" disabled>已保存模板待核对</option>
+        <option v-for="t in templates" :key="String(t.priceTemplateId)" :value="String(t.priceTemplateId)">{{t.name}}</option>
+      </select></label>
+      <button v-if="pricePage*20<priceTotal" type="button" :disabled="priceBusy" @click="pricing(pricePage+1)">更多模板</button>
+      <small v-if="template">{{template.name}} · 汇率 {{template.exchangeRate??'未提供'}} · 折扣率 {{template.discount??'未提供'}}</small>
+    </details>
+  </section>
+  <footer>
+    <span v-if="message" role="alert">{{message}}</span>
+    <small v-else-if="!ready||warning||treeError">{{error||warning||treeError||(!selected.length?'请选择店铺':!category?'请选择末级类目':'等待妙手资料核对')}}</small>
+    <button class="primary" type="submit" :disabled="busy||reloading||treeBusy||!ready||loading||!!warning||!!treeError||staleTree"><Save/>{{busy?'保存中…':'保存发布配置'}}</button>
+  </footer>
+</form>
+</template>
+
+<style scoped>
+.tk{font-size:13px;container-type:inline-size;min-width:0}
+header,h3,strong,footer,.line,summary,.tk button,.tk .check{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+header,footer{justify-content:space-between;padding:12px 0}
+.tk svg{width:16px;height:16px;color:currentColor}
+h3,strong{font-size:14px;margin:0}
+h3 svg,strong svg{color:var(--accent)}
+section{border-top:1px solid var(--line);display:grid;gap:15px;padding:20px 0;grid-template-columns:minmax(0,1fr)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:16px}
+.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.categories{grid-template-columns:minmax(150px,1fr) minmax(0,2fr)}
+label,.tk-field,.axis{display:grid;align-content:start;gap:7px;min-width:0;overflow-wrap:anywhere}
+.axis{gap:10px}
+.pair{grid-template-columns:minmax(66px,1fr) 2fr;align-items:center}
+.tk :is(input:not([type=checkbox]),select,button,summary){border:1px solid var(--line);border-radius:6px;min-height:36px;background:var(--cockpit-input);font:inherit;color:var(--cockpit-text);padding:7px 10px;min-width:0;transition:border-color .14s,background-color .14s}
+.tk input:not([type=checkbox]),.tk select{width:100%;text-overflow:ellipsis}
+.tk :is(input,select,button,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tk :is(button,summary):hover{border-color:var(--accent)}
+.tk button,summary,.check{cursor:pointer}
+.tk button:disabled{opacity:.6;cursor:default}
+.tk button.primary{background:var(--accent);color:var(--cockpit-bg);border-color:transparent;justify-content:center}
+.check input{width:16px;height:16px;margin:0;accent-color:var(--accent)}
+small{font-size:12px;font-weight:400;color:var(--muted)}
+[role=alert],b{color:var(--danger,#c43f36)}
+summary{justify-content:space-between;list-style:none}
+details>*+*{margin-top:10px}
+.checks{max-height:180px;overflow:auto;display:grid;gap:8px}
+.tk .line input[type=search]{flex:1}
+footer{border-top:1px solid var(--line);background:var(--panel)}
+@container(max-width:540px){.grid{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:no-preference){.spin{animation:rotate .85s linear infinite}@keyframes rotate{to{transform:rotate(360deg)}}}
+@media(prefers-reduced-motion:reduce){.tk *{transition:none!important}}
+</style>

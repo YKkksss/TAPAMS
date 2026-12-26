@@ -119,8 +119,14 @@ declare global {
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
       catalogFile(file:File|null,params?:unknown):Promise<Result<unknown>>
       shops(action:'list'|'candidates'|'create'|'select'|'update'|'delete'|'restore'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|ShopCandidate[]|{candidates:ShopCandidate[];count:number;refreshed?:number;targets?:number;warnings?:string[];synced_at?:string}|{id:string;removed:boolean;count?:number;restored?:number;platform?:string;site?:string}>>
-      miaoshouCategoryTree(params:{site:string}):Promise<Result<unknown>>
-      miaoshouCategoryMetadata(params:{site:string;cid:number;shop_ids:number[]}):Promise<Result<unknown>>
+      miaoshouCategoryTree(params:{refresh?:boolean;site:string}):Promise<Result<unknown>>
+      miaoshouCategoryMetadata(params:{refresh?:boolean;site:string;cid:number;shop_ids:number[]}):Promise<Result<unknown>>
+      miaoshouTkWarehouses(params:{refresh?:boolean;shop_ids:number[]}):Promise<Result<unknown>>
+      miaoshouTkBrands(params:{refresh?:boolean;shop_id:number;brand_name?:string;next_page_token?:string}):Promise<Result<unknown>>
+      miaoshouTkManufacturers(params:{refresh?:boolean;shop_id:number}):Promise<Result<unknown>>
+      miaoshouTkResponsiblePersons(params:{refresh?:boolean;shop_id:number}):Promise<Result<unknown>>
+      miaoshouTkPriceTemplates(params:{refresh?:boolean;name?:string;site?:string;site_type?:string;page_no?:number;page_size?:number}):Promise<Result<unknown>>
+      miaoshouTkSiteDefaults(params?:{refresh?:boolean}):Promise<Result<unknown>>
       miaoshouCollectBoxDetail(params:{detail_id:number;shop_id:number}):Promise<Result<unknown>>
       publications(action:'list'|'get'|'history'|'matrix'|'retry'|'collectBox'|'collectBoxList',params?:{id?:string;state?:string;draft_id?:string;shop_ids?:string[];version?:number;reason?:string;config?:Record<string,unknown>}):Promise<Result<Publication[]|Publication|PublicationHistory|CollectBoxItem[]|CollectBoxItem|{batch_id:string;publication_ids:string[];count:number;reused:boolean}|{items:CollectBoxItem[];count:number}|{id:string;state:string}>>
       taskControl(op:'cancelBatch'|'retryStep'|'resumeStep',params:{id:string;version:number;reason?:string}):Promise<Result<unknown>>

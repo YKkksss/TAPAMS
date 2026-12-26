@@ -1,0 +1,119 @@
+import type {MiaoshouCategoryAttribute as Attribute, Shop} from '../model'
+import type {ProductDraft} from './page'
+
+export type Data = Record<string,unknown>
+export const record = (v:unknown):Data => v && typeof v==='object' && !Array.isArray(v) ? v as Data : {}
+export const list = (v:unknown):Data[] => Array.isArray(v) ? v.map(record) : []
+export const flag = (v:unknown) => /^(1|true|yes)$/i.test(String(v))
+export const label = (a:Attribute) => a.attributeNameAlias || a.name
+export const validShop = (s:Shop) => /^(tk|tiktok([ _]shop)?)$/i.test(s.platform) && s.site.toUpperCase()==='TH' &&
+  s.provider==='miaoshou' && s.enabled && !s.removed && s.auth_state==='active' && (!s.auth_expires_at || Date.parse(s.auth_expires_at)>Date.now()) &&
+  /^[1-9]\d*$/.test(s.external_shop_id) && Number.isSafeInteger(Number(s.external_shop_id))
+
+export type Option = {id:string; name:string; disabled?:boolean; primary?:boolean}
+export function options(data:unknown,id='id',name='name'):Option[]{
+  return list(data).filter(row=>row[id] && row[name] && (typeof row[id]==='string'||Number.isSafeInteger(row[id])))
+    .map(row=>({id:String(row[id]),name:String(row[name])}))
+}
+export function warehouses(data:Data,shop:string):Option[]{
+  const row=list(data.shopWarehouseList).find(s=>String(s.shopId)===shop)
+  return list(row?.warehouseList).filter(w=>!w.shopId||String(w.shopId)===shop).flatMap(w=>{
+    const status=String(w.warehouseEffectStatus??'').toLowerCase()
+    const disabled=/^(0|false|disabled|inactive|invalid|expired|ineffective|not_effective|deleted|closed|unavailable)$/.test(status)
+    return options([w],'warehouseId','warehouseName').map(o=>({...o,primary:flag(w.isDefault),disabled,
+      name:o.name+(flag(w.isDefault)?' · 默认':'')+(disabled?' · 不可用':status&&!/^(1|true|active|effective|available|enabled|normal)$/.test(status)?' · '+status:'')}))
+  })
+}
+
+export const axes=['color','size'] as const
+export type Axis=typeof axes[number]
+export type Mapping={attr:string; values:Record<string,string>}
+export type Choices={color:Mapping;size:Mapping;product:Record<string,string[]>}
+export function variantOptions(d:ProductDraft,axis:Axis){
+  return Array.from(new Map(d.variants.map(v=>[v[axis+'_code' as 'color_code'|'size_code'],v[axis+'_label' as 'color_label'|'size_label']])).entries(),
+    ([code,name])=>({code,name:name||code}))
+}
+
+export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mapping){
+  const re=axis==='color'?/^(颜色|颜色分类|colou?r|สี)$/i:/^(尺码|尺寸|size|ขนาด)$/i
+  const matches=attrs.filter(a=>re.test(a.name)||re.test(a.attributeNameAlias||''))
+  if(!mapping.attr && matches.length===1) mapping.attr=matches[0].attrId
+  const attr=attrs.find(a=>a.attrId===mapping.attr)
+  const norm=(s:string)=>s.trim().toLowerCase().replace(/色$/,'')
+  for(const {code,name} of variantOptions(d,axis)){
+    if(mapping.values[code]) continue
+    const candidates=attr?.values?.filter(v=>[v.name,v.valueNameAlias].some(s=>s&&norm(s)===norm(name)))
+    if(candidates?.length===1) mapping.values[code]=candidates[0].id
+  }
+}
+
+export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attribute[],choices:Choices){
+  const required=new Set(products.filter(a=>flag(a.isMandatory)).map(a=>a.attrId))
+  const productAttributes=products.map(a=>{
+    const selected=choices.product[a.attrId]||[]
+    const values=(a.values||[]).filter(v=>selected.includes(v.id))
+    if(values.length!==selected.length||(!flag(a.isMultipleSelected)&&values.length>1))throw Error('请重新选择'+label(a))
+    for(const v of values){
+      const linked=record(record(a).valueIdAndRequiredAttrIdsMap)[v.id]
+      if(Array.isArray(linked)) for(const id of linked)required.add(String(id))
+    }
+    return {attributeId:a.attrId,attributeName:a.name,attributeNameAlias:a.attributeNameAlias,
+      attributeValues:values.map(v=>({valueId:v.id,valueName:v.name||v.valueNameAlias}))}
+  }).filter(a=>a.attributeValues.length)
+  for(const id of required) if(!productAttributes.some(a=>a.attributeId===id)){
+    const a=products.find(v=>v.attrId===id)
+    throw Error(a?'请补齐必填属性：'+label(a):'妙手未返回关联必填属性，请刷新类目')
+  }
+  if(choices.color.attr===choices.size.attr) throw Error('颜色和尺码必须对应不同的销售属性')
+  const skuImageColorByValue:Record<string,string>={}
+  const skuPropertyList=axes.map(axis=>{
+    const m=choices[axis]
+    const a=sales.find(item=>item.attrId===m.attr)
+    if(!a)throw Error('请选择对应的颜色和尺码属性')
+    const taken=new Set<string>()
+    const attrValueList=variantOptions(d,axis).map(({code,name})=>{
+      const v=a.values?.find(value=>value.id===m.values[code])
+      if(!v || !/^\d{1,20}$/.test(v.id))throw Error('缺少官方规格：'+name)
+      if(taken.has(v.id))throw Error('重复映射了'+label(a)+'：'+name)
+      taken.add(v.id)
+      if(axis==='color')skuImageColorByValue[v.id]=code
+      return {attrValueId:v.id,attrValue:v.name||v.valueNameAlias}
+    })
+    return {attrId:a.attrId,attrName:a.name||a.attributeNameAlias,attrValueList}
+  })
+  const extra=sales.find(a=>flag(a.isMandatory)&&!skuPropertyList.some(s=>s.attrId===a.attrId))
+  if(extra)throw Error('此类目还要求销售规格：'+label(extra))
+  return {productAttributes,skuPropertyList,skuImageColorByValue}
+}
+
+export type DraftSKU={color_code:string;size_code:string;sku:string}
+export function buildSKUMap(rows:DraftSKU[],choices:Choices,warehouses:Record<string,string>,stock:number,price:number,weight:number){
+  if(!rows.length||!Number.isSafeInteger(stock)||stock<0||!(price>0)||!(weight>0))throw Error('请核对售价、重量与库存')
+  const skuMap:Data={}
+  for(const row of rows){
+    const ids=[choices.color.values[row.color_code],choices.size.values[row.size_code]]
+    if(!row.sku||row.sku.length>50||ids.some(id=>!/^\d{1,20}$/.test(id)))throw Error('请核对 SKU 与颜色尺码映射')
+    // 妙手要求值 ID 按数值排序，不能将长 ID 转成浮点数。
+    const key=';'+ids.sort((a,b)=>a.length-b.length||a.localeCompare(b)).join(';')+';'
+    if(skuMap[key])throw Error('颜色尺码组合重复')
+    skuMap[key]={price,stock,itemNum:row.sku,isDelete:'0',weight,
+      shopIdToWarehouseIdAndStockMap:Object.fromEntries(Object.entries(warehouses).map(([shop,w])=>[shop,{[w]:String(stock)}]))}
+  }
+  return skuMap
+}
+
+export function configForDraft(attributes:Data,rows:DraftSKU[],price:number,weight:number){
+  const raw=record(attributes.miaoshou)
+  const saved=record(attributes.miaoshou_metadata)
+  if(saved.version!==2)return raw
+  const choices=saved.choices as Choices
+  const warehouses=saved.warehouses as Record<string,string>
+  const skuMap=buildSKUMap(rows,choices,warehouses,Number(saved.stock),price,weight)
+  const skuPropertyList=list(raw.skuPropertyList).map((attr,i)=>{
+    const ids=new Set(rows.map(r=>i===0?choices.color.values[r.color_code]:choices.size.values[r.size_code]))
+    const attrValueList=list(attr.attrValueList).filter(v=>ids.has(String(v.attrValueId)))
+    if(ids.size!==attrValueList.length) throw Error('请重新核对 SKU 规格')
+    return {...attr,attrValueList}
+  })
+  return {...raw,skuMap,skuPropertyList}
+}

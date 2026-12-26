@@ -24,6 +24,12 @@ const createCollectBoxItemPath = "/open/v1/product/collect_box/tiktok/collect_bo
 const categoryMetadataPath = "/open/v1/product/collect_box/tiktok/collect_box/get_category_metadata"
 const categoryTreePath = "/open/v1/product/collect_box/tiktok/collect_box/get_category_tree_by_site"
 const shopCollectItemInfoPath = "/open/v1/product/collect_box/tiktok/collect_box/get_shop_collect_item_info"
+const shopWarehouseListPath = "/open/v1/product/collect_box/tiktok/collect_box/get_shop_warehouse_list"
+const brandListPath = "/open/v1/product/collect_box/tiktok/collect_box/get_brand_list"
+const manufacturerListPath = "/open/v1/product/collect_box/tiktok/collect_box/get_manufacturer_list"
+const responsiblePersonListPath = "/open/v1/product/collect_box/tiktok/collect_box/get_responsible_person_list"
+const priceTemplateListPath = "/open/v1/product/collect_box/tiktok/price_template/get_price_template_list"
+const siteDefaultSettingPath = "/open/v1/product/collect_box/tiktok/price_template/get_site_default_setting"
 
 var ErrUnavailable = errors.New("妙手店铺接口暂不可用")
 
@@ -250,19 +256,7 @@ func (c Client) GetCategoryMetadata(ctx context.Context, site string, cid int64,
 	if site == "" || cid <= 0 || len(shopIDs) == 0 || len(shopIDs) > 100 || strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" {
 		return nil, ErrUnavailable
 	}
-	payload := map[string]any{"site": site, "cid": cid, "shopIds": shopIDs}
-	var response struct {
-		Result string          `json:"result"`
-		Code   string          `json:"code"`
-		Data   json.RawMessage `json:"data"`
-	}
-	if err := c.doSignedJSON(ctx, categoryMetadataPath, payload, &response); err != nil {
-		return nil, err
-	}
-	if len(response.Data) == 0 || !json.Valid(response.Data) {
-		return nil, errors.New("妙手类目属性响应无效")
-	}
-	return response.Data, nil
+	return c.readRaw(ctx, categoryMetadataPath, map[string]interface{}{"site": site, "cid": cid, "shopIds": shopIDs}, "妙手类目属性响应无效")
 }
 
 // GetCategoryTreeBySite 只读取妙手 TK 指定站点的类目树，用于选择真实末级 CID。
@@ -271,18 +265,7 @@ func (c Client) GetCategoryTreeBySite(ctx context.Context, site string) (json.Ra
 	if site == "" || strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" {
 		return nil, ErrUnavailable
 	}
-	var response struct {
-		Result string          `json:"result"`
-		Code   string          `json:"code"`
-		Data   json.RawMessage `json:"data"`
-	}
-	if err := c.doSignedJSON(ctx, categoryTreePath, map[string]string{"site": site}, &response); err != nil {
-		return nil, err
-	}
-	if len(response.Data) == 0 || !json.Valid(response.Data) {
-		return nil, errors.New("妙手类目树响应无效")
-	}
-	return response.Data, nil
+	return c.readRaw(ctx, categoryTreePath, map[string]string{"site": site}, "妙手类目树响应无效")
 }
 
 // GetShopCollectItemInfo 只读取指定店铺下采集箱商品详情，不执行认领、编辑或发布。
@@ -302,6 +285,85 @@ func (c Client) GetShopCollectItemInfo(ctx context.Context, detailID, shopID int
 		return nil, errors.New("妙手采集箱店铺详情响应无效")
 	}
 	return response.Data, nil
+}
+
+// GetShopWarehouseList 读取 TK 店铺可用仓库和库存映射，不执行同步或修改。
+func (c Client) GetShopWarehouseList(ctx context.Context, shopIDs []int64) (json.RawMessage, error) {
+	if len(shopIDs) == 0 || len(shopIDs) > 100 {
+		return nil, ErrUnavailable
+	}
+	return c.readRaw(ctx, shopWarehouseListPath, map[string]any{"shopIds": shopIDs}, "妙手仓库列表响应无效")
+}
+
+// GetBrandList 读取指定 TK 店铺已授权品牌，支持妙手的分页令牌。
+func (c Client) GetBrandList(ctx context.Context, shopID int64, brandName, nextPageToken string) (json.RawMessage, error) {
+	if shopID <= 0 {
+		return nil, ErrUnavailable
+	}
+	payload := map[string]any{"shopId": shopID}
+	if strings.TrimSpace(brandName) != "" {
+		payload["brandName"] = strings.TrimSpace(brandName)
+	}
+	if strings.TrimSpace(nextPageToken) != "" {
+		payload["nextPageToken"] = strings.TrimSpace(nextPageToken)
+	}
+	return c.readRaw(ctx, brandListPath, payload, "妙手品牌列表响应无效")
+}
+
+func (c Client) GetManufacturerList(ctx context.Context, shopID int64, refresh bool) (json.RawMessage, error) {
+	if shopID <= 0 {
+		return nil, ErrUnavailable
+	}
+	return c.readRaw(ctx, manufacturerListPath, map[string]any{"shopId": shopID, "refresh": boolInt(refresh)}, "妙手制造商列表响应无效")
+}
+
+func (c Client) GetResponsiblePersonList(ctx context.Context, shopID int64, refresh bool) (json.RawMessage, error) {
+	if shopID <= 0 {
+		return nil, ErrUnavailable
+	}
+	return c.readRaw(ctx, responsiblePersonListPath, map[string]any{"shopId": shopID, "refresh": boolInt(refresh)}, "妙手责任人列表响应无效")
+}
+
+func (c Client) GetPriceTemplateList(ctx context.Context, name, site, siteType string, pageNo, pageSize int) (json.RawMessage, error) {
+	if pageNo < 1 || pageSize < 1 || pageSize > 20 {
+		return nil, ErrUnavailable
+	}
+	payload := map[string]any{"pageNo": pageNo, "pageSize": pageSize}
+	if strings.TrimSpace(name) != "" { payload["name"] = strings.TrimSpace(name) }
+	if strings.TrimSpace(site) != "" { payload["site"] = strings.TrimSpace(site) }
+	if strings.TrimSpace(siteType) != "" { payload["siteType"] = strings.TrimSpace(siteType) }
+	return c.readRaw(ctx, priceTemplateListPath, payload, "妙手定价模板响应无效")
+}
+
+func (c Client) GetSiteDefaultSetting(ctx context.Context) (json.RawMessage, error) {
+	return c.readRaw(ctx, siteDefaultSettingPath, map[string]any{}, "妙手站点默认配置响应无效")
+}
+
+func boolInt(value bool) int { if value { return 1 }; return 0 }
+
+func (c Client) readRaw(ctx context.Context, apiPath string, payload interface{}, invalidMessage string) (json.RawMessage, error) {
+ if strings.TrimSpace(c.AppKey)==""||strings.TrimSpace(c.AppSecret)=="" {return nil,ErrUnavailable}
+ var response struct {
+  Result string `json:"result"`
+  Code string `json:"code"`
+  Data json.RawMessage `json:"data"`
+ }
+ if err:=c.doSignedJSON(ctx,apiPath,payload,&response);err!=nil{return nil,err}
+ if (response.Result=="" && response.Code=="") || (response.Result!="" && !strings.EqualFold(response.Result,"success")) || (response.Code!=""&&!strings.EqualFold(response.Code,"success")) {
+  return nil, errors.New(invalidMessage)
+ }
+ var fields map[string]json.RawMessage
+ if json.Unmarshal(response.Data,&fields)!=nil || len(fields)==0 {return nil,errors.New(invalidMessage)}
+ key:=map[string]string{
+  categoryMetadataPath:"categoryMetadata",categoryTreePath:"cateTree",shopWarehouseListPath:"shopWarehouseList",
+  brandListPath:"brandList",manufacturerListPath:"manufacturerList",responsiblePersonListPath:"responsiblePersonList",priceTemplateListPath:"priceTemplateList",
+ }[apiPath]
+ if key!=""{
+  expected:=byte('[')
+  if apiPath==categoryMetadataPath||apiPath==categoryTreePath{expected='{'}
+  if v:=fields[key];len(v)==0||v[0]!=expected||string(v)=="{}"{return nil,errors.New(invalidMessage)}
+ }
+ return response.Data,nil
 }
 
 // CreateCollectBoxProduct 创建 TK 采集箱商品。该方法只创建采集箱资料，不调用产品发布接口。
@@ -358,6 +420,7 @@ func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, o
 	if err != nil { return ErrUnavailable }
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 429 { return errors.New("妙手拒绝请求") }
 	if err != nil || resp.StatusCode != http.StatusOK { return ErrUnavailable }
 	if err := json.Unmarshal(data, output); err != nil { return ErrUnavailable }
 	var envelope struct { Result string `json:"result"`; Code string `json:"code"`; Reason string `json:"reason"` }

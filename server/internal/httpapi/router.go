@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 
 	"tapams/server/internal/assets"
 	"tapams/server/internal/catalog"
@@ -44,8 +45,8 @@ func RouterWithTasksAndEventsAndDesigns(ready func(context.Context) error, servi
 }
 
 // RouterWithTasksAndEventsAndDesignsAndCompliance 接入 P10 合规、终审和发号流程。
-func RouterWithTasksAndEventsAndDesignsAndCompliance(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service, designService *designs.Service, complianceService *compliance.Service) http.Handler {
-	return routerWithServicesAndDesignsAndCompliance(ready, service, assetService, taskService, eventService, designService, complianceService)
+func RouterWithTasksAndEventsAndDesignsAndCompliance(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service, designService *designs.Service, complianceService *compliance.Service, cache ...*redis.Client) http.Handler {
+	return routerWithServicesAndDesignsAndCompliance(ready, service, assetService, taskService, eventService, designService, complianceService, cache...)
 }
 
 func routerWithServices(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service) http.Handler {
@@ -56,7 +57,7 @@ func routerWithServicesAndDesigns(ready func(context.Context) error, service *id
 	return routerWithServicesAndDesignsAndCompliance(ready, service, assetService, taskService, eventService, designService, nil)
 }
 
-func routerWithServicesAndDesignsAndCompliance(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service, designService *designs.Service, complianceService *compliance.Service) http.Handler {
+func routerWithServicesAndDesignsAndCompliance(ready func(context.Context) error, service *identity.Service, assetService *assets.Service, taskService *tasks.Service, eventService *events.Service, designService *designs.Service, complianceService *compliance.Service, cache ...*redis.Client) http.Handler {
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		id := uuid.NewString()
@@ -112,6 +113,11 @@ func routerWithServicesAndDesignsAndCompliance(ready func(context.Context) error
 	registerSourceImageAssets(r, service, assetService)
 	registerCatalog(r, service, catalog.New())
 	registerShops(r, service)
+	var dictionaries tkCache
+	if len(cache) > 0 && cache[0] != nil {
+		dictionaries = redisTKCache{cache[0]}
+	}
+	registerTKDictionaries(r, service, dictionaries)
 	registerPublications(r, service, assetService)
 	if assetService != nil {
 		registerAssets(r, service, assetService)

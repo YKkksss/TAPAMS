@@ -76,6 +76,86 @@
     }
   ],
   "paths": {
+    "/miaoshou/category-tree": {
+      "get": {
+        "tags": ["妙手与店铺库"],
+        "summary": "读取泰国末级类目树",
+        "operationId": "readTKCategoryTree",
+        "description": "listCatalog；refresh=1 刷新。snapshot=1 返回 data、source（live/cache/fallback）及 fetched_at，否则返回妙手 data。",
+        "parameters": [{"name":"site","in":"query","required":true,"schema":{"type":"string","enum":["TH"]}},{"name":"snapshot","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}},{"name":"refresh","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}}],
+        "responses": {"200":{"description":"只读字典或快照","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"400":{"description":"参数错误"},"401":{"description":"未登录"},"403":{"description":"无权读取"},"409":{"description":"店铺或集成不可用"},"502":{"description":"妙手拒绝或响应无效"},"503":{"description":"快照读写失败或远端不可用"}}
+      }
+    },
+    "/miaoshou/category-metadata": {
+      "get": {
+        "tags": ["妙手与店铺库"],
+        "summary": "读取指定店铺组合的商品属性、销售属性与类目规则",
+        "operationId": "readTKCategoryMetadata",
+        "description": "listCatalog；refresh=1 刷新。snapshot=1 返回 data、source（live/cache/fallback）及 fetched_at，否则返回妙手 data。",
+        "parameters": [{"name":"site","in":"query","required":true,"schema":{"type":"string","enum":["TH"]}},{"name":"cid","in":"query","required":true,"schema":{"type":"integer","minimum":1}},{"name":"shop_ids","in":"query","required":true,"schema":{"type":"string","pattern":"^[1-9][0-9]*(,[1-9][0-9]*){0,99}$"}},{"name":"snapshot","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}},{"name":"refresh","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}}],
+        "responses": {"200":{"description":"只读字典或快照","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"400":{"description":"参数错误"},"401":{"description":"未登录"},"403":{"description":"无权读取"},"409":{"description":"店铺或集成不可用"},"502":{"description":"妙手拒绝或响应无效"},"503":{"description":"快照读写失败或远端不可用"}}
+      }
+    },
+    "/miaoshou/tk/warehouses": {
+      "get": {
+        "tags": ["妙手与店铺库"],
+        "summary": "读取店铺仓库",
+        "operationId": "readTKTkWarehouses",
+        "description": "listCatalog；refresh=1 刷新。snapshot=1 返回 data、source（live/cache/fallback）及 fetched_at，否则返回妙手 data。",
+        "parameters": [{"name":"shop_ids","in":"query","required":true,"schema":{"type":"string","pattern":"^[1-9][0-9]*(,[1-9][0-9]*){0,99}$"}},{"name":"snapshot","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}},{"name":"refresh","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}}],
+        "responses": {"200":{"description":"只读字典或快照","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"400":{"description":"参数错误"},"401":{"description":"未登录"},"403":{"description":"无权读取"},"409":{"description":"店铺或集成不可用"},"502":{"description":"妙手拒绝或响应无效"},"503":{"description":"快照读写失败或远端不可用"}}
+      }
+    },
+    "/miaoshou/tk/brands": {
+      "get": {
+        "tags": ["妙手与店铺库"],
+        "summary": "按店铺搜索品牌",
+        "operationId": "readTKTkBrands",
+        "description": "listCatalog；refresh=1 刷新。snapshot=1 返回 data、source（live/cache/fallback）及 fetched_at，否则返回妙手 data。",
+        "parameters": [{"name":"shop_id","in":"query","required":true,"schema":{"type":"integer","minimum":1}},{"name":"brand_name","in":"query","required":false,"schema":{"type":"string","maxLength":255}},{"name":"next_page_token","in":"query","required":false,"schema":{"type":"string","maxLength":255}},{"name":"snapshot","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}},{"name":"refresh","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}}],
+        "responses": {"200":{"description":"只读字典或快照","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"400":{"description":"参数错误"},"401":{"description":"未登录"},"403":{"description":"无权读取"},"409":{"description":"店铺或集成不可用"},"502":{"description":"妙手拒绝或响应无效"},"503":{"description":"快照读写失败或远端不可用"}}
+      }
+    },
+    "/miaoshou/tk/manufacturers": {
+      "get": {
+        "tags": ["妙手与店铺库"],
+        "summary": "读取制造商",
+        "operationId": "readTKTkManufacturers",
+        "description": "listCatalog；refresh=1 刷新。snapshot=1 返回 data、source（live/cache/fallback）及 fetched_at，否则返回妙手 data。",
+        "parameters": [{"name":"shop_id","in":"query","required":true,"schema":{"type":"integer","minimum":1}},{"name":"snapshot","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}},{"name":"refresh","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}}],
+        "responses": {"200":{"description":"只读字典或快照","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"400":{"description":"参数错误"},"401":{"description":"未登录"},"403":{"description":"无权读取"},"409":{"description":"店铺或集成不可用"},"502":{"description":"妙手拒绝或响应无效"},"503":{"description":"快照读写失败或远端不可用"}}
+      }
+    },
+    "/miaoshou/tk/responsible-persons": {
+      "get": {
+        "tags": ["妙手与店铺库"],
+        "summary": "读取欧盟责任人",
+        "operationId": "readTKTkResponsiblePersons",
+        "description": "listCatalog；refresh=1 刷新。snapshot=1 返回 data、source（live/cache/fallback）及 fetched_at，否则返回妙手 data。",
+        "parameters": [{"name":"shop_id","in":"query","required":true,"schema":{"type":"integer","minimum":1}},{"name":"snapshot","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}},{"name":"refresh","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}}],
+        "responses": {"200":{"description":"只读字典或快照","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"400":{"description":"参数错误"},"401":{"description":"未登录"},"403":{"description":"无权读取"},"409":{"description":"店铺或集成不可用"},"502":{"description":"妙手拒绝或响应无效"},"503":{"description":"快照读写失败或远端不可用"}}
+      }
+    },
+    "/miaoshou/tk/price-templates": {
+      "get": {
+        "tags": ["妙手与店铺库"],
+        "summary": "读取定价模板",
+        "operationId": "readTKTkPriceTemplates",
+        "description": "listCatalog；refresh=1 刷新。snapshot=1 返回 data、source（live/cache/fallback）及 fetched_at，否则返回妙手 data。",
+        "parameters": [{"name":"name","in":"query","required":false,"schema":{"type":"string","maxLength":255}},{"name":"site","in":"query","required":false,"schema":{"type":"string","enum":["TH"]}},{"name":"site_type","in":"query","required":false,"schema":{"type":"string","enum":["cross_border","mainland"]}},{"name":"page_no","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":10000,"default":1}},{"name":"page_size","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":20,"default":20}},{"name":"snapshot","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}},{"name":"refresh","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}}],
+        "responses": {"200":{"description":"只读字典或快照","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"400":{"description":"参数错误"},"401":{"description":"未登录"},"403":{"description":"无权读取"},"409":{"description":"店铺或集成不可用"},"502":{"description":"妙手拒绝或响应无效"},"503":{"description":"快照读写失败或远端不可用"}}
+      }
+    },
+    "/miaoshou/tk/site-defaults": {
+      "get": {
+        "tags": ["妙手与店铺库"],
+        "summary": "读取站点默认费率和费用",
+        "operationId": "readTKTkSiteDefaults",
+        "description": "listCatalog；refresh=1 刷新。snapshot=1 返回 data、source（live/cache/fallback）及 fetched_at，否则返回妙手 data。",
+        "parameters": [{"name":"snapshot","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}},{"name":"refresh","in":"query","required":false,"schema":{"type":"integer","enum":[0,1]}}],
+        "responses": {"200":{"description":"只读字典或快照","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"400":{"description":"参数错误"},"401":{"description":"未登录"},"403":{"description":"无权读取"},"409":{"description":"店铺或集成不可用"},"502":{"description":"妙手拒绝或响应无效"},"503":{"description":"快照读写失败或远端不可用"}}
+      }
+    },
     "/accounts": {
       "post": {
         "tags": [

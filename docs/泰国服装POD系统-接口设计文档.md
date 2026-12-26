@@ -763,6 +763,27 @@ P03 按页重新验证会话并过滤待领取通知。历史无法重放时流�
 
 上游返回的字段没有明确对应时保留脱敏证据和待核实状态。不能把妙手受理标记为平台已上架。全店存量商品管理、独立改价改库存、订单履约、二期注册支付不在本期接口集合内。
 
+#### 泰国 TikTok 商品发布字典
+
+工作台通过 `GET /api/v1/miaoshou/` 下的只读接口访问妙手，需 `listCatalog`。仅支持 TH，店铺参数使用当前组织已启用、已授权的妙手外部编号，不能传本地 UUID。多店铺按数字去重、排序。字典查询不执行采集箱创建、认领或上架。
+
+| 路径 | 参数 | 妙手文档编号 / 数据 |
+| --- | --- | --- |
+| category-tree | site | 446814588 / cateTree |
+| category-metadata | site、cid、shop_ids | 446814589 / categoryMetadata（含销售属性、商品属性及类目规则） |
+| tk/warehouses | shop_ids | 446814590 / shopWarehouseList |
+| tk/brands | shop_id、可选 brand_name 和 next_page_token | 497001483 / brandList，仅授权通过的品牌供选择 |
+| tk/manufacturers | shop_id | 449869292 / manufacturerList |
+| tk/responsible-persons | shop_id | 449869293 / responsiblePersonList |
+| tk/price-templates | 可选 name、site、site_type、page_no、page_size（上限 20） | 482189164 / priceTemplateList |
+| tk/site-defaults | 无业务参数 | 482189165 / 站点费用映射 |
+
+默认返回妙手 data，来源及时间见 X-Miaoshou-Dictionary-Source 和 X-Miaoshou-Dictionary-Fetched-At。桌面端传 snapshot=1，返回 {data, source, fetched_at}。live 表示本次拉取已写入 Redis，cache 表示复用 15 分钟内快照，fallback 表示远端暂不可用、仅供查看，禁止当作已刷新资料保存。refresh=1 强制刷新。妙手明确拒绝和业务失败不使用历史结果。无可用快照时返回错误。
+
+快照按组织、集成、接口及规范化查询分开，沿用 Redis AOF；普通快照保存 30 天，搜索及后续页保存 24 小时。用户选择另存于 PostgreSQL 商品版本 attributes.miaoshou、attributes.miaoshou_metadata、logistics.tk_warehouses，不随快照过期清除。定价模板为参考，配送只使用创建接口支持的 default，不推定支持其他物流渠道。
+
+发布稿取实际颜色、尺码和生产 SKU，按官方属性值编号升序组装分号包围的 skuMap 键；逐店限定品牌、制造商、责任人和仓库库存。字典核对时间超过一天需重新核对。缺少可用标准规格 ID 时不伪造或猜测，需核对妙手自定义值规则。
+
 ### 7.3 写入和数据归属
 
 | 操作 | 应在一次数据库事务中保证 | 事务外动作 |

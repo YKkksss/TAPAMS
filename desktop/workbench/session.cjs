@@ -41,6 +41,8 @@ const sameAccess = (a,b) => same(a,b) && a.role === b.role;
 // 抠图提交会同步执行一次通用 AI 图片分析，服务端允许最长 3 分钟。
 // 客户端不能继续使用默认 8 秒，否则会在分析完成前主动取消请求。
 function requestTimeoutMs(path) {
+  // 等待服务端完成妙手读取及历史快照回退，不能早于服务端的 20 秒超时。
+  if (path.startsWith('/miaoshou/category-') || path.startsWith('/miaoshou/tk/')) return 25000;
   if (path === '/temu/recover') return 120000;
   if (path === '/echotik/extract-ai' || path === '/temu/extract-ai' || path === '/sources/extract-ai') return 180000;
   // 图片元数据和选品图片懒加载都允许完整等待 60 秒，避免并发加载时过早判定失败。
@@ -550,16 +552,61 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       else if(op==='restore'){check(valid(params.id));path+='/'+encodeURIComponent(params.id)+'/restore';method='POST';body=undefined;}
       return await authorized(path,method,body);
     }
+    const dictionary = path => {
+      check(input?.refresh === undefined || typeof input.refresh === 'boolean');
+      const query = (path.includes('?') ? '&' : '?') + 'snapshot=1&refresh=' + (input?.refresh === true ? '1' : '0');
+      return authorized('/miaoshou/' + path + query);
+    };
     if (action === 'miaoshouCategoryMetadata') {
       if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
-      check(typeof input?.site === 'string' && input.site.trim() && Number.isSafeInteger(input.cid) && input.cid > 0 && Array.isArray(input.shop_ids) && input.shop_ids.length > 0);
+      check(typeof input?.site === 'string' && input.site.trim().toUpperCase() === 'TH' && Number.isSafeInteger(input.cid) && input.cid > 0 && Array.isArray(input.shop_ids) && input.shop_ids.length > 0 && input.shop_ids.length <= 100);
       const ids = input.shop_ids.map(id => { check(Number.isSafeInteger(id) && id > 0); return id; });
-      return await authorized('/miaoshou/category-metadata?site=' + encodeURIComponent(input.site.trim()) + '&cid=' + input.cid + '&shop_ids=' + ids.join(','));
+      return await dictionary('category-metadata?site=' + encodeURIComponent(input.site.trim()) + '&cid=' + input.cid + '&shop_ids=' + ids.join(','));
     }
     if (action === 'miaoshouCategoryTree') {
       if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
-      check(typeof input?.site === 'string' && input.site.trim());
-      return await authorized('/miaoshou/category-tree?site=' + encodeURIComponent(input.site.trim()));
+      check(typeof input?.site === 'string' && input.site.trim().toUpperCase() === 'TH');
+      return await dictionary('category-tree?site=' + encodeURIComponent(input.site.trim()));
+    }
+    if (action === 'miaoshouTkWarehouses') {
+      if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
+      check(Array.isArray(input?.shop_ids) && input.shop_ids.length > 0 && input.shop_ids.length <= 100);
+      const ids = input.shop_ids.map(id => { check(Number.isSafeInteger(id) && id > 0); return id; });
+      return await dictionary('tk/warehouses?shop_ids=' + ids.join(','));
+    }
+    if (action === 'miaoshouTkBrands') {
+      if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
+      check(Number.isSafeInteger(input?.shop_id) && input.shop_id > 0);
+      const name = typeof input.brand_name === 'string' ? input.brand_name.trim() : '';
+      const token = typeof input.next_page_token === 'string' ? input.next_page_token.trim() : '';
+      check(name.length <= 255 && token.length <= 255 && !/[\r\n]/.test(name + token));
+      const query = 'shop_id=' + input.shop_id + (name ? '&brand_name=' + encodeURIComponent(name) : '') + (token ? '&next_page_token=' + encodeURIComponent(token) : '');
+      return await dictionary('tk/brands?' + query);
+    }
+    if (action === 'miaoshouTkManufacturers' || action === 'miaoshouTkResponsiblePersons') {
+      if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
+      check(Number.isSafeInteger(input?.shop_id) && input.shop_id > 0);
+      const path = action === 'miaoshouTkManufacturers' ? 'tk/manufacturers' : 'tk/responsible-persons';
+      return await dictionary(path + '?shop_id=' + input.shop_id);
+    }
+    if (action === 'miaoshouTkPriceTemplates') {
+      if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
+      check(input && typeof input === 'object');
+      const name = typeof input.name === 'string' ? input.name.trim() : '';
+      const site = typeof input.site === 'string' ? input.site.trim() : '';
+      const siteType = typeof input.site_type === 'string' ? input.site_type.trim() : '';
+      const pageNo = input.page_no === undefined ? 1 : input.page_no;
+      const pageSize = input.page_size === undefined ? 20 : input.page_size;
+      check(name.length <= 255 && site.length <= 40 && ['','mainland','cross_border'].includes(siteType) && !/[\r\n]/.test(name + site) && Number.isSafeInteger(pageNo) && pageNo > 0 && Number.isSafeInteger(pageSize) && pageSize > 0 && pageSize <= 20);
+      let query = 'page_no=' + pageNo + '&page_size=' + pageSize;
+      if (name) query += '&name=' + encodeURIComponent(name);
+      if (site) query += '&site=' + encodeURIComponent(site);
+      if (siteType) query += '&site_type=' + encodeURIComponent(siteType);
+      return await dictionary('tk/price-templates?' + query);
+    }
+    if (action === 'miaoshouTkSiteDefaults') {
+      if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
+      return await dictionary('tk/site-defaults');
     }
     if (action === 'miaoshouCollectBoxDetail') {
       if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');

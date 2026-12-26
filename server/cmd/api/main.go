@@ -55,7 +55,7 @@ func run() error {
 	go httpapi.RunExtractionAnalysisQueue(ctx, services.Postgres, services.Storage, assets.New(services.Storage))
 	server := &http.Server{
 		BaseContext: func(net.Listener) context.Context { return ctx },
-		Addr:        addr, Handler: httpapi.RouterWithTasksAndEventsAndDesignsAndCompliance(services.Ready, auth, assets.New(services.Storage), tasks.New(), events.New(auth), designs.New(services.Storage), compliance.New()),
+		Addr:        addr, Handler: httpapi.RouterWithTasksAndEventsAndDesignsAndCompliance(services.Ready, auth, assets.New(services.Storage), tasks.New(), events.New(auth), designs.New(services.Storage), compliance.New(), services.Redis),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
 	}

@@ -1,20 +1,29 @@
 package assets
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"mime"
 	"net/http"
 	"net/url"
 	"strings"
 
+	_ "github.com/gen2brain/avif"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/google/uuid"
+	_ "golang.org/x/image/bmp"
+	_ "golang.org/x/image/tiff"
+	_ "golang.org/x/image/webp"
+	_ "image/gif"
+	_ "image/jpeg"
 
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
@@ -37,7 +46,7 @@ func (s *Service) saveRemoteImage(ctx context.Context, org uuid.UUID, sourceURL 
 	if err != nil {
 		return "", err
 	}
-	request.Header.Set("Accept", "image/webp,image/jpeg,image/png,image/*;q=0.8")
+	request.Header.Set("Accept", "image/avif,image/webp,image/jpeg,image/png,image/*;q=0.8")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		return "", err
@@ -57,8 +66,9 @@ func (s *Service) saveRemoteImage(ctx context.Context, org uuid.UUID, sourceURL 
 	if parsedType, _, parseErr := mime.ParseMediaType(contentType); parseErr == nil {
 		contentType = parsedType
 	}
-	if !strings.HasPrefix(contentType, "image/") {
-		return "", errors.New("远程响应不是图片")
+	data, contentType, err = normalizeImageBytes(data, contentType)
+	if err != nil {
+		return "", err
 	}
 	hash := sha256.Sum256([]byte(requestURL))
 	key := fmt.Sprintf("org/%s/temu-images/%s", org.String(), hex.EncodeToString(hash[:]))
@@ -128,7 +138,7 @@ func (s *Service) downloadRemoteImage(ctx context.Context, sourceURL string) (st
 	if err != nil {
 		return "", nil, "", err
 	}
-	request.Header.Set("Accept", "image/webp,image/jpeg,image/png,image/*;q=0.8")
+	request.Header.Set("Accept", "image/avif,image/webp,image/jpeg,image/png,image/*;q=0.8")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		return "", nil, "", err
@@ -151,14 +161,16 @@ func (s *Service) downloadRemoteImage(ctx context.Context, sourceURL string) (st
 			actual = parsedType
 		}
 	}
-	if !strings.HasPrefix(actual, "image/") {
-		return "", nil, "", errors.New("远程响应不是图片")
-	}
 	return requestURL, data, actual, nil
 }
 
 func (s *Service) materializeBytes(ctx context.Context, sc *identity.Scope, objectKey string, data []byte, contentType string) (Asset, error) {
-	if len(data) == 0 || int64(len(data)) > s.store.MaxObjectBytes() || !strings.HasPrefix(contentType, "image/") {
+	if len(data) == 0 || int64(len(data)) > s.store.MaxObjectBytes() {
+		return Asset{}, ErrInvalidImage
+	}
+	var err error
+	data, contentType, err = normalizeImageBytes(data, contentType)
+	if err != nil || int64(len(data)) > s.store.MaxObjectBytes() {
 		return Asset{}, ErrInvalidImage
 	}
 	org := sc.OrganizationID()
@@ -195,6 +207,37 @@ func (s *Service) materializeBytes(ctx context.Context, sc *identity.Scope, obje
 		return Asset{}, err
 	}
 	return s.Complete(ctx, sc, assetID)
+}
+
+// normalizeImageBytes 验证远程图片并将 WebP、AVIF、GIF、BMP、TIFF 等格式
+// 统一转为 PNG。这样对象存储中的商品图片只有浏览器稳定支持的格式，避免
+// 前端重复请求同一个无法解码的源图。
+func normalizeImageBytes(data []byte, contentType string) ([]byte, string, error) {
+	if len(data) == 0 {
+		return nil, "", ErrInvalidImage
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || format == "" || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 32000000/cfg.Height {
+		return nil, "", ErrInvalidImage
+	}
+	if format == "png" {
+		return data, "image/png", nil
+	}
+	if format == "jpeg" {
+		return data, "image/jpeg", nil
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, "", ErrInvalidImage
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, decoded); err != nil {
+		return nil, "", ErrInvalidImage
+	}
+	if out.Len() == 0 {
+		return nil, "", ErrInvalidImage
+	}
+	return out.Bytes(), "image/png", nil
 }
 
 func normalizeRemoteImageURL(parsed *url.URL) string {

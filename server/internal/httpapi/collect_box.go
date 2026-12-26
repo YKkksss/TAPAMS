@@ -162,31 +162,41 @@ func createCollectBoxItems(ctx context.Context, sc *identity.Scope, assetService
 	if err != nil {
 		return err
 	}
-	var firstError error
+	type target struct {
+		shop   db.ShopRow
+		id     int64
+		config collectBoxConfig
+	}
+	targets := make([]target, 0, len(rawShopIDs))
+	seen := map[int64]bool{}
+	// 对全部目标先做本地校验，避免前一家已创建、后一家才发现仓库配置错误。
 	for _, rawShopID := range rawShopIDs {
 		shopID, parseErr := uuid.Parse(rawShopID)
 		if parseErr != nil || shopID == uuid.Nil {
 			return identity.ErrInput
 		}
 		var shop db.ShopRow
-		found := false
 		for _, row := range shops {
 			if row.ID == shopID {
 				shop = row
-				found = true
 				break
 			}
 		}
-		platform := strings.ToLower(strings.TrimSpace(shop.Platform))
-		isTikTok := strings.Contains(platform, "tiktok") || platform == "tk"
-		if !found || shop.RemovedAt != nil || !shop.PublishEnabled || shop.AuthState != "active" || !isTikTok {
+		id, parseErr := strconv.ParseInt(shop.ExternalShopID, 10, 64)
+		q := tkQuery{site: "TH", shops: []int64{id}}
+		if parseErr != nil || id <= 0 || seen[id] || !q.allowed([]db.ShopRow{shop}) {
 			return db.ErrShopConflict
 		}
-		externalShopID, parseErr := strconv.ParseInt(strings.TrimSpace(shop.ExternalShopID), 10, 64)
-		if parseErr != nil || externalShopID <= 0 {
-			return fmt.Errorf("店铺外部 ID 无效: %w", identity.ErrInput)
+		seen[id] = true
+		single, err := configForShop(config, id)
+		if err != nil {
+			return err
 		}
-		item, itemErr := buildCollectBoxItem(ctx, sc, assetService, client, draftID, shop, externalShopID, draft, config)
+		targets = append(targets, target{shop, id, single})
+	}
+	var firstError error
+	for _, target := range targets {
+		item, itemErr := buildCollectBoxItem(ctx, sc, assetService, client, draftID, target.shop, target.id, draft, target.config)
 		if item != nil {
 			*output = append(*output, item)
 		}
@@ -198,6 +208,37 @@ func createCollectBoxItems(ctx context.Context, sc *identity.Scope, assetService
 		return firstError
 	}
 	return nil
+}
+
+func configForShop(config collectBoxConfig, id int64) (collectBoxConfig, error) {
+	if len(config.CollectBoxDetailShopList) > 0 {
+		found := false
+		for _, s := range config.CollectBoxDetailShopList {
+			if s.ShopID == id && strings.EqualFold(s.Site, "TH") {
+				config.CollectBoxDetailShopList = []miaoshou.CollectBoxDetailShop{s}
+				config.BrandID = s.BrandID
+				found = true
+				break
+			}
+		}
+		if !found {
+			return collectBoxConfig{}, identity.ErrInput
+		}
+	}
+	skus := make(map[string]miaoshou.CollectBoxSKU, len(config.SKUMap))
+	key := strconv.FormatInt(id, 10)
+	for code, sku := range config.SKUMap {
+		if len(sku.ShopIDToWarehouseIDAndStockMap) > 0 {
+			stock := sku.ShopIDToWarehouseIDAndStockMap[key]
+			if len(stock) == 0 {
+				return collectBoxConfig{}, identity.ErrInput
+			}
+			sku.ShopIDToWarehouseIDAndStockMap = map[string]map[string]string{key: stock}
+		}
+		skus[code] = sku
+	}
+	config.SKUMap = skus
+	return config, nil
 }
 
 func buildCollectBoxItem(ctx context.Context, sc *identity.Scope, assetService *assets.Service, client miaoshou.Client, draftID uuid.UUID, shop db.ShopRow, externalShopID int64, draft collectDraftSnapshot, config collectBoxConfig) (map[string]any, error) {

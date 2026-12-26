@@ -1,6 +1,13 @@
 package assets
 
-import "testing"
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/png"
+	"testing"
+)
 
 func validUploadRequest() UploadRequest {
 	return UploadRequest{
@@ -23,7 +30,9 @@ func TestValidateUpload(t *testing.T) {
 		{name: "over size limit", edit: func(r *UploadRequest) { r.SizeBytes = 64*1024*1024 + 1 }},
 		{name: "mime parameters", edit: func(r *UploadRequest) { r.MimeType = "image/png; charset=utf-8" }},
 		{name: "short hash", edit: func(r *UploadRequest) { r.SHA256 = "abc" }},
-		{name: "non hex hash", edit: func(r *UploadRequest) { r.SHA256 = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz" }},
+		{name: "non hex hash", edit: func(r *UploadRequest) {
+			r.SHA256 = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+		}},
 	}
 
 	for _, test := range tests {
@@ -62,5 +71,35 @@ func TestWebpDimensions(t *testing.T) {
 	width, height, ok := webpDimensions(data)
 	if !ok || width != 800 || height != 600 {
 		t.Fatalf("WebP 尺寸解析错误: %d x %d, ok=%v", width, height, ok)
+	}
+}
+
+func TestNormalizeImageBytesConvertsGifToPng(t *testing.T) {
+	input := &image.Paletted{
+		Pix:     []uint8{1},
+		Stride:  1,
+		Rect:    image.Rect(0, 0, 1, 1),
+		Palette: color.Palette{color.Transparent, color.RGBA{R: 220, G: 40, B: 40, A: 255}},
+	}
+	input.SetColorIndex(0, 0, 1)
+	var source bytes.Buffer
+	if err := gif.Encode(&source, input, nil); err != nil {
+		t.Fatalf("编码 GIF 失败: %v", err)
+	}
+	out, mimeType, err := normalizeImageBytes(source.Bytes(), "image/gif")
+	if err != nil {
+		t.Fatalf("GIF 转 PNG 失败: %v", err)
+	}
+	if mimeType != "image/png" {
+		t.Fatalf("转换后的 MIME 类型=%q, want image/png", mimeType)
+	}
+	if _, err := png.Decode(bytes.NewReader(out)); err != nil {
+		t.Fatalf("转换结果不是有效 PNG: %v", err)
+	}
+}
+
+func TestNormalizeImageBytesRejectsNonImage(t *testing.T) {
+	if _, _, err := normalizeImageBytes([]byte("not an image"), "image/avif"); err != ErrInvalidImage {
+		t.Fatalf("无效图片错误=%v, want ErrInvalidImage", err)
 	}
 }

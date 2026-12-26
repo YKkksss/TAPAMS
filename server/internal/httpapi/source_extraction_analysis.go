@@ -314,14 +314,8 @@ func prepareExtractionPanels(ctx context.Context, sc *identity.Scope, assetServi
 				return nil, fmt.Errorf("%w：第 %d 个展示区域裁剪失败：%v", errExtractionNeedsReview, index+1, err)
 			}
 			hash := sha256Hex(crop)
-			reserved, err := assetService.Upload(ctx, sc, assets.UploadRequest{Kind: "source", MimeType: "image/png", SizeBytes: int64(len(crop)), SHA256: hash}, "source-panel:"+source.String()+":"+productID+":"+strconv.Itoa(index)+":"+hash[:16])
-			if err != nil {
-				return nil, err
-			}
-			if err := putEchoTikAsset(ctx, reserved.UploadURL, "image/png", crop); err != nil {
-				return nil, err
-			}
-			completed, err := assetService.Complete(ctx, sc, reserved.AssetID)
+			panelKey := "source-panel:" + source.String() + ":" + strconv.Itoa(index) + ":" + hash[:24]
+			completed, err := ensureExtractionAsset(ctx, sc, assetService, assets.UploadRequest{Kind: "source", MimeType: "image/png", SizeBytes: int64(len(crop)), SHA256: hash}, panelKey, crop)
 			if err != nil {
 				return nil, err
 			}

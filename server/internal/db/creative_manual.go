@@ -124,7 +124,8 @@ func (q *Queries) CreateCreative(ctx context.Context, org, member, id uuid.UUID,
 }
 
 // CreateExtractionPreparation 先登记抠图任务，布局分析由 API 后台队列异步完成。
-// 分析步骤沿用创作批次，完成后会原地转换为真实生图步骤，任务编号保持不变。
+// 分析步骤使用 kind='extract' + state='waiting_external' 以符合数据库约束且不触发通用 Outbox；
+// 分析完成后会保留已完成的分析步骤，并按识别出的每个印面派生独立抠图步骤。
 func (q *Queries) CreateExtractionPreparation(ctx context.Context, org, member, id uuid.UUID, key string, digest []byte, settings []byte, input CreativeInput) (uuid.UUID, error) {
 	tag, err := q.db.Exec(ctx, `INSERT INTO app.batches(id,org_id,kind,request_key,request_hash,created_by,selection,state)
 VALUES($1,$2,'generate',$3,$4,$5,$6,'running') ON CONFLICT(org_id,request_key) DO NOTHING`, id, org, key, digest, member, settings)
@@ -136,7 +137,7 @@ VALUES($1,$2,'generate',$3,$4,$5,$6,'running') ON CONFLICT(org_id,request_key) D
 		return id, err
 	}
 	_, err = q.db.Exec(ctx, `INSERT INTO app.steps(id,org_id,batch_id,step_key,kind,executor,state,input)
-VALUES($1,$2,$3,$4,'generate','cloud','analyzing',$5)`, uuid.New(), org, id, "studio:analysis:"+id.String(), input)
+VALUES($1,$2,$3,$4,'extract','cloud','waiting_external',$5)`, uuid.New(), org, id, "analysis:"+id.String(), input)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -144,12 +145,13 @@ VALUES($1,$2,$3,$4,'generate','cloud','analyzing',$5)`, uuid.New(), org, id, "st
 }
 
 // TakeExtractionAnalysis 领取一个待分析的抠图前置任务。
+// 通过 kind='extract' 与 step_key 前缀严格隔离，不与算舟生图步骤或本地抠图步骤冲突。
 func (q *Queries) TakeExtractionAnalysis(ctx context.Context, org uuid.UUID) (CreativeWork, error) {
 	w := CreativeWork{Org: org}
 	err := q.db.QueryRow(ctx, `WITH next AS (
  SELECT s.id,b.selection,b.created_by FROM app.steps s JOIN app.batches b ON b.org_id=s.org_id AND b.id=s.batch_id
- WHERE s.org_id=$1 AND s.kind='generate' AND b.selection->>'mode'='extract'
-   AND (s.state='analyzing' OR (s.state='running' AND s.updated_at < now()-interval '15 minutes'))
+ WHERE s.org_id=$1 AND s.kind='extract' AND s.step_key LIKE 'analysis:%' AND b.selection->>'mode'='extract'
+   AND (s.state='waiting_external' OR (s.state='running' AND s.updated_at < now()-interval '15 minutes'))
  ORDER BY s.created_at,s.id FOR UPDATE OF s SKIP LOCKED LIMIT 1)
  UPDATE app.steps s SET state='running',updated_at=now(),row_version=s.row_version+1,progress=5
  FROM next WHERE s.id=next.id AND s.org_id=$1
@@ -157,15 +159,26 @@ func (q *Queries) TakeExtractionAnalysis(ctx context.Context, org uuid.UUID) (Cr
 	return w, err
 }
 
-// PromoteExtractionAnalysis 将分析完成后的面板转换为真实抠图步骤。
-func (q *Queries) PromoteExtractionAnalysis(ctx context.Context, w CreativeWork, input CreativeInput) error {
-	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET kind='generate',state='waiting_external',input=$4,progress=20,last_error=NULL,updated_at=now(),row_version=row_version+1
-WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='generate' AND state='running'`, w.Org, w.Step, w.Epoch, input)
+// PromoteExtractionAnalysis 标记前置分析步骤完成，并为每个识别面板派生独立的 AI 抠图步骤。
+func (q *Queries) PromoteExtractionAnalysis(ctx context.Context, w CreativeWork, inputs []CreativeInput) error {
+	if len(inputs) == 0 {
+		return errors.New("缺少可派生的抠图面板")
+	}
+	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET state='succeeded',progress=100,last_error=NULL,updated_at=now(),row_version=row_version+1
+WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='extract' AND step_key LIKE 'analysis:%' AND state='running'`, w.Org, w.Step, w.Epoch)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() != 1 {
 		return pgx.ErrNoRows
+	}
+	for _, input := range inputs {
+		step := uuid.New()
+		_, err = q.db.Exec(ctx, `INSERT INTO app.steps(id,org_id,batch_id,step_key,kind,executor,state,input)
+VALUES($1,$2,$3,$4,'generate','cloud','waiting_external',$5)`, step, w.Org, w.Batch, "studio:"+step.String(), input)
+		if err != nil {
+			return err
+		}
 	}
 	_, err = q.RefreshBatch(ctx, RefreshBatchParams{OrgID: pgtype.UUID{Bytes: w.Org, Valid: true}, ID: pgtype.UUID{Bytes: w.Batch, Valid: true}})
 	return err
@@ -174,7 +187,7 @@ WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='generate' AND state='runn
 // FailExtractionAnalysis 记录前置分析失败，供任务中心展示可读原因。
 func (q *Queries) FailExtractionAnalysis(ctx context.Context, w CreativeWork, reason string) error {
 	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET state='failed',progress=0,last_error=$4,updated_at=now(),row_version=row_version+1
-WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='generate' AND state='running'`, w.Org, w.Step, w.Epoch, reason)
+WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='extract' AND step_key LIKE 'analysis:%' AND state='running'`, w.Org, w.Step, w.Epoch, reason)
 	if err != nil {
 		return err
 	}
@@ -185,17 +198,27 @@ WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='generate' AND state='runn
 	return err
 }
 
-// CreativeExtractionStatus 返回某个 EchoTik 商品的抠图任务状态。
-// 处理中优先于成功，避免用户在已有任务尚未结束时再次提交。
+// RetryExtractionAnalysis 将失败的抠图前置分析步骤重新放回等待分析状态，避免进入通用 Outbox 队列。
+func (q *Queries) RetryExtractionAnalysis(ctx context.Context, org, step uuid.UUID, version int64) (int64, error) {
+	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET state='waiting_external',progress=0,last_error=NULL,result=NULL,run_after=now(),updated_at=now(),row_version=row_version+1
+WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='extract' AND step_key LIKE 'analysis:%' AND state='failed'`, org, step, version)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// CreativeExtractionStatus 返回某个商品的抠图任务状态。
+// 处理中覆盖前置分析与真实抠图；成功只统计真实抠图完成，避免“分析成功但抠图失败”误报为已成功。
 func (q *Queries) CreativeExtractionStatus(ctx context.Context, org uuid.UUID, productID string) (active, succeeded bool, err error) {
 	err = q.db.QueryRow(ctx, `
 SELECT
-  COALESCE(bool_or(s.state IN ('created','queued','analyzing','running','waiting_external','waiting_device','uncertain')),false),
-  COALESCE(bool_or(s.state='succeeded'),false)
+  COALESCE(bool_or(s.state IN ('blocked','queued','running','waiting_external','waiting_device','uncertain')),false),
+  COALESCE(bool_or(s.kind='generate' AND s.state='succeeded'),false)
 FROM app.batches b
 JOIN app.steps s ON s.org_id=b.org_id AND s.batch_id=b.id
 WHERE b.org_id=$1 AND b.kind='generate' AND b.selection->>'mode'='extract'
-  AND s.kind IN ('extract_analysis','generate')
+  AND s.kind IN ('extract','generate')
   AND b.selection->>'product_id'=$2`, org, productID).Scan(&active, &succeeded)
 	return
 }
@@ -210,7 +233,9 @@ func (q *Queries) CreativeHistory(ctx context.Context, org, id uuid.UUID, before
  ORDER BY s.created_at,s.input->>'label',(s.input->>'slot')::int)
  FROM (SELECT * FROM app.batches WHERE org_id=$1 AND kind='generate' AND request_key LIKE 'studio:%'
  AND ($2::uuid IS NULL OR id=$2) AND created_at<$3 ORDER BY created_at DESC LIMIT 12) b
- JOIN app.steps s ON s.org_id=b.org_id AND s.batch_id=b.id GROUP BY b.id,b.created_by,b.created_at,b.selection,b.state ORDER BY b.created_at DESC`, org, nullableID(id), before)
+ JOIN app.steps s ON s.org_id=b.org_id AND s.batch_id=b.id
+  AND (s.kind='generate' OR NOT EXISTS (SELECT 1 FROM app.steps g WHERE g.org_id=b.org_id AND g.batch_id=b.id AND g.kind='generate'))
+ GROUP BY b.id,b.created_by,b.created_at,b.selection,b.state ORDER BY b.created_at DESC`, org, nullableID(id), before)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +262,8 @@ func (q *Queries) CreativeControl(ctx context.Context, org, batch uuid.UUID, ret
 		from, to = "failed", "waiting_external"
 	}
 	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET state=$3,last_error=NULL,result=NULL,run_after=now(),updated_at=now(),row_version=row_version+1
- WHERE org_id=$1 AND batch_id=$2 AND state=$4 AND kind='generate' AND step_key LIKE 'studio:%'`, org, batch, to, from)
+ WHERE org_id=$1 AND batch_id=$2 AND state=$4
+   AND ((kind='generate' AND step_key LIKE 'studio:%') OR (kind='extract' AND step_key LIKE 'analysis:%'))`, org, batch, to, from)
 	if err != nil {
 		return err
 	}

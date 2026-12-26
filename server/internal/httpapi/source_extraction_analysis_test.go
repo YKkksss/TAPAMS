@@ -8,7 +8,13 @@ import (
 	"image/png"
 	"math"
 	"net/http"
+	"strings"
 	"testing"
+
+	"github.com/google/uuid"
+
+	"tapams/server/internal/creative"
+	"tapams/server/internal/db"
 )
 
 func TestBuildPlacementUsesWholeImageNormalizedQuad(t *testing.T) {
@@ -131,5 +137,65 @@ func TestExtractJSONAcceptsCodeFence(t *testing.T) {
 	value := extractJSON("```json\n{\"layout\":\"single\"}\n```")
 	if value != `{"layout":"single"}` {
 		t.Fatalf("代码围栏未去除: %s", value)
+	}
+}
+
+func TestBuildExtractionStepInputsSplitsFrontBackIntoIndependentSteps(t *testing.T) {
+	sourceID := uuid.New()
+	refID := uuid.New()
+	frontAsset := uuid.New()
+	backAsset := uuid.New()
+	base := db.CreativeInput{
+		Source: &sourceID,
+		Label:  "AI 抠图 · 马年短袖",
+		Mode:   "front",
+		Faces:  []db.CreativeFace{{Side: "front", Asset: uuid.New(), Reference: &refID}},
+		Slot:   1,
+	}
+
+	// 双面商品应拆成两条独立单面抠图步骤，每条只包含一个面，避免算舟接口拒绝 2 面任务。
+	inputs := buildExtractionStepInputs(base, []creative.ExtractionPanel{
+		{Side: "front", Asset: frontAsset, Placement: json.RawMessage(`{"available":true}`)},
+		{Side: "back", Asset: backAsset, Placement: json.RawMessage(`{"available":true}`)},
+	})
+	if len(inputs) != 2 {
+		t.Fatalf("双面拆图步骤数量不正确: %d", len(inputs))
+	}
+	if inputs[0].Mode != "front" || len(inputs[0].Faces) != 1 || inputs[0].Faces[0].Side != "front" || inputs[0].Faces[0].Asset != frontAsset || inputs[0].Faces[0].Reference == nil || *inputs[0].Faces[0].Reference != refID || inputs[0].Slot != 1 || inputs[0].Label != "马年短袖 · 正面" {
+		t.Fatalf("正面步骤参数异常: %+v", inputs[0])
+	}
+	if inputs[1].Mode != "back" || len(inputs[1].Faces) != 1 || inputs[1].Faces[0].Side != "back" || inputs[1].Faces[0].Asset != backAsset || inputs[1].Faces[0].Reference == nil || *inputs[1].Faces[0].Reference != refID || inputs[1].Slot != 2 || inputs[1].Label != "马年短袖 · 背面" {
+		t.Fatalf("背面步骤参数异常: %+v", inputs[1])
+	}
+
+	// 单面商品保持单条步骤，且不追加重复前缀或正/背面后缀。
+	single := buildExtractionStepInputs(base, []creative.ExtractionPanel{
+		{Side: "front", Asset: frontAsset},
+	})
+	if len(single) != 1 || single[0].Label != "马年短袖" || single[0].Mode != "front" || len(single[0].Faces) != 1 {
+		t.Fatalf("单面步骤参数异常: %+v", single)
+	}
+
+	// 边界/失败场景：缺失有效资产 ID 的面板应被忽略，返回空切片。
+	empty := buildExtractionStepInputs(base, []creative.ExtractionPanel{{Side: "front", Asset: uuid.Nil}})
+	if len(empty) != 0 {
+		t.Fatalf("空资产面板不应生成抠图步骤: %+v", empty)
+	}
+}
+
+func TestSanitizeSourceNameHandlesSpecialCharsAndFallback(t *testing.T) {
+	got := sanitizeSourceName("【MyQue】2026: 短袖/长袖\\款\t\n测试", "1734643472780199594")
+	if strings.ContainsAny(got, "/\\:\t\n") || !strings.Contains(got, "MyQue") {
+		t.Fatalf("特殊字符未正确清洗: %q", got)
+	}
+	longTitle := strings.Repeat("衣", 300)
+	if runes := []rune(sanitizeSourceName(longTitle, "fallback")); len(runes) != 255 {
+		t.Fatalf("超长标题未截断至 255 字符: len=%d", len(runes))
+	}
+	if fallback := sanitizeSourceName(":::///", "1734643472780199594"); fallback != "1734643472780199594" {
+		t.Fatalf("空标题未回退商品 ID: %q", fallback)
+	}
+	if defaultName := sanitizeSourceName("   ", "///"); defaultName != "商品图片" {
+		t.Fatalf("全部非法时未回退默认名称: %q", defaultName)
 	}
 }

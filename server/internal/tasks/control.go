@@ -226,6 +226,9 @@ func Execute(ctx context.Context, sc *identity.Scope, c Command) (Receipt, error
 			// 否则会被通用 Outbox 消费者判定为未注册云处理器。
 			err = q.CreativeControl(ctx, sc.OrganizationID(), uuid.UUID(batch.Bytes), true)
 			n = 1
+		} else if step.Kind == "extract" && step.Executor == "cloud" && action == "retry" {
+			// 抠图前置分析步骤由 API 进程领取 waiting_external；同样不能重置为 queued 进入 Outbox。
+			n, err = q.RetryExtractionAnalysis(ctx, sc.OrganizationID(), uuid.UUID(target.Bytes), c.Version)
 		} else {
 			n, err = q.RequeueStep(ctx, db.RequeueStepParams{OrgID: org, ID: target, RowVersion: c.Version})
 		}

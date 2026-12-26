@@ -24,7 +24,7 @@ const typeOptions:{value:'all'|TaskType;label:string}[]=[
   {value:'publish',label:'投店任务'},{value:'other',label:'其他任务'}
 ]
 const remoteKind=(row:Batch)=>row.kind==='generate'&&row.mode==='extract'?'AI 抠取印花':kinds[row.kind]||row.kind
-const remoteStepKind=(row:Batch,kind:string)=>row.kind==='generate'&&row.mode==='extract'&&kind==='generate'?'AI 抠取印花':kinds[kind]||kind
+const remoteStepKind=(row:Batch,kind:string)=>row.kind==='generate'&&row.mode==='extract'?(kind==='extract'?'AI 抠图分析':kind==='generate'?'AI 抠取印花':kinds[kind]||kind):kinds[kind]||kind
 const localType=(task:LocalTask):TaskType=>task.kind&&['extract','generate','upload','download','compose','export'].includes(task.kind)?task.kind as TaskType:'other'
 const typeLabel=(type:TaskType)=>typeOptions.find(option=>option.value===type)?.label||'其他任务'
 const localStatusLabel=(task:LocalTask)=>states[task.state]||task.state

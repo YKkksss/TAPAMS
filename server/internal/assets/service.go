@@ -135,6 +135,45 @@ func (s *Service) Upload(ctx context.Context, sc *identity.Scope, req UploadRequ
 	return s.uploadResponse(ctx, sc, uuid.UUID(reserved.Bytes))
 }
 
+// FindReadyByRequest 按幂等键和请求参数摘要查找已完成核验的资产。
+// 重复提取同一张商品图片或裁剪面板时，复用已就绪的对象，避免触发 Upload 的幂等冲突。
+func (s *Service) FindReadyByRequest(ctx context.Context, sc *identity.Scope, req UploadRequest, requestKey string) (Asset, bool, error) {
+	if err := validateUpload(req); err != nil {
+		return Asset{}, false, err
+	}
+	if s.store == nil {
+		return Asset{}, false, ErrUnavailable
+	}
+	hash, _ := json.Marshal(req)
+	digest := sha256.Sum256(hash)
+	org := sc.OrganizationID()
+	key := strings.TrimSpace(requestKey)
+	if len(key) < 8 || len(key) > 128 || strings.ContainsAny(key, "\r\n\x00") {
+		return Asset{}, false, ErrInput
+	}
+	request, err := sc.Queries().GetAssetRequest(ctx, db.GetAssetRequestParams{OrgID: toPGUUID(org), Operation: "asset.upload", RequestKey: key})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Asset{}, false, nil
+	}
+	if err != nil {
+		return Asset{}, false, err
+	}
+	if !equalBytes(request.RequestHash, digest[:]) {
+		return Asset{}, false, ErrConflict
+	}
+	row, err := sc.Queries().GetAssetObject(ctx, db.GetAssetObjectParams{OrgID: toPGUUID(org), ID: request.AssetID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Asset{}, false, nil
+	}
+	if err != nil {
+		return Asset{}, false, err
+	}
+	if row.State != "ready" {
+		return Asset{}, false, nil
+	}
+	return FromObjectRow(row), true, nil
+}
+
 func (s *Service) uploadResponse(ctx context.Context, sc *identity.Scope, id uuid.UUID) (UploadResponse, error) {
 	if id == uuid.Nil {
 		return UploadResponse{}, ErrNotFound

@@ -94,17 +94,51 @@ func processExtractionAnalysis(ctx context.Context, pool *pgxpool.Pool, store *s
 			// prepareExtractionPanels 已经把成功/失败分析记录写入同一事务；保留该记录并结束步骤。
 			return q.FailExtractionAnalysis(ctx, work, err.Error())
 		}
-		faces := make([]db.CreativeFace, 0, len(panels))
-		for _, panel := range panels {
-			faces = append(faces, db.CreativeFace{Side: panel.Side, Asset: panel.Asset, Reference: work.Input.Faces[0].Reference, Placement: panel.Placement})
+		inputs := buildExtractionStepInputs(work.Input, panels)
+		if len(inputs) == 0 {
+			return q.FailExtractionAnalysis(ctx, work, "未识别到可抠取的正面或背面印花区域")
 		}
-		mode := "front"
-		if len(faces) == 2 {
-			mode = "pair"
-		}
-		input := db.CreativeInput{Source: work.Input.Source, Label: work.Input.Label, Mode: mode, Faces: faces, Slot: 1}
-		return q.PromoteExtractionAnalysis(ctx, work, input)
+		return q.PromoteExtractionAnalysis(ctx, work, inputs)
 	})
+}
+
+// buildExtractionStepInputs 按识别出的展示区域派生独立抠图步骤。
+// 正反面合成图拆分为正面与背面两条独立任务，分别调用算舟抠图并生成独立印花记录。
+func buildExtractionStepInputs(base db.CreativeInput, panels []creative.ExtractionPanel) []db.CreativeInput {
+	inputs := make([]db.CreativeInput, 0, len(panels))
+	var ref *uuid.UUID
+	if len(base.Faces) > 0 {
+		ref = base.Faces[0].Reference
+	}
+	baseLabel := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(base.Label), "AI 抠图 · "))
+	if baseLabel == "" {
+		baseLabel = "商品印花"
+	}
+	for index, panel := range panels {
+		if panel.Asset == uuid.Nil {
+			continue
+		}
+		side := panel.Side
+		if side != "front" && side != "back" {
+			side = "front"
+		}
+		label := baseLabel
+		if len(panels) > 1 {
+			if side == "back" {
+				label = baseLabel + " · 背面"
+			} else {
+				label = baseLabel + " · 正面"
+			}
+		}
+		inputs = append(inputs, db.CreativeInput{
+			Source: base.Source,
+			Label:  label,
+			Mode:   side,
+			Faces:  []db.CreativeFace{{Side: side, Asset: panel.Asset, Reference: ref, Placement: panel.Placement}},
+			Slot:   index + 1,
+		})
+	}
+	return inputs
 }
 
 func readExtractionAsset(ctx context.Context, q *db.Queries, store *storage.Store, org, assetID uuid.UUID) ([]byte, string, error) {

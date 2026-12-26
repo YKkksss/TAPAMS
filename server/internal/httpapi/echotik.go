@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -484,19 +486,13 @@ func createSourceExtraction(ctx context.Context, sc *identity.Scope, assetServic
 	// 任务甚至无法进入创作队列。加入请求参数指纹并升级前缀，兼容旧记录且保留重复提交保护。
 	fingerprint := sha256.Sum256([]byte(mimeType + "\x00" + strconv.FormatInt(int64(len(data)), 10)))
 	requestKey := "source2:" + source.String() + ":" + hexHash + ":" + hex.EncodeToString(fingerprint[:])[:12]
-	reserved, err := assetService.Upload(ctx, sc, assets.UploadRequest{Kind: "source", MimeType: mimeType, SizeBytes: int64(len(data)), SHA256: hexHash}, requestKey)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	if err := putEchoTikAsset(ctx, reserved.UploadURL, mimeType, data); err != nil {
-		return uuid.Nil, err
-	}
-	asset, err := assetService.Complete(ctx, sc, reserved.AssetID)
+	asset, err := ensureExtractionAsset(ctx, sc, assetService, assets.UploadRequest{Kind: "source", MimeType: mimeType, SizeBytes: int64(len(data)), SHA256: hexHash}, requestKey, data)
 	if err != nil {
 		return uuid.Nil, err
 	}
 	group := uuid.NewSHA1(sc.OrganizationID(), []byte(requestKey))
-	receipt, err := sourcing.Create(ctx, sc, sourcing.Upload{Prediction: sourcing.Prediction{Name: productName, Auto: "garment", Confidence: 100}, Asset: asset.ID, Group: group})
+	sourceName := sanitizeSourceName(productName, productID)
+	receipt, err := sourcing.Create(ctx, sc, sourcing.Upload{Prediction: sourcing.Prediction{Name: sourceName, Auto: "garment", Confidence: 100}, Asset: asset.ID, Group: group})
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -504,7 +500,51 @@ func createSourceExtraction(ctx context.Context, sc *identity.Scope, assetServic
 	if err != nil {
 		return uuid.Nil, err
 	}
-	return creative.CreateExtractionPreparation(ctx, sc, receipt.Item.ID, uuid.UUID(refImage.Bytes), asset.ID, productID, productName, allowDuplicate)
+	return creative.CreateExtractionPreparation(ctx, sc, receipt.Item.ID, uuid.UUID(refImage.Bytes), asset.ID, productID, sourceName, allowDuplicate)
+}
+
+// ensureExtractionAsset 优先复用同幂等键且已就绪的资产，避免重复提取同一图片时触发上传冲突。
+func ensureExtractionAsset(ctx context.Context, sc *identity.Scope, assetService *assets.Service, req assets.UploadRequest, requestKey string, data []byte) (assets.Asset, error) {
+	if existing, ok, err := assetService.FindReadyByRequest(ctx, sc, req, requestKey); err != nil {
+		return assets.Asset{}, err
+	} else if ok {
+		return existing, nil
+	}
+	reserved, err := assetService.Upload(ctx, sc, req, requestKey)
+	if err != nil {
+		return assets.Asset{}, err
+	}
+	if err := putEchoTikAsset(ctx, reserved.UploadURL, req.MimeType, data); err != nil {
+		return assets.Asset{}, err
+	}
+	return assetService.Complete(ctx, sc, reserved.AssetID)
+}
+
+// sanitizeSourceName 清洗商品标题中的路径分隔符与控制字符，满足素材名称校验规则。
+func sanitizeSourceName(productName, fallback string) string {
+	clean := func(value string) string {
+		var b strings.Builder
+		for _, r := range strings.TrimSpace(value) {
+			if r == '/' || r == '\\' || r == ':' || unicode.IsControl(r) {
+				b.WriteRune(' ')
+				continue
+			}
+			b.WriteRune(r)
+		}
+		text := strings.Join(strings.Fields(b.String()), " ")
+		if utf8.RuneCountInString(text) > 255 {
+			runes := []rune(text)
+			text = strings.TrimSpace(string(runes[:255]))
+		}
+		return text
+	}
+	if text := clean(productName); text != "" {
+		return text
+	}
+	if text := clean(fallback); text != "" {
+		return text
+	}
+	return "商品图片"
 }
 
 func putEchoTikAsset(ctx context.Context, uploadURL, mimeType string, data []byte) error {

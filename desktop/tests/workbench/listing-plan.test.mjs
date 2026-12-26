@@ -30,6 +30,32 @@ test('两个白色销售选项不能共用同一编号，主动清空不会被�
  assert.throws(()=>buildAttributes(product,sales,[],choices),/重复/)
  assert.throws(()=>buildSKUMap([{sku:'demo',color_code:'WH',size_code:'M'}],{...choices,size:{values:{M:'31'}}},{},0,1,1),/请核对/)
 })
+test('贴图中断恢复：隔离成员，仅继续原稿未完成步骤，保存完成后清账',async t=>{
+ const {recovery}=require('../../workbench/compose-recovery.cjs')
+ const {createComposition}=require('../../workbench/composition.cjs')
+ const fs=require('node:fs'),path=require('node:path')
+ const directory=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'listing-recover-'))
+ t.after(()=>fs.rmSync(directory,{recursive:true,force:true}))
+ const config={directory,origin:'test',safeStorage:{isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from(s),decryptString:b=>b.toString()}}
+ const member={organization_id:'a',member_id:'b'}
+ const key=randomUUID(),draft={id:key,images:[{asset_id:randomUUID()}]}
+ const job={key,items:[{},{}],draft,name:'sample',progress:40}
+ const store=recovery(config,member)
+ store.save(job)
+ assert.equal(recovery(config,{...member,member_id:'c'}).restore().length,0)
+ const [partial]=recovery(config,member).restore()
+ assert.equal(partial.draft.images.length,1)
+ assert.equal(partial.state,'failed')
+ partial.draft.images.push({asset_id:randomUUID()})
+ store.save(partial)
+ const calls=[],jobs=[]
+ const run=createComposition({signal:new AbortController().signal,allowed:()=>true,recovery:store,api:async(path,method,payload)=>{calls.push([path,method,payload.id]);return {id:key}}},jobs,()=>{})
+ assert.equal(calls.length,0)
+ await run({op:'retry',id:key})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(calls,[['/publication-drafts','POST',key]])
+ assert.equal(store.restore().length,0)
+})
 const colors=['white','black','red','blue','yellow','grey','purple','pink','green','brown']
 const rows=colors.flatMap(color_code=>Array.from({length:7},(_,i)=>({color_code,size_code:String(100+i*10)})))
 const samples={

@@ -129,7 +129,7 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
     } catch { update({device:'offline'}); }
     if (!signal.aborted) timer = setTimeout(tick,heartbeatMs).unref();
   }
-  const source=createSourcing({api,signal,dialogs,storageOrigin,transport,update,allowed,disk,registerAsset});
+  const source=createSourcing({recovery:require('./compose-recovery.cjs').recovery(cacheOptions,user),api,signal,dialogs,storageOrigin,transport,update,allowed,disk,registerAsset});
   return {
     state, presence, assetPreview, registerAsset, source,
     uploadAssetPath(filePath, kind = 'template') {

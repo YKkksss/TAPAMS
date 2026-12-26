@@ -145,6 +145,16 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
 function createComposition(options,jobs,publish){
  const {api,signal,dialogs,allowed,disk}=options
  let running=false
+ const recovery=options.recovery
+ if(recovery&&allowed('confirmSources')&&allowed('assetRead')){
+  jobs.push(...recovery.restore())
+  if(jobs.length)publish()
+ }
+ function checkpoint(task){
+  if(!recovery)return
+  try{recovery.save(task)}
+  catch{task.error='本机恢复记录不可用，请勿退出工作台'}
+ }
  async function read(id,abort){
  if(!uuid.test(id))throw Error('invalid')
  const meta=await api('/assets/'+id,'GET',undefined,{signal:abort})
@@ -188,12 +198,14 @@ function createComposition(options,jobs,publish){
  const asset_id=await save(data,item.kind,stop)
  draft.images.push({slot_id:item.slot.id,asset_id,kind:item.kind,color_code:item.color,transform:{...item.transform,size_chart:item.kind==='detail'&&item.slot.base_asset_id===draft.size_chart?.asset_id}})
  task.progress=Math.floor(draft.images.length*95/items.length)
+ checkpoint(task)
  publish()
  }
  stop.throwIfAborted()
  task.state='savingDraft';publish()
  await api('/publication-drafts','POST',draft)
  task.state='saved';task.progress=100
+ checkpoint(task)
  delete task.items;delete task.draft
  }catch(e){
  task.state=stop.aborted?'cancelled':'failed'
@@ -290,6 +302,7 @@ function createComposition(options,jobs,publish){
  const draft={id:randomUUID(),style_version_id:input.version,template_version_id:pair.template,version_id:pair.design,print_code:design.print_code,title_th:pair.title,description_th:pair.description,product_detail:productDetail,size_chart:sizeChart,colors,images:[]}
  batch.push({key:draft.id,name:design.print_code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})
  }
+ for(const task of batch)checkpoint(task)
  jobs.push(...batch);publish();void drain()
  return {count:batch.length}
  }

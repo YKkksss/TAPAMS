@@ -33,7 +33,8 @@ watch([()=>props.id,visible,attempt,()=>props.original],async ([id,show,,origina
 
 <template>
   <span ref="frame" class="asset-preview">
-    <button v-if="failed" type="button" :title="'重新加载 '+alt" :aria-label="'重新加载 '+alt" @click="attempt++"><RotateCcw/>重试</button>
+    <!-- 预览重试按钮可能嵌套在卡片或详情点击区域内，不应触发外层点击。 -->
+    <button v-if="failed" type="button" :title="'重新加载 '+alt" :aria-label="'重新加载 '+alt" @click.stop.prevent="attempt++"><RotateCcw/>重试</button>
     <img v-else-if="url" :src="url" :alt="alt" @error="failed=true"/>
     <Image v-else :size="20" aria-label="图片加载中"/>
   </span>

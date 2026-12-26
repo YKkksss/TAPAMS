@@ -43,7 +43,8 @@ onUnmounted(()=>observer?.disconnect())
 <template>
   <span ref="frame" class="source-image-preview" :class="{clickable:props.originalOnClick===true&&assetID}" :title="props.originalOnClick===true&&assetID?(original?'点击查看缩略图':'点击查看原图'):undefined" @click="toggleOriginal">
     <AssetPreview v-if="assetID" :id="assetID" :alt="alt" :original="original" />
-    <button v-else-if="failed" type="button" :title="'重新加载 '+alt" :aria-label="'重新加载 '+alt" @click="attempt++;void materialize()"><RotateCcw :size="16"/>重试</button>
+    <!-- 图片组件通常位于商品卡片的可点击区域内，必须阻止事件冒泡，避免重试同时打开详情。 -->
+    <button v-else-if="failed" type="button" :title="'重新加载 '+alt" :aria-label="'重新加载 '+alt" @click.stop.prevent="attempt++;void materialize()"><RotateCcw :size="16"/>重试</button>
     <Image v-else :size="20" aria-label="图片加载中" />
   </span>
 </template>

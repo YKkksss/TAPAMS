@@ -34,6 +34,7 @@ type Settings struct {
 	Seed         int64       `json:"seed"`
 	Transparent  bool        `json:"transparent"`
 	ProductID    string      `json:"product_id,omitempty"`
+	AllowDuplicate bool      `json:"allow_duplicate,omitempty"`
 	SystemPrompt string      `json:"system_prompt,omitempty"`
 }
 
@@ -210,6 +211,50 @@ func CreateExtractionBatch(ctx context.Context, sc *identity.Scope, source, refI
 		return uuid.Nil, err
 	}
 	return created, sc.Audit(ctx, "source.extract_ai", "source", source, []byte(`{"mode":"ai"}`))
+}
+
+// CreateExtractionPreparation 只登记抠图任务，前置图片分析由后台队列异步完成。
+func CreateExtractionPreparation(ctx context.Context, sc *identity.Scope, source, refImageID, asset uuid.UUID, productID, label string, allowDuplicate bool) (uuid.UUID, error) {
+	if source == uuid.Nil || refImageID == uuid.Nil || asset == uuid.Nil || strings.TrimSpace(productID) == "" {
+		return uuid.Nil, Invalid
+	}
+	org, member := sc.OrganizationID(), sc.Account().Member
+	active, succeeded, err := sc.Queries().CreativeExtractionStatus(ctx, org, productID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if active {
+		return uuid.Nil, ErrExtractionInProgress
+	}
+	if succeeded && !allowDuplicate {
+		return uuid.Nil, ErrExtractionAlreadySucceeded
+	}
+	settings := Settings{
+		Key: uuid.New(), ProductID: productID, AllowDuplicate: allowDuplicate,
+		Mode: "extract", Model: "gpt-image-2", Count: 1, Width: 1024, Height: 1024,
+		Strength: 0, Transparent: true, Prompt: DefaultExtractionPrompt,
+	}
+	if prompts, e := sc.Queries().GetCreativePromptSettings(ctx, pg(org)); e == nil {
+		settings.Prompt = prompts.CutoutPrompt
+	} else if !errors.Is(e, pgx.ErrNoRows) {
+		return uuid.Nil, e
+	}
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	digest := sha256.Sum256(raw)
+	input := db.CreativeInput{
+		Source: &source, Label: "AI 抠图 · " + strings.TrimSpace(label), Mode: "analysis",
+		Faces: []db.CreativeFace{{Side: "front", Asset: asset, Reference: &refImageID}},
+	}
+	id := uuid.New()
+	key := "studio:extract:" + source.String() + ":" + uuid.New().String()
+	created, err := sc.Queries().CreateExtractionPreparation(ctx, org, member, id, key, digest[:], raw, input)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return created, sc.Audit(ctx, "source.extract_ai", "source", source, []byte(`{"mode":"queued"}`))
 }
 func complete(mode string, faces []db.CreativeFace) bool {
 	if mode == "pair" {

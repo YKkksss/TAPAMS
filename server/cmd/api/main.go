@@ -51,6 +51,8 @@ func run() error {
 	auth := identity.New(services.Postgres, key)
 	// 只有 API 进程持有凭据解密权限，付费队列与 HTTP 请求生命周期分离。
 	go creative.RunQueue(ctx, services.Postgres, services.Storage, httpapi.StudioProvider)
+	// 抠图前置的单图/正反面识别在独立后台队列执行，避免阻塞提交请求。
+	go httpapi.RunExtractionAnalysisQueue(ctx, services.Postgres, services.Storage, assets.New(services.Storage))
 	server := &http.Server{
 		BaseContext: func(net.Listener) context.Context { return ctx },
 		Addr:        addr, Handler: httpapi.RouterWithTasksAndEventsAndDesignsAndCompliance(services.Ready, auth, assets.New(services.Storage), tasks.New(), events.New(auth), designs.New(services.Storage), compliance.New()),

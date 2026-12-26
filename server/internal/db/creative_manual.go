@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"time"
 )
 
@@ -122,16 +123,79 @@ func (q *Queries) CreateCreative(ctx context.Context, org, member, id uuid.UUID,
 	return id, nil
 }
 
+// CreateExtractionPreparation 先登记抠图任务，布局分析由 API 后台队列异步完成。
+// 分析步骤沿用创作批次，完成后会原地转换为真实生图步骤，任务编号保持不变。
+func (q *Queries) CreateExtractionPreparation(ctx context.Context, org, member, id uuid.UUID, key string, digest []byte, settings []byte, input CreativeInput) (uuid.UUID, error) {
+	tag, err := q.db.Exec(ctx, `INSERT INTO app.batches(id,org_id,kind,request_key,request_hash,created_by,selection,state)
+VALUES($1,$2,'generate',$3,$4,$5,$6,'running') ON CONFLICT(org_id,request_key) DO NOTHING`, id, org, key, digest, member, settings)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		err = q.db.QueryRow(ctx, `SELECT id FROM app.batches WHERE org_id=$1 AND request_key=$2 AND request_hash=$3 AND created_by=$4 AND kind='generate'`, org, key, digest, member).Scan(&id)
+		return id, err
+	}
+	_, err = q.db.Exec(ctx, `INSERT INTO app.steps(id,org_id,batch_id,step_key,kind,executor,state,input)
+VALUES($1,$2,$3,$4,'extract_analysis','cloud','analyzing',$5)`, uuid.New(), org, id, "studio:analysis:"+id.String(), input)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return id, nil
+}
+
+// TakeExtractionAnalysis 领取一个待分析的抠图前置任务。
+func (q *Queries) TakeExtractionAnalysis(ctx context.Context, org uuid.UUID) (CreativeWork, error) {
+	w := CreativeWork{Org: org}
+	err := q.db.QueryRow(ctx, `WITH next AS (
+ SELECT s.id,b.selection,b.created_by FROM app.steps s JOIN app.batches b ON b.org_id=s.org_id AND b.id=s.batch_id
+ WHERE s.org_id=$1 AND s.kind='extract_analysis'
+   AND (s.state='analyzing' OR (s.state='running' AND s.updated_at < now()-interval '15 minutes'))
+ ORDER BY s.created_at,s.id FOR UPDATE OF s SKIP LOCKED LIMIT 1)
+ UPDATE app.steps s SET state='running',updated_at=now(),row_version=s.row_version+1,progress=5
+ FROM next WHERE s.id=next.id AND s.org_id=$1
+ RETURNING s.batch_id,s.id,s.input,s.row_version,next.selection,next.created_by,s.result`, org).Scan(&w.Batch, &w.Step, &w.Input, &w.Epoch, &w.Settings, &w.Member, &w.Probe)
+	return w, err
+}
+
+// PromoteExtractionAnalysis 将分析完成后的面板转换为真实抠图步骤。
+func (q *Queries) PromoteExtractionAnalysis(ctx context.Context, w CreativeWork, input CreativeInput) error {
+	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET kind='generate',state='waiting_external',input=$4,progress=20,last_error=NULL,updated_at=now(),row_version=row_version+1
+WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='extract_analysis' AND state='running'`, w.Org, w.Step, w.Epoch, input)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
+	_, err = q.RefreshBatch(ctx, RefreshBatchParams{OrgID: pgtype.UUID{Bytes: w.Org, Valid: true}, ID: pgtype.UUID{Bytes: w.Batch, Valid: true}})
+	return err
+}
+
+// FailExtractionAnalysis 记录前置分析失败，供任务中心展示可读原因。
+func (q *Queries) FailExtractionAnalysis(ctx context.Context, w CreativeWork, reason string) error {
+	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET state='failed',progress=0,last_error=$4,updated_at=now(),row_version=row_version+1
+WHERE org_id=$1 AND id=$2 AND row_version=$3 AND kind='extract_analysis' AND state='running'`, w.Org, w.Step, w.Epoch, reason)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
+	_, err = q.RefreshBatch(ctx, RefreshBatchParams{OrgID: pgtype.UUID{Bytes: w.Org, Valid: true}, ID: pgtype.UUID{Bytes: w.Batch, Valid: true}})
+	return err
+}
+
 // CreativeExtractionStatus 返回某个 EchoTik 商品的抠图任务状态。
 // 处理中优先于成功，避免用户在已有任务尚未结束时再次提交。
 func (q *Queries) CreativeExtractionStatus(ctx context.Context, org uuid.UUID, productID string) (active, succeeded bool, err error) {
 	err = q.db.QueryRow(ctx, `
 SELECT
-  COALESCE(bool_or(s.state IN ('created','queued','running','waiting_external','waiting_device','uncertain')),false),
+  COALESCE(bool_or(s.state IN ('created','queued','analyzing','running','waiting_external','waiting_device','uncertain')),false),
   COALESCE(bool_or(s.state='succeeded'),false)
 FROM app.batches b
 JOIN app.steps s ON s.org_id=b.org_id AND s.batch_id=b.id
 WHERE b.org_id=$1 AND b.kind='generate' AND b.selection->>'mode'='extract'
+  AND s.kind IN ('extract_analysis','generate')
   AND b.selection->>'product_id'=$2`, org, productID).Scan(&active, &succeeded)
 	return
 }

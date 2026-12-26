@@ -504,11 +504,7 @@ func createSourceExtraction(ctx context.Context, sc *identity.Scope, assetServic
 	if err != nil {
 		return uuid.Nil, err
 	}
-	panels, err := prepareExtractionPanels(ctx, sc, assetService, receipt.Item.ID, asset.ID, data, mimeType, productID)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	return creative.CreateExtractionBatch(ctx, sc, receipt.Item.ID, uuid.UUID(refImage.Bytes), productID, allowDuplicate, panels)
+	return creative.CreateExtractionPreparation(ctx, sc, receipt.Item.ID, uuid.UUID(refImage.Bytes), asset.ID, productID, productName, allowDuplicate)
 }
 
 func putEchoTikAsset(ctx context.Context, uploadURL, mimeType string, data []byte) error {

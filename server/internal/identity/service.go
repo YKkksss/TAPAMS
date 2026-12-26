@@ -108,6 +108,12 @@ type Scope struct {
 	request string
 }
 
+// NewBackgroundScope 为服务端持久化后台任务创建组织作用域。
+// 调用方必须先在同一数据库事务中绑定组织，不能把它用于用户请求鉴权。
+func NewBackgroundScope(q *db.Queries, org, member uuid.UUID) *Scope {
+	return &Scope{q: q, user: Account{Org: org, Member: member}}
+}
+
 func (s *Service) within(ctx context.Context, kind, raw, request, op string, fn func(*Scope) error) error {
 	v, err := s.key.parse(kind, raw)
 	if err != nil {

@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestBuildPlacementUsesGarmentRelativeCoordinates(t *testing.T) {
+func TestBuildPlacementUsesWholeImageNormalizedQuad(t *testing.T) {
 	placement, err := buildPlacement(analysisPanel{
 		Surface:     "front",
 		PanelBBox:   []float64{0, 0, 1, 1},
@@ -23,18 +23,24 @@ func TestBuildPlacementUsesGarmentRelativeCoordinates(t *testing.T) {
 		t.Fatal(err)
 	}
 	var value struct {
-		Available       bool               `json:"available"`
-		GarmentRelative map[string]float64 `json:"garment_relative"`
-		CoordinateSpace string             `json:"coordinate_space"`
+		Available      bool `json:"available"`
+		NormalizedQuad []struct {
+			X float64 `json:"x"`
+			Y float64 `json:"y"`
+		} `json:"normalized_quad"`
+		CoordinateSpace string `json:"coordinate_space"`
 	}
 	if err := json.Unmarshal(placement, &value); err != nil {
 		t.Fatal(err)
 	}
-	if !value.Available || value.CoordinateSpace != "garment_relative" {
-		t.Fatalf("定位数据未标记为衣服坐标: %+v", value)
+	if !value.Available || value.CoordinateSpace != "image_normalized" || len(value.NormalizedQuad) != 4 {
+		t.Fatalf("定位数据未标记为整图四点坐标: %+v", value)
 	}
-	if math.Abs(value.GarmentRelative["x"]-0.2) > 1e-9 || math.Abs(value.GarmentRelative["y"]-0.25) > 1e-9 || math.Abs(value.GarmentRelative["width"]-0.5) > 1e-9 || math.Abs(value.GarmentRelative["height"]-0.5) > 1e-9 {
-		t.Fatalf("衣服内部坐标计算错误: %+v", value.GarmentRelative)
+	want := [4][2]float64{{0.2, 0.35}, {0.45, 0.35}, {0.45, 0.65}, {0.2, 0.65}}
+	for index, point := range value.NormalizedQuad {
+		if math.Abs(point.X-want[index][0]) > 1e-9 || math.Abs(point.Y-want[index][1]) > 1e-9 {
+			t.Fatalf("整图四点坐标计算错误: %+v", value.NormalizedQuad)
+		}
 	}
 }
 

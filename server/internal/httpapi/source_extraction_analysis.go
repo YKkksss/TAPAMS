@@ -224,16 +224,21 @@ func buildPlacement(panel analysisPanel, layout, surface string) (json.RawMessag
 		"garment_bbox":         panel.GarmentBBox,
 		"print_bbox":           panel.PrintBBox,
 		"confidence":           panel.Confidence,
-		"coordinate_space":     "garment_relative",
+		"coordinate_space":     "image_normalized",
 	}
 	if panel.PrintBBox != nil {
-		g, p := panel.GarmentBBox, panel.PrintBBox
-		placement["garment_relative"] = map[string]float64{
-			"x":      clamp((p[0] - g[0]) / g[2]),
-			"y":      clamp((p[1] - g[1]) / g[3]),
-			"width":  clamp(p[2] / g[2]),
-			"height": clamp(p[3] / g[3]),
+		p, panelBox := panel.PrintBBox, panel.PanelBBox
+		x := clamp(panelBox[0] + p[0]*panelBox[2])
+		y := clamp(panelBox[1] + p[1]*panelBox[3])
+		right := clamp(panelBox[0] + (p[0]+p[2])*panelBox[2])
+		bottom := clamp(panelBox[1] + (p[1]+p[3])*panelBox[3])
+		placement["normalized_quad"] = []map[string]float64{
+			{"x": x, "y": y},
+			{"x": right, "y": y},
+			{"x": right, "y": bottom},
+			{"x": x, "y": bottom},
 		}
+		placement["rotation_deg"] = 0
 	}
 	raw, err := json.Marshal(placement)
 	return raw, err

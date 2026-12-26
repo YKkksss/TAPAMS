@@ -507,14 +507,12 @@ test('AC02 合成衣身正面 extract 真实产出透明候选，保留位置与
     assert.equal(entry.crop.length, 4);
     assert.notDeepEqual(entry.crop, [0, 0, 360, 480], '裁框不能是整张衣身');
     assert.ok(entry.source_placement, '照片提取必须保留 source_placement');
-    for (const key of ['x', 'y', 'width', 'height']) {
-      assert.equal(typeof entry.source_placement[key], 'number');
-      assert.ok(Number.isFinite(entry.source_placement[key]));
+    assert.equal(entry.source_placement.coordinate_space, 'image_normalized');
+    assert.equal(entry.source_placement.normalized_quad.length, 4);
+    for (const point of entry.source_placement.normalized_quad) {
+      assert.ok(Number.isFinite(point.x) && point.x >= 0 && point.x <= 1);
+      assert.ok(Number.isFinite(point.y) && point.y >= 0 && point.y <= 1);
     }
-    assert.ok(entry.source_placement.x >= 0 && entry.source_placement.x < 1);
-    assert.ok(entry.source_placement.y >= 0 && entry.source_placement.y < 1);
-    assert.ok(entry.source_placement.width > 0 && entry.source_placement.width < 1);
-    assert.ok(entry.source_placement.height > 0 && entry.source_placement.height < 1);
     assert.equal(entry.source_placement.rotation_deg, 0);
 
     const ref = entry.print;

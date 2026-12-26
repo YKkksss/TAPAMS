@@ -6,7 +6,7 @@ import (
 )
 
 func TestClonePlacementSnapshotIsIndependent(t *testing.T) {
-	original := json.RawMessage(`{"placement_binding_id":"old","source_id":"source","garment_relative":{"x":0.2,"y":0.3,"width":0.4,"height":0.5}}`)
+	original := json.RawMessage(`{"placement_binding_id":"old","source_id":"source","coordinate_space":"image_normalized","normalized_quad":[{"x":0.2,"y":0.3},{"x":0.6,"y":0.3},{"x":0.6,"y":0.8},{"x":0.2,"y":0.8}]}`)
 	cloned := clonePlacementSnapshot(original)
 	var value map[string]interface{}
 	if err := json.Unmarshal(cloned, &value); err != nil {

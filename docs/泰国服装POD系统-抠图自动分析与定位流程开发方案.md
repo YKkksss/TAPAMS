@@ -92,7 +92,7 @@
 
 ### 5.1 AI 裂变的定位快照
 
-基于已提取印花进行 AI 裂变时，系统复制 `garment_relative`、透明边界和面别等定位数据，生成新的 `placement_binding_id`，并以 `placement_mode=inherited_snapshot` 标记。裂变结果会创建独立的本地来源记录，不复用原印花的 `source_id`、参考图 ID 或绑定关系；原印花被删除或归档后，裂变结果仍可独立贴图。
+基于已提取印花进行 AI 裂变时，系统复制 `image_normalized` 下的 `normalized_quad` 四点、透明边界和面别等定位数据，生成新的 `placement_binding_id`，并以 `placement_mode=inherited_snapshot` 标记。裂变结果会创建独立的本地来源记录，不复用原印花的 `source_id`、参考图 ID 或绑定关系；原印花被删除或归档后，裂变结果仍可独立贴图。
 
 ### 阶段一：前端发起任务
 

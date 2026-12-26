@@ -10,7 +10,7 @@ const emit=defineEmits<{create:[ids:string[]];batch:[id:string];compose:[ids:str
 const source=window.pod.source
 const message=ref(''),error=ref(''),saving=ref(false),deleting=ref(false)
 const jobs=computed(()=>props.profile.runtime.imports||[])
-const layout=ref<'grid'|'list'>('grid'),size=ref(238)
+const layout=ref<'grid'|'list'>('grid'),size=ref(270)
 const labels:Record<string,string>={candidate:'待终审',draft:'待终审',approved:'已通过',rejected:'已驳回'}
 const origins:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取',ai_extraction:'商品提取'}
 const printTypes:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取'}
@@ -235,11 +235,17 @@ function objectValue(value:unknown):Record<string,unknown>|undefined{
   return value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined
 }
 const relativePlacement=computed<RelativePlacement|undefined>(()=>{
-  const raw=objectValue(currentFace.value?.placement?.garment_relative)
-  if(!raw)return
-  const values=['x','y','width','height'].map(key=>Number(raw[key]))
-  if(values.some(value=>!Number.isFinite(value)))return
-  return {x:values[0],y:values[1],width:values[2],height:values[3]}
+  const placement=objectValue(currentFace.value?.placement)
+  const points=placement?.normalized_quad
+  if(!Array.isArray(points)||points.length!==4)return
+  const values=points.map(point=>{
+    const value=objectValue(point)
+    return value?{x:Number(value.x),y:Number(value.y)}:null
+  })
+  if(values.some(value=>!value||!Number.isFinite(value.x)||!Number.isFinite(value.y)))return
+  const xs=values.map(value=>value!.x),ys=values.map(value=>value!.y)
+  const left=Math.min(...xs),top=Math.min(...ys),right=Math.max(...xs),bottom=Math.max(...ys)
+  return {x:left,y:top,width:right-left,height:bottom-top}
 })
 const placementMode=computed(()=>{
   const mode=currentFace.value?.placement?.placement_mode
@@ -357,7 +363,7 @@ onUnmounted(()=>{
         :selected="chosen.includes(d.version_id)" @select="toggle(d)" @open="open(d,$event)">
         <template #status><span class="badge" :class="d.state">{{labels[d.state]}}</span></template>
         <template v-if="d.state!=='rejected'" #tools>
-          <button title="AI 裂变" aria-label="AI 裂变" @click="emit('create',[d.version_id])"><Sparkles/></button>
+          <button title="裂变印花" aria-label="裂变印花" @click="emit('create',[d.version_id])"><Sparkles/></button>
         </template>
         <template #menu>
           <div class="more" @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (menu='')">
@@ -386,14 +392,15 @@ onUnmounted(()=>{
           <template v-else-if="numbered(d)">
              <button v-if="canCompose(d)" class="primary" @click="emit('compose',[d.version_id])"><Layers/>组合贴图</button>
              <span v-else class="blocked-use">商品提取不可用于组合</span>
+             <button class="outline" title="直接裂变当前印花" @click="emit('create',[d.version_id])"><Sparkles/>裂变印花</button>
             <button v-if="canDownload" class="outline" title="下载原图" aria-label="下载原图" :disabled="picking||download?.state==='downloading'" @click="savePrints([d.version_id])"><Download/></button>
           </template>
           <template v-else>
             <button class="outline" @click="open(d)"><Info/>{{d.state==='rejected'?'查看原因':'查看详情'}}</button>
             <button v-if="d.state==='rejected'&&d.origin==='extracted'" title="重新提取" @click="retryDesign(d)"><RotateCcw/>重新提取</button>
             <a v-else-if="d.state==='rejected'&&d.origin==='generated'" href="#/studio">重新创作</a>
-            <button v-else-if="d.state==='rejected'" @click="uploadPrint">重新上传</button>
-            <button v-else @click="emit('create',[d.version_id])"><Sparkles/>AI 裂变</button>
+               <button v-else-if="d.state==='rejected'" @click="uploadPrint">重新上传</button>
+             <button v-else @click="emit('create',[d.version_id])"><Sparkles/>裂变印花</button>
           </template>
         </template>
       </MediaCard>
@@ -441,10 +448,10 @@ onUnmounted(()=>{
             <div v-if="relativePlacement" class="placement-panel">
               <div class="placement-head"><span>{{placementMode}}</span><small>置信度 {{placementConfidence}}</small></div>
               <dl>
-                <dt>相对衣服位置</dt><dd>左 {{percent(relativePlacement.x)}} · 上 {{percent(relativePlacement.y)}}</dd>
-                <dt>相对衣服比例</dt><dd>宽 {{percent(relativePlacement.width)}} · 高 {{percent(relativePlacement.height)}}</dd>
-              </dl>
-              <small class="muted">后续贴图按这份定位快照换算模板尺寸，原印花删除不会影响此结果。</small>
+                 <dt>整图归一化位置</dt><dd>左 {{percent(relativePlacement.x)}} · 上 {{percent(relativePlacement.y)}}</dd>
+                 <dt>整图归一化比例</dt><dd>宽 {{percent(relativePlacement.width)}} · 高 {{percent(relativePlacement.height)}}</dd>
+               </dl>
+               <small class="muted">四点顺序为左上、右上、右下、左下；后续贴图按整张原图定位快照换算，原印花删除不会影响此结果。</small>
             </div>
             <small v-else class="muted">暂无可用的原图定位数据</small>
             <h4><ShieldCheck/>审核记录</h4>
@@ -502,7 +509,7 @@ select,.search {color:inherit;font:inherit}
 .batch {position:sticky;top:6px;z-index:5;padding:6px 10px 6px 15px;background:var(--panel);border:1px solid var(--accent);border-radius:8px;margin-bottom:14px;box-shadow:0 4px 18px #0002}
 .batch strong,a,.print-code,.facts button {color:var(--accent)}
 .batch button:last-child {margin-left:auto}
-.collection {display:grid;gap:16px;align-items:stretch}
+.collection {display:grid;gap:16px;align-items:start}
 .collection.grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--size)),1fr))}
 .collection.list {gap:8px;grid-template-columns:minmax(0,1fr)}
 .badge {color:#ffcf79;background:#201c14eb;padding:4px 8px;border-radius:5px;font-size:12px;font-weight:550;gap:5px}
@@ -514,14 +521,15 @@ select,.search {color:inherit;font:inherit}
 time:before {content:'·';margin-right:8px}
 .more {position:relative}
 .more>button {width:26px;height:26px;padding:0;color:var(--muted)}
-.menu {position:absolute;right:0;bottom:100%;z-index:3;display:grid;padding:5px;min-width:134px;background:var(--cockpit-bg);border:1px solid var(--line);border-radius:7px;box-shadow:0 6px 20px #0004}
-.menu button {justify-content:flex-start}
+.menu {position:absolute;right:0;bottom:100%;z-index:3;display:grid;padding:5px;min-width:156px;background:var(--cockpit-bg);border:1px solid var(--line);border-radius:7px;box-shadow:0 6px 20px #0004}
+.menu button {width:100%;box-sizing:border-box;justify-content:flex-start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .print-code {max-width:100%;height:22px;padding:0;font-variant-numeric:tabular-nums}
 .print-code span,.reason {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .reason {color:var(--cockpit-danger);margin:0;font-size:12px;line-height:22px}
-.design-card :deep(.card-actions) {flex-wrap:wrap}
+.design-card :deep(.card-actions) {flex-wrap:nowrap}
 .design-card :deep(.card-actions button) {font-size:13px;height:33px;padding:0 10px}
 .design-card :deep(.card-actions button:first-child) {flex:1}
+.design-card :deep(.card-actions .blocked-use) {flex:1;min-width:0;text-align:center}
 .design-card :deep(.card-actions a) {padding:0 6px}
 .empty {border:0;color:var(--muted)}
 [role=status],[role=alert],.policy-warning {margin:0 0 14px}
@@ -531,6 +539,7 @@ dialog::backdrop {background:#0009;backdrop-filter:blur(5px)}
 .title {justify-content:space-between;margin-bottom:16px}
 .title h2 {font-size:17px;margin:0}
 .title button {width:32px;padding:0}
+.title .menu button {width:100%;height:35px;padding:0 10px;justify-content:flex-start}
 .design-actions {display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
 .reject-dialog {width:min(440px,95%);overflow-wrap:anywhere}
 .reject-dialog label {display:block;margin:16px 0 8px}
@@ -563,5 +572,6 @@ dialog::backdrop {background:#0009;backdrop-filter:blur(5px)}
  .detail-body {grid-template-columns:minmax(0,1fr)}
  .canvas {height:40vh}
  .canvas:not(.zoom) img {max-height:40vh}
+ .design-card :deep(.card-actions) {flex-wrap:wrap}
 }
 </style>

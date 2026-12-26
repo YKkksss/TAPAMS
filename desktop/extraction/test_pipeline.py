@@ -51,6 +51,17 @@ class TestExtraction(unittest.TestCase):
         row = g["inputs"][0]
         self.assertEqual(g["selected"], ["01-front"])
         self.assertIsNotNone(row["source_placement"])
+        placement = row["source_placement"]
+        self.assertEqual(placement["coordinate_space"], "image_normalized")
+        self.assertEqual(len(placement["normalized_quad"]), 4)
+        points = placement["normalized_quad"]
+        self.assertLess(points[0]["x"], points[1]["x"])
+        self.assertLess(points[0]["y"], points[2]["y"])
+        for point in points:
+            self.assertGreaterEqual(point["x"], 0)
+            self.assertLessEqual(point["x"], 1)
+            self.assertGreaterEqual(point["y"], 0)
+            self.assertLessEqual(point["y"], 1)
         mask = np.asarray(Image.open(self.out / "01-front" / "mask.png"))
         x, y, r, b = row["crop"]
         actual = np.zeros((480, 360), bool)

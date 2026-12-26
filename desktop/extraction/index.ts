@@ -40,7 +40,7 @@ type Report = {
     selected: string[];
     reasons: string[];
     inputs: {index:number; asset_id:string; side:Side|'unknown'; directory?:string;
-      crop?:Rect; source_placement?:Record<string, number>|null; issues?:string[]}[];
+      crop?:Rect; source_placement?:Record<string, unknown>|null; issues?:string[]}[];
   }[];
 };
 

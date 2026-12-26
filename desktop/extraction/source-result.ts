@@ -86,7 +86,7 @@ export type SourceResultEntry = {
   reasons: string[];
   directory: string | null;
   crop: Rect | null;
-  source_placement: Record<string, number> | null;
+  source_placement: Record<string, unknown> | null;
   issues: string[];
   print: ResultFileRef | null;
 };
@@ -184,7 +184,7 @@ type RawInputRow = {
   sha256: string | null;
   directory: string | null;
   crop: Rect | null;
-  source_placement: Record<string, number> | null;
+  source_placement: Record<string, unknown> | null;
   issues: string[];
   reject: string | null;
   png_sha256: string | null;
@@ -228,14 +228,16 @@ function readRect(value: unknown): Rect | null {
   return [value[0], value[1], value[2], value[3]];
 }
 
-function readPlacement(value: unknown): Record<string, number> | null {
+function readPlacement(value: unknown): Record<string, unknown> | null {
   if (!isRecord(value)) return null;
-  const result: Record<string, number> = {};
-  for (const [key, number] of Object.entries(value)) {
-    if (typeof number !== 'number' || !Number.isFinite(number)) return null;
-    result[key] = number;
-  }
-  return result;
+  const valid = (entry: unknown): boolean => {
+    if (typeof entry === 'number') return Number.isFinite(entry);
+    if (entry === null || typeof entry === 'string' || typeof entry === 'boolean') return true;
+    if (Array.isArray(entry)) return entry.every(valid);
+    if (isRecord(entry)) return Object.values(entry).every(valid);
+    return false;
+  };
+  return valid(value) ? value : null;
 }
 
 function readReadyJob(sourceJob: ReadySourceJob): ParsedJob {

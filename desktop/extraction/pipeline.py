@@ -188,18 +188,19 @@ def prepare(path, item, idx, mode):
     return rows
 
 
-def placement(ref, extent):
-    if ref is None:
-        return None
-    x, y, r, b = ref
+def placement(image_size, extent):
+    image_width, image_height = image_size
     i, j, k, l = extent
-    if not (x <= i < k <= r and y <= j < l <= b):
+    if not (0 <= i < k <= image_width and 0 <= j < l <= image_height):
         return None
     return {
-        "x": (i - x) / (r - x),
-        "y": (j - y) / (b - y),
-        "width": (k - i) / (r - x),
-        "height": (l - j) / (b - y),
+        "coordinate_space": "image_normalized",
+        "normalized_quad": [
+            {"x": i / image_width, "y": j / image_height},
+            {"x": k / image_width, "y": j / image_height},
+            {"x": k / image_width, "y": l / image_height},
+            {"x": i / image_width, "y": l / image_height},
+        ],
         "rotation_deg": 0,
     }
 
@@ -255,7 +256,7 @@ def process(row, path, item, job, model):
         extent = [crop[0] + i, crop[1] + j, crop[0] + k, crop[1] + l]
     else:
         extent = crop
-    pos = placement(row["body"], extent)
+    pos = None if row["kind"] == "artwork" else placement(row["image_size"], extent)
     if row["kind"] == "photo" and pos is None:
         warnings.append("body_unresolved")
     if row["side"] == "unknown" or row.get("inferred_side"):

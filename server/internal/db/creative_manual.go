@@ -310,18 +310,21 @@ func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uu
 	if err = q.db.QueryRow(ctx, `SELECT selection->>'mode'='extract' FROM app.batches WHERE org_id=$1 AND id=$2`, org, batch).Scan(&extracted); err != nil {
 		return uuid.Nil, err
 	}
-	if in.Source == nil {
-		source := uuid.New()
-		origin := "studio"
-		if extracted {
-			origin = "ai_extraction"
-		}
-		_, err = q.db.Exec(ctx, `INSERT INTO app.source_items(id,org_id,channel,source_key,batch_id,route,captured_at,metadata,category) VALUES($1,$2,'upload',$3,$4,'generate',now(),jsonb_build_object('origin',$5::text),'print')`, source, org, "studio:"+step.String(), batch, origin)
-		if err != nil {
-			return uuid.Nil, err
-		}
-		in.Source = &source
+	// 每次采纳都创建自己的来源记录。AI 裂变结果只携带定位快照，不复用
+	// 原印花的 source_id、reference_image_id 或绑定 ID，原印花删除/归档后不影响它。
+	source := uuid.New()
+	metadata := []byte(`{"origin":"studio"}`)
+	if extracted {
+		metadata = []byte(`{"origin":"ai_extraction"}`)
+	} else {
+		metadata = []byte(`{"origin":"studio","placement_mode":"inherited_snapshot"}`)
+		in.Version = nil
 	}
+	_, err = q.db.Exec(ctx, `INSERT INTO app.source_items(id,org_id,channel,source_key,batch_id,route,captured_at,metadata,category) VALUES($1,$2,'upload',$3,$4,'generate',now(),$5::jsonb,'print')`, source, org, "studio:"+step.String(), batch, metadata)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	in.Source = &source
 	version, design := uuid.New(), uuid.New()
 	label := "AI 创作 · "
 	designOrigin := "generated"
@@ -338,12 +341,43 @@ func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uu
 		return uuid.Nil, err
 	}
 	for _, f := range out.Faces {
+		placement := f.Placement
+		reference := f.Reference
+		quality := map[string]interface{}{"batch_id": batch, "slot": in.Slot}
+		if !extracted {
+			placement = clonePlacementSnapshot(placement)
+			reference = nil
+			quality["placement_mode"] = "inherited_snapshot"
+		}
 		_, err = q.db.Exec(ctx, `INSERT INTO app.design_faces(id,org_id,design_version_id,side,art_asset_id,reference_image_id,placement,quality)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, uuid.New(), org, version, f.Side, f.Asset, f.Reference, f.Placement, map[string]interface{}{"batch_id": batch, "parent_version_id": in.Version, "slot": in.Slot})
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, uuid.New(), org, version, f.Side, f.Asset, reference, placement, quality)
 		if err != nil {
 			return uuid.Nil, err
 		}
 	}
 	_, err = q.db.Exec(ctx, `UPDATE app.steps SET result=jsonb_set(result,'{version_id}',to_jsonb($3::uuid)),updated_at=now(),row_version=row_version+1 WHERE org_id=$1 AND id=$2`, org, step, version)
 	return version, err
+}
+
+// clonePlacementSnapshot 深复制定位数据，并为裂变结果生成新的绑定 ID。
+// 只复制可用于贴图的定位信息，不保留原印花的关系标识。
+func clonePlacementSnapshot(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || string(raw) == "null" {
+		return raw
+	}
+	var value map[string]interface{}
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return append(json.RawMessage(nil), raw...)
+	}
+	delete(value, "source_id")
+	delete(value, "source_image_id")
+	delete(value, "parent_version_id")
+	value["placement_binding_id"] = uuid.NewString()
+	value["placement_mode"] = "inherited_snapshot"
+	value["snapshot_copied_at"] = time.Now().UTC().Format(time.RFC3339Nano)
+	cloned, err := json.Marshal(value)
+	if err != nil {
+		return append(json.RawMessage(nil), raw...)
+	}
+	return cloned
 }

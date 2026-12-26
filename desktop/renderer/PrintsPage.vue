@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
-import {UploadCloud,Image as Picture,RefreshCw,X,RotateCcw,Check,Copy,Download,Search,LayoutGrid,List,Layers,Sparkles,Ellipsis,GitBranch,ArrowUpLeft,Info,ZoomIn,ZoomOut,ShieldCheck,CheckCheck,Trash2} from '@lucide/vue'
+import {UploadCloud,Image as Picture,RefreshCw,X,RotateCcw,Check,Copy,Download,Search,LayoutGrid,List,Layers,Sparkles,Ellipsis,GitBranch,ArrowUpLeft,Info,ZoomIn,ZoomOut,ShieldCheck,CheckCheck,Trash2,MapPin} from '@lucide/vue'
 import type {Batch,Design,Profile} from './model'
 import MediaCard from './MediaCard.vue'
 
@@ -230,6 +230,26 @@ async function uploadPrint(){
 const detail=ref<HTMLDialogElement>(),inspected=ref<Design>()
 const side=ref(0),zoom=ref(false),original=ref(''),imageError=ref(false)
 const currentFace=computed(()=>inspected.value?.faces[side.value])
+type RelativePlacement={x:number;y:number;width:number;height:number}
+function objectValue(value:unknown):Record<string,unknown>|undefined{
+  return value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined
+}
+const relativePlacement=computed<RelativePlacement|undefined>(()=>{
+  const raw=objectValue(currentFace.value?.placement?.garment_relative)
+  if(!raw)return
+  const values=['x','y','width','height'].map(key=>Number(raw[key]))
+  if(values.some(value=>!Number.isFinite(value)))return
+  return {x:values[0],y:values[1],width:values[2],height:values[3]}
+})
+const placementMode=computed(()=>{
+  const mode=currentFace.value?.placement?.placement_mode
+  return mode==='inherited_snapshot'?'继承快照（独立保存）':mode?'AI 自动分析':'AI 自动分析'
+})
+const placementConfidence=computed(()=>{
+  const value=Number(currentFace.value?.placement?.confidence)
+  return Number.isFinite(value)?`${Math.round(value*100)}%`:'—'
+})
+const percent=(value:number)=>`${Math.round(value*100)}%`
 const children=computed(()=>designs.value.filter(d=>parentOf(d)===inspected.value?.version_id))
 const parent=computed(()=>inspected.value&&designs.value.find(d=>d.version_id===parentOf(inspected.value!)))
 let request=0
@@ -417,6 +437,16 @@ onUnmounted(()=>{
               <dt>入库时间</dt><dd>{{new Date(inspected.created_at).toLocaleString()}}</dd>
               <dt>版本</dt><dd>v{{inspected.version_no||1}}</dd>
             </dl>
+            <h4><MapPin/>原图定位</h4>
+            <div v-if="relativePlacement" class="placement-panel">
+              <div class="placement-head"><span>{{placementMode}}</span><small>置信度 {{placementConfidence}}</small></div>
+              <dl>
+                <dt>相对衣服位置</dt><dd>左 {{percent(relativePlacement.x)}} · 上 {{percent(relativePlacement.y)}}</dd>
+                <dt>相对衣服比例</dt><dd>宽 {{percent(relativePlacement.width)}} · 高 {{percent(relativePlacement.height)}}</dd>
+              </dl>
+              <small class="muted">后续贴图按这份定位快照换算模板尺寸，原印花删除不会影响此结果。</small>
+            </div>
+            <small v-else class="muted">暂无可用的原图定位数据</small>
             <h4><ShieldCheck/>审核记录</h4>
             <dl>
               <dt>人工终审</dt><dd>{{labels[inspected.state]}}</dd>
@@ -518,6 +548,11 @@ dialog::backdrop {background:#0009;backdrop-filter:blur(5px)}
 .facts dt,.facts small {color:var(--muted)}
 .facts h4 {border-top:1px solid var(--line);margin:16px 0 8px;padding-top:14px}
 .facts svg {width:16px;height:16px}
+.placement-panel {border:1px solid var(--line);border-radius:6px;padding:10px;background:color-mix(in srgb,var(--cockpit-input) 72%,transparent)}
+.placement-head {display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--accent);font-weight:600}
+.placement-head small {font-weight:400}
+.placement-panel dl {margin-top:9px}
+.placement-panel .muted {display:block;margin-top:8px;line-height:1.5}
 .facts>button {white-space:normal;max-width:100%;height:auto;padding:6px 0}
 .detail-actions {display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
 @container library (max-width:740px) {

@@ -185,6 +185,15 @@ const materialSaveError = ref('')
 const materialKind = ref<ProductMaterialKind>('model')
 const materialSide = ref<'front' | 'back' | 'pair' | 'unknown'>('unknown')
 const materialColor = ref('')
+type MaterialEditDraft = {
+  index: number
+  file_name: string
+  kind: ProductMaterialKind
+  side: 'front' | 'back' | 'pair' | 'unknown'
+  color_code: string
+  processing: 'print' | 'original' | 'pending'
+}
+const materialEdit = ref<MaterialEditDraft | null>(null)
 const miaoshouConfigText = ref('')
 const miaoshouMetadata = ref<MiaoshouCategoryMetadata | null>(null)
 const miaoshouMetadataBusy = ref(false)
@@ -501,18 +510,45 @@ async function uploadProductMaterials(event: Event): Promise<void> {
   }
 }
 
-async function updateMaterial(index: number, field: 'kind' | 'color_code' | 'side' | 'processing', value: string): Promise<void> {
-  const materials = materialListForEdit()
-  const item = materials[index]
+function openMaterialEditor(index: number): void {
+  const item = productMaterials.value[index]
   if (!item) return
-  if (field === 'kind' && ['model', 'blank', 'size', 'detail'].includes(value)) item.kind = value as ProductMaterialKind
-  else if (field === 'side' && ['front', 'back', 'pair', 'unknown'].includes(value)) item.side = value as ProductMaterial['side']
-  else if (field === 'processing' && ['print', 'original', 'pending'].includes(value)) item.processing = value as ProductMaterial['processing']
-  else if (field === 'color_code') {
-    if (value.trim()) item.color_code = value.trim()
-    else delete item.color_code
+  materialEdit.value = {
+    index,
+    file_name: item.file_name,
+    kind: item.kind,
+    side: item.side || 'unknown',
+    color_code: item.color_code || '',
+    processing: item.processing || 'pending',
   }
-  await saveMaterialList(materials)
+}
+
+function closeMaterialEditor(): void {
+  if (materialSaveState.value === 'saving') return
+  materialEdit.value = null
+}
+
+async function saveMaterialEdit(): Promise<void> {
+  const edit = materialEdit.value
+  if (!edit) return
+  const materials = materialListForEdit()
+  const item = materials[edit.index]
+  if (!item) {
+    materialEdit.value = null
+    return
+  }
+  const fileName = edit.file_name.trim()
+  if (!fileName) {
+    materialSaveError.value = '图片名称不能为空。'
+    return
+  }
+  item.file_name = fileName
+  item.kind = edit.kind
+  item.side = edit.side
+  item.processing = edit.processing
+  if (edit.color_code.trim()) item.color_code = edit.color_code.trim()
+  else delete item.color_code
+  if (await saveMaterialList(materials)) materialEdit.value = null
 }
 
 async function removeMaterial(index: number): Promise<void> {
@@ -1765,17 +1801,8 @@ function variantDraftSummary(): string {
                   <AssetPreview :id="asset.asset_id" :alt="`${materialKindLabel(asset.kind)} ${asset.file_name}`" />
                   <div><strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong><small>{{ asset.file_name }} · {{ asset.side === 'front' ? '正面' : asset.side === 'back' ? '背面' : asset.side === 'pair' ? '正背同框' : '未指定面别' }} · {{ asset.processing === 'original' ? '原样保留' : asset.processing === 'print' ? '需要贴图' : '待确认' }}</small></div>
                   <div class="asset-library-card-actions">
-                     <select :value="asset.kind" :aria-label="`${asset.file_name} 素材类型`" @change="updateMaterial(productMaterials.findIndex(item => item.asset_id===asset.asset_id), 'kind', inputValue($event))">
-                      <option value="model">模特图</option><option value="blank">光板图</option><option value="size">尺码图</option><option value="detail">详情图</option>
-                    </select>
-                     <select :value="asset.side || 'unknown'" :aria-label="`${asset.file_name} 素材面别`" @change="updateMaterial(productMaterials.findIndex(item => item.asset_id===asset.asset_id), 'side', inputValue($event))">
-                      <option value="unknown">未指定面别</option><option value="front">正面</option><option value="back">背面</option><option value="pair">正背同框</option>
-                    </select>
-                     <input :value="asset.color_code || ''" :aria-label="`${asset.file_name} 颜色编码`" placeholder="颜色编码" @change="updateMaterial(productMaterials.findIndex(item => item.asset_id===asset.asset_id), 'color_code', inputValue($event))" />
-                     <select :value="asset.processing || 'pending'" :aria-label="`${asset.file_name} 处理方式`" @change="updateMaterial(productMaterials.findIndex(item => item.asset_id===asset.asset_id), 'processing', inputValue($event))">
-                      <option value="pending">待确认</option><option value="print">需要贴图</option><option value="original">原样保留</option>
-                    </select>
-                     <button type="button" class="icon-button" title="移除商品素材" :aria-label="`移除 ${asset.file_name}`" @click="removeMaterial(productMaterials.findIndex(item => item.asset_id===asset.asset_id))"><Trash2/></button>
+                    <button type="button" class="material-card-action" @click="openMaterialEditor(productMaterials.findIndex(item => item.asset_id===asset.asset_id))"><Pencil :size="15"/>编辑</button>
+                    <button type="button" class="material-card-action danger" @click="removeMaterial(productMaterials.findIndex(item => item.asset_id===asset.asset_id))"><Trash2 :size="15"/>删除</button>
                   </div>
                 </article>
               </div>
@@ -1990,6 +2017,29 @@ function variantDraftSummary(): string {
       </div>
     </div>
   </section>
+  <div v-if="materialEdit" class="material-dialog-backdrop" role="presentation" @click.self="closeMaterialEditor">
+    <section class="material-dialog" role="dialog" aria-modal="true" aria-labelledby="material-dialog-title">
+      <header class="material-dialog-head">
+        <div><span class="section-kicker">素材设置</span><h2 id="material-dialog-title">编辑商品素材</h2></div>
+        <button type="button" class="icon-button" title="关闭" aria-label="关闭编辑商品素材" :disabled="materialSaveState==='saving'" @click="closeMaterialEditor"><X :size="18"/></button>
+      </header>
+      <div class="material-dialog-body">
+        <div class="material-dialog-preview"><AssetPreview :id="productMaterials[materialEdit.index]?.asset_id || ''" alt="当前商品素材" /></div>
+        <div class="form-grid material-edit-grid">
+          <label><span>图片名称 <b>*</b></span><input v-model="materialEdit.file_name" autocomplete="off" /></label>
+          <label><span>素材类型</span><select v-model="materialEdit.kind"><option value="model">模特图</option><option value="blank">光板图</option><option value="size">尺码图</option><option value="detail">详情图</option></select></label>
+          <label><span>面别</span><select v-model="materialEdit.side"><option value="unknown">未指定面别</option><option value="front">正面</option><option value="back">背面</option><option value="pair">正背同框</option></select></label>
+          <label><span>颜色编码</span><input v-model="materialEdit.color_code" placeholder="通用素材可留空" autocomplete="off" /></label>
+          <label><span>处理方式</span><select v-model="materialEdit.processing"><option value="pending">待确认</option><option value="print">需要贴图</option><option value="original">原样保留</option></select></label>
+        </div>
+        <p class="material-dialog-help">这些信息只用于模板选择和贴图判断；不确定时可以保持默认值，后续仍可修改。</p>
+      </div>
+      <footer class="material-dialog-actions">
+        <span v-if="materialSaveError" class="field-error" role="alert">{{ materialSaveError }}</span>
+        <div><button type="button" :disabled="materialSaveState==='saving'" @click="closeMaterialEditor">取消</button><button type="button" class="primary" :disabled="materialSaveState==='saving'" @click="saveMaterialEdit"><Save :size="15"/>{{ materialSaveState==='saving' ? '保存中…' : '保存修改' }}</button></div>
+      </footer>
+    </section>
+  </div>
 </template>
 
 <style scoped>
@@ -2004,7 +2054,7 @@ function variantDraftSummary(): string {
 .asset-library-head h3 {margin:0 0 4px;font-size:15px}
 .asset-library-head small,.asset-library-card small {display:block;color:var(--muted);font-size:12px}
  .asset-library-filter{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 0;margin-bottom:12px}.asset-filter-tabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.asset-filter-tabs button{border:1px solid var(--line);border-radius:6px;padding:6px 9px;color:var(--muted);background:var(--cockpit-input);font-size:12px}.asset-filter-tabs button[aria-pressed=true]{border-color:var(--accent);background:var(--soft);color:var(--accent)}.asset-library-filter>input{max-width:220px;margin-left:auto}.asset-library-filter>small{color:var(--muted)}
-.asset-library-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}.asset-library-actions input,.asset-library-actions select {max-width:150px}.material-save-button{display:inline-flex;align-items:center;gap:6px}.material-save-button.pending{border-color:var(--accent);color:var(--accent);background:var(--soft)}.material-save-button:disabled:not(.pending){opacity:.72}.asset-save-state{display:flex;align-items:center;gap:8px;color:var(--accent);font-size:12px;white-space:nowrap}.asset-save-state.pending{color:#d98c62}.asset-save-state.saving{color:var(--muted)}.asset-library-card-actions {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:stretch;gap:8px;padding:0 12px 12px!important}.asset-library-card-actions select,.asset-library-card-actions input {width:100%;min-width:0;box-sizing:border-box;padding:8px 9px;font-size:12px}.asset-library-card-actions .icon-button {grid-column:1;justify-self:start;width:34px;height:34px}
+.asset-library-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}.asset-library-actions input,.asset-library-actions select {max-width:150px}.material-save-button{display:inline-flex;align-items:center;gap:6px}.material-save-button.pending{border-color:var(--accent);color:var(--accent);background:var(--soft)}.material-save-button:disabled:not(.pending){opacity:.72}.asset-save-state{display:flex;align-items:center;gap:8px;color:var(--accent);font-size:12px;white-space:nowrap}.asset-save-state.pending{color:#d98c62}.asset-save-state.saving{color:var(--muted)}.asset-library-card-actions {display:flex;align-items:center;gap:8px;padding:0 12px 12px!important}.material-card-action {display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:1;min-width:0;padding:8px 9px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);color:var(--cockpit-text);font-size:12px}.material-card-action:hover:not(:disabled) {border-color:var(--accent);color:var(--accent);background:var(--soft)}.material-card-action.danger:hover:not(:disabled) {border-color:var(--cockpit-danger);color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 8%,transparent)}
 .asset-save-error {display:flex;align-items:flex-start;gap:6px;flex-basis:100%;margin:4px 0 0;color:var(--cockpit-danger);font-size:12px}
 .asset-library-grid {display:grid;grid-template-columns:repeat(auto-fill,200px);justify-content:start;gap:16px}
 .asset-library-card {width:200px;min-width:0;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--cockpit-input);box-shadow:0 4px 14px rgba(0,0,0,.12)}
@@ -2013,6 +2063,23 @@ function variantDraftSummary(): string {
 .asset-library-card strong {display:block;font-size:13px;line-height:1.4;min-height:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .asset-library-card small {display:block;margin-top:5px;color:var(--muted);font-size:11px;line-height:1.45;min-height:32px;overflow:hidden;white-space:normal;overflow-wrap:anywhere}
 .asset-library-empty {padding:18px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:7px}
+.material-dialog-backdrop {position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:24px;background:rgba(5,12,18,.64);backdrop-filter:blur(8px);animation:material-dialog-in .18s ease-out}
+.material-dialog {width:min(560px,100%);max-height:min(720px,calc(100vh - 48px));overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 24px 70px rgba(0,0,0,.35);animation:material-dialog-rise .22s cubic-bezier(.2,.8,.2,1)}
+.material-dialog-head {display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:18px 20px;border-bottom:1px solid var(--line)}
+.material-dialog-head h2 {margin:3px 0 0;font-size:18px}
+.material-dialog-body {display:grid;grid-template-columns:150px minmax(0,1fr);gap:18px;padding:18px 20px}
+.material-dialog-preview {width:150px;aspect-ratio:1;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:#fff}
+.material-dialog-preview .asset-preview {width:100%;height:100%}
+.material-edit-grid {grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:12px}
+.material-edit-grid label:first-child {grid-column:1/-1}
+.material-dialog-help {grid-column:1/-1;margin:0;color:var(--muted);font-size:12px;line-height:1.5}
+.material-dialog-actions {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;border-top:1px solid var(--line);background:var(--cockpit-input)}
+.material-dialog-actions>div {display:flex;gap:8px;margin-left:auto}
+.material-dialog-actions button {display:inline-flex;align-items:center;gap:6px}
+@keyframes material-dialog-in {from {opacity:0} to {opacity:1}}
+@keyframes material-dialog-rise {from {opacity:0;transform:translateY(8px) scale(.985)} to {opacity:1;transform:translateY(0) scale(1)}}
+@media (max-width:620px) {.material-dialog-backdrop {padding:12px}.material-dialog-body {grid-template-columns:1fr}.material-dialog-preview {width:120px}.material-edit-grid {grid-template-columns:1fr}.material-dialog-actions {align-items:flex-start;flex-direction:column}.material-dialog-actions>div {width:100%;margin-left:0}.material-dialog-actions>div button {flex:1}}
+@media (prefers-reduced-motion:reduce) {.material-dialog-backdrop,.material-dialog {animation:none}}
 .catalog-title h2 {margin:0}
 .catalog .primary {background:var(--accent);color:var(--cockpit-bg);font-weight:650}
 .catalog .primary:hover {filter:brightness(1.08)}

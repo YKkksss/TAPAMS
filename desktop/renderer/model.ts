@@ -21,7 +21,7 @@ export type Batch = {
   counts:Record<'total'|'succeeded'|'pending'|'cancelled'|'failed'|'uncertain'|'queued'|'running'|'waiting_human'|'waiting_device'|'waiting_external'|'blocked',number>
 }
 export type Shop = {id:string;platform:string;site:string;external_shop_id:string;name:string;enabled:boolean;publish_enabled?:boolean;removed:boolean;auth_state:string;auth_expires_at?:string;last_synced_at?:string;sync_stale?:boolean;provider?:string;row_version:number;created_at?:string;updated_at?:string}
-export type ShopCandidate = {platform:string;site:string;external_shop_id:string;name:string;auth_state:string;auth_expires_at?:string;last_auth_at?:string;selected:boolean;removed:boolean;local_id?:string;row_version?:number}
+export type ShopCandidate = {parent_shop_id?:string;is_cb?:number|null;is_cnsc?:number|null;platform:string;site:string;external_shop_id:string;name:string;auth_state:string;auth_expires_at?:string;last_auth_at?:string;selected:boolean;removed:boolean;local_id?:string;row_version?:number}
 export type Publication = {
   id:string; batch_id:string; product_id:string; shop_id:string; step_id:string
   shop_name:string; platform:string; site:string; product_title:string; print_code:string; state:string; step_state:string
@@ -115,16 +115,16 @@ declare global {
       temu(action:'items'|'item'|'createRun'|'getRun'|'updateRun'|'saveItem'|'recover'|'extract',params?:unknown):Promise<Result<unknown>>
       saveIntegration(provider:string,fields:Record<string,string>):Promise<Result<IntegrationConfig>>
       deleteIntegration(provider:string):Promise<Result<{provider:string;configured:boolean}>>
-      generalAI(params:{prompt:string;image_data_url?:string;max_tokens?:number;temperature?:number}):Promise<Result<GeneralAIResult>>
+      generalAI(params:{listing?:{style_version_id:string;version_id:string};prompt:string;image_data_url?:string;max_tokens?:number;temperature?:number}):Promise<Result<GeneralAIResult>>
       catalog(action:string,params?:unknown):Promise<Result<unknown>>
       catalogFile(file:File|null,params?:unknown):Promise<Result<unknown>>
       shops(action:'list'|'candidates'|'create'|'select'|'update'|'delete'|'restore'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|ShopCandidate[]|{candidates:ShopCandidate[];count:number;refreshed?:number;targets?:number;warnings?:string[];synced_at?:string}|{id:string;removed:boolean;count?:number;restored?:number;platform?:string;site?:string}>>
       miaoshouCategoryTree(params:{refresh?:boolean;site:string}):Promise<Result<unknown>>
-      miaoshouCategoryMetadata(params:{refresh?:boolean;site:string;cid:number;shop_ids:number[]}):Promise<Result<unknown>>
-      miaoshouTkWarehouses(params:{refresh?:boolean;shop_ids:number[]}):Promise<Result<unknown>>
-      miaoshouTkBrands(params:{refresh?:boolean;shop_id:number;brand_name?:string;next_page_token?:string}):Promise<Result<unknown>>
-      miaoshouTkManufacturers(params:{refresh?:boolean;shop_id:number}):Promise<Result<unknown>>
-      miaoshouTkResponsiblePersons(params:{refresh?:boolean;shop_id:number}):Promise<Result<unknown>>
+      miaoshouCategoryMetadata(params:{refresh?:boolean;site:string;cid:number;shop_ids:(string|number)[]}):Promise<Result<unknown>>
+      miaoshouTkWarehouses(params:{refresh?:boolean;shop_ids:(string|number)[]}):Promise<Result<unknown>>
+      miaoshouTkBrands(params:{refresh?:boolean;shop_id:string|number;brand_name?:string;next_page_token?:string}):Promise<Result<unknown>>
+      miaoshouTkManufacturers(params:{refresh?:boolean;shop_id:string|number}):Promise<Result<unknown>>
+      miaoshouTkResponsiblePersons(params:{refresh?:boolean;shop_id:string|number}):Promise<Result<unknown>>
       miaoshouTkPriceTemplates(params:{refresh?:boolean;name?:string;site?:string;site_type?:string;page_no?:number;page_size?:number}):Promise<Result<unknown>>
       miaoshouTkSiteDefaults(params?:{refresh?:boolean}):Promise<Result<unknown>>
       miaoshouCollectBoxDetail(params:{detail_id:number;shop_id:number}):Promise<Result<unknown>>

@@ -78,6 +78,11 @@ function plan(template,design,colors,adjust,adjustments=[]){
  if(images.length>300)throw Error('limit')
  return images
 }
+function checkOutput(kind,width,height,bytes,dpi){
+ if(!['main','detail','sku'].includes(kind)||!(width>0&&height>0)||kind!=='detail'&&(width!==1000||height!==1000))throw Error('dimensions')
+ if(!(bytes>0&&bytes<2000000))throw Error('size')
+ if(!(dpi>=72&&dpi<=150))throw Error('density')
+}
 async function render(base,art,t,kind='main'){
  const sharp=require('sharp')
  const settings={limitInputPixels:32000000}
@@ -98,7 +103,7 @@ async function render(base,art,t,kind='main'){
  const header=Buffer.from('ffe000104a46494600010101006000600000','hex')
  const offset=jpeg.subarray(2,11).equals(header.subarray(0,9))?20:2
  const result=Buffer.concat([jpeg.subarray(0,2),header,jpeg.subarray(offset)])
- if(result.length>=2000000)throw Error('size')
+ checkOutput(kind,width,height,result.length,96)
  return result
 }
 
@@ -204,6 +209,29 @@ function createComposition(options,jobs,publish){
  publish()
  }
  stop.throwIfAborted()
+ if(!draft.title_th?.trim()&&Object.hasOwn(draft,'title_th')){
+   if(!task.titleRequest&&options.titleProvider){
+     task.titleRequest={id:draft.id,version:[draft.style_version_id,draft.template_version_id,draft.version_id].join(':'),status:'pending'}
+     checkpoint(task)
+     try{
+       const result=await options.titleProvider({...task.titleRequest,code:draft.print_code},stop)
+       const titles=result?.titles
+       if(!Array.isArray(titles)||titles.length!==3||!titles.every(t=>typeof t==='string'))throw Error('invalid')
+       const valid=titles.find(t=>/[ก-ฮ]/u.test(t)&&!/[<>\d\p{Script=Han}]|https?:|ฟรี|แท้|ดีที่สุด|กันน้ำ|ผ้าฝ้าย|คอตตอน|ลดราคา|รับประกัน|nike|adidas/iu.test(t)&&Array.from(t.trim()).length>=25&&Array.from(t+' '+draft.print_code).length<=255)
+       if(!valid)throw Error('invalid')
+       draft.title_th=valid.trim()+' '+draft.print_code
+       task.titleRequest.status='ready'
+       task.titleRequest.usage=result.usage
+     }catch{task.titleRequest.status='unavailable'}
+     checkpoint(task)
+   }
+   stop.throwIfAborted()
+   if(!draft.title_th?.trim()){
+     task.state='needsTitle';task.error='图片已就绪，请在组合贴图补充泰语标题'
+     checkpoint(task)
+     continue
+   }
+ }
  task.state='savingDraft';publish()
  await api('/publication-drafts','POST',draft)
  task.state='saved';task.progress=100
@@ -211,7 +239,7 @@ function createComposition(options,jobs,publish){
  delete task.items;delete task.draft
  }catch(e){
  task.state=stop.aborted?'cancelled':'failed'
- task.error=stop.aborted?'':e.message==='bounds'?'贴图超出画布，请缩小':e.message==='conflict'?'稿件版本或图片规格不一致':'合成、上传或保存失败，重试将复用已上传图片'
+ task.error=stop.aborted?'':e.message==='size'?'成品图须小于 2 MB，请调整底图':e.message==='dimensions'?'展示和选色图须为 1000 × 1000 像素':e.message==='bounds'?'贴图超出画布，请缩小':e.message==='conflict'?'稿件版本或图片规格不一致':'合成、上传或保存失败，重试将复用已上传图片'
  }finally{delete task.controller;publish()}
  }
  }finally{running=false}
@@ -236,6 +264,38 @@ function createComposition(options,jobs,publish){
   if(uuid.test(input.id))params.set('id',input.id)
   for(const key of ['revision','limit','offset'])if(Number.isSafeInteger(input[key]))params.set(key,String(input[key]))
   return api('/publication-drafts'+(params.size?'?'+params:''))
+ }
+ if(input.op==='rerender'){
+  if(!allowed('confirmSources')||!allowed('assetUpload')||!allowed('assetComplete')||!uuid.test(input.id))throw Error('denied')
+  const {index,adjust}=input
+  if(!Number.isSafeInteger(index)||![adjust?.scale,adjust?.x,adjust?.y].every(Number.isFinite)||adjust.scale<10||adjust.scale>200||Math.abs(adjust.x)>50||Math.abs(adjust.y)>50)throw Error('invalid')
+  const [draft]=await api('/publication-drafts?id='+input.id)
+  const old=draft?.images?.[index]
+  if(!old||draft.id!==input.id||draft.revision!==input.revision||old.transform.size_chart)throw Error('conflict')
+  const style=draft.base.style
+  if(!uuid.test(style.style_id))throw Error('invalid')
+  const templates=await api('/styles/'+style.style_id+'/templates')
+  const slot=templates.find(t=>t.template_version_id===draft.template_version_id)?.slots.find(s=>s.id===old.slot_id)
+  const designs=await api('/designs?state=approved')
+  const design=designs.find(d=>d.version_id===draft.version_id&&d.print_code===draft.print_code&&['uploaded','generated'].includes(d.origin))
+  if(!design||!slot||slot.processing==='original'||style.attributes?.product_materials?.some(m=>m.asset_id===slot.base_asset_id&&m.processing==='original'))throw Error('invalid')
+  const transforms=design.faces.flatMap(face=>layout(slot,face,{...adjust,original:false},[],old.color_code))
+  if(!transforms.length)throw Error('bounds')
+  const art={}
+  for(const face of design.faces)if(transforms.some(t=>t.side===face.side))art[face.side]=await read(face.art_asset_id,signal)
+  const data=await render(await read(slot.base_asset_id,signal),art,transforms,old.kind)
+  const asset_id=await save(data,old.kind,signal)
+  return {...old,asset_id,transform:{...transforms[0],placements:transforms}}
+ }
+ if(input.op==='completeTitle'){
+   const task=jobs.find(j=>j.kind==='compose'&&j.key===input.id&&j.state==='needsTitle')
+   if(!allowed('confirmSources')||!task||task.controller)throw Error('denied')
+   const title=String(input.title||'').trim()
+   if(!/[ก-ฮ]/u.test(title)||Array.from(title).length<25||Array.from(title).length>255)throw Error('invalid')
+   task.draft.title_th=title
+   task.error='';task.state='composing'
+   checkpoint(task);publish();void drain()
+   return true
  }
  if(input.op==='preflight'){
   if(!allowed('confirmSources'))throw Error('denied')
@@ -315,4 +375,4 @@ function createComposition(options,jobs,publish){
  return {count:batch.length}
  }
 }
-module.exports={createComposition,render,plan,exportDraft}
+module.exports={checkOutput,createComposition,render,plan,exportDraft}

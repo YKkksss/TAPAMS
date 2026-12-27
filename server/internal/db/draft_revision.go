@@ -3,10 +3,12 @@ package db
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -25,6 +27,9 @@ type DraftSettings struct {
 	Attributes map[string]json.RawMessage `json:"attributes"`
 }
 type DraftRevision struct {
+	Images      []DraftImage             `json:"images,omitempty"`
+	SKUCovers   map[string]uuid.UUID     `json:"sku_covers,omitempty"`
+	ChartCover  *uuid.UUID               `json:"chart_cover,omitempty"`
 	Settings    *DraftSettings           `json:"settings,omitempty"`
 	ID          uuid.UUID                `json:"id"`
 	Request     uuid.UUID                `json:"request_id"`
@@ -94,10 +99,39 @@ func (q *Queries) SaveRevision(ctx context.Context, org, member uuid.UUID, r Dra
  JOIN app.steps s ON s.org_id=p.org_id AND s.batch_id=p.batch_id AND s.step_key='draft'
  WHERE p.org_id=$1 AND p.id=$2 AND p.state='draft' AND p.frozen_at IS NULL
  AND ($3::int=1 OR EXISTS(SELECT 1 FROM app.batches WHERE org_id=$1 AND request_key=$4))
- AND EXISTS(SELECT 1 FROM app.product_images WHERE org_id=$1 AND product_id=$2 AND kind='main' AND asset_id=$5)
+ AND ($5::uuid IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM app.collect_box_items WHERE org_id=$1 AND draft_id=$2 AND state<>'failed')`, org, r.ID, r.Previous, prefix+strconv.Itoa(r.Previous), r.Cover).Scan(&rows)
 	if err != nil {
 		return err
+	}
+	if len(r.Images) == 0 {
+		var exists bool
+		if err := q.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM app.product_images WHERE org_id=$1 AND product_id=$2 AND kind='main' AND asset_id=$3)", org, r.ID, r.Cover).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists || r.ChartCover != nil || len(r.SKUCovers) > 0 {
+			return pgx.ErrNoRows
+		}
+	} else {
+		if !r.validPictures() {
+			return pgx.ErrNoRows
+		}
+		var matches bool
+		err = q.db.QueryRow(ctx, `SELECT count(*)=jsonb_array_length($3::jsonb->'images') AND count(*)=(SELECT count(*) FROM app.product_images WHERE org_id=$1 AND product_id=$2)
+		FROM jsonb_array_elements($3::jsonb->'images') WITH ORDINALITY AS im(rowdata,n)
+		JOIN app.product_images i ON i.org_id=$1 AND i.product_id=$2 AND i.sort_no=im.n-1
+		 AND i.slot_id=(rowdata->>'slot_id')::uuid AND i.kind=rowdata->>'kind' AND coalesce(i.color_code,'')=rowdata->>'color_code'
+		JOIN app.assets a ON a.org_id=i.org_id AND a.id=(rowdata->>'asset_id')::uuid AND a.kind=i.kind
+		 AND a.state='ready' AND a.size_bytes<2000000 AND a.width_px>0 AND a.height_px>0
+		 AND a.mime_type IN ('image/png','image/jpeg','image/webp','image/avif')
+		 AND (a.kind='detail' OR (a.width_px=1000 AND a.height_px=1000))
+		 AND a.dpi_x BETWEEN 72 AND 150 AND a.dpi_y BETWEEN 72 AND 150`, org, r.ID, raw).Scan(&matches)
+		if err != nil {
+			return err
+		}
+		if !matches {
+			return pgx.ErrNoRows
+		}
 	}
 	var skus []struct {
 		SKU string `json:"sku"`
@@ -129,9 +163,13 @@ type DraftTarget struct {
 	Draft    uuid.UUID `json:"draft_id"`
 	Shop     uuid.UUID `json:"shop_id"`
 	Revision int       `json:"revision"`
+	Price    string    `json:"price,omitempty"`
+	Stock    *int      `json:"stock,omitempty"`
+	Expected string    `json:"expected_digest,omitempty"`
 }
 type DraftAssessment struct {
 	DraftTarget
+	Digest   string         `json:"digest,omitempty"`
 	Reasons  []string       `json:"reasons"`
 	Findings []DraftFinding `json:"findings,omitempty"`
 }
@@ -144,7 +182,11 @@ type DraftFinding struct {
 }
 
 // 仅读取本组织快照、审核和资产状态，不产生任务或签发下载链接。
-func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarget) (DraftAssessment, error) {
+func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarget, shops ...ShopRow) (DraftAssessment, error) {
+	var shop ShopRow
+	if len(shops) == 1 {
+		shop = shops[0]
+	}
 	out := DraftAssessment{DraftTarget: t, Reasons: []string{}, Findings: []DraftFinding{}}
 	if t.Draft == uuid.Nil || t.Shop == uuid.Nil || t.Revision < 1 {
 		out.Reasons = append(out.Reasons, "INVALID_TARGET")
@@ -154,23 +196,27 @@ func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
 	var current int
 	var approved, assets, duplicate bool
 	var title, description string
+	var config json.RawMessage
 	var skuCount, mainCount, detailCount int
 	err := q.db.QueryRow(ctx, `SELECT
  coalesce((SELECT max((b.selection->>'previous')::int+1) FROM app.batches b
  WHERE b.org_id=$1 AND b.request_key LIKE 'revision:'||p.id::text||':%'),1),
  p.state='draft' AND p.frozen_at IS NULL AND pc.retired_at IS NULL AND dv.state='approved' AND r.decision='approve' AND d.origin IN ('uploaded','generated'),
 			EXISTS(SELECT 1 FROM app.product_skus ps WHERE ps.org_id=$1 AND ps.product_id=p.id)
- AND NOT EXISTS(SELECT 1 FROM app.product_images i LEFT JOIN app.assets a ON a.org_id=i.org_id AND a.id=i.asset_id
+ AND NOT EXISTS(SELECT 1 FROM app.product_images i LEFT JOIN app.assets a ON a.org_id=i.org_id AND a.id=coalesce((rev.selection->'images'->(i.sort_no::int)->>'asset_id')::uuid,i.asset_id)
 			 WHERE i.org_id=$1 AND i.product_id=p.id AND (i.kind NOT IN ('main','sku','detail') OR a.id IS NULL OR a.state<>'ready' OR a.kind<>i.kind OR a.size_bytes>=2000000 OR
 			 a.mime_type NOT IN ('image/png','image/jpeg','image/webp','image/avif') OR
-				 (i.kind<>'detail' AND (a.width_px<>a.height_px OR a.width_px NOT BETWEEN 1000 AND 1500 OR a.dpi_x NOT BETWEEN 72 AND 150 OR a.dpi_y NOT BETWEEN 72 AND 150)))),
+				 coalesce(a.width_px,0)<=0 OR coalesce(a.height_px,0)<=0 OR coalesce(a.dpi_x,0) NOT BETWEEN 72 AND 150 OR coalesce(a.dpi_y,0) NOT BETWEEN 72 AND 150 OR
+                 (i.kind<>'detail' AND (a.width_px<>1000 OR a.height_px<>1000)))),
  EXISTS(SELECT 1 FROM app.collect_box_items b WHERE b.org_id=$1 AND b.draft_id=p.id AND b.shop_id=$3 AND b.state<>'failed'),
 	 coalesce(rev.selection->>'title_th',p.title_th),
-	 coalesce(rev.selection->>'description_th',s.input->>'description_th',''),
+	 coalesce(rev.selection->>'description_th',base.selection->>'description_th',''),
+     coalesce(rev.selection->'settings'->'attributes',s.input->'style'->'attributes','{}'::jsonb),
  (SELECT count(*) FROM app.product_skus ps2 WHERE ps2.org_id=$1 AND ps2.product_id=p.id),
  (SELECT count(*) FROM app.product_images i2 WHERE i2.org_id=$1 AND i2.product_id=p.id AND i2.kind='main'),
  (SELECT count(*) FROM app.product_images i3 WHERE i3.org_id=$1 AND i3.product_id=p.id AND i3.kind='detail')
  FROM app.products p
+ JOIN app.batches base ON base.org_id=p.org_id AND base.id=p.batch_id
  JOIN app.steps s ON s.org_id=p.org_id AND s.batch_id=p.batch_id AND s.step_key='draft'
  LEFT JOIN LATERAL (
    SELECT x.selection
@@ -183,9 +229,10 @@ func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
  JOIN app.reviews r ON r.org_id=p.org_id AND r.id=pc.review_id AND r.design_version_id=pc.design_version_id
  JOIN app.design_versions dv ON dv.org_id=p.org_id AND dv.id=pc.design_version_id
  JOIN app.designs d ON d.org_id=p.org_id AND d.id=dv.design_id
-  WHERE p.org_id=$1 AND p.id=$2`, org, t.Draft, t.Shop).Scan(&current, &approved, &assets, &duplicate, &title, &description, &skuCount, &mainCount, &detailCount)
+  WHERE p.org_id=$1 AND p.id=$2`, org, t.Draft, t.Shop).Scan(&current, &approved, &assets, &duplicate, &title, &description, &config, &skuCount, &mainCount, &detailCount)
 	if err == pgx.ErrNoRows {
 		out.Reasons = append(out.Reasons, "DRAFT_MISSING")
+		out.Findings = append(out.Findings, DraftFinding{"DRAFT_MISSING", "draft", "发布稿不存在或不可访问"})
 		return out, nil
 	}
 	if err != nil {
@@ -195,14 +242,117 @@ func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
 		out.Reasons = append(out.Reasons, code)
 		out.Findings = append(out.Findings, DraftFinding{Code: code, Path: path, Message: message})
 	}
-	if current != t.Revision { add("STALE_REVISION", "revision", "稿件版本已变化，请重新加载") }
-	if !approved { add("DESIGN_OR_DRAFT_LOCKED", "design", "印花或稿件尚未审核通过") }
-	if !assets { add("INVALID_ASSETS", "images", "存在缺失、未就绪或不符合用途的图片") }
-	if duplicate { add("DUPLICATE", "target", "该稿件与店铺已有创建记录或待核实结果") }
-	if strings.TrimSpace(title) == "" || utf8.RuneCountInString(title) < 25 || utf8.RuneCountInString(title) > 255 { add("TITLE_INVALID", "title_th", "泰语标题须为 25～255 个字符") }
-	if strings.TrimSpace(description) == "" || utf8.RuneCountInString(description) > 10000 { add("DESCRIPTION_INVALID", "description_th", "商品描述不能为空且不得超过 10000 个字符") }
-	if skuCount < 1 { add("NO_SKU", "skus", "至少需要一条可售 SKU") }
-	if mainCount < 1 || mainCount > 9 { add("MAIN_IMAGE_COUNT", "images.main", "主图必须为 1～9 张") }
-	if detailCount < 1 { add("NO_DETAIL_IMAGE", "images.detail", "至少需要一张详情图") }
+	out.checkConfiguration(org, shop, config)
+	if current != t.Revision {
+		add("STALE_REVISION", "revision", "稿件版本已变化，请重新加载")
+	}
+	if !approved {
+		add("DESIGN_OR_DRAFT_LOCKED", "design", "印花或稿件尚未审核通过")
+	}
+	if !assets {
+		add("INVALID_ASSETS", "images", "存在缺失、未就绪或不符合用途的图片")
+	}
+	if duplicate {
+		add("DUPLICATE", "target", "该稿件与店铺已有创建记录或待核实结果")
+	}
+	if strings.TrimSpace(title) == "" || utf8.RuneCountInString(title) < 25 || utf8.RuneCountInString(title) > 255 {
+		add("TITLE_INVALID", "title_th", "泰语标题须为 25～255 个字符")
+	}
+	if strings.TrimSpace(description) == "" || utf8.RuneCountInString(description) > 10000 {
+		add("DESCRIPTION_INVALID", "description_th", "商品描述不能为空且不得超过 10000 个字符")
+	}
+	if skuCount < 1 {
+		add("NO_SKU", "skus", "至少需要一条可售 SKU")
+	}
+	if mainCount < 1 || mainCount > 9 {
+		add("MAIN_IMAGE_COUNT", "images.main", "主图必须为 1～9 张")
+	}
+	if detailCount < 1 {
+		add("NO_DETAIL_IMAGE", "images.detail", "至少需要一张详情图")
+	}
 	return out, nil
+}
+func (out *DraftAssessment) checkConfiguration(org uuid.UUID, shop ShopRow, raw json.RawMessage) {
+	add := func(code, path, message string) {
+		out.Reasons = append(out.Reasons, code)
+		out.Findings = append(out.Findings, DraftFinding{code, path, message})
+	}
+	if out.Price != "" && (!listingAmount.MatchString(out.Price) || strings.Trim(out.Price, "0.") == "") {
+		add("PRICE_INVALID", "price", "本店售价无效")
+	}
+	if out.Stock != nil && (*out.Stock < 0 || *out.Stock > 99999999) {
+		add("STOCK_INVALID", "stock", "本店库存无效")
+	}
+	var attrs struct {
+		Pending json.RawMessage `json:"pending_tk"`
+		Meta    struct {
+			Version    int               `json:"version"`
+			CID        string            `json:"cid"`
+			Site       string            `json:"site"`
+			At         time.Time         `json:"fetched_at"`
+			Warehouses map[string]string `json:"warehouses"`
+		} `json:"miaoshou_metadata"`
+		Config struct {
+			CID      string `json:"cid"`
+			Delivery string `json:"deliveryOptionSetType"`
+			Shops    []struct {
+				ID   json.Number `json:"shopId"`
+				Site string      `json:"site"`
+			} `json:"collectBoxDetailShopList"`
+		} `json:"miaoshou"`
+	}
+	if shop.ID == uuid.Nil {
+		return
+	}
+	meta := &attrs.Meta
+	if json.Unmarshal(raw, &attrs) != nil || len(attrs.Pending) > 0 || meta.Version != 2 || meta.Site != "TH" || meta.CID == "" || meta.CID != attrs.Config.CID || time.Since(meta.At) > 24*time.Hour || time.Since(meta.At) < 0 {
+		add("RULES_STALE", "settings.category", "类目或店铺规则已失效，请刷新确认")
+	}
+	n := 0
+	for _, v := range attrs.Config.Shops {
+		if v.ID.String() == shop.ExternalShopID && v.Site == "TH" {
+			n++
+		}
+	}
+	if n != 1 || strings.TrimSpace(meta.Warehouses[shop.ExternalShopID]) == "" || attrs.Config.Delivery != "default" {
+		add("SHOP_CONFIG", "settings.shop", "检查本店仓库、品牌配置与配送方式")
+	}
+	// 每个目标独立成组，摘要只用于发现变更，不替代实时授权。
+	target := out.DraftTarget
+	target.Expected = ""
+	payload, err := json.Marshal([]interface{}{"single-th-v1", org, target, shop.ExternalShopID, shop.RowVersion, raw})
+	if err != nil {
+		add("RULES_STALE", "settings", "配置无法读取")
+		return
+	}
+	sum := sha256.Sum256(payload)
+	out.Digest = hex.EncodeToString(sum[:])
+	if out.Expected != "" && out.Expected != out.Digest {
+		add("STALE_DIGEST", "target", "预检条件发生变化，请重新确认")
+	}
+}
+func (r DraftRevision) validPictures() bool {
+	if len(r.Images) > 300 {
+		return false
+	}
+	main, chart := false, r.ChartCover == nil
+	colors := map[string]bool{}
+	for _, image := range r.Images {
+		if image.Asset == uuid.Nil || image.Slot == uuid.Nil || len(image.Transform) == 0 || image.Transform[0] != '{' {
+			return false
+		}
+		switch image.Kind {
+		case "main":
+			main = main || image.Asset == r.Cover
+		case "sku":
+			if r.SKUCovers[image.Color] == image.Asset {
+				colors[image.Color] = true
+			}
+		case "detail":
+			chart = chart || (r.ChartCover != nil && image.Asset == *r.ChartCover)
+		default:
+			return false
+		}
+	}
+	return main && chart && len(colors) == len(r.SKUCovers)
 }

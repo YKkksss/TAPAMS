@@ -34,20 +34,22 @@ const siteDefaultSettingPath = "/open/v1/product/collect_box/tiktok/price_templa
 var ErrUnavailable = errors.New("妙手店铺接口暂不可用")
 
 type Client struct {
-		AppKey, AppSecret, BaseURL string
-		HTTP *http.Client
+	AppKey, AppSecret, BaseURL string
+	HTTP                       *http.Client
 }
 
 type Shop struct {
-	ExternalID string
-	Site       string
-	SiteName   string
-	Name       string
-	Nick       string
-	Platform   string
-	Status     string
-	ExpiresAt  *time.Time
-	LastAuthAt *time.Time
+	ParentShopID string
+	IsCb, IsCnsc *int
+	ExternalID   string
+	Site         string
+	SiteName     string
+	Name         string
+	Nick         string
+	Platform     string
+	Status       string
+	ExpiresAt    *time.Time
+	LastAuthAt   *time.Time
 }
 
 type CommonCollectBoxPage struct {
@@ -58,40 +60,40 @@ type CommonCollectBoxPage struct {
 // CollectBoxCreateRequest 是妙手 TK 采集箱创建接口的受控请求模型。
 // 外部接口的字段名保持原样，避免在调用边界再做一次不透明的 JSON 拼装。
 type CollectBoxCreateRequest struct {
-	ShopIDs    []int64                 `json:"shopIds"`
-	ItemDetail CollectBoxItemDetail    `json:"itemDetail"`
+	ShopIDs    []int64              `json:"shopIds"`
+	ItemDetail CollectBoxItemDetail `json:"itemDetail"`
 }
 
 type CollectBoxItemDetail struct {
-	Title                     string                         `json:"title"`
-	Notes                     string                         `json:"notes"`
-	ImgURLs                   []string                       `json:"imgUrls"`
-	BrandID                   string                         `json:"brandId,omitempty"`
-	Weight                    float64                        `json:"weight"`
-	PackageLength             float64                        `json:"packageLength"`
-	PackageWidth              float64                        `json:"packageWidth"`
-	PackageHeight             float64                        `json:"packageHeight"`
-	ProductCertifications     []CollectBoxCertification      `json:"productCertifications,omitempty"`
-	MainImgVideoURL           string                         `json:"mainImgVideoUrl,omitempty"`
-	IsCODOpen                 string                         `json:"isCodOpen,omitempty"`
-	CID                       string                         `json:"cid"`
-	EditModel                 string                         `json:"editModel,omitempty"`
-	Version                   string                         `json:"version,omitempty"`
-	ShopID                    int64                          `json:"shopId,omitempty"`
-	DetailID                  int64                          `json:"detailId,omitempty"`
-	SizeChartType             string                         `json:"sizeChartType,omitempty"`
-	SizeChart                 string                         `json:"sizeChart,omitempty"`
-	DeliveryOptionSetType     string                         `json:"deliveryOptionSetType,omitempty"`
-	SKUMap                    map[string]CollectBoxSKU       `json:"skuMap,omitempty"`
-	SKUPropertyList           []CollectBoxSKUProperty        `json:"skuPropertyList,omitempty"`
-	ProductAttributes         []CollectBoxProductAttribute    `json:"productAttributes,omitempty"`
-	CollectBoxDetailShopList  []CollectBoxDetailShop         `json:"collectBoxDetailShopList,omitempty"`
+	Title                    string                       `json:"title"`
+	Notes                    string                       `json:"notes"`
+	ImgURLs                  []string                     `json:"imgUrls"`
+	BrandID                  string                       `json:"brandId,omitempty"`
+	Weight                   float64                      `json:"weight"`
+	PackageLength            float64                      `json:"packageLength"`
+	PackageWidth             float64                      `json:"packageWidth"`
+	PackageHeight            float64                      `json:"packageHeight"`
+	ProductCertifications    []CollectBoxCertification    `json:"productCertifications,omitempty"`
+	MainImgVideoURL          string                       `json:"mainImgVideoUrl,omitempty"`
+	IsCODOpen                string                       `json:"isCodOpen,omitempty"`
+	CID                      string                       `json:"cid"`
+	EditModel                string                       `json:"editModel,omitempty"`
+	Version                  string                       `json:"version,omitempty"`
+	ShopID                   int64                        `json:"shopId,omitempty"`
+	DetailID                 int64                        `json:"detailId,omitempty"`
+	SizeChartType            string                       `json:"sizeChartType,omitempty"`
+	SizeChart                string                       `json:"sizeChart,omitempty"`
+	DeliveryOptionSetType    string                       `json:"deliveryOptionSetType,omitempty"`
+	SKUMap                   map[string]CollectBoxSKU     `json:"skuMap,omitempty"`
+	SKUPropertyList          []CollectBoxSKUProperty      `json:"skuPropertyList,omitempty"`
+	ProductAttributes        []CollectBoxProductAttribute `json:"productAttributes,omitempty"`
+	CollectBoxDetailShopList []CollectBoxDetailShop       `json:"collectBoxDetailShopList,omitempty"`
 }
 
 type CollectBoxCertification struct {
-	ID                 string                    `json:"id"`
-	Files              []CollectBoxCertificationFile `json:"files,omitempty"`
-	GmtExpirationDate  string                    `json:"gmtExpirationDate,omitempty"`
+	ID                string                        `json:"id"`
+	Files             []CollectBoxCertificationFile `json:"files,omitempty"`
+	GmtExpirationDate string                        `json:"gmtExpirationDate,omitempty"`
 }
 
 type CollectBoxCertificationFile struct {
@@ -102,15 +104,15 @@ type CollectBoxCertificationFile struct {
 }
 
 type CollectBoxSKU struct {
-	Price                           float64                            `json:"price"`
-	PriceIncludeVAT                 float64                            `json:"priceIncludeVat,omitempty"`
-	OriginPrice                     float64                            `json:"originPrice,omitempty"`
-	Stock                           int                                `json:"stock"`
-	ItemNum                         string                             `json:"itemNum"`
-	IsDelete                        string                             `json:"isDelete"`
-	Weight                          float64                            `json:"weight"`
-	PreSale                         *CollectBoxPreSale                 `json:"preSale,omitempty"`
-	ShopIDToWarehouseIDAndStockMap  map[string]map[string]string       `json:"shopIdToWarehouseIdAndStockMap,omitempty"`
+	Price                          float64                      `json:"price"`
+	PriceIncludeVAT                float64                      `json:"priceIncludeVat,omitempty"`
+	OriginPrice                    float64                      `json:"originPrice,omitempty"`
+	Stock                          int                          `json:"stock"`
+	ItemNum                        string                       `json:"itemNum"`
+	IsDelete                       string                       `json:"isDelete"`
+	Weight                         float64                      `json:"weight"`
+	PreSale                        *CollectBoxPreSale           `json:"preSale,omitempty"`
+	ShopIDToWarehouseIDAndStockMap map[string]map[string]string `json:"shopIdToWarehouseIdAndStockMap,omitempty"`
 }
 
 type CollectBoxPreSale struct {
@@ -121,9 +123,9 @@ type CollectBoxPreSale struct {
 }
 
 type CollectBoxSKUProperty struct {
-	AttrName      string                    `json:"attrName"`
-	AttrID        string                    `json:"attrId"`
-	AttrValueList []CollectBoxSKUValue      `json:"attrValueList"`
+	AttrName      string               `json:"attrName"`
+	AttrID        string               `json:"attrId"`
+	AttrValueList []CollectBoxSKUValue `json:"attrValueList"`
 }
 
 type CollectBoxSKUValue struct {
@@ -133,10 +135,10 @@ type CollectBoxSKUValue struct {
 }
 
 type CollectBoxProductAttribute struct {
-	AttributeID       string                    `json:"attributeId"`
-	AttributeName     string                    `json:"attributeName"`
-	AttributeNameAlias string                   `json:"attributeNameAlias,omitempty"`
-	AttributeValues   []CollectBoxAttributeValue `json:"attributeValues"`
+	AttributeID        string                     `json:"attributeId"`
+	AttributeName      string                     `json:"attributeName"`
+	AttributeNameAlias string                     `json:"attributeNameAlias,omitempty"`
+	AttributeValues    []CollectBoxAttributeValue `json:"attributeValues"`
 }
 
 type CollectBoxAttributeValue struct {
@@ -145,10 +147,10 @@ type CollectBoxAttributeValue struct {
 }
 
 type CollectBoxDetailShop struct {
-	ShopID             int64    `json:"shopId"`
-	Site               string   `json:"site"`
-	BrandID            string   `json:"brandId,omitempty"`
-	ManufacturerIDs    []string `json:"manufacturerIds,omitempty"`
+	ShopID               int64    `json:"shopId"`
+	Site                 string   `json:"site"`
+	BrandID              string   `json:"brandId,omitempty"`
+	ManufacturerIDs      []string `json:"manufacturerIds,omitempty"`
 	ResponsiblePersonIDs []string `json:"responsiblePersonIds,omitempty"`
 }
 
@@ -164,15 +166,18 @@ type listResponse struct {
 	Code   string `json:"code"`
 	Data   struct {
 		ShopList []struct {
-			ShopID         json.RawMessage `json:"shopId"`
-			Site           string          `json:"site"`
-			SiteName       string          `json:"siteName"`
-			PlatformName   string          `json:"platformShopName"`
-			ShopNick       string          `json:"shopNick"`
-			Platform       string          `json:"platform"`
-			Status         string          `json:"status"`
-			GmtExpire      string          `json:"gmtExpire"`
-			GmtLastAuth    string          `json:"gmtLastAuth"`
+			ParentShopID json.RawMessage `json:"parentShopId"`
+			IsCb         *int            `json:"isCb"`
+			IsCnsc       *int            `json:"isCnsc"`
+			ShopID       json.RawMessage `json:"shopId"`
+			Site         string          `json:"site"`
+			SiteName     string          `json:"siteName"`
+			PlatformName string          `json:"platformShopName"`
+			ShopNick     string          `json:"shopNick"`
+			Platform     string          `json:"platform"`
+			Status       string          `json:"status"`
+			GmtExpire    string          `json:"gmtExpire"`
+			GmtLastAuth  string          `json:"gmtLastAuth"`
 		} `json:"shopList"`
 	} `json:"data"`
 }
@@ -181,35 +186,55 @@ func (c Client) ListShops(ctx context.Context, platform, site string) ([]Shop, e
 	if strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" || strings.TrimSpace(platform) == "" || strings.TrimSpace(site) == "" {
 		return nil, ErrUnavailable
 	}
-	if c.BaseURL == "" { c.BaseURL = DefaultBaseURL }
-	if c.HTTP == nil { c.HTTP = &http.Client{Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }} }
+	if c.BaseURL == "" {
+		c.BaseURL = DefaultBaseURL
+	}
+	if c.HTTP == nil {
+		c.HTTP = &http.Client{Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
 	result := make([]Shop, 0)
 	for page := 1; page <= 100; page++ {
-		body, err := json.Marshal(listRequest{Platform:platform,Site:site,PageNo:page,PageSize:100})
-		if err != nil { return nil, ErrUnavailable }
+		body, err := json.Marshal(listRequest{Platform: platform, Site: site, PageNo: page, PageSize: 100})
+		if err != nil {
+			return nil, ErrUnavailable
+		}
 		timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 		sign := sign(c.AppSecret, shopListPath, timestamp, c.AppKey, body)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL,"/")+shopListPath, bytes.NewReader(body))
-		if err != nil { return nil, ErrUnavailable }
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+shopListPath, bytes.NewReader(body))
+		if err != nil {
+			return nil, ErrUnavailable
+		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("x-app-key", c.AppKey)
 		req.Header.Set("x-timestamp", timestamp)
 		req.Header.Set("x-sign", sign)
 		resp, err := c.HTTP.Do(req)
-		if err != nil { return nil, ErrUnavailable }
+		if err != nil {
+			return nil, ErrUnavailable
+		}
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 		resp.Body.Close()
-		if readErr != nil || resp.StatusCode != http.StatusOK { return nil, ErrUnavailable }
+		if readErr != nil || resp.StatusCode != http.StatusOK {
+			return nil, ErrUnavailable
+		}
 		var decoded listResponse
-		if json.Unmarshal(data, &decoded) != nil { return nil, ErrUnavailable }
-		if !success(decoded.Result, decoded.Code) { return nil, fmt.Errorf("妙手店铺接口返回错误: %s", safeCode(decoded.Code)) }
+		if json.Unmarshal(data, &decoded) != nil {
+			return nil, ErrUnavailable
+		}
+		if !success(decoded.Result, decoded.Code) {
+			return nil, fmt.Errorf("妙手店铺接口返回错误: %s", safeCode(decoded.Code))
+		}
 		before := len(result)
 		for _, item := range decoded.Data.ShopList {
 			id := rawString(item.ShopID)
-			if id == "" { continue }
-			result = append(result, Shop{ExternalID:id,Site:item.Site,SiteName:item.SiteName,Name:first(item.PlatformName,item.ShopNick,id),Nick:item.ShopNick,Platform:item.Platform,Status:item.Status,ExpiresAt:parseTime(item.GmtExpire),LastAuthAt:parseTime(item.GmtLastAuth)})
+			if id == "" {
+				continue
+			}
+			result = append(result, Shop{ParentShopID: rawString(item.ParentShopID), IsCb: item.IsCb, IsCnsc: item.IsCnsc, ExternalID: id, Site: item.Site, SiteName: item.SiteName, Name: first(item.PlatformName, item.ShopNick, id), Nick: item.ShopNick, Platform: item.Platform, Status: item.Status, ExpiresAt: parseTime(item.GmtExpire), LastAuthAt: parseTime(item.GmtLastAuth)})
 		}
-		if len(decoded.Data.ShopList) < 100 || len(result)==before { break }
+		if len(decoded.Data.ShopList) < 100 || len(result) == before {
+			break
+		}
 	}
 	return result, nil
 }
@@ -220,10 +245,16 @@ func (c Client) ListCommonCollectBox(ctx context.Context, pageNo, pageSize int, 
 		return CommonCollectBoxPage{}, ErrUnavailable
 	}
 	filter := map[string]string{}
-	if strings.TrimSpace(tabPaneName) != "" { filter["tabPaneName"] = strings.TrimSpace(tabPaneName) }
-	if strings.TrimSpace(sourceItemID) != "" { filter["sourceItemIdKeyword"] = strings.TrimSpace(sourceItemID) }
+	if strings.TrimSpace(tabPaneName) != "" {
+		filter["tabPaneName"] = strings.TrimSpace(tabPaneName)
+	}
+	if strings.TrimSpace(sourceItemID) != "" {
+		filter["sourceItemIdKeyword"] = strings.TrimSpace(sourceItemID)
+	}
 	payload := map[string]any{"pageNo": pageNo, "pageSize": pageSize}
-	if len(filter) > 0 { payload["filter"] = filter }
+	if len(filter) > 0 {
+		payload["filter"] = filter
+	}
 	var response struct {
 		Result string `json:"result"`
 		Code   string `json:"code"`
@@ -232,21 +263,29 @@ func (c Client) ListCommonCollectBox(ctx context.Context, pageNo, pageSize int, 
 			Total      int               `json:"total"`
 		} `json:"data"`
 	}
-	if err := c.doSignedJSON(ctx, commonCollectBoxListPath, payload, &response); err != nil { return CommonCollectBoxPage{}, err }
+	if err := c.doSignedJSON(ctx, commonCollectBoxListPath, payload, &response); err != nil {
+		return CommonCollectBoxPage{}, err
+	}
 	return CommonCollectBoxPage{DetailList: response.Data.DetailList, Total: response.Data.Total}, nil
 }
 
 // GetCommonCollectBoxDetail 只读取一条公共采集箱详情。
 func (c Client) GetCommonCollectBoxDetail(ctx context.Context, detailID string) (json.RawMessage, error) {
 	detailID = strings.TrimSpace(detailID)
-	if detailID == "" || strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" { return nil, ErrUnavailable }
+	if detailID == "" || strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" {
+		return nil, ErrUnavailable
+	}
 	var response struct {
-		Result string `json:"result"`
-		Code   string `json:"code"`
+		Result string          `json:"result"`
+		Code   string          `json:"code"`
 		Data   json.RawMessage `json:"data"`
 	}
-	if err := c.doSignedJSON(ctx, commonCollectBoxDetailPath, map[string]string{"commonCollectBoxDetailId": detailID}, &response); err != nil { return nil, err }
-	if len(response.Data) == 0 || !json.Valid(response.Data) { return nil, errors.New("妙手详情响应无效") }
+	if err := c.doSignedJSON(ctx, commonCollectBoxDetailPath, map[string]string{"commonCollectBoxDetailId": detailID}, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Data) == 0 || !json.Valid(response.Data) {
+		return nil, errors.New("妙手详情响应无效")
+	}
 	return response.Data, nil
 }
 
@@ -329,9 +368,15 @@ func (c Client) GetPriceTemplateList(ctx context.Context, name, site, siteType s
 		return nil, ErrUnavailable
 	}
 	payload := map[string]any{"pageNo": pageNo, "pageSize": pageSize}
-	if strings.TrimSpace(name) != "" { payload["name"] = strings.TrimSpace(name) }
-	if strings.TrimSpace(site) != "" { payload["site"] = strings.TrimSpace(site) }
-	if strings.TrimSpace(siteType) != "" { payload["siteType"] = strings.TrimSpace(siteType) }
+	if strings.TrimSpace(name) != "" {
+		payload["name"] = strings.TrimSpace(name)
+	}
+	if strings.TrimSpace(site) != "" {
+		payload["site"] = strings.TrimSpace(site)
+	}
+	if strings.TrimSpace(siteType) != "" {
+		payload["siteType"] = strings.TrimSpace(siteType)
+	}
 	return c.readRaw(ctx, priceTemplateListPath, payload, "妙手定价模板响应无效")
 }
 
@@ -339,31 +384,46 @@ func (c Client) GetSiteDefaultSetting(ctx context.Context) (json.RawMessage, err
 	return c.readRaw(ctx, siteDefaultSettingPath, map[string]any{}, "妙手站点默认配置响应无效")
 }
 
-func boolInt(value bool) int { if value { return 1 }; return 0 }
+func boolInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
 
 func (c Client) readRaw(ctx context.Context, apiPath string, payload interface{}, invalidMessage string) (json.RawMessage, error) {
- if strings.TrimSpace(c.AppKey)==""||strings.TrimSpace(c.AppSecret)=="" {return nil,ErrUnavailable}
- var response struct {
-  Result string `json:"result"`
-  Code string `json:"code"`
-  Data json.RawMessage `json:"data"`
- }
- if err:=c.doSignedJSON(ctx,apiPath,payload,&response);err!=nil{return nil,err}
- if (response.Result=="" && response.Code=="") || (response.Result!="" && !strings.EqualFold(response.Result,"success")) || (response.Code!=""&&!strings.EqualFold(response.Code,"success")) {
-  return nil, errors.New(invalidMessage)
- }
- var fields map[string]json.RawMessage
- if json.Unmarshal(response.Data,&fields)!=nil || len(fields)==0 {return nil,errors.New(invalidMessage)}
- key:=map[string]string{
-  categoryMetadataPath:"categoryMetadata",categoryTreePath:"cateTree",shopWarehouseListPath:"shopWarehouseList",
-  brandListPath:"brandList",manufacturerListPath:"manufacturerList",responsiblePersonListPath:"responsiblePersonList",priceTemplateListPath:"priceTemplateList",
- }[apiPath]
- if key!=""{
-  expected:=byte('[')
-  if apiPath==categoryMetadataPath||apiPath==categoryTreePath{expected='{'}
-  if v:=fields[key];len(v)==0||v[0]!=expected||string(v)=="{}"{return nil,errors.New(invalidMessage)}
- }
- return response.Data,nil
+	if strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" {
+		return nil, ErrUnavailable
+	}
+	var response struct {
+		Result string          `json:"result"`
+		Code   string          `json:"code"`
+		Data   json.RawMessage `json:"data"`
+	}
+	if err := c.doSignedJSON(ctx, apiPath, payload, &response); err != nil {
+		return nil, err
+	}
+	if (response.Result == "" && response.Code == "") || (response.Result != "" && !strings.EqualFold(response.Result, "success")) || (response.Code != "" && !strings.EqualFold(response.Code, "success")) {
+		return nil, errors.New(invalidMessage)
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(response.Data, &fields) != nil || len(fields) == 0 {
+		return nil, errors.New(invalidMessage)
+	}
+	key := map[string]string{
+		categoryMetadataPath: "categoryMetadata", categoryTreePath: "cateTree", shopWarehouseListPath: "shopWarehouseList",
+		brandListPath: "brandList", manufacturerListPath: "manufacturerList", responsiblePersonListPath: "responsiblePersonList", priceTemplateListPath: "priceTemplateList",
+	}[apiPath]
+	if key != "" {
+		expected := byte('[')
+		if apiPath == categoryMetadataPath || apiPath == categoryTreePath {
+			expected = '{'
+		}
+		if v := fields[key]; len(v) == 0 || v[0] != expected || string(v) == "{}" {
+			return nil, errors.New(invalidMessage)
+		}
+	}
+	return response.Data, nil
 }
 
 // CreateCollectBoxProduct 创建 TK 采集箱商品。该方法只创建采集箱资料，不调用产品发布接口。
@@ -375,8 +435,12 @@ func (c Client) CreateCollectBoxProduct(ctx context.Context, request CollectBoxC
 	if len([]rune(strings.TrimSpace(item.Title))) < 25 || len([]rune(item.Title)) > 255 || strings.TrimSpace(item.Notes) == "" || len(item.ImgURLs) == 0 || len(item.ImgURLs) > 15 || item.Weight < 0.001 || item.Weight > 100 || item.PackageLength < 1 || item.PackageWidth < 1 || item.PackageHeight < 1 || strings.TrimSpace(item.CID) == "" {
 		return 0, ErrUnavailable
 	}
-	if c.BaseURL == "" { c.BaseURL = DefaultBaseURL }
-	if c.HTTP == nil { c.HTTP = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }} }
+	if c.BaseURL == "" {
+		c.BaseURL = DefaultBaseURL
+	}
+	if c.HTTP == nil {
+		c.HTTP = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
 	var response struct {
 		Result string          `json:"result"`
 		Code   string          `json:"code"`
@@ -388,7 +452,9 @@ func (c Client) CreateCollectBoxProduct(ctx context.Context, request CollectBoxC
 	if !success(response.Result, response.Code) {
 		return 0, fmt.Errorf("妙手采集箱创建失败: %s", safeCode(first(response.Code, response.Result)))
 	}
-	var data struct { DetailID json.RawMessage `json:"detailId"` }
+	var data struct {
+		DetailID json.RawMessage `json:"detailId"`
+	}
 	if len(response.Data) == 0 || json.Unmarshal(response.Data, &data) != nil {
 		return 0, errors.New("妙手采集箱响应无效")
 	}
@@ -404,37 +470,104 @@ func (c Client) CreateCollectBoxProduct(ctx context.Context, request CollectBoxC
 }
 
 func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, output any) error {
-	if c.BaseURL == "" { c.BaseURL = DefaultBaseURL }
-	if c.HTTP == nil { c.HTTP = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }} }
+	if c.BaseURL == "" {
+		c.BaseURL = DefaultBaseURL
+	}
+	if c.HTTP == nil {
+		c.HTTP = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
 	body, err := json.Marshal(payload)
-	if err != nil { return ErrUnavailable }
+	if err != nil {
+		return ErrUnavailable
+	}
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	signature := sign(c.AppSecret, apiPath, timestamp, c.AppKey, body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+apiPath, bytes.NewReader(body))
-	if err != nil { return ErrUnavailable }
+	if err != nil {
+		return ErrUnavailable
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-app-key", c.AppKey)
 	req.Header.Set("x-timestamp", timestamp)
 	req.Header.Set("x-sign", signature)
 	resp, err := c.HTTP.Do(req)
-	if err != nil { return ErrUnavailable }
+	if err != nil {
+		return ErrUnavailable
+	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 429 { return errors.New("妙手拒绝请求") }
-	if err != nil || resp.StatusCode != http.StatusOK { return ErrUnavailable }
-	if err := json.Unmarshal(data, output); err != nil { return ErrUnavailable }
-	var envelope struct { Result string `json:"result"`; Code string `json:"code"`; Reason string `json:"reason"` }
-	if err := json.Unmarshal(data, &envelope); err != nil { return ErrUnavailable }
-	if !success(envelope.Result, envelope.Code) { return fmt.Errorf("妙手接口返回错误: %s", safeCode(first(envelope.Code, envelope.Reason))) }
+	if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 429 {
+		return errors.New("妙手拒绝请求")
+	}
+	if err != nil || resp.StatusCode != http.StatusOK {
+		return ErrUnavailable
+	}
+	if err := json.Unmarshal(data, output); err != nil {
+		return ErrUnavailable
+	}
+	var envelope struct {
+		Result string `json:"result"`
+		Code   string `json:"code"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return ErrUnavailable
+	}
+	if !success(envelope.Result, envelope.Code) {
+		return fmt.Errorf("妙手接口返回错误: %s", safeCode(first(envelope.Code, envelope.Reason)))
+	}
 	return nil
 }
 
 func sign(secret, path, timestamp, key string, body []byte) string {
 	content := secret + path + timestamp + key + string(body) + secret
-	h := hmac.New(sha256.New, []byte(secret)); _, _ = h.Write([]byte(content)); return hex.EncodeToString(h.Sum(nil))
+	h := hmac.New(sha256.New, []byte(secret))
+	_, _ = h.Write([]byte(content))
+	return hex.EncodeToString(h.Sum(nil))
 }
-func rawString(raw json.RawMessage) string { var s string; if json.Unmarshal(raw,&s)==nil { return strings.TrimSpace(s) }; var n json.Number; if json.Unmarshal(raw,&n)==nil { return n.String() }; return "" }
-func first(values ...string) string { for _, v := range values { if strings.TrimSpace(v)!="" { return strings.TrimSpace(v) } }; return "" }
-func safeCode(value string) string { value=strings.TrimSpace(value); if len(value)>64 { return value[:64] }; for _, r:=range value { if r<'0'||r>'z' { return "provider_error" } }; return value }
-func success(result, code string) bool { return strings.EqualFold(result,"success") || strings.EqualFold(code,"success") || (result==""&&code=="") }
-func parseTime(raw string) *time.Time { raw=strings.TrimSpace(raw); if raw=="" { return nil }; for _, layout:=range []string{"2006-01-02 15:04:05","2006-01-02T15:04:05Z07:00","2006-01-02T15:04:05.000Z07:00"} { if t,e:=time.ParseInLocation(layout,raw,time.Local);e==nil{return &t} }; return nil }
+func rawString(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	var n json.Number
+	if json.Unmarshal(raw, &n) == nil {
+		return n.String()
+	}
+	return ""
+}
+func first(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+func safeCode(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) > 64 {
+		return value[:64]
+	}
+	for _, r := range value {
+		if r < '0' || r > 'z' {
+			return "provider_error"
+		}
+	}
+	return value
+}
+func success(result, code string) bool {
+	return strings.EqualFold(result, "success") || strings.EqualFold(code, "success") || (result == "" && code == "")
+}
+func parseTime(raw string) *time.Time {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02T15:04:05Z07:00", "2006-01-02T15:04:05.000Z07:00"} {
+		if t, e := time.ParseInLocation(layout, raw, time.Local); e == nil {
+			return &t
+		}
+	}
+	return nil
+}

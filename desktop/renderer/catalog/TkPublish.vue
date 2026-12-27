@@ -3,7 +3,7 @@ import {computed,onMounted,ref,reactive,watch,onUnmounted} from 'vue'
 import {Store,RefreshCw,Save,Package,SlidersHorizontal,Search,ChevronDown} from '@lucide/vue'
 import type {Shop,Result,MiaoshouCategoryAttribute as Attribute} from '../model'
 import type {ProductDraft} from './page'
-import {requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildSKUMap,axes,variantOptions,suggest} from './tk'
+import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildSKUMap,axes,variantOptions,suggest} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
 
 const props=defineProps<{revision?:boolean;draft:ProductDraft; busy:boolean; categories:{cid:string;path:string;disabled:boolean}[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
@@ -72,12 +72,13 @@ function brandOptions(data:Data){
 
 async function sync(refresh=false){
   const run=++revision
+  undoField.value=undefined
   error.value='';warning.value='';message.value='';checked.value=''
   ready.value=false;loading.value=false
   entries.value={};rules.value={};products.value=[];sales.value=[]
   if(!selected.value.length||!category.value||missingShops.value.length||props.staleTree)return
   const keys=selected.value.map(s=>s.external_shop_id)
-  const shop_ids=keys.map(Number)
+  const shop_ids=keys
   loading.value=true
   let subject='类目属性'
   const times:string[]=[]
@@ -93,18 +94,18 @@ async function sync(refresh=false){
     const meta=record(data(await window.pod.miaoshouCategoryMetadata({site:'TH',cid:Number(cid.value),shop_ids,refresh})).categoryMetadata)
     if(!Array.isArray(meta.categorySaleAttrList))throw Error('未返回销售规格')
     sales.value=meta.categorySaleAttrList as Attribute[]
-    products.value=Array.isArray(meta.categoryProductAttrList)?meta.categoryProductAttrList as Attribute[]:[]
+    products.value=Array.isArray(meta.categoryProductAttrList)?(meta.categoryProductAttrList as Attribute[]).filter(appliesTH):[]
     rules.value=record(meta.categoryConfig)
     for(const a of products.value)choices.value.product[a.attrId]??=[]
     for(const axis of axes)suggest(d,axis,sales.value,choices.value[axis])
     subject='仓库'
     const wh=data(await window.pod.miaoshouTkWarehouses({shop_ids,refresh}))
     for(const key of keys){
-      const shop_id=Number(key)
+      const shop_id=key
       const available=warehouses(wh,key)
       const possible=available.filter(w=>!w.disabled)
       const defaults=possible.filter(w=>w.primary)
-      if(!warehouseIds[key])warehouseIds[key]=(defaults.length===1?defaults[0]:possible.length===1?possible[0]:null)?.id||''
+      if(!Object.hasOwn(warehouseIds,key))warehouseIds[key]=defaults.length===1?defaults[0].id:''
       subject='品牌'
       const b=data(await window.pod.miaoshouTkBrands({shop_id,refresh}))
       subject='制造商'
@@ -119,7 +120,7 @@ async function sync(refresh=false){
   finally{if(run===revision)loading.value=false}
 }
 const needed=computed(()=>requiredAttributes(products.value,choices.value))
-const certificates=computed(()=>requiredCertificates(products.value,choices.value))
+const certificates=computed(()=>requiredCertificates(products.value,choices.value,rules.value))
 const unmatched=computed(()=>axes.flatMap(axis=>{
  const mapping=choices.value[axis]
  const values=sales.value.find(a=>a.attrId===mapping.attr)?.values||[]
@@ -127,6 +128,30 @@ const unmatched=computed(()=>axes.flatMap(axis=>{
 }))
 const keyword=reactive<Record<string,string>>({})
 const custom=ref<Record<string,string>>(JSON.parse(JSON.stringify(record(saved.custom))))
+const shown=reactive<Record<string,number>>({})
+const undoField=ref<()=>void>()
+function clearField(a:Attribute){
+ const key=a.attrId,before=choices.value.product[key],prior=custom.value[key],run=revision
+ choices.value.product[key]=[]
+ custom.value[key]=''
+ undoField.value=()=>{
+  if(run===revision){choices.value.product[key]=before;custom.value[key]=prior}
+  undoField.value=undefined
+ }
+}
+function commitCustom(a:Attribute,event:KeyboardEvent){
+ if(event.isComposing)return
+ event.preventDefault()
+ const key=a.attrId,text=custom.value[key].normalize('NFC').trim()
+ const match=a.values?.filter(v=>[v.name,v.valueNameAlias].some(x=>x&&x.normalize('NFC').trim()===text))
+ if(match?.length===1){
+  choices.value.product[key]=[...new Set([...(flag(a.isMultipleSelected)?choices.value.product[key]:[]),match[0].id])]
+  custom.value[key]=''
+ }else custom.value[key]=text
+}
+function pageValues(a:Attribute){
+ return filteredValues(a).filter((v,i)=>i<(shown[a.attrId]||40)||choices.value.product[a.attrId]?.includes(v.id))
+}
 function filteredValues(a:Attribute){
   const q=(keyword[a.attrId]||'').trim().toLowerCase()
   return (a.values||[]).filter(v=>choices.value.product[a.attrId]?.includes(v.id)||[v.name,v.valueNameAlias].some(t=>t?.toLowerCase().includes(q)))
@@ -190,19 +215,37 @@ async function refreshAll(){
   if(before===scope.value&&!error.value)await sync(true)
 }
 async function searchBrands(key:string,more=false){
+  if(loading.value)return
   const entry=entries.value[key],run=revision
   loading.value=true;error.value=''
   try{
-    const r=unwrap(await window.pod.miaoshouTkBrands({shop_id:Number(key),brand_name:entry.keyword,next_page_token:more?entry.next:''}))
+    const r=unwrap(await window.pod.miaoshouTkBrands({shop_id:key,brand_name:entry.keyword,next_page_token:more?entry.next:''}))
     if(run!==revision)return
     if(r.fallback)throw Error('品牌刷新失败')
     const found=brandOptions(r.data)
     const keep=more?entry.brands:entry.brands.filter(o=>o.id===values[key].brand)
     entry.brands=[...keep,...found.filter(b=>!keep.some(v=>v.id===b.id))]
-    entry.next=String(r.data.nextPageToken||'')
+    const next=String(r.data.nextPageToken||'')
+    entry.next=more&&next===entry.next?'':next
   }catch(e){if(run===revision)error.value=String(e)}
   finally{if(run===revision)loading.value=false}
 }
+const inventorySource=ref(String(record(saved.pricing_reference).stock_source||''))
+const trial=computed(()=>{
+ const cost=String(d.logistics.originPrice||''),sale=String(d.price)
+ if(d.currency!==d.logistics.originCurrency||![cost,sale].every(s=>/^\d{1,10}(\.\d{1,2})?$/.test(s)&&Number(s)>0))return ''
+ const cents=(s:string)=>{const [i,f='']=s.split('.');return Number(i)*100+Number(f.padEnd(2,'0'))}
+ return ((cents(sale)-cents(cost))/100).toFixed(2)
+})
+const appliedPrice=ref(record(saved.pricing_reference))
+function applyPricing(){
+ const value=template.value
+ if(!value||priceError.value||priceBusy.value||!inventorySource.value)return
+ appliedPrice.value={id:priceId.value,at:priceAt.value,version:String(value.version??value.gmtModified??priceAt.value),
+  fees:fees.value,currency:d.currency,precision:2,source:'manual',stock_source:inventorySource.value,cost:d.logistics.originPrice,cost_currency:d.logistics.originCurrency,amount:String(d.price),stock:form.stock,shops:[...ids.value].sort(),warehouses:{...warehouseIds}}
+ message.value='已记录试算依据，未改动售价和库存'
+}
+const priceAt=ref('')
 const priceInfo=ref<Data>({}), templates=ref<Data[]>([])
 const priceError=ref(''),priceBusy=ref(false),pricePage=ref(0),priceTotal=ref(0)
 const priceId=ref(String(saved.price_template_id||''))
@@ -216,6 +259,7 @@ async function pricing(page=1){
     }
     const result=unwrap(await window.pod.miaoshouTkPriceTemplates({site:'TH',page_no:page,page_size:20,refresh:page===1&&!!pricePage.value}))
     if(result.fallback)throw Error('定价模板刷新失败')
+    priceAt.value=result.at
     pricePage.value=page
     const items=list(result.data.priceTemplateList).filter(t=>t.site==='TH'&&t.priceTemplateId&&Number.isSafeInteger(Number(t.priceTemplateId)))
     templates.value=page===1?items:[...templates.value,...items]
@@ -231,8 +275,11 @@ function save(){
   message.value=''
   if(!category.value||!ready.value||warning.value||props.staleTree||props.treeError||loading.value||props.busy)return
   try{
+    if(products.value.some(a=>Object.keys(record(record(a).requirementConditions)).length))throw Error('类目包含未核实的条件规则，请先暂存')
     if(certificates.value.length)throw Error('关联认证待核实，请暂存配置')
     if(Object.values(custom.value).some(v=>v.trim()))throw Error('自定义值的传法待核实，请暂存或改用标准选项')
+    const refPrice=appliedPrice.value
+    if(priceId.value&&(refPrice.stock_source!==inventorySource.value||refPrice.cost!==d.logistics.originPrice||refPrice.cost_currency!==d.logistics.originCurrency||refPrice.id!==priceId.value||refPrice.amount!==String(d.price)||refPrice.currency!==d.currency||refPrice.stock!==form.stock||JSON.stringify(refPrice.shops)!==JSON.stringify([...ids.value].sort())||ids.value.some(k=>record(refPrice.warehouses)[k]!==warehouseIds[k])||(template.value&&refPrice.at!==priceAt.value)))throw Error('模板或适用范围已变化，请重新核对价格依据')
     const attrs=buildAttributes(d,sales.value,products.value,choices.value)
     const wh:Record<string,string>={}
     const shopList=selected.value.map(s=>{
@@ -243,11 +290,11 @@ function save(){
       const maker=flag(rules.value.manufacturerIsRequired),person=flag(rules.value.responsiblePersonIsRequired)
       if(maker&&!entry.makers.some(m=>m.id===val.manufacturer))throw Error(s.name+'：请选择制造商')
       if(person&&!entry.people.some(p=>p.id===val.person))throw Error(s.name+'：请选择欧盟责任人')
-      return {shopId:Number(key),site:'TH',brandId:val.brand,manufacturerIds:maker?[val.manufacturer]:[],responsiblePersonIds:person?[val.person]:[]}
+      return {shopId:Number.isSafeInteger(Number(key))?Number(key):key,site:'TH',brandId:val.brand,manufacturerIds:maker?[val.manufacturer]:[],responsiblePersonIds:person?[val.person]:[]}
     })
     const excluded=Array.isArray(d.attributes.excluded_variants)?d.attributes.excluded_variants:[]
     buildSKUMap(d.variants.filter(v=>!excluded.includes(v.color_code+'+'+v.size_code)).map(v=>({...v,sku:v.color_code+'+'+v.size_code})),choices.value,wh,form.stock,Number(d.price),d.weight_g/1000)
-    const config:Data={...old,...attrs,cid:cid.value,packageLength:d.logistics.packageLength,packageWidth:d.logistics.packageWidth,packageHeight:d.logistics.packageHeight,
+    const config:Data={...attrs,cid:cid.value,packageLength:d.logistics.packageLength,packageWidth:d.logistics.packageWidth,packageHeight:d.logistics.packageHeight,
       collectBoxDetailShopList:shopList,deliveryOptionSetType:'default'}
     delete config.skuMap
     delete config.brandId
@@ -258,7 +305,15 @@ function save(){
     undoSample.value=undefined
     delete d.attributes.pending_tk
     d.attributes.miaoshou_metadata={version:2,source:'miaoshou',site:'TH',cid:cid.value,path:category.value.path,shop_ids:Object.keys(wh),
-      choices:JSON.parse(JSON.stringify(choices.value)),stock:form.stock,warehouses:wh,fetched_at:checked.value,price_template_id:priceId.value,size_chart_required:sizesRequired.value}
+      choices:JSON.parse(JSON.stringify(choices.value)),stock:form.stock,warehouses:wh,fetched_at:checked.value,price_template_id:priceId.value,
+      pricing_reference:priceId.value?appliedPrice.value:undefined,
+      shop_rules:Object.fromEntries(selected.value.map(s=>{
+        const key=s.external_shop_id,e=entries.value[key]
+        return [key,{warehouse:wh[key],brand:values[key].brand,makers:e.makers.map(m=>m.id),people:e.people.map(p=>p.id),maker:flag(rules.value.manufacturerIsRequired),person:flag(rules.value.responsiblePersonIsRequired),cod:codAllowed.value}]
+      })),
+      attribute_dictionary:attrs.productAttributes,
+      optional_attributes:products.value.filter(a=>!needed.value.has(a.attrId)).map(a=>a.attrId),
+      size_chart_required:sizesRequired.value}
     d.platform='Tiktok shop';d.site='TH';d.category_id=cid.value
     emit('save')
   }catch(e){message.value=e instanceof Error?e.message:'请核对发布配置'}
@@ -297,19 +352,23 @@ function save(){
   </section>
   <template v-if="ready">
     <section v-if="products.length">
-      <h3><SlidersHorizontal/>商品属性</h3>
+      <h3><SlidersHorizontal/>商品属性 <button type="button" v-if="undoField" @click="undoField()">撤销清空</button></h3>
       <div class="grid">
         <div v-for="a in products" :key="a.attrId" class="tk-field">
           <span>{{label(a)}} <b v-if="needed.has(a.attrId)">*</b></span>
           <input v-if="(a.values?.length||0)>12" type="search" v-model="keyword[a.attrId]" :placeholder="'搜索'+label(a)">
-          <input v-if="flag(record(a).isCustomized)" v-model="custom[a.attrId]" placeholder="自定义值 · 仅暂存，待核实">
+          <input v-if="flag(record(a).isCustomized)" v-model="custom[a.attrId]" placeholder="自定义值 · 仅暂存，待核实" maxlength="255" @keydown.enter="commitCustom(a,$event)">
+          <div class="line" v-if="choices.product[a.attrId].length||custom[a.attrId]||filteredValues(a).length>(shown[a.attrId]||40)">
+            <button type="button" v-if="choices.product[a.attrId].length||custom[a.attrId]" @click="clearField(a)">清空</button>
+            <button type="button" v-if="filteredValues(a).length>(shown[a.attrId]||40)" @click="shown[a.attrId]=(shown[a.attrId]||40)+40">更多选项</button>
+          </div>
           <small v-if="!a.values?.length">妙手未返回标准选项，暂不能匹配</small>
           <details v-else-if="flag(a.isMultipleSelected)">
             <summary>{{choices.product[a.attrId].length?'已选 '+choices.product[a.attrId].length+' 项':'请选择'}}<ChevronDown/></summary>
-            <div class="checks"><label v-for="v in filteredValues(a)" :key="v.id" class="check"><input type="checkbox" v-model="choices.product[a.attrId]" :value="v.id"/>{{v.valueNameAlias||v.name}}</label></div>
+            <div class="checks"><label v-for="v in pageValues(a)" :key="v.id" class="check"><input type="checkbox" v-model="choices.product[a.attrId]" :value="v.id"/>{{v.valueNameAlias||v.name}}</label></div>
           </details>
           <select v-else :aria-label="label(a)" :required="needed.has(a.attrId)" :value="choices.product[a.attrId][0]||''" @change="choices.product[a.attrId]=($event.target as HTMLSelectElement).value?[($event.target as HTMLSelectElement).value]:[]">
-            <option value="">请选择</option><option v-for="v in filteredValues(a)" :key="v.id" :value="v.id">{{v.valueNameAlias||v.name}}</option>
+            <option value="">请选择</option><option v-for="v in pageValues(a)" :key="v.id" :value="v.id">{{v.valueNameAlias||v.name}}</option>
           </select>
         </div>
       </div>
@@ -379,13 +438,19 @@ function save(){
       </select></label>
       <button v-if="pricePage*20<priceTotal" type="button" :disabled="priceBusy" @click="pricing(pricePage+1)">更多模板</button>
       <small v-if="template">{{template.name}} · 汇率 {{template.exchangeRate??'未提供'}} · 折扣率 {{template.discount??'未提供'}}</small>
+      <div class="line" v-if="template">
+        <span>当前售价 {{d.price}} {{d.currency}} · {{ids.length}} 店 · 每规格库存 {{form.stock}}</span>
+        <span v-if="trial">未扣费价差 {{trial}} {{d.currency}}</span>
+        <label>库存来源<select v-model="inventorySource"><option value="">请选择</option><option value="per_shop">各店独立库存</option><option value="allocated">已按店分配</option></select></label>
+        <button type="button" @click="applyPricing" :disabled="priceBusy||!!priceError||!inventorySource">确认参考依据</button>
+      </div>
     </details>
   </section>
   <footer>
     <span v-if="message" role="alert">{{message}}</span>
     <small v-else-if="!ready||warning||treeError">{{error||warning||treeError||(!selected.length?'请选择店铺':!category?'请选择末级类目':'等待妙手资料核对')}}</small>
     <button type="button" :disabled="busy||loading" @click="stash">暂存配置</button>
-    <button class="primary" type="submit" :disabled="busy||reloading||treeBusy||!ready||loading||!!warning||!!treeError||staleTree"><Save/>{{busy?'保存中…':revision?'应用到本稿':'保存发布配置'}}</button>
+    <button class="primary" type="submit" :disabled="busy||reloading||treeBusy||!ready||loading||!!warning||!!treeError||staleTree"><Save/>{{busy?'保存中…':props.revision?'应用到本稿':'保存发布配置'}}</button>
   </footer>
 </form>
 </template>

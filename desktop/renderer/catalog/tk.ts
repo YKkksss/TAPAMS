@@ -7,8 +7,8 @@ export const list = (v:unknown):Data[] => Array.isArray(v) ? v.map(record) : []
 export const flag = (v:unknown) => /^(1|true|yes)$/i.test(String(v))
 export const label = (a:Attribute) => a.attributeNameAlias || a.name
 export const validShop = (s:Shop) => /^(tk|tiktok([ _]shop)?)$/i.test(s.platform) && s.site.toUpperCase()==='TH' &&
-  s.provider==='miaoshou' && s.enabled && !s.removed && s.auth_state==='active' && (!s.auth_expires_at || Date.parse(s.auth_expires_at)>Date.now()) &&
-  /^[1-9]\d*$/.test(s.external_shop_id) && Number.isSafeInteger(Number(s.external_shop_id))
+  s.provider==='miaoshou' && s.enabled && s.publish_enabled!==false && !s.removed && s.auth_state==='active' && (!s.auth_expires_at || Date.parse(s.auth_expires_at)>Date.now()) &&
+  /^[1-9]\d*$/.test(s.external_shop_id) && s.external_shop_id.length<=19 && BigInt(s.external_shop_id)<=9223372036854775807n
 
 export type Option = {id:string; name:string; disabled?:boolean; primary?:boolean}
 export function options(data:unknown,id='id',name='name'):Option[]{
@@ -39,7 +39,7 @@ export function variantOptions(d:ProductDraft,axis:Axis){
 export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mapping){
   const re=axis==='color'?/^(颜色|颜色分类|colou?r|สี)$/i:/^(尺码|尺寸|size|ขนาด)$/i
   const matches=attrs.filter(a=>re.test(a.name)||re.test(a.attributeNameAlias||''))
-  if(!mapping.attr && matches.length===1) mapping.attr=matches[0].attrId
+  if(!mapping.attr &&  matches.length===1) mapping.attr=matches[0].attrId
   const attr=attrs.find(a=>a.attrId===mapping.attr)
   const norm=(s:string)=>s.trim().toLowerCase().replace(/色$/,'')
   for(const {code,name} of variantOptions(d,axis)){
@@ -49,7 +49,15 @@ export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mappi
   }
 }
 
-export function requiredCertificates(attrs:Attribute[],choices:Choices){
+function regions(a:Attribute,key:string){
+ const values=record(a)[key]
+ return Array.isArray(values)?values.map(v=>String(v).toUpperCase()):[]
+}
+export function appliesTH(a:Attribute){
+ const allowed=[...regions(a,'requiredRegions'),...regions(a,'optionalRegions')]
+ return !allowed.length||allowed.includes('TH')
+}
+export function requiredCertificates(attrs:Attribute[],choices:Choices,rules:Data={}){
   const ids=new Set<string>()
   for(const attr of attrs){
     const map=record(record(attr).valueIdAndRequiredCertificationIdsMap)
@@ -58,11 +66,14 @@ export function requiredCertificates(attrs:Attribute[],choices:Choices){
       if(Array.isArray(linked))for(const id of linked)ids.add(String(id))
     }
   }
+  for(const cert of list(rules.productCertifications)){
+    if(flag(cert.isMandatory)||flag(cert.isRequired)||list(cert.requirementConditions).some(c=>choices.product[String(c.attributeId)]?.includes(String(c.attributeValueId))))ids.add(String(cert.id))
+  }
   return Array.from(ids)
 }
 
 export function requiredAttributes(products:Attribute[],choices:Choices){
-  const required=new Set(products.filter(a=>flag(a.isMandatory)).map(a=>a.attrId))
+  const required=new Set(products.filter(a=>appliesTH(a)&&(flag(a.isMandatory)||regions(a,'requiredRegions').includes('TH'))).map(a=>a.attrId))
   for(const a of products){
     const links=record(record(a).valueIdAndRequiredAttrIdsMap)
     for(const v of choices.product[a.attrId]||[]){

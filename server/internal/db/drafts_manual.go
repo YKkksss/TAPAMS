@@ -146,8 +146,8 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
  SELECT gen_random_uuid(),$1,$2,t.id,$3::text,$4,NULLIF($5,''),$6,$7,a.id,jsonb_build_object('width',a.width_px,'height',a.height_px,'bytes',a.size_bytes,'dpi',a.dpi_x)
  FROM app.template_slots t JOIN app.assets a ON a.org_id=t.org_id AND a.id=$8
  WHERE t.org_id=$1 AND t.id=$9 AND t.template_version_id=$10 AND (coalesce(t.color_code,'')='' OR t.color_code=$5)
- AND a.kind=$4 AND a.state='ready' AND a.size_bytes<2000000 AND a.width_px>0 AND a.height_px>0
-  AND ($4='detail' OR (a.width_px=a.height_px AND a.width_px BETWEEN 1000 AND 1500))
+ AND a.kind=$4 AND a.mime_type IN ('image/png','image/jpeg','image/webp','image/avif') AND a.state='ready' AND a.size_bytes<2000000 AND a.width_px>0 AND a.height_px>0
+  AND ($4='detail' OR (a.width_px=1000 AND a.height_px=1000))
  AND a.dpi_x BETWEEN 72 AND 150 AND a.dpi_y BETWEEN 72 AND 150`, org, d.ID, img.Asset.String(), img.Kind, img.Color, i, img.Transform, img.Asset, img.Slot, d.Template)
 		if e != nil {
 			return e
@@ -184,10 +184,15 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
  JOIN app.style_versions sv ON sv.org_id=v.org_id AND sv.style_id=v.style_id AND sv.id=$4
  WHERE v.org_id=$1 AND v.archived_at IS NULL AND v.color_code=ANY($5::text[])
  AND NOT coalesce((sv.attributes->'excluded_variants') ? (v.color_code||'+'||v.size_code),false)
- AND char_length(p.sku)<=50 RETURNING production_sku_id)
+ RETURNING production_sku_id)
  SELECT jsonb_agg(jsonb_build_object('color_code',v.color_code,'size_code',v.size_code,'sku',p.sku) ORDER BY v.color_code,v.size_code)
  FROM added JOIN app.production_skus p ON p.id=added.production_sku_id AND p.org_id=$1 JOIN app.variants v ON v.org_id=p.org_id AND v.id=p.variant_id
- HAVING count(distinct v.color_code)=cardinality($5::text[])`, org, d.ID, printID, d.Style, d.Colors, snapshot).Scan(&variants)
+ HAVING count(distinct v.color_code)=cardinality($5::text[])
+ AND bool_and(char_length(p.sku)<=50 AND p.sku !~ '[[:space:]]' AND p.sku=v.garment_code||'+@'||(SELECT code FROM app.print_codes WHERE id=$3 AND org_id=$1))
+ AND count(*)=count(distinct p.sku)
+ AND count(*)=(SELECT count(*) FROM app.variants vv JOIN app.style_versions vs ON vs.org_id=vv.org_id AND vs.style_id=vv.style_id AND vs.id=$4
+ WHERE vv.org_id=$1 AND vv.archived_at IS NULL AND vv.color_code=ANY($5::text[])
+ AND NOT coalesce((vs.attributes->'excluded_variants') ? (vv.color_code||'+'||vv.size_code),false))`, org, d.ID, printID, d.Style, d.Colors, snapshot).Scan(&variants)
 	if e != nil {
 		return e
 	}
@@ -228,4 +233,18 @@ func (q *Queries) DraftPage(ctx context.Context, org, id uuid.UUID, revision, li
 		out = append(out, raw)
 	}
 	return out, rows.Err()
+}
+
+// 标题只读取本组织已审核的设计和指定款式版本，不将整份快照或图片发送给通用模型。
+func (q *Queries) ListingTitleFacts(ctx context.Context, org, style, design uuid.UUID) (string, error) {
+	var facts string
+	err := q.db.QueryRow(ctx, `SELECT json_build_object('商品',left(s.name,120),'印花标签',left(coalesce(d.label,''),100))::text
+ FROM app.style_versions sv JOIN app.styles s ON s.org_id=sv.org_id AND s.id=sv.style_id
+ JOIN app.design_versions v ON v.org_id=s.org_id AND v.id=$3
+ JOIN app.designs d ON d.org_id=v.org_id AND d.id=v.design_id
+ JOIN app.print_codes pc ON pc.org_id=v.org_id AND pc.design_version_id=v.id
+ JOIN app.reviews r ON r.org_id=v.org_id AND r.id=pc.review_id AND r.design_version_id=v.id
+ WHERE sv.org_id=$1 AND sv.id=$2 AND s.archived_at IS NULL AND d.archived_at IS NULL
+ AND d.origin IN ('uploaded','generated') AND pc.retired_at IS NULL AND v.state='approved' AND r.decision='approve'`, org, style, design).Scan(&facts)
+	return facts, err
 }

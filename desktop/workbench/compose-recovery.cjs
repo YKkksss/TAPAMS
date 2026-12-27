@@ -18,7 +18,7 @@ function recovery(cache,user){
    const file=filename(key)
    if(task.state==='saved'){fs.rmSync(file,{force:true});return}
    fs.mkdirSync(dir,{recursive:true,mode:0o700})
-   const bytes=safe.encryptString(JSON.stringify({scope,key,name,items,draft,progress}))
+   const bytes=safe.encryptString(JSON.stringify({scope,key,name,items,draft,progress,state:task.state,titleRequest:task.titleRequest}))
    fs.writeFileSync(file+'.tmp',bytes,{mode:0o600})
    fs.renameSync(file+'.tmp',file)
   },
@@ -31,6 +31,10 @@ function recovery(cache,user){
      const file=filename(name.slice(0,-4))
      const item=JSON.parse(safe.decryptString(fs.readFileSync(file)))
      if(item.scope!==scope||item.draft.id!==item.key||item.key+'.job'!==name||!Array.isArray(item.items)||item.items.length<item.draft.images.length)continue
+     if(item.state==='needsTitle'&&item.items.length===item.draft.images.length&&!item.draft.title_th){
+       tasks.push({...item,kind:'compose',error:'图片已就绪，请在组合贴图补充泰语标题'})
+       continue
+     }
      tasks.push({...item,kind:'compose',state:'failed',error:item.items.length===item.draft.images.length?'保存结果待核对，重试将沿用原稿号':'本机任务中断，可从已上传的图片继续'})
     }catch{continue}
    }

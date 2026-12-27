@@ -181,6 +181,8 @@ export function mergeProductMaterials(
 }
 
 export type ProductRecord = {
+  style_version_id?: string
+  conflict?: boolean
   id: string
   style_code: string
   name: string
@@ -625,7 +627,10 @@ export function validateProductDraft(
       errors.push({field: issue.path, code: issue.code, message: issue.message})
     }
   }
-  const fieldResult = rules.precheckFields(fieldSpec, draft.attributes, {
+  // 只有生产属性使用生产字段字典；模板、图库和平台配置各自校验并原样保留。
+  const internal = new Set(['product_materials','template_asset_ids','template_prices','plain_options','plain_colors','option_prices','excluded_variants','product_detail','size_chart','miaoshou','miaoshou_metadata','pending_tk'])
+  const fields = Object.fromEntries(Object.entries(draft.attributes).filter(([key])=>!internal.has(key)))
+  const fieldResult = rules.precheckFields(fieldSpec, fields, {
     expected_schema_version: draft.schema_version,
   })
   for (const issue of [...fieldResult.errors, ...fieldResult.pending]) {

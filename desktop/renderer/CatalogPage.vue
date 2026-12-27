@@ -247,6 +247,7 @@ const miaoshouCategoryTreeBusy = ref(false)
 const miaoshouCategoryTreeError = ref('')
 const detailTitle = ref('')
 const detailDescription = ref('')
+const careText=ref(''),measureText=ref('')
 const detailAssetIDs = ref<string[]>([])
 const chartAsset=ref('')
 const chartRows=ref<{size:string;chest:string;length:string}[]>([])
@@ -291,6 +292,18 @@ function initBasics(){
  const old=record(d.attributes.miaoshou)
  for(const k of Object.keys(packageFields))if(d.logistics[k]==null&&old[k]!=null)d.logistics[k]=old[k]
  if(!Array.isArray(d.attributes.plain_colors))d.attributes.plain_colors=[]
+ d.attributes.plain_options??={}
+ for(const color of d.attributes.plain_colors as string[])addPlain(color)
+}
+type PlainOption={sizes:string[];price:string;stock:number|string;image:string}
+const plainOptions=computed(()=>draft.value.attributes.plain_options as Record<string,PlainOption>)
+const plainColors=computed(()=>draft.value.attributes.plain_colors as string[])
+function addPlain(color:string){
+ const options=plainOptions.value
+ if(!Object.hasOwn(options,color))draft.value.attributes.plain_options={...options,[color]:{
+  sizes:draft.value.variants.filter(v=>v.color_code===color).map(v=>v.size_code),
+  stock:'',price:'',image:''
+ }}
 }
 watch(draft,initBasics,{immediate:true})
 type RegionHandle = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
@@ -320,7 +333,7 @@ function remoteStyleToProduct(raw: any): ProductRecord | null {
   if(typeof raw.style_version_id==='string')styleVersions.set(raw.id,raw.style_version_id)
   const now = new Date().toISOString()
   return {
-    id: raw.id, style_code: raw.style_code, name: raw.name || raw.style_code,
+    id: raw.id, style_version_id:raw.style_version_id, style_code: raw.style_code, name: raw.name || raw.style_code,
     platform: raw.platform || '', site: raw.site || '', category_id: raw.category_id || '',
     schema_version: raw.schema_version || 'catalog-v1', price: String(raw.price ?? '0'), currency: raw.currency || 'THB',
     weight_g: Number(raw.weight_g) || 180, logistics: raw.logistics && typeof raw.logistics === 'object' ? raw.logistics : {},
@@ -436,25 +449,23 @@ async function loadRemoteCatalog(preferredId = ''): Promise<void> {
     reply.value.map(remoteStyleToProduct).filter((item): item is ProductRecord => !!item),
   )
   if (remote.length) {
+    const before=new Map(state.products.map(p=>[p.id,p]))
+    const preferred=preferredId||state.selected_key
     state.products = remote
     for (const product of remote) {
       // 上传成功但商品版本保存失败时，保留本地素材登记，避免切页重新加载后图片消失。
       const localDraft = state.product_drafts[product.id]
-      const localMaterials = localDraft?.attributes?.product_materials
-      const localTemplateAssets = localDraft?.attributes?.template_asset_ids
-      const remoteMaterials = product.attributes?.product_materials
-      state.product_drafts[product.id] = draftFromProduct(product)
-      if (Array.isArray(localMaterials) && JSON.stringify(localMaterials) !== JSON.stringify(remoteMaterials)) {
-        state.product_drafts[product.id].attributes.product_materials = localMaterials
-        if (product.id === state.selected_key) materialSaveState.value = 'pending'
-      } else if (product.id === state.selected_key) {
-        materialSaveState.value = 'saved'
+      const previous=before.get(product.id)
+      const dirty=previous&&localDraft&&JSON.stringify(draftFromProduct(previous))!==JSON.stringify(localDraft)
+      if(!dirty) state.product_drafts[product.id]=draftFromProduct(product)
+      else if(previous.conflict||previous.style_version_id!==product.style_version_id){
+        product.conflict=true
+        notice.value='商品版本已变化，已保留本机修改。核对后可放弃本机修改并载入新版。'
       }
-      if (Array.isArray(localTemplateAssets)) state.product_drafts[product.id].attributes.template_asset_ids = localTemplateAssets
       await loadRemoteTemplates(product)
     }
     closeTemplateEditor(state, false)
-    state.selected_key = remote.some(item => item.id === preferredId) ? preferredId : remote[0].id
+    state.selected_key = remote.some(item => item.id === preferred) ? preferred : remote[0].id
     state.selected_tab = 'product'
     const selected = selectedProduct(state)
     const selectedDraft = state.product_drafts[state.selected_key]
@@ -1062,6 +1073,7 @@ async function importClothingTemplates(): Promise<void> {
 }
 
 async function saveRemoteProduct(product: ProductRecord): Promise<ProductRecord | null> {
+  if(state.products.find(p=>p.id===product.id)?.conflict)return null
   const payload = plainIpcValue({
     style_code: product.style_code, name: product.name, platform: product.platform, site: product.site,
     category_id: product.category_id, price: product.price, currency: product.currency, weight_g: product.weight_g,
@@ -1072,6 +1084,8 @@ async function saveRemoteProduct(product: ProductRecord): Promise<ProductRecord 
   const input = action === 'createStyle' ? payload : {id: product.id,expected_version_id:styleVersions.get(product.id), ...payload}
   const reply = await window.pod.catalog(action, input)
   if (!reply.ok) return null
+  const row=record(reply.value)
+  if(!row.style_version_id||typeof row.style_version_id!=='string'||(action==='updateStyle'&&row.id!==product.id))return null
   return remoteStyleToProduct(reply.value)
 }
 
@@ -1165,6 +1179,7 @@ function chooseProduct(key: string): void {
   syncDetailAndSizeText()
 }
 function newProduct(): void {
+  if(remoteSyncing.value)return
   if (materialUploading.value) {
     productMessage.value = '当前还有商品素材正在上传，请完成后再新建商品。'
     return
@@ -1219,6 +1234,8 @@ function syncDetailAndSizeText(): void {
   detailAssetIDs.value = detail && typeof detail === 'object' && !Array.isArray(detail) && Array.isArray((detail as any).asset_ids)
     ? (detail as any).asset_ids.filter((id: unknown): id is string => typeof id === 'string')
     : []
+  careText.value=String(record(detail).care||'')
+  measureText.value=String(record(detail).measurement||'')
   const parts=record(detail).sections
   sections.value=Array.isArray(parts)?parts.filter((v):v is string=>typeof v==='string'):[]
   const chart = draft.value?.attributes?.size_chart
@@ -1229,7 +1246,7 @@ function syncDetailAndSizeText(): void {
 
 function applyDetailAndSizeText(): void {
   if (activeTab.value === 'detail') {
-    draft.value.attributes.product_detail = {...record(draft.value.attributes.product_detail),sections:sections.value.filter(v=>v.trim()),title: detailTitle.value.trim(), description: detailDescription.value.trim(), asset_ids: detailAssetIDs.value}
+    draft.value.attributes.product_detail = {...record(draft.value.attributes.product_detail),care:careText.value.trim(),measurement:measureText.value.trim(),sections:sections.value.filter(v=>v.trim()),title: detailTitle.value.trim(), description: detailDescription.value.trim(), asset_ids: detailAssetIDs.value}
   }
   if (activeTab.value === 'size') {
     draft.value.attributes.size_chart = {...record(draft.value.attributes.size_chart),asset_id:chartAsset.value,unit:'cm',rows:chartRows.value.filter(row=>row.size.trim()).map(row=>({...row,size:row.size.trim()}))}
@@ -1299,6 +1316,8 @@ function changeContext(field: 'platform' | 'site' | 'category_id' | 'schema_vers
   }
 }
 async function saveProduct(): Promise<boolean> {
+  if(remoteSyncing.value)return false
+  if(productRecord.value?.conflict){productMessage.value='版本冲突，请先核对本机修改，再取消编辑以载入最新版本';return false}
   if (remoteSyncing.value) return false
   const publishing=activeTab.value==='publish'
   applyDetailAndSizeText()
@@ -1311,7 +1330,17 @@ async function saveProduct(): Promise<boolean> {
   if(!selectCount.value&&draft.value.variants.length){productMessage.value='请至少保留一种在售规格';return false}
   if(activeTab.value==='size'&&new Set(chartRows.value.map(r=>r.size.trim())).size!==chartRows.value.length){productMessage.value='尺码表存在重复尺码';return false}
   if(draft.value.variants.some(v=>/\s/.test(v.color_code))){productMessage.value='生产色码不能包含空格，请将颜色名称与生产码分开';return false}
-  const result = saveProductDraft(state, rules)
+  for(const code of plainColors.value){
+    const v=plainOptions.value[code]
+    if(!v?.sizes.length||v.sizes.some(size=>!draft.value.variants.some(row=>row.color_code===code&&row.size_code===size))||
+      !/^\d{1,10}(\.\d{1,4})?$/.test(v.price)||Number(v.price)<=0||!Number.isInteger(v.stock)||Number(v.stock)<0||Number(v.stock)>99999999||
+      !productMaterials.value.some(m=>m.asset_id===v.image&&m.processing==='original'&&m.color_code===code)){
+      productMessage.value='请核对 '+code+' 光板的尺码、价格、独立库存与原样选色图';return false
+    }
+  }
+  const originalKey=state.selected_key
+  const submitted=JSON.stringify(draft.value)
+  const result = saveProductDraft(plainIpcValue(state), rules)
   if (!result.ok) {
     productErrors.value = result.errors
     productWarnings.value = result.warnings
@@ -1328,27 +1357,29 @@ async function saveProduct(): Promise<boolean> {
     remoteError.value = '服务器保存失败，当前商品仍保留在本地草稿中。'
     return false
   }
-  if (remote.id !== result.product.id) {
-    const index = state.products.findIndex(item => item.id === result.product.id)
-    if (index >= 0) state.products[index] = remote
-    const draftState = state.product_drafts[result.product.id]
-    delete state.product_drafts[result.product.id]
-    if (draftState) state.product_drafts[remote.id] = draftState
-    if (state.selected_key === result.product.id) state.selected_key = remote.id
-  } else {
-    const index = state.products.findIndex(item => item.id === result.product.id)
-    if (index >= 0) state.products[index] = remote
-  }
+  if(disposed)return true
+  const index=state.products.findIndex(p=>p.id===remote.id)
+  if(index<0)state.products.push(remote)
+  else state.products[index]={...remote,templates:state.products[index].templates,frozen_templates:state.products[index].frozen_templates}
+  const local=state.product_drafts[originalKey]
+  const changed=JSON.stringify(local)!==submitted
+  if(originalKey!==remote.id)delete state.product_drafts[originalKey]
+  state.product_drafts[remote.id]=changed?local:draftFromProduct(remote)
+  if(state.selected_key===originalKey)state.selected_key=remote.id
   remoteError.value=''
   if(state.selected_key!==remote.id)return true
   const current=state.product_drafts[remote.id]
   if(current&&Array.isArray(remote.attributes.product_materials))current.attributes.product_materials=remote.attributes.product_materials
   if(publishing){state.selected_tab='publish';await loadRemoteTemplates(remote)}
-  productMessage.value = `已保存到服务器：${remote.style_code} · ${remote.name}`
+  productMessage.value = changed?'已保存提交版本，后续修改尚未保存':`已保存到服务器：${remote.style_code} · ${remote.name}`
   return true
 }
 function cancelProduct(): void {
   const wasNew = isNew.value
+  if(productRecord.value?.conflict){
+    if(!window.confirm('放弃本机未保存的修改并载入服务器版本？'))return
+    delete productRecord.value.conflict
+  }
   resetProductDraft(state)
   productErrors.value = []
   productWarnings.value = []
@@ -1933,9 +1964,17 @@ function variantDraftSummary(): string {
                 <thead><tr><th>颜色</th><th v-for="size in sizes" :key="size"><input type="checkbox" :aria-label="size+' 整列'" :checked="!exclusions.some(k=>k.endsWith('+'+size))" @change="setRange('',size,eventChecked($event))"> {{size}}</th><th>光板原款</th></tr></thead>
                 <tbody><tr v-for="color in salesOptions" :key="color"><th><input type="checkbox" :aria-label="color+' 整行'" :checked="!exclusions.some(k=>k.startsWith(color+'+'))" @change="setRange(color,'',eventChecked($event))"> {{color}}</th>
                   <td v-for="size in sizes" :key="size"><input v-if="draft.variants.some(v=>v.color_code===color&&v.size_code===size)" type="checkbox" :aria-label="color+' '+size" :checked="!exclusions.includes(color+'+'+size)" @change="setRange(color,size,($event.target as HTMLInputElement).checked)" /></td>
-                  <td><input type="checkbox" :aria-label="color+' 光板原款'" v-model="draft.attributes.plain_colors" :value="color"></td>
+                  <td><input type="checkbox" :aria-label="color+' 光板原款'" v-model="draft.attributes.plain_colors" :value="color" @change="addPlain(color)"></td>
                 </tr></tbody>
               </table></div>
+              <section v-for="color in plainColors" :key="color" class="plain-row">
+                <strong>{{color}} · 光板原款</strong>
+                <label v-for="v in draft.variants.filter(v=>v.color_code===color)" :key="v.size_code"><input type="checkbox" v-model="plainOptions[color].sizes" :value="v.size_code">{{v.size_code}}</label>
+                <label>独立售价 {{draft.currency}}<input inputmode="decimal" v-model.trim="plainOptions[color].price"></label>
+                <label>独立库存<input type="number" min="0" max="99999999" v-model.number="plainOptions[color].stock"></label>
+                <label>原样选色图<select v-model="plainOptions[color].image"><option value="">请选择</option><option v-for="m in productMaterials.filter(m=>m.processing==='original'&&m.color_code===color)" :key="m.asset_id" :value="m.asset_id">{{displayFileName(m.file_name)}}</option></select></label>
+                <small>履约码待确认，仅保存选项，不混入印花 SKU。</small>
+              </section>
               <details :open="!salesOptions.length || !!productErrors.length"><summary>维护生产编码与组合</summary>
               <div v-for="(row, index) in draft.variants" :key="index" class="variant-row">
                 <label>
@@ -1984,7 +2023,12 @@ function variantDraftSummary(): string {
         <template v-else-if="activeTab==='detail'">
           <div class="editor-head"><h2><FileText/>商品详情</h2><small>{{ productRecord?.style_code }} · 描述和详情素材会随商品版本保存</small></div>
           <form class="product-form" @submit.prevent="saveProduct">
-            <fieldset class="form-block"><legend>详情文案</legend><div class="form-grid"><label><span>详情标题</span><input v-model="detailTitle" maxlength="255" placeholder="例如 女童纯棉短袖印花 T 恤" /></label><label class="json-field"><span>商品详情描述</span><textarea v-model="detailDescription" rows="8" maxlength="10000" placeholder="填写面料、版型、洗护和注意事项。"></textarea></label></div><div v-for="(_,i) in sections" :key="i" class="inline-actions"><textarea v-model="sections[i]" :aria-label="'段落 '+(i+1)"/><button type="button" :disabled="!i" @click="sections.splice(i-1,0,...sections.splice(i,1))">上移</button><button type="button" title="移除段落" @click="sections.splice(i,1)"><Trash2/></button></div><button type="button" @click="sections.push('')"><Plus/>添加段落</button></fieldset>
+            <fieldset class="form-block"><legend>详情文案</legend><div class="form-grid"><label><span>详情标题</span><input v-model="detailTitle" maxlength="255" placeholder="例如 女童纯棉短袖印花 T 恤" /></label><label class="json-field"><span>商品详情描述</span><textarea v-model="detailDescription" rows="8" maxlength="10000" placeholder="填写面料、版型、洗护和注意事项。"></textarea></label></div><div v-for="(_,i) in sections" :key="i" class="inline-actions"><textarea v-model="sections[i]" :aria-label="'段落 '+(i+1)"/><button type="button" :disabled="!i" @click="sections.splice(i-1,0,...sections.splice(i,1))">上移</button><button type="button" title="移除段落" @click="sections.splice(i,1)"><Trash2/></button></div><button type="button" @click="sections.push('')"><Plus/>添加段落</button>
+              <div class="form-grid">
+                <label><span>洗护说明</span><textarea rows="3" maxlength="1000" v-model="careText"/></label>
+                <label><span>测量说明（插图后）</span><textarea rows="3" maxlength="1000" v-model="measureText"/></label>
+              </div>
+            </fieldset>
             <fieldset class="form-block"><legend>详情素材</legend><div v-if="!productMaterials.length" class="asset-library-empty">暂无商品素材，请先到“图片与模板”上传详情图。</div><div v-else class="material-picker"><label v-for="asset in productMaterials" :key="asset.asset_id" class="material-choice"><input type="checkbox" v-model="detailAssetIDs" :value="asset.asset_id" /><AssetPreview :id="asset.asset_id" :alt="asset.file_name" /><span>{{ materialKindLabel(asset.kind) }} · {{ asset.file_name }}</span></label></div></fieldset>
             <div class="form-actions"><button type="submit" class="primary"><Save/>保存商品详情</button><button type="button" @click="switchTab('template')"><RotateCcw/>返回图片与模板</button></div>
           </form>
@@ -2420,6 +2464,7 @@ function variantDraftSummary(): string {
 .asset-library-head h3 {margin:0 0 4px;font-size:15px}
 .asset-library-head small,.asset-library-card small {display:block;color:var(--muted);font-size:12px}
 .asset-library-filter{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 0;margin-bottom:12px}.asset-filter-tabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.asset-filter-tabs button{border:1px solid var(--line);border-radius:6px;padding:6px 9px;color:var(--muted);background:var(--cockpit-input);font-size:12px}.asset-filter-tabs button[aria-pressed=true]{border-color:var(--accent);background:var(--soft);color:var(--accent)}.asset-library-filter>input{max-width:220px;margin-left:auto}.asset-library-filter>small{color:var(--muted)}.material-page-size{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px}.material-page-size select{min-width:64px}.material-pagination{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin-top:16px;color:var(--muted);font-size:12px}.material-pagination button{border:1px solid var(--line);border-radius:6px;padding:6px 10px;background:var(--cockpit-input);color:var(--cockpit-text)}.material-pagination button:disabled{opacity:.45;cursor:not-allowed}
+.plain-row{display:flex;align-items:end;gap:12px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--line)}.plain-row label{display:grid;gap:6px;max-width:180px}.plain-row small{color:var(--muted)}
 .asset-library-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}.asset-library-actions input,.asset-library-actions select {max-width:150px}.asset-save-state{display:flex;align-items:center;gap:8px;color:var(--accent);font-size:12px;white-space:nowrap}.asset-save-state.pending{color:#d98c62}.asset-save-state.saving{color:var(--muted)}.asset-library-card-actions {display:flex;align-items:center;gap:8px;padding:0 12px 12px!important}.material-card-action {display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:1;min-width:0;padding:8px 9px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);color:var(--cockpit-text);font-size:12px}.material-card-action:hover:not(:disabled) {border-color:var(--accent);color:var(--accent);background:var(--soft)}.material-card-action.danger:hover:not(:disabled) {border-color:var(--cockpit-danger);color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 8%,transparent)}
 .asset-save-error {display:flex;align-items:flex-start;gap:6px;flex-basis:100%;margin:4px 0 0;color:var(--cockpit-danger);font-size:12px}
 .asset-library-grid {display:grid;grid-template-columns:repeat(auto-fill,200px);justify-content:start;gap:16px}

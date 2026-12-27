@@ -873,6 +873,7 @@
                 "required": ["prompt"],
                 "properties": {
                   "prompt": {"type": "string", "minLength": 1, "maxLength": 12000},
+                  "listing": {"type":"object","required":["style_version_id","version_id"],"properties":{"style_version_id":{"type":"string","format":"uuid"},"version_id":{"type":"string","format":"uuid"}}},
                   "image_data_url": {"type": "string", "description": "可选的 PNG/JPEG/WebP Base64 Data URL，服务端限制解码后不超过 12 MB"},
                   "max_tokens": {"type": "integer", "minimum": 1, "maximum": 4000, "default": 1200},
                   "temperature": {"type": "number", "minimum": 0, "maximum": 2, "default": 0}
@@ -2844,6 +2845,9 @@
                     "format": "uuid"
                   },
                   "settings": {"$ref":"#/components/schemas/DraftSettings"},
+                  "images":{"type":"array","maxItems":300,"items":{"type":"object","required":["slot_id","asset_id","kind","color_code","transform"],"properties":{"slot_id":{"type":"string","format":"uuid"},"asset_id":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["main","sku","detail"]},"color_code":{"type":"string"},"transform":{"type":"object"}}}},
+                  "sku_covers":{"type":"object","additionalProperties":{"type":"string","format":"uuid"}},
+                  "chart_cover":{"type":"string","format":"uuid"},
                   "overrides": {
                     "type": "object",
                     "additionalProperties": {
@@ -2924,6 +2928,9 @@
                         "revision"
                       ],
                       "properties": {
+                        "expected_digest":{"type":"string"},
+                        "price":{"type":"string"},
+                        "stock":{"type":"integer","minimum":0,"maximum":99999999},
                         "draft_id": {
                           "type": "string",
                           "format": "uuid"
@@ -2971,6 +2978,7 @@
                         "type": "integer",
                         "minimum": 1
                       },
+                      "digest":{"type":"string"},
                       "reasons": {
                         "type": "array",
                         "items": {

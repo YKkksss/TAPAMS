@@ -62,21 +62,22 @@ func registerDrafts(r *gin.Engine, service *identity.Service) {
 				if err != nil {
 					return err
 				}
-				allowed := map[string]bool{}
+				allowed := map[string]db.ShopRow{}
 				for _, shop := range shops {
 					id, e := strconv.ParseInt(shop.ExternalShopID, 10, 64)
 					query := tkQuery{site: "TH", shops: []int64{id}}
 					if e == nil && id > 0 && query.allowed([]db.ShopRow{shop}) {
-						allowed[shop.ID.String()] = true
+						allowed[shop.ID.String()] = shop
 					}
 				}
 				list := make([]db.DraftAssessment, 0, len(input.Targets))
 				for _, t := range input.Targets {
-					if !allowed[t.Shop.String()] {
-						list = append(list, db.DraftAssessment{DraftTarget: t, Reasons: []string{"SHOP_UNAVAILABLE"}})
+					shop, ok := allowed[t.Shop.String()]
+					if !ok {
+						list = append(list, db.DraftAssessment{DraftTarget: t, Reasons: []string{"SHOP_UNAVAILABLE"}, Findings: []db.DraftFinding{{Code: "SHOP_UNAVAILABLE", Path: "shop", Message: "授权已变化或无权访问"}}})
 						continue
 					}
-					check, err := sc.Queries().PreflightDraft(ctx, sc.OrganizationID(), t)
+					check, err := sc.Queries().PreflightDraft(ctx, sc.OrganizationID(), t, shop)
 					if err != nil {
 						return err
 					}

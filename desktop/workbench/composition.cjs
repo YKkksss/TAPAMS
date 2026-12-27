@@ -5,7 +5,7 @@ const path=require('node:path')
 const {createFiles}=require('./files.cjs')
 const {uuid}=require('./executor.cjs')
 
-const {clamp,layout,plan,pairDesign,productionPair,draftPair}=require('./composition-layout.mjs')
+const {clamp,layout,plan,pairDesign,productionPair,draftPair,draftPictures}=require('./composition-layout.mjs')
 const IMAGE_LIMIT=2_000_000
 const RETRY_TARGET=1_900_000
 const MAX_QUALITY=94
@@ -99,14 +99,14 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
  try{
  const rows=[]
  onProgress(5)
- const images=[...draft.images].sort((a,b)=>Number(b.asset_id===draft.cover)-Number(a.asset_id===draft.cover))
+ const images=draft.picture_layout?draftPictures(draft):[...draft.images].sort((a,b)=>Number(b.asset_id===draft.cover)-Number(a.asset_id===draft.cover))
  for(const [i,item] of images.entries()){
   signal?.throwIfAborted()
  const file=item.kind+'-'+(i+1)+'.jpg'
  await fs.writeFile(path.join(destination,file),await read(item.asset_id),{flag:'wx'})
   const sides=new Set(item.transform.placements?.map(p=>p.side))
   rows.push({文件:file,类型:item.kind,颜色:item.color_code,面别:sides.size===2?'正背同框':item.transform.side,区域数:item.transform.placements?.length??1})
-  onProgress(5+Math.round(((i+1)/Math.max(draft.images.length,1))*70))
+  onProgress(5+Math.round(((i+1)/Math.max(images.length,1))*70))
  }
  const detailAssets=Array.isArray(draft.product_detail?.asset_ids)?draft.product_detail.asset_ids.filter(id=>uuid.test(id)):[]
  const detailRows=[]
@@ -199,12 +199,12 @@ function createComposition(options,jobs,publish){
   if(item.back)art={front:art,back:await read(item.back.art_asset_id,abort)}
   return render(base,art,item.transforms||item.transform,item.kind,abort)
  }
- async function save(data,kind,abort){
+ async function save(data,kind,abort,prefix='compose-'){
  const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-compose-'))
  try{
  const file=path.join(tmp,'image.jpg')
  await fs.writeFile(file,data)
- const job={path:file,assetKind:kind,key:'compose-'+randomUUID()}
+ const job={path:file,assetKind:kind,key:prefix+randomUUID()}
  await createFiles({...options,update:()=>{},source:{job,exists:async()=>false,complete:async()=>{}}})(abort)
  if(!job.ready)throw Error('upload')
  return job.id
@@ -352,7 +352,7 @@ function createComposition(options,jobs,publish){
   const art={}
   for(const face of design.faces)if(transforms.some(t=>t.side===face.side))art[face.side]=await read(face.art_asset_id,signal)
   const data=await render(await read(slot.base_asset_id,signal),art,transforms,old.kind,signal)
-  const asset_id=await save(data,old.kind,signal)
+  const asset_id=await save(data,old.kind,signal,'rerender-'+draft.id+'-'+index+'-')
   const codes=productionPair(design)
   return {...old,asset_id,transform:{...transforms[0],placements:transforms,...(codes?{paired_print_codes:codes}:{})}}
  }

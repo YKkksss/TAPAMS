@@ -67,6 +67,7 @@ export function description(attributes:Data,fallback:string){
 }
 
 type PreviewDraft={
+ picture_layout?:{main:string[];detail:string[]}
  sku_covers?:Record<string,string>;chart_cover?:string;title_th:string;description_th:string;cover?:string;weight_g?:number;size_chart?:{asset_id?:string;rows:unknown[]}
  base:{style:{attributes?:Data;logistics?:Data;weight_g:number;price:number;currency:string}}
  images:{kind:string;asset_id:string;color_code:string;transform:{fallback?:boolean;size_chart?:boolean}}[]
@@ -136,7 +137,11 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
  const chart=d.chart_cover||d.images.find(i=>i.transform.size_chart)?.asset_id||d.size_chart?.asset_id
  if(meta.size_chart_required&&!chart)issues.push('该类目需要尺码图')
  const inserts=[...d.images.filter(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==chart).map(i=>i.asset_id),...(d.product_detail?.asset_ids||[]).filter(id=>id!==chart)]
- const layout=record(attrs.product_detail).layout
+ let layout=record(attrs.product_detail).layout
+ if(d.picture_layout){
+  if(!d.picture_layout.detail.length)issues.push('请添加详情图')
+  if(Array.isArray(layout)&&!layout.some(v=>v.kind==='template'))layout=[...layout,{kind:'template'}]
+ }
  try{
   const paragraphs=(value:string)=>value.split(/\r?\n/).map(line=>'<p>'+escapeText(line)+'</p>').join('')
   const measure=record(attrs.product_detail).measurement

@@ -823,6 +823,7 @@ P03 按页重新验证会话并过滤待领取通知。历史无法重放时流�
 
 - 店铺同步候选保留 parent_shop_id 字符串及 is_cb/is_cnsc 可空标记。店铺主键和外部店号不得混用。
 - POST /ai/general/chat 传入 listing（style_version_id、version_id）时，服务端查商品与已审核印花生成提示词，不传图片，仍需通用 AI 权限与凭据。
-- POST /publication-drafts/revisions 支持 settings、images、sku_covers、chart_cover。图片沿用初稿图位、用途、颜色与顺序，只引用本组织就绪成品。版本冲突返回 409，重新读取后处理。
+- POST /publication-drafts/revisions 支持 settings、images、picture_layout、sku_covers、chart_cover。images 保留初稿图位顺序、颜色和来源，单图重贴使用绑定稿号及图位的上传请求。服务端核对本稿原图、历史修订或重贴记录，不接收稿外图片。版本冲突返回 409，重新读取后处理。
+- picture_layout.main、detail 按展示顺序引用本稿成品资产，允许跨用途复用，区域内去重。首张主图等于 cover，主图 1～9 张，详情图最多 30 张。尺码表独立。主图和同色选色图必须为 1000×1000，GET /publication-drafts 返回 square_details 标明符合尺寸的详情图。带布局的修订以 sku_covers 为准，允许暂存缺图，预检会阻止缺少选色图或详情图的稿件提交。旧稿不带布局时仍按原图位读取。
 - 组合贴图确认的双面款沿用生产组合编号 `print_code`。桌面端按两面的 `quality.paired_from_version_id` 和 `paired_from_print_code` 识别生产配对，不将它作为独立素材列入印花中心、AI 裂变或新建组合。原稿微调可单独读取所引用的生产版本。新稿的实贴图在 `images[].transform.paired_print_codes` 中保存正面 `front`、背面 `back` 两个原编号字符串，供检索、预览与资料包追溯。原生双面、单面和没有快照的历史稿沿用原有格式。
 - POST /publication-drafts/preflight 每格可带 price（十进制文本）、stock（含零）、expected_digest。服务端按组织店铺、配置快照、稿件版本与例外重算 digest；不一致返回 STALE_DIGEST。摘要不替代授权。未调用妙手写入接口。

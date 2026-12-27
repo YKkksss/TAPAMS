@@ -102,3 +102,22 @@ export function plan(template,design,colors,adjust,adjustments=[],preview=false)
  if(codes)for(const image of images)if(!image.original)image.transform.paired_print_codes=codes
  return images
 }
+// images 是初稿固定图位。只在预览、导出和发布时展开选用的图片，不能用展开结果回写图库。
+export function draftPictures(draft){
+ const pool=new Map(draft.images.map(img=>[img.asset_id,img]))
+ const layout=draft.picture_layout
+ const main=draft.images.filter(i=>i.kind==='main').sort((a,b)=>Number(b.asset_id===draft.cover)-Number(a.asset_id===draft.cover))
+ const chart=draft.images.filter(i=>i.transform.size_chart||i.asset_id===draft.chart_cover)
+ const detail=draft.images.filter(i=>i.kind==='detail'&&!chart.includes(i))
+ const selected=(ids,kind)=>ids.flatMap(id=>{
+  const image=pool.get(id)
+  return image&&!chart.includes(image)?[{...image,kind}]:[]
+ })
+ const sku=[]
+ for(const color of draft.colors??new Set(draft.images.filter(i=>i.kind==='sku').map(i=>i.color_code))){
+  const id=draft.sku_covers?.[color]
+  const image=id?pool.get(id):!layout&&draft.images.find(i=>i.kind==='sku'&&i.color_code===color)
+  if(image&&image.color_code===color&&!chart.includes(image))sku.push({...image,kind:'sku'})
+ }
+ return [...(layout?selected(layout.main,'main'):main),...sku,...(layout?selected(layout.detail,'detail'):detail),...chart]
+}

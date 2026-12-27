@@ -2860,7 +2860,8 @@
                   },
                   "settings": {"$ref":"#/components/schemas/DraftSettings"},
                   "images":{"type":"array","maxItems":300,"items":{"type":"object","required":["slot_id","asset_id","kind","color_code","transform"],"properties":{"slot_id":{"type":"string","format":"uuid"},"asset_id":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["main","sku","detail"]},"color_code":{"type":"string"},"transform":{"type":"object"}}}},
-                  "sku_covers":{"type":"object","additionalProperties":{"type":"string","format":"uuid"}},
+                  "picture_layout":{"$ref":"#/components/schemas/DraftPictureLayout"},
+                  "sku_covers":{"type":"object","description":"颜色编码到本稿同色成品的映射。有 picture_layout 时，缺项表示暂存空位，发布前必须补齐。","additionalProperties":{"type":"string","format":"uuid"}},
                   "chart_cover":{"type":"string","format":"uuid"},
                   "overrides": {
                     "type": "object",
@@ -10568,6 +10569,14 @@
           }
         }
       },
+      "DraftPictureLayout": {
+        "type":"object","additionalProperties":false,"required":["main","detail"],
+        "description":"有序引用本稿 images 图库中的就绪资产。主图首项等于 cover，各区域内部不可重复。尺码表单独处理。省略时按历史图位读取。",
+        "properties":{
+          "main":{"type":"array","minItems":1,"maxItems":9,"uniqueItems":true,"items":{"type":"string","format":"uuid"}},
+          "detail":{"type":"array","maxItems":30,"uniqueItems":true,"items":{"type":"string","format":"uuid"}}
+        }
+      },
       "DraftSettings": {
         "type":"object",
         "properties":{
@@ -10592,6 +10601,11 @@
               "revision": {"type": "integer", "minimum": 1},
               "settings": {"$ref":"#/components/schemas/DraftSettings"},
               "cover": {"type": "string", "format": "uuid"},
+              "picture_layout":{"$ref":"#/components/schemas/DraftPictureLayout"},
+              "sku_covers":{"type":"object","additionalProperties":{"type":"string","format":"uuid"}},
+              "chart_cover":{"type":"string","format":"uuid"},
+              "square_details":{"type":"array","readOnly":true,"description":"本稿详情图中符合 1000×1000 尺寸的资产编号，仍需校验成品用途和颜色。","items":{"type":"string","format":"uuid"}},
+              "picture_types":{"type":"object","readOnly":true,"description":"按本稿模板图位标识提供的素材类型，仅用于筛选图片。","additionalProperties":{"type":"string","enum":["model","blank","detail","size","hanger"]}},
               "weight_g": {"type": "integer"},
               "overrides": {"type": "object"},
               "base": {

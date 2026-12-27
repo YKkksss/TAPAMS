@@ -238,7 +238,16 @@ FROM target`, org, id).Scan(&hasPublications, &retired)
 }
 
 func (q *Queries) DraftPage(ctx context.Context, org, id uuid.UUID, revision, limit, offset int) ([]json.RawMessage, error) {
-	rows, err := q.db.Query(ctx, `SELECT b.selection||coalesce(rev.selection,'{}'::jsonb)||jsonb_build_object('revision',coalesce(rev.version,1))||jsonb_build_object('base',s.input,'skus',s.result,'created_at',b.created_at)
+	rows, err := q.db.Query(ctx, `SELECT b.selection||coalesce(rev.selection,'{}'::jsonb)||jsonb_build_object('revision',coalesce(rev.version,1))||jsonb_build_object('base',s.input,'skus',s.result,'created_at',b.created_at,
+ 'picture_types',coalesce((SELECT jsonb_object_agg(t.id::text,
+   CASE WHEN m->>'file_name' ~* '(衣架|hanger)' THEN 'hanger' ELSE m->>'kind' END)
+   FROM app.template_slots t JOIN jsonb_array_elements(CASE WHEN jsonb_typeof(s.input->'style'->'attributes'->'product_materials')='array'
+     THEN s.input->'style'->'attributes'->'product_materials' ELSE '[]'::jsonb END) m ON m->>'asset_id'=t.base_asset_id::text
+   WHERE t.org_id=p.org_id AND t.template_version_id=(b.selection->>'template_version_id')::uuid
+     AND m->>'kind' IN ('model','blank','detail','size')),'{}'::jsonb),
+ 'square_details',ARRAY(SELECT a.id FROM app.product_images i JOIN app.assets a ON a.org_id=i.org_id
+    AND a.id=coalesce((rev.selection->'images'->(i.sort_no::int)->>'asset_id')::uuid,i.asset_id)
+    WHERE i.org_id=p.org_id AND i.product_id=p.id AND i.kind='detail' AND a.width_px=1000 AND a.height_px=1000))
  FROM app.batches b JOIN app.steps s ON s.org_id=b.org_id AND s.batch_id=b.id AND s.step_key='draft'
   JOIN app.products p ON p.org_id=b.org_id AND p.batch_id=b.id
   JOIN app.print_codes pc ON pc.org_id=p.org_id AND pc.id=p.print_code_id

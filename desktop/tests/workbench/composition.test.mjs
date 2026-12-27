@@ -294,6 +294,19 @@ test('不同印花分别使用不同模板，按原位置合成、独立上传�
  assert.equal(book.Sheets['双面配对'],undefined)
 })
 
+test('图片修订按所选顺序导出，可跨用途复用，移除的选色图不回填',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-pictures-'))
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}))
+ const image=(kind,asset_id)=>({kind,asset_id,color_code:'black',transform:{side:'front'}})
+ const draft={id:randomUUID(),base:{name:'短袖',style:{}},colors:['black'],skus:[],cover:'sku',
+  images:[image('main','main'),image('sku','sku'),image('detail','unused')],picture_layout:{main:['sku','main'],detail:['main','sku']}}
+ const read=[]
+ await exportDraft(dir,draft,async id=>{read.push(id);return Buffer.from('test')})
+ assert.deepEqual(read,['sku','main','main','sku'])
+ assert.equal(draft.images[0].kind,'main')
+ assert.equal(draft.images.length,3)
+})
+
 test('双面资料包同时保留生产编号和两面各自的原编号',async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-draft-pair-'))
  t.after(()=>fs.rm(dir,{recursive:true,force:true}))

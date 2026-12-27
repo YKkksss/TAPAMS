@@ -8,3 +8,5 @@ export function pairDesign(front:Design,back:Design):Design & {pendingPair:true}
 type PrintCodes={front:string;back:string}
 export function productionPair(design:Design):PrintCodes|undefined
 export function draftPair(draft:{images:{transform:object}[]}):PrintCodes|undefined
+type Draft=import('../renderer/ProductDraftPage.vue').Draft
+export function draftPictures(draft:Draft):Draft['images']

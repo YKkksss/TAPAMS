@@ -28,6 +28,7 @@ type DraftSettings struct {
 	Attributes map[string]json.RawMessage `json:"attributes"`
 }
 type DraftRevision struct {
+	Layout      *PictureLayout           `json:"picture_layout,omitempty"`
 	Images      []DraftImage             `json:"images,omitempty"`
 	SKUCovers   map[string]uuid.UUID     `json:"sku_covers,omitempty"`
 	ChartCover  *uuid.UUID               `json:"chart_cover,omitempty"`
@@ -113,7 +114,7 @@ func (q *Queries) SaveRevision(ctx context.Context, org, member uuid.UUID, r Dra
 		if err := q.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM app.product_images WHERE org_id=$1 AND product_id=$2 AND kind='main' AND asset_id=$3)", org, r.ID, r.Cover).Scan(&exists); err != nil {
 			return err
 		}
-		if !exists || r.ChartCover != nil || len(r.SKUCovers) > 0 {
+		if !exists || r.ChartCover != nil || len(r.SKUCovers) > 0 || r.Layout != nil {
 			return pgx.ErrNoRows
 		}
 	} else {
@@ -126,9 +127,20 @@ func (q *Queries) SaveRevision(ctx context.Context, org, member uuid.UUID, r Dra
 		JOIN app.product_images i ON i.org_id=$1 AND i.product_id=$2 AND i.sort_no=im.n-1
 		 AND i.slot_id=(rowdata->>'slot_id')::uuid AND i.kind=rowdata->>'kind' AND coalesce(i.color_code,'')=rowdata->>'color_code'
 		JOIN app.assets a ON a.org_id=i.org_id AND a.id=(rowdata->>'asset_id')::uuid AND a.kind=i.kind
+		 AND (a.id=i.asset_id AND rowdata->'transform'=i.transform
+		   OR EXISTS (SELECT 1 FROM app.batches prior WHERE prior.org_id=i.org_id
+		     AND prior.request_key LIKE 'revision:'||i.product_id::text||':%'
+		     AND prior.selection->'images'->(i.sort_no::int)=rowdata)
+		   OR (EXISTS (SELECT 1 FROM app.asset_requests req WHERE req.org_id=i.org_id AND req.asset_id=a.id
+		     AND req.operation='asset.upload' AND req.request_key LIKE 'rerender-'||i.product_id::text||'-'||i.sort_no::text||'-%')
+		     AND coalesce(i.transform->>'size_chart','false')='false'
+		     AND coalesce(rowdata->'transform'->>'size_chart','false')='false'
+		     AND jsonb_array_length(rowdata->'transform'->'placements')>0))
 		 AND a.state='ready' AND a.size_bytes<2000000 AND a.width_px>0 AND a.height_px>0
 		 AND a.mime_type IN ('image/png','image/jpeg','image/webp','image/avif')
-		 AND (a.kind='detail' OR (a.width_px=1000 AND a.height_px=1000))
+		 AND ((a.kind='detail' AND NOT coalesce(($3::jsonb->'picture_layout'->'main') ? a.id::text,false)
+		       AND NOT EXISTS (SELECT 1 FROM jsonb_each_text($3::jsonb->'sku_covers') v WHERE v.value=a.id::text))
+		      OR (a.width_px=1000 AND a.height_px=1000))
 		 AND a.dpi_x BETWEEN 72 AND 150 AND a.dpi_y BETWEEN 72 AND 150`, org, r.ID, raw).Scan(&matches)
 		if err != nil {
 			return err
@@ -199,7 +211,7 @@ func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
 		return out, nil
 	}
 	var current int
-	var approved, assets, duplicate bool
+	var approved, assets, duplicate, skuPictures bool
 	var title, description string
 	var config json.RawMessage
 	var skuCount, mainCount, detailCount int
@@ -218,8 +230,12 @@ func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
 	 coalesce(rev.selection->>'description_th',base.selection->>'description_th',''),
      coalesce(rev.selection->'settings'->'attributes',s.input->'style'->'attributes','{}'::jsonb),
  (SELECT count(*) FROM app.product_skus ps2 WHERE ps2.org_id=$1 AND ps2.product_id=p.id),
- (SELECT count(*) FROM app.product_images i2 WHERE i2.org_id=$1 AND i2.product_id=p.id AND i2.kind='main'),
- (SELECT count(*) FROM app.product_images i3 WHERE i3.org_id=$1 AND i3.product_id=p.id AND i3.kind='detail')
+ coalesce(jsonb_array_length(rev.selection->'picture_layout'->'main'),
+   (SELECT count(*) FROM app.product_images i2 WHERE i2.org_id=$1 AND i2.product_id=p.id AND i2.kind='main')),
+ coalesce(jsonb_array_length(rev.selection->'picture_layout'->'detail'),
+   (SELECT count(*) FROM app.product_images i3 WHERE i3.org_id=$1 AND i3.product_id=p.id AND i3.kind='detail')),
+ rev.selection->'picture_layout' IS NULL OR NOT EXISTS (
+   SELECT 1 FROM jsonb_array_elements(s.result) sku WHERE NOT coalesce((rev.selection->'sku_covers') ? (sku->>'color_code'),false))
  FROM app.products p
  JOIN app.batches base ON base.org_id=p.org_id AND base.id=p.batch_id
  JOIN app.steps s ON s.org_id=p.org_id AND s.batch_id=p.batch_id AND s.step_key='draft'
@@ -234,7 +250,7 @@ func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
  JOIN app.reviews r ON r.org_id=p.org_id AND r.id=pc.review_id AND r.design_version_id=pc.design_version_id
  JOIN app.design_versions dv ON dv.org_id=p.org_id AND dv.id=pc.design_version_id
  JOIN app.designs d ON d.org_id=p.org_id AND d.id=dv.design_id
-  WHERE p.org_id=$1 AND p.id=$2`, org, t.Draft, t.Shop).Scan(&current, &approved, &assets, &duplicate, &title, &description, &config, &skuCount, &mainCount, &detailCount)
+  WHERE p.org_id=$1 AND p.id=$2`, org, t.Draft, t.Shop).Scan(&current, &approved, &assets, &duplicate, &title, &description, &config, &skuCount, &mainCount, &detailCount, &skuPictures)
 	if err == pgx.ErrNoRows {
 		out.Reasons = append(out.Reasons, "DRAFT_MISSING")
 		out.Findings = append(out.Findings, DraftFinding{"DRAFT_MISSING", "draft", "发布稿不存在或不可访问"})
@@ -257,6 +273,9 @@ func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
 	}
 	if !assets {
 		add("INVALID_ASSETS", "images", "存在缺失、未就绪或不符合用途的图片")
+	}
+	if !skuPictures {
+		add("MISSING_SKU_IMAGE", "sku_covers", "请为每种在售颜色选择一张本稿同色成品图")
 	}
 	if duplicate {
 		add("DUPLICATE", "target", "该稿件与店铺已有创建记录或待核实结果")
@@ -340,6 +359,10 @@ func (out *DraftAssessment) checkConfiguration(org uuid.UUID, shop ShopRow, raw 
 func (r DraftRevision) validPictures() bool {
 	if len(r.Images) > 300 {
 		return false
+	}
+	if r.Layout != nil {
+		_, ok := r.SelectedPictures()
+		return ok
 	}
 	main, chart := false, r.ChartCover == nil
 	colors := map[string]bool{}

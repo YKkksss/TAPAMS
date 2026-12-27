@@ -66,6 +66,37 @@ func TestBuildSinglePlan(t *testing.T) {
 		t.Fatal(e)
 	}
 	target := db.DraftTarget{Draft: d.ID, Revision: 2}
+	t.Run("选图修订只组装所选成品", func(t *testing.T) {
+		edit := d
+		edit.Images = append([]db.DraftImage(nil), d.Images...)
+		for i := range edit.Images {
+			edit.Images[i].Slot = uuid.New()
+		}
+		edit.Images[0].Color = "BK"
+		main, sku := edit.Images[0].Asset, edit.Images[1].Asset
+		edit.Cover = sku
+		edit.Layout = &db.PictureLayout{Main: []uuid.UUID{sku}, Detail: []uuid.UUID{main, sku}}
+		edit.SKUImages = map[string]uuid.UUID{"BK": main}
+		plan, err := buildSinglePlan(edit, cfg, target, 20027987)
+		if err != nil || len(plan.main) != 1 || plan.main[0] != sku || len(plan.detail) != 2 || plan.detail[0] != main || plan.detail[1] != sku || plan.sku["BK"] != main {
+			t.Fatal("主图、详情或选色图未按修订组装", err)
+		}
+		for _, invalid := range [][]uuid.UUID{{main, main}, {uuid.New()}} {
+			edit.Layout.Detail = invalid
+			if _, err := buildSinglePlan(edit, cfg, target, 20027987); err == nil {
+				t.Fatal("误用重复图或稿外图")
+			}
+		}
+		edit.Layout.Detail = []uuid.UUID{main}
+		edit.Images[0].Color = "WH"
+		if _, err := buildSinglePlan(edit, cfg, target, 20027987); err == nil {
+			t.Fatal("选色图不能跨色")
+		}
+		edit.SKUImages = nil
+		if _, err := buildSinglePlan(edit, cfg, target, 20027987); err == nil {
+			t.Fatal("清空选色图不应回填默认值")
+		}
+	})
 	p, e := buildSinglePlan(d, cfg, target, 20027987)
 	if e != nil {
 		t.Fatal(e)

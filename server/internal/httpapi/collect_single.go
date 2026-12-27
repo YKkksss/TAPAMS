@@ -22,6 +22,7 @@ import (
 // 单稿发布快照。目标店铺、类目和销售属性均来自发布稿已核对配置，服务端不猜测妙手编号。
 type singleDraft struct {
 	db.Draft
+	Layout    *db.PictureLayout           `json:"picture_layout"`
 	Cover     uuid.UUID                   `json:"cover"`
 	Chart     uuid.UUID                   `json:"chart_cover"`
 	SKUImages map[string]uuid.UUID        `json:"sku_covers"`
@@ -183,8 +184,27 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 		item.BrandID = "0"
 	}
 	p.description = d.Description
+	if d.Layout != nil {
+		r := db.DraftRevision{Images: d.Images, Cover: d.Cover, Layout: d.Layout, SKUCovers: d.SKUImages}
+		if d.Chart != uuid.Nil {
+			r.ChartCover = &d.Chart
+		}
+		var ok bool
+		if d.Images, ok = r.SelectedPictures(); !ok || len(d.Layout.Detail) == 0 {
+			return p, bad
+		}
+	}
 	p.measurement = style.Attributes.Detail.Measurement
 	p.layout = style.Attributes.Detail.Layout
+	if d.Layout != nil && p.layout != nil {
+		hasTemplate := false
+		for _, b := range p.layout {
+			hasTemplate = hasTemplate || b.Kind == "template"
+		}
+		if !hasTemplate {
+			p.layout = append(p.layout, detailBlock{Kind: "template"})
+		}
+	}
 	original := map[uuid.UUID]bool{}
 	materials := map[uuid.UUID]bool{}
 	for _, asset := range style.Attributes.Materials {

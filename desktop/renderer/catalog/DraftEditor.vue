@@ -1,27 +1,30 @@
 <script setup lang="ts">
-import {computed,onMounted,ref} from 'vue'
+import {computed,onMounted,ref,watch} from 'vue'
 import {Store,X,Sparkles,FileText,Images,Package,Layers,RotateCcw} from '@lucide/vue'
-import type {Draft} from '../CompositionPage.vue'
+import type {Draft} from '../ProductDraftPage.vue'
 import type {ProductDraft} from './page'
 import type {CollectBoxItem} from '../model'
 import type {MiaoshouCategoryOption} from './category'
 import TkPublish from './TkPublish.vue'
 import DraftSales from './DraftSales.vue'
 import DraftPictures from './DraftPictures.vue'
+import {detailLimit} from './draftPictureEdit'
 
 const props=defineProps<{draft:Draft;config:ProductDraft;receipts:CollectBoxItem[];categories:MiaoshouCategoryOption[];busy:boolean;error:string;notice:string;
  treeBusy:boolean;treeError:string;staleTree:boolean;generating:boolean;titles:string[];undoable:boolean}>()
 const emit=defineEmits<{close:[];save:[mode:string,pending:string];titles:[];reload:[];undo:[];reset:[];
- replace:[index:number,adjust:{scale:number;x:number;y:number}]}>()
+ resetPictures:[];replace:[index:number,adjust:{scale:number;x:number;y:number}]}>()
 const modal=ref<HTMLDialogElement>(),body=ref<HTMLElement>(),tk=ref<InstanceType<typeof TkPublish>>()
 const tabs=['基本信息','类目与属性','销售属性','产品图片','物流信息']
 const active=ref(0),issue=ref(''),preview=ref(false),writing=ref(false),candidate=ref('')
 const blocked=computed(()=>props.busy||writing.value||props.generating)
 const sizes=[...new Set(props.draft.skus.map(s=>s.size_code))]
 const dimensions={packageLength:'长',packageWidth:'宽',packageHeight:'高'}
-const details=computed(()=>props.draft.images.filter(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==props.draft.chart_cover))
 const snapshot=()=>JSON.stringify([props.draft,props.config])
 const initial=snapshot()
+watch(()=>props.draft.picture_layout,()=>{
+ if(issue.value.includes('主图')||issue.value.includes('详情图'))issue.value=''
+},{deep:true})
 onMounted(()=>modal.value?.showModal())
 function close(){
  if(!blocked.value&&((snapshot()===initial&&!tk.value?.modified)||window.confirm('放弃本次未保存的修改？')))emit('close')
@@ -63,6 +66,9 @@ function save(mode:string){
  function fail(part:number,text:string){issue.value=text;jump(part)}
  if(!d.title_th.trim()||[...d.title_th].length>255)return fail(0,'标题需填写 1 至 255 个字符')
  if(!d.description_th.trim()||[...d.description_th].length>10000)return fail(0,'描述需填写 1 至 10000 个字符')
+ if(d.picture_layout&&!d.picture_layout.main.length)return fail(3,'保存前请至少添加一张主图')
+ if(d.picture_layout&&d.picture_layout.main.length>9)return fail(3,'主图与轮播图合计最多 9 张')
+ if(d.picture_layout&&d.picture_layout.detail.length>detailLimit(d))return fail(0,'含固定插图在内，详情图合计最多 30 张')
  const stockOK=(v:number)=>Number.isInteger(v)&&v>=0&&v<=99999999
  for(const [sku,row] of Object.entries(d.overrides||{})){
   if(row.originPrice&&(!/^\d{1,10}(\.\d{1,4})?$/.test(row.originPrice)||Number(row.originPrice)<=0))return fail(2,sku+' 货源价须为正数，最多 4 位小数')
@@ -84,7 +90,7 @@ function save(mode:string){
  <dialog ref="modal" class="editor" aria-label="编辑发布稿" @cancel.self.prevent="close">
   <div class="top">
    <strong>编辑发布稿</strong><span>{{draft.base.name}} · {{draft.base.template_name}} · @{{draft.print_code}} · v{{draft.revision||1}}</span>
-   <button v-if="undoable" @click="emit('undo')" :disabled="blocked"><RotateCcw/>撤回重贴</button>
+   <button v-if="undoable" @click="emit('undo')" :disabled="blocked"><RotateCcw/>撤回图片调整</button>
    <button aria-label="关闭编辑" title="关闭编辑" @click="close" :disabled="blocked"><X/></button>
   </div>
   <div class="workspace" :inert="busy">
@@ -111,11 +117,11 @@ function save(mode:string){
         <div class="line"><button @click="describe" :disabled="blocked"><Sparkles/>{{writing?'生成中…':'AI 生成描述'}}</button><button @click="preview=!preview">{{preview?'编辑原文':'预览'}}</button></div>
         <p v-if="preview" lang="th">{{draft.description_th}}</p>
         <textarea v-else id="draft-text" lang="th" rows="10" v-model="draft.description_th"/>
-        <div class="line"><small>字符：{{[...draft.description_th].length}} / 10000</small><small>详情图：{{details.length}} / 30</small></div>
+        <div class="line"><small>字符：{{[...draft.description_th].length}} / 10000</small></div>
        </div>
-       <div class="illustrations" v-if="details.length"><b>详情图</b><DraftPictures :draft="draft" kind="detail" :busy="busy" @replace="replace"/></div>
        <div v-if="candidate" class="suggestion"><p>{{candidate}}</p><button @click="draft.description_th=candidate;candidate=''">采用描述</button><button @click="candidate=''">取消</button></div>
       </div></div>
+      <div class="row"><span>详情图</span><DraftPictures :draft="draft" kind="detail" :busy="busy" @replace="replace"/></div>
      </section>
      <div data-part="1"></div>
      <TkPublish ref="tk" embedded revision :draft="config" :receipts="receipts" :categories="categories" :busy="busy" :tree-error="treeError" :tree-busy="treeBusy" :stale-tree="staleTree" @reload="emit('reload')">
@@ -128,7 +134,7 @@ function save(mode:string){
          <DraftSales :draft="draft" :stock="tk?.form.stock"/>
         </section>
         <section data-part="3">
-         <h3><Images/>产品图片</h3>
+         <h3><Images/>产品图片<button type="button" class="restore-all" :disabled="blocked" @click="emit('resetPictures')"><RotateCcw/>恢复全部初稿图片</button></h3>
          <div class="row"><span>主图与轮播图</span><DraftPictures :draft="draft" kind="main" :busy="busy" @replace="replace"/></div>
          <div class="row"><span>尺码表</span><div>
           <DraftPictures :draft="draft" kind="chart" :busy="busy" @replace="replace"/>
@@ -196,13 +202,12 @@ textarea,.package input,.history :deep(input){width:100%;border-radius:5px;borde
 textarea{display:block;resize:vertical;line-height:1.7;font-size:14px}
 .option{white-space:normal;overflow-wrap:anywhere;text-align:left;margin-top:6px}
 .line{justify-content:space-between;padding:4px 0}
-.writing{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px}
+.writing{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .copy{border:1px solid var(--line);border-radius:6px;align-self:start;background:var(--cockpit-input)}
 .copy .line{padding:6px 12px}
 .copy textarea,.copy p{min-height:240px;border:solid var(--line);border-width:1px 0;border-radius:0;margin:0;padding:12px}
 .writing p{white-space:pre-wrap;overflow-wrap:anywhere}
-.illustrations{max-height:325px;overflow:auto;width:152px;padding:0 8px}
-.illustrations b{display:block;margin-bottom:6px}
+.restore-all{margin-left:auto;font-size:12px}
 .suggestion{grid-column:1/-1}
 .sizes,.history{flex-wrap:wrap}
 .sizes span{padding:5px 14px;border:1px solid var(--line);border-radius:5px}
@@ -228,7 +233,6 @@ footer button.primary:hover{filter:brightness(.92)}
  nav{padding-block:0;gap:6px;justify-content:space-between}
  nav button{font-size:12px;padding:12px 0}
  .row,.writing{grid-template-columns:minmax(0,1fr);gap:6px}
- .illustrations{width:auto;max-height:190px}
  .package{grid-template-columns:repeat(2,minmax(0,1fr))}
  footer button{padding:7px}
  footer span:not(:empty){flex-basis:100%}

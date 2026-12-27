@@ -121,6 +121,55 @@ func TestPublicationDraft(t *testing.T) {
 	if err != nil || len(list) != 2 || strings.Count(string(list[0])+string(list[1]), "เสื้อใหม่") != 1 {
 		t.Fatal("修订污染其他稿件", err)
 	}
+	edit.Previous = 2
+	edit.Images = append([]DraftImage(nil), d.Images...)
+	edit.Cover = d.Images[1].Asset
+	edit.Layout = &PictureLayout{Main: []uuid.UUID{edit.Cover}, Detail: []uuid.UUID{edit.Cover, d.Images[0].Asset}}
+	edit.SKUCovers = map[string]uuid.UUID{"black": d.Images[0].Asset}
+	foreign := uuid.New()
+	if _, err = tx.Exec(ctx, `INSERT INTO app.assets(id,org_id,kind,bucket,object_key,sha256,mime_type,size_bytes,width_px,height_px,has_alpha,state,verified_at,dpi_x,dpi_y)
+ VALUES($1,$2,'sku','test','foreign',decode(repeat('c',64),'hex'),'image/jpeg',100,1000,1000,false,'ready',now(),96,96)`, foreign, id); err != nil {
+		t.Fatal(err)
+	}
+	edit.Images[1].Asset, edit.Cover, edit.Layout.Main[0], edit.Layout.Detail[0] = foreign, foreign, foreign, foreign
+	if err = q.SaveRevision(ctx, id, id, edit); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("伪造本稿图位引用组织内无关成品应被拒绝", err)
+	}
+	edit.Images[1].Asset, edit.Cover, edit.Layout.Main[0], edit.Layout.Detail[0] = d.Images[1].Asset, d.Images[1].Asset, d.Images[1].Asset, d.Images[1].Asset
+	if err = q.SaveRevision(ctx, id, id, edit); err != nil {
+		t.Fatal("本稿跨用途选图", err)
+	}
+	list, err = q.Drafts(ctx, id)
+	if err != nil || len(list) != 2 || strings.Count(string(list[0])+string(list[1]), "picture_layout") != 1 {
+		t.Fatal("图片布局只属于当前稿件", err)
+	}
+	edit.Previous, edit.Request, edit.SKUCovers = 3, uuid.New(), nil
+	if err = q.SaveRevision(ctx, id, id, edit); err != nil {
+		t.Fatal("暂存空选色图", err)
+	}
+	check, err = q.PreflightDraft(ctx, id, DraftTarget{Draft: d.ID, Shop: id, Revision: 4})
+	if err != nil || len(check.Reasons) != 1 || check.Reasons[0] != "MISSING_SKU_IMAGE" {
+		t.Fatal("空选色图禁止发布", err, check)
+	}
+	// 上传的重贴成品只对绑定的稿号、图位生效。
+	edit.Previous, edit.Request = 4, uuid.New()
+	edit.Images[1].Asset, edit.Cover, edit.Layout.Main[0], edit.Layout.Detail[0] = foreign, foreign, foreign, foreign
+	edit.Images[1].Transform = json.RawMessage(`{"placements":[{"side":"front"}]}`)
+	edit.SKUCovers = map[string]uuid.UUID{"black": foreign}
+	for _, key := range []string{"rerender-" + uuid.NewString() + "-1-", "rerender-" + d.ID.String() + "-0-", "rerender-" + d.ID.String() + "-1-"} {
+		if _, err = tx.Exec(ctx, `INSERT INTO app.asset_requests(id,org_id,operation,request_key,request_hash,asset_id)
+ VALUES(gen_random_uuid(),$1,'asset.upload',$2,decode(repeat('d',64),'hex'),$3)`, id, key+uuid.NewString(), foreign); err != nil {
+			t.Fatal(err)
+		}
+		err = q.SaveRevision(ctx, id, id, edit)
+		if key == "rerender-"+d.ID.String()+"-1-" {
+			if err != nil {
+				t.Fatal("本稿单图重贴被拒绝", err)
+			}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal("稿号或图位不同的重贴图应被拒绝", err)
+		}
+	}
 	hasPublications, err := q.RetireDraft(ctx, id, d.ID)
 	if err != nil || hasPublications {
 		t.Fatal("无发布记录的稿件应可本地移除", err, hasPublications)

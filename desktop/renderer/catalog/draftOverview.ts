@@ -2,7 +2,7 @@ import type {Draft} from '../ProductDraftPage.vue'
 import type {CollectBoxItem,Publication,Shop} from '../model'
 import {record, type DraftSKU} from './tk'
 import {resolvePrice} from './listing'
-import {draftPair} from '../../workbench/composition-layout.mjs'
+import {draftPair,draftPictures} from '../../workbench/composition-layout.mjs'
 
 export type Receipt=CollectBoxItem & {verified?:boolean}
 export type DraftEvent={id:string;shop:string;kind:string;label:string;state:string;date:string;detail?:string;error:string}
@@ -57,15 +57,17 @@ export function overview(d:Draft,events:DraftEvent[],failed:Set<string>,historyM
   const n=d.overrides?.[s.sku]?.stock??meta.stock
   return n==null||n===''||!Number.isSafeInteger(Number(n))||Number(n)<0||Number(n)>99999999
  }))issues.push('请核对 SKU 库存')
- const covers=d.images.filter(i=>i.kind==='main'&&i.asset_id)
+ const pictures=draftPictures(d)
+ if(d.picture_layout&&!d.picture_layout.detail.length)issues.push('请添加详情图')
+ const covers=pictures.filter(i=>i.kind==='main'&&i.asset_id)
  if(!covers.length||covers.length>9)issues.push('展示图须为 1～9 张')
- const skuImages=new Set(d.images.filter(i=>i.kind==='sku'&&i.asset_id).map(i=>i.color_code))
+ const skuImages=new Set(pictures.filter(i=>i.kind==='sku'&&i.asset_id).map(i=>i.color_code))
  if([...colors].some(c=>!skuImages.has(c)))issues.push('部分颜色缺少 SKU 图')
  const chart=draftChart(d)
  if(meta.size_chart_required&&!chart)issues.push('缺少尺码图')
  // 模板缺少某个颜色图时，组合引擎会复用同套系中已就绪的成品图。
  // 复用是已支持的发布策略，不应再把发布稿标成“待核对”或阻断选店。
- if(d.images.some(i=>failed.has(i.asset_id))||d.product_detail?.asset_ids?.some(id=>failed.has(id))||chart&&failed.has(chart))warnings.push('图片加载失败，请重试')
+ if(pictures.some(i=>failed.has(i.asset_id))||d.product_detail?.asset_ids?.some(id=>failed.has(id))||chart&&failed.has(chart))warnings.push('图片加载失败，请重试')
  if(meta.version===2&&!(Date.parse(String(meta.fetched_at))>Date.now()-86400000))warnings.push('类目及属性资料需重新核对')
  if(historyMissing)warnings.push('投店记录未完整加载')
  const states=events.map(r=>r.state)

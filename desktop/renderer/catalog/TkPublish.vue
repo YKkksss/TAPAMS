@@ -6,7 +6,7 @@ import type {ProductDraft} from './page'
 import CategoryCascader from './CategoryCascader.vue'
 import ProductAttribute from './ProductAttribute.vue'
 import type {MiaoshouCategoryOption} from './category'
-import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,suggest} from './tk'
+import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,suggest,normalizeAttributes} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
 
 const props=defineProps<{embedded?:boolean;revision?:boolean;draft:ProductDraft; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
@@ -78,6 +78,13 @@ function changeAxis(axis:Axis){
   choices.value[axis].values={}
   suggest(d,axis,sales.value,choices.value[axis])
 }
+function autoMatch(){
+  const before=axes.reduce((count,axis)=>count+Object.keys(choices.value[axis].values).length,0)
+  for(const axis of axes)suggest(d,axis,sales.value,choices.value[axis])
+  const after=axes.reduce((count,axis)=>count+Object.keys(choices.value[axis].values).length,0)
+  message.value=after>before?`已自动匹配 ${after-before} 项官方规格，剩余 ${unmatched.value.length} 项需要核对`:'没有找到可确认的官方规格，请检查类目或刷新妙手资料'
+  markChanged()
+}
 function brandOptions(data:Data){
   return options(list(data.brandList).filter(row=>row.authorizedStatus==='AUTHORIZED'),'brandId','brandName')
 }
@@ -105,8 +112,8 @@ async function sync(refresh=false){
     if(!Number.isSafeInteger(Number(cid.value)))throw Error('类目编号超出安全范围')
     const meta=record(data(await window.pod.miaoshouCategoryMetadata({site:'TH',cid:Number(cid.value),shop_ids,refresh})).categoryMetadata)
     if(!Array.isArray(meta.categorySaleAttrList)&&(props.revision||!Array.isArray(meta.categoryProductAttrList)))throw Error('未返回销售规格')
-    official.value=Array.isArray(meta.categorySaleAttrList)?meta.categorySaleAttrList as Attribute[]:[]
-    products.value=Array.isArray(meta.categoryProductAttrList)?(meta.categoryProductAttrList as Attribute[]).filter(appliesTH):[]
+    official.value=normalizeAttributes(meta.categorySaleAttrList)
+    products.value=normalizeAttributes(meta.categoryProductAttrList).filter(appliesTH)
     rules.value=record(meta.categoryConfig)
     for(const a of products.value)choices.value.product[a.attrId]??=[]
     for(const axis of axes)suggest(d,axis,sales.value,choices.value[axis])
@@ -427,6 +434,12 @@ function save(){
       <small v-if="!revision && unmatched.length">{{unmatched.length}} 项规格待在发布稿中按店铺核对</small>
       <details v-if="revision" :open="!inDraft">
       <summary>销售规格匹配 <small>{{d.variants.length}} 个 SKU · 待匹配 {{unmatched.length}} 项</small><ChevronDown/></summary>
+      <div class="mapping-toolbar">
+        <button type="button" @click="autoMatch" :disabled="loading||busy||!sales.length">按名称自动匹配</button>
+        <small v-if="!sales.length" role="alert">没有读取到妙手销售属性，请点击顶部刷新按钮并确认店铺授权。</small>
+        <small v-else-if="sales.some(a=>!(a.values||[]).length)" role="alert">妙手未返回该销售属性的官方值，请刷新资料；没有官方值时不能保存。</small>
+        <small v-else>下拉框中的选项均来自妙手官方类目字典。</small>
+      </div>
       <div class="grid two">
         <div v-for="axis in axes" :key="axis" class="axis">
           <label>{{axis==='color'?'颜色':'尺码'}}对应的销售属性
@@ -439,7 +452,8 @@ function save(){
             <span>{{v.name}}</span>
             <select v-model="choices[axis].values[v.code]" :aria-label="v.name" :required="revision">
               <option value="">请选择对应值</option>
-              <option v-for="item in sales.find(a=>a.attrId===choices[axis].attr)?.values" :key="item.id" :value="item.id">{{item.valueNameAlias||item.name}}</option>
+              <option v-if="!(sales.find(a=>a.attrId===choices[axis].attr)?.values||[]).length" value="" disabled>妙手未返回官方选项</option>
+              <option v-for="item in sales.find(a=>a.attrId===choices[axis].attr)?.values||[]" :key="item.id" :value="item.id">{{item.valueNameAlias||item.name}}</option>
             </select>
           </label>
         </div>
@@ -523,6 +537,8 @@ section{border-top:1px solid var(--line);display:grid;gap:15px;padding:20px 0;gr
 label,.tk-field,.axis{display:grid;align-content:start;gap:7px;min-width:0;overflow-wrap:anywhere}
 .axis{gap:10px}
 .pair{grid-template-columns:minmax(66px,1fr) 2fr;align-items:center}
+.mapping-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.mapping-toolbar button{min-height:32px;padding:5px 10px!important}
 .tk :is(input:not([type=checkbox]),select,button,summary):not(:where(.picker *, .attr-field *, .draft-block *)){border:1px solid var(--line);border-radius:6px;min-height:36px;background:var(--cockpit-input);font:inherit;color:var(--cockpit-text);padding:7px 10px;min-width:0;transition:border-color .14s,background-color .14s}
 .tk input:not([type=checkbox]),.tk select{width:100%;text-overflow:ellipsis}
 .tk :is(input,select,button,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}

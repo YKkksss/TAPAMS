@@ -6,6 +6,32 @@ export const record = (v:unknown):Data => v && typeof v==='object' && !Array.isA
 export const list = (v:unknown):Data[] => Array.isArray(v) ? v.map(record) : []
 export const flag = (v:unknown) => /^(1|true|yes)$/i.test(String(v))
 export const label = (a:Attribute) => a.attributeNameAlias || a.name
+
+// 妙手接口的销售属性在历史快照中出现过 values、attrValueList 和 attributeValues
+// 三种等价结构。统一后，页面和提交逻辑只依赖官方的属性/值编号，不凭名称造编号。
+export function normalizeAttribute(value:unknown):Attribute|undefined {
+  const raw=record(value)
+  const attrId=String(raw.attrId??raw.attributeId??'').trim()
+  if(!attrId)return
+  const name=String(raw.name??raw.attrName??raw.attributeName??'').trim()
+  const alias=String(raw.attributeNameAlias??raw.nameAlias??'').trim()
+  const rawValues=Array.isArray(raw.values)?raw.values:
+    Array.isArray(raw.attrValueList)?raw.attrValueList:
+    Array.isArray(raw.attributeValues)?raw.attributeValues:
+    Array.isArray(raw.valueList)?raw.valueList:[]
+  const values=rawValues.map(value=>{
+    const item=record(value)
+    const id=String(item.id??item.attrValueId??item.valueId??'').trim()
+    const alias=String(item.valueNameAlias??item.nameAlias??'').trim()
+    const name=String(item.name??item.attrValue??item.valueName??alias).trim()
+    return id&&name?{id,name,valueNameAlias:alias||undefined}:undefined
+  }).filter((item):item is {id:string;name:string;valueNameAlias:string|undefined}=>!!item)
+  return {...raw,attrId,name,attributeNameAlias:alias||undefined,values} as Attribute
+}
+
+export function normalizeAttributes(values:unknown):Attribute[] {
+  return list(values).map(normalizeAttribute).filter((item):item is Attribute=>!!item)
+}
 export const validShop = (s:Shop) => /^(tk|tiktok([ _]shop)?)$/i.test(s.platform) && s.site.toUpperCase()==='TH' &&
   s.provider==='miaoshou' && s.enabled && s.publish_enabled!==false && !s.removed && s.auth_state==='active' && (!s.auth_expires_at || Date.parse(s.auth_expires_at)>Date.now()) &&
   /^[1-9]\d*$/.test(s.external_shop_id) && s.external_shop_id.length<=19 && BigInt(s.external_shop_id)<=9223372036854775807n
@@ -38,9 +64,16 @@ export function variantOptions(d:ProductDraft,axis:Axis){
 
 // 只匹配语义确定的同色名称，不把相近色或光板款合并成同一规格。
 const basicColors=new Map([
-  ['黑','black'],['สีดำ','black'],['白','white'],['สีขาว','white'],
-  ['红','red'],['สีแดง','red'],['紫','purple'],['สีม่วง','purple'],
-  ['粉','pink'],['粉红','pink'],['สีชมพู','pink'],['绿','green'],['สีเขียว','green']
+  ['black','black'],['黑','black'],['สีดำ','black'],
+  ['white','white'],['白','white'],['สีขาว','white'],
+  ['red','red'],['红','red'],['สีแดง','red'],
+  ['purple','purple'],['紫','purple'],['สีม่วง','purple'],
+  ['pink','pink'],['粉','pink'],['粉红','pink'],['สีชมพู','pink'],
+  ['green','green'],['绿','green'],['สีเขียว','green'],
+  ['darkblue','darkblue'],['深蓝','darkblue'],['藏青','darkblue'],['navy','darkblue'],['navyblue','darkblue'],
+  ['darkbrown','darkbrown'],['深棕','darkbrown'],['咖啡','darkbrown'],['brown','darkbrown'],
+  ['lightgrey','lightgrey'],['lightgray','lightgrey'],['浅灰','lightgrey'],
+  ['apricot','apricot'],['杏','apricot'],['杏色','apricot']
 ])
 export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mapping){
   const re=axis==='color'?/^(颜色|颜色分类|colou?r|สี)$/i:/^(尺码|尺寸|size|ขนาด)$/i
@@ -48,7 +81,7 @@ export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mappi
   if(!mapping.attr &&  matches.length===1) mapping.attr=matches[0].attrId
   const attr=attrs.find(a=>a.attrId===mapping.attr)
   const norm=(s:string)=>{
-    const key=s.trim().toLowerCase()
+    const key=s.trim().toLowerCase().replace(/[\s_-]+/g,'')
     if(axis==='size')return key
     const color=key.replace(/色$/,'')
     return basicColors.get(color)??color

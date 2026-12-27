@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {buildAttributes,buildSKUMap,configForDraft,suggest,validShop,warehouses} from '../../renderer/catalog/tk.ts'
+import {buildAttributes,buildSKUMap,configForDraft,suggest,validShop,warehouses,normalizeAttribute} from '../../renderer/catalog/tk.ts'
 
 const d={variants:[{color_code:'BK',color_label:'黑色',size_code:'M',size_label:'M'},{color_code:'WH',color_label:'白色',size_code:'M',size_label:'M'}]}
 const sales=[
@@ -34,6 +34,27 @@ test('缺失、重复及多选非法不允许保存',()=>{
   c.color.values.WH=c.color.values.BK
   assert.throws(()=>buildAttributes(d,sales,products,c),/重复/)
   assert.throws(()=>buildSKUMap([{sku:'a',color_code:'X',size_code:'M'}],c,{},1,2,3),/映射/)
+})
+test('兼容妙手销售属性值字段并自动匹配常见颜色',()=>{
+  const normalized=normalizeAttribute({attrId:'10',name:'Color',attrValueList:[
+    {attrValueId:'1',attrValue:'Navy Blue'},
+    {attrValueId:'2',attrValue:'Apricot'}
+  ]})
+  assert.deepEqual(normalized.values.map(v=>[v.id,v.name]),[['1','Navy Blue'],['2','Apricot']])
+  const d2={variants:[
+    {color_code:'darkblue',color_label:'darkblue',size_code:'100',size_label:'100'},
+    {color_code:'apricot',color_label:'apricot',size_code:'100',size_label:'100'}
+  ]}
+  const attrs=[{attrId:'10',name:'Color',values:[
+    {id:'1',name:'Navy Blue'},{id:'2',name:'Apricot'}
+  ]},{attrId:'11',name:'Size',values:[{id:'3',name:'100'}]}]
+  const choices={color:{attr:'',values:{}},size:{attr:'',values:{}},product:{}}
+  suggest(d2,'color',attrs,choices.color)
+  suggest(d2,'size',attrs,choices.size)
+  assert.equal(choices.color.attr,'10')
+  assert.deepEqual(choices.color.values,{darkblue:'1',apricot:'2'})
+  assert.equal(choices.size.attr,'11')
+  assert.equal(choices.size.values['100'],'3')
 })
 test('店铺和仓库必须属于本店且授权有效',()=>{
   const s={platform:'tiktok',site:'TH',provider:'miaoshou',enabled:true,auth_state:'active',external_shop_id:'10'}

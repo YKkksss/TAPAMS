@@ -42,6 +42,7 @@ import {
   editDraftColor,
   applyProductContext,
   closeTemplateEditor,
+  displayFileName,
   draftFromProduct,
   freezeTemplateVersion,
   listTemplateSets,
@@ -929,12 +930,6 @@ function openMaterialImagePicker(): void {
 
 function materialKindLabel(kind: ProductMaterialKind): string {
   return ({model: '模特图', blank: '光板图', size: '尺码图', detail: '详情图'})[kind]
-}
-
-function displayFileName(fileName: string): string {
-  const value = fileName.trim()
-  const extensionIndex = value.lastIndexOf('.')
-  return extensionIndex > 0 ? value.slice(0, extensionIndex) : value
 }
 
 function materialDisplayName(assetID: string, fallback: string): string {
@@ -2490,7 +2485,7 @@ function variantDraftSummary(): string {
                      <AssetPreview v-if="upload.asset" :id="upload.asset.asset_id" :alt="`${materialKindLabel(upload.kind)} ${upload.file_name}`" />
                      <div v-else class="asset-upload-status"><Upload :size="22"/><strong>{{ upload.state==='queued' ? '等待上传' : '上传中…' }}</strong><small>请稍候，完成后会自动显示图片</small></div>
                    </div>
-                  <div><strong>{{ materialKindLabel(upload.kind) }} · {{ upload.color_code || '通用' }}</strong><small>{{ displayFileName(upload.file_name) }} · {{ upload.side === 'front' ? '正面' : upload.side === 'back' ? '背面' : upload.side === 'pair' ? '正背同框' : '未指定面别' }} · {{ upload.state === 'failed' ? `上传失败：${upload.error || '未知错误'}` : upload.state === 'save_failed' ? '图片已上传，等待登记' : upload.state === 'uploaded' ? '已上传' : '正在处理' }}</small></div>
+                  <div><strong :title="displayFileName(upload.file_name)">{{ displayFileName(upload.file_name) }}</strong><small>{{ materialKindLabel(upload.kind) }} · {{ upload.color_code || '通用' }} · {{ upload.side === 'front' ? '正面' : upload.side === 'back' ? '背面' : upload.side === 'pair' ? '正背同框' : '未指定面别' }} · {{ upload.state === 'failed' ? `上传失败：${upload.error || '未知错误'}` : upload.state === 'save_failed' ? '图片已上传，等待登记' : upload.state === 'uploaded' ? '已上传' : '正在处理' }}</small></div>
                    <div v-if="upload.asset || upload.state==='failed' || upload.state==='save_failed'" class="asset-library-card-actions">
                      <template v-if="upload.asset">
                        <button type="button" class="material-card-action" :disabled="materialUploading" @click="openMaterialEditor(productMaterials.findIndex(item => item.asset_id===upload.asset?.asset_id))"><Pencil :size="15"/>编辑</button>
@@ -2504,7 +2499,7 @@ function variantDraftSummary(): string {
                  </article>
                 <article v-for="asset in visibleProductMaterials" :key="asset.asset_id" class="asset-library-card">
                   <div class="material-preview-box">
-                    <AssetPreview :id="asset.asset_id" :alt="`${materialKindLabel(asset.kind)} ${asset.file_name}`" />
+                    <AssetPreview :id="asset.asset_id" :alt="displayFileName(asset.file_name)" />
                     <span
                       v-for="(region, rIdx) in schemeForMaterial(asset)?.regions || []"
                       :key="`card-ov-${asset.asset_id}-${rIdx}`"
@@ -2514,8 +2509,8 @@ function variantDraftSummary(): string {
                     />
                   </div>
                   <div>
-                    <strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong>
-                    <small>{{ displayFileName(asset.file_name) }} · {{ asset.side === 'front' ? '正面' : asset.side === 'back' ? '背面' : asset.side === 'pair' ? '正背同框' : '未指定面别' }} · {{ asset.processing === 'original' ? '原样保留' : asset.processing === 'print' ? '需要贴图' : '待确认' }}</small>
+                    <strong :title="displayFileName(asset.file_name)">{{ displayFileName(asset.file_name) }}</strong>
+                    <small>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }} · {{ asset.side === 'front' ? '正面' : asset.side === 'back' ? '背面' : asset.side === 'pair' ? '正背同框' : '未指定面别' }} · {{ asset.processing === 'original' ? '原样保留' : asset.processing === 'print' ? '需要贴图' : '待确认' }}</small>
                     <button
                       v-if="schemeForMaterial(asset)"
                       type="button"
@@ -2638,7 +2633,7 @@ function variantDraftSummary(): string {
                        <select v-model="entry.slot.base_asset_id" :aria-label="`展示图 ${slotPosition('main', entry.index)} 素材`" @change="onTemplateSlotAssetChange(entry.index)">
                          <option value="">请选择素材</option>
                          <option v-if="entry.slot.base_asset_id && !materialForAsset(entry.slot.base_asset_id)" :value="entry.slot.base_asset_id">当前模板图片</option>
-                         <option v-for="asset in productMaterials" :key="asset.asset_id" :value="asset.asset_id">{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }} · {{ displayFileName(asset.file_name) }}</option>
+                         <option v-for="asset in productMaterials" :key="asset.asset_id" :value="asset.asset_id">{{ displayFileName(asset.file_name) }}</option>
                        </select>
                      </div>
                      <div class="template-image-card-actions"><button type="button" v-if="slotPosition('main',entry.index)>1" @click="promote(entry.index)">设主图</button><button type="button" @click="openTemplateAssetPicker('main', entry.index)"><Pencil :size="14"/>更换</button><button type="button" class="icon-button" title="上移" :aria-label="`上移展示图 ${slotPosition('main', entry.index)}`" :disabled="slotPosition('main', entry.index)===1" @click="moveSlotWithinKind(entry.index,-1)">↑</button><button type="button" class="icon-button" title="下移" :aria-label="`下移展示图 ${slotPosition('main', entry.index)}`" :disabled="slotPosition('main', entry.index)===slotsForKind('main').length" @click="moveSlotWithinKind(entry.index,1)">↓</button><button type="button" class="icon-button danger-button" title="移除" :aria-label="`移除展示图 ${slotPosition('main', entry.index)}`" @click="removeSlot(entry.index)"><Trash2 :size="14"/></button></div>
@@ -2746,7 +2741,7 @@ function variantDraftSummary(): string {
                       <select v-model="slot.base_asset_id" :aria-label="`槽位 ${slotIndex + 1} 底图`">
                         <option value="">请选择底图</option>
                         <option v-if="slot.base_asset_id && !isLocalBaseAsset(slot.base_asset_id)" :value="slot.base_asset_id">已上传底图 · {{ slot.color_code || '通用' }}</option>
-                        <option v-for="asset in productMaterials" :key="`material-${asset.asset_id}`" :value="asset.asset_id">{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }} · {{ asset.file_name }}</option>
+                        <option v-for="asset in productMaterials" :key="`material-${asset.asset_id}`" :value="asset.asset_id">{{ displayFileName(asset.file_name) }}</option>
                         <option v-for="asset in LOCAL_BASE_ASSETS" :key="asset.id" :value="asset.id">{{ asset.label }}</option>
                       </select>
                       <small v-for="(error, n) in slotErrors(slotIndex).filter(item => item.field===`slots[${slotIndex}].base_asset_id`)" :key="n" class="field-error">{{ error.message }}</small>
@@ -2854,7 +2849,7 @@ function variantDraftSummary(): string {
   <div v-if="templateAssetPickerOpen" class="material-dialog-backdrop" role="presentation" @click.self="closeTemplateAssetPicker">
     <section class="template-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="template-picker-title">
       <header class="material-dialog-head"><div><span class="section-kicker">选择已有素材</span><h2 id="template-picker-title">添加{{ templateKindLabel(templateAssetPickerKind) }}</h2></div><button type="button" class="icon-button" title="关闭" aria-label="关闭素材选择" @click="closeTemplateAssetPicker"><X :size="18"/></button></header>
-      <div class="template-picker-body"><p class="template-picker-help">默认展示本商品素材库中的全部图片。可以多选，选中的图片会按当前顺序加入模板。</p><div class="template-picker-controls"><input type="search" v-model="assetSearch" placeholder="搜索文件名或颜色"><label><span>素材类型</span><select v-model="templateAssetPickerFilter" aria-label="筛选模板素材类型"><option value="all">全部图片</option><option value="model">模特图</option><option value="blank">光板图 / SKU 图</option><option value="detail">详情图</option><option value="size">尺码图</option></select></label></div><div v-if="!templateAssetPickerMaterials.length" class="template-section-empty"><Layers :size="20"/><span>暂无可用素材</span><small>请先上传到本商品素材图库，或修改素材类型筛选。</small></div><div v-else class="template-picker-grid"><button v-for="asset in templateAssetPickerMaterials" :key="asset.asset_id" type="button" class="template-picker-card" :class="{selected:templateAssetPickerSelected.includes(asset.asset_id)}" @click="toggleTemplateAssetSelection(asset.asset_id)"><span class="template-picker-check"><Check v-if="templateAssetPickerSelected.includes(asset.asset_id)" :size="14"/></span><span class="template-picker-preview"><AssetPreview :id="asset.asset_id" :alt="displayFileName(asset.file_name)" /><span v-for="(region, rIdx) in schemeForMaterial(asset)?.regions || []" :key="`pick-ov-${asset.asset_id}-${rIdx}`" class="card-region-overlay" :class="region.side" :style="miniRegionStyle(region.placement)" /></span><strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong><small>{{ displayFileName(asset.file_name) }}</small></button></div></div>
+      <div class="template-picker-body"><p class="template-picker-help">默认展示本商品素材库中的全部图片。可以多选，选中的图片会按当前顺序加入模板。</p><div class="template-picker-controls"><input type="search" v-model="assetSearch" placeholder="搜索文件名或颜色"><label><span>素材类型</span><select v-model="templateAssetPickerFilter" aria-label="筛选模板素材类型"><option value="all">全部图片</option><option value="model">模特图</option><option value="blank">光板图 / SKU 图</option><option value="detail">详情图</option><option value="size">尺码图</option></select></label></div><div v-if="!templateAssetPickerMaterials.length" class="template-section-empty"><Layers :size="20"/><span>暂无可用素材</span><small>请先上传到本商品素材图库，或修改素材类型筛选。</small></div><div v-else class="template-picker-grid"><button v-for="asset in templateAssetPickerMaterials" :key="asset.asset_id" type="button" class="template-picker-card" :class="{selected:templateAssetPickerSelected.includes(asset.asset_id)}" @click="toggleTemplateAssetSelection(asset.asset_id)"><span class="template-picker-check"><Check v-if="templateAssetPickerSelected.includes(asset.asset_id)" :size="14"/></span><span class="template-picker-preview"><AssetPreview :id="asset.asset_id" :alt="displayFileName(asset.file_name)" /><span v-for="(region, rIdx) in schemeForMaterial(asset)?.regions || []" :key="`pick-ov-${asset.asset_id}-${rIdx}`" class="card-region-overlay" :class="region.side" :style="miniRegionStyle(region.placement)" /></span><strong :title="displayFileName(asset.file_name)">{{ displayFileName(asset.file_name) }}</strong><small>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</small></button></div></div>
       <footer class="material-dialog-actions"><span class="template-picker-selected">已选 {{ templateAssetPickerSelected.length }} 张</span><div><button type="button" @click="closeTemplateAssetPicker">取消</button><button type="button" class="primary" :disabled="!templateAssetPickerSelected.length" @click="confirmTemplateAssetPicker"><Check :size="15"/>添加到模板</button></div></footer>
     </section>
   </div>
@@ -2986,7 +2981,7 @@ function variantDraftSummary(): string {
 .asset-upload-status strong {font-size:13px;color:var(--cockpit-text)}
 .asset-upload-status small {min-height:0;color:var(--muted);font-size:11px}
 .asset-library-card>div:not(.asset-library-card-actions):not(.material-preview-box) {padding:11px 12px;min-width:0}
-.asset-library-card strong {display:block;font-size:13px;line-height:1.4;min-height:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.asset-library-card strong {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:13px;line-height:1.4;min-height:19px;overflow:hidden;overflow-wrap:anywhere;white-space:normal}
 .asset-library-card small {display:block;margin-top:5px;color:var(--muted);font-size:11px;line-height:1.45;min-height:32px;overflow:hidden;white-space:normal;overflow-wrap:anywhere}
 .asset-library-empty {padding:18px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:7px}
 .material-dialog-backdrop {position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:24px;background:rgba(5,12,18,.64);backdrop-filter:blur(8px);animation:material-dialog-in .18s ease-out}

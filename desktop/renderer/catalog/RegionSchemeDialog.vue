@@ -3,7 +3,7 @@ import {computed, onBeforeUnmount, reactive, ref, watch} from 'vue'
 import {Check, Plus, RotateCcw, Save, Sparkles, Trash2, X} from '@lucide/vue'
 import AssetPreview from '../AssetPreview.vue'
 import type {Placement, Side, TemplateRegionIn} from './templates'
-import type {PrintRegionScheme, ProductMaterial} from './page'
+import {displayFileName, type PrintRegionScheme, type ProductMaterial} from './page'
 import {
   DEFAULT_BACK_PLACEMENT,
   DEFAULT_FRONT_PLACEMENT,
@@ -170,16 +170,7 @@ function initState(): void {
     ? cloneSchemeRegions(props.scheme.regions)
     : [{side: 'front', placement: {...DEFAULT_FRONT_PLACEMENT}}]
 
-  if (props.initialBoundAssetIds.length > 0) {
-    boundIds.value = Array.from(new Set(props.initialBoundAssetIds))
-  } else if (fallbackAsset) {
-    const sample = props.materials.find((item) => item.asset_id === fallbackAsset)
-    boundIds.value = sample
-      ? similarMaterialIds(sample, props.materials, props.knownColors)
-      : [fallbackAsset]
-  } else {
-    boundIds.value = []
-  }
+  boundIds.value = Array.from(new Set(props.initialBoundAssetIds))
 }
 
 watch(
@@ -377,12 +368,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerup', onPointerUp)
 })
 
-function onSampleChange(): void {
-  if (draft.sample_asset_id && !boundIds.value.includes(draft.sample_asset_id)) {
-    boundIds.value = [...boundIds.value, draft.sample_asset_id]
-  }
-}
-
 function toggleBindAsset(assetId: string): void {
   if (boundIds.value.includes(assetId)) {
     boundIds.value = boundIds.value.filter((id) => id !== assetId)
@@ -421,10 +406,6 @@ function materialKindText(kind: ProductMaterial['kind']): string {
     case 'detail':
       return '详情图'
   }
-}
-
-function shortFileName(name: string): string {
-  return name.replace(/\.[^.]+$/, '') || name
 }
 
 function submitDialog(): void {
@@ -514,14 +495,14 @@ function submitDialog(): void {
               <select
                 v-model="draft.sample_asset_id"
                 aria-label="参照底图"
-                @change="onSampleChange"
+                :title="sampleMaterial && displayFileName(sampleMaterial.file_name)"
               >
                 <option
                   v-for="asset in bindableMaterials"
                   :key="asset.asset_id"
                   :value="asset.asset_id"
                 >
-                  {{ materialKindText(asset.kind) }} · {{ asset.color_code || '通用' }} · {{ shortFileName(asset.file_name) }}
+                  {{ displayFileName(asset.file_name) }}
                 </option>
               </select>
             </label>
@@ -570,7 +551,7 @@ function submitDialog(): void {
                 v-if="draft.sample_asset_id"
                 class="scheme-canvas-img"
                 :id="draft.sample_asset_id"
-                :alt="sampleMaterial?.file_name || '参照底图'"
+                :alt="sampleMaterial ? displayFileName(sampleMaterial.file_name) : '参照底图'"
               />
               <div
                 v-for="(region, idx) in draft.regions"
@@ -766,7 +747,7 @@ function submitDialog(): void {
                 <Check v-if="boundIds.includes(asset.asset_id)" :size="13" />
               </span>
               <span class="bind-thumb">
-                <AssetPreview :id="asset.asset_id" :alt="shortFileName(asset.file_name)" />
+                <AssetPreview :id="asset.asset_id" :alt="displayFileName(asset.file_name)" />
                 <span
                   v-for="(region, rIdx) in draft.regions"
                   :key="`mini-${asset.asset_id}-${rIdx}`"
@@ -775,8 +756,8 @@ function submitDialog(): void {
                   :style="placementStyle(region.placement)"
                 />
               </span>
-              <strong>{{ asset.color_code || '通用' }} · {{ materialKindText(asset.kind) }}</strong>
-              <small>{{ shortFileName(asset.file_name) }}</small>
+              <strong :title="displayFileName(asset.file_name)">{{ displayFileName(asset.file_name) }}</strong>
+              <small>{{ materialKindText(asset.kind) }} · {{ asset.color_code || '通用' }}</small>
               <em
                 v-if="asset.region_scheme_id && asset.region_scheme_id !== draft.id && schemeNameById.get(asset.region_scheme_id)"
                 class="other-scheme-note"
@@ -1329,9 +1310,13 @@ function submitDialog(): void {
 
 .bind-card strong {
   font-size: 12px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .bind-card small {

@@ -126,6 +126,12 @@ export type ProductDraft = {
 
 export type ProductMaterialKind = 'model' | 'blank' | 'size' | 'detail'
 
+export function displayFileName(fileName: string): string {
+  const value = fileName.trim()
+  const extensionIndex = value.lastIndexOf('.')
+  return extensionIndex > 0 ? value.slice(0, extensionIndex) : value
+}
+
 export type ProductMaterial = {
   asset_id: string
   file_name: string

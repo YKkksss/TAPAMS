@@ -83,7 +83,7 @@ try {
                   {asset_id: whiteModelId, file_name: '女童短袖模板-2高清版-白色.jpg', kind: 'model', color_code: 'white', side: 'unknown', processing: 'pending', sort_no: 0},
                   {asset_id: pinkModelId, file_name: '女童短袖模板-2高清版-粉色.jpg', kind: 'model', color_code: 'pink', side: 'unknown', processing: 'pending', sort_no: 1},
                   {asset_id: blackModelId, file_name: '女童短袖模板-2高清版-黑色.jpg', kind: 'model', color_code: 'black', side: 'unknown', processing: 'pending', sort_no: 2},
-                  {asset_id: otherPoseId, file_name: '光板平铺-白色.jpg', kind: 'blank', color_code: 'white', side: 'unknown', processing: 'pending', sort_no: 3},
+                  {asset_id: otherPoseId, file_name: '光板平铺-白色.v2.PNG', kind: 'blank', color_code: 'white', side: 'unknown', processing: 'pending', sort_no: 3},
                 ],
               },
               variants: [
@@ -204,11 +204,24 @@ try {
   await page.getByRole('button', {name: '图片与模板'}).click()
 
   // 1. 失败边界：未填方案名点击保存应拦截提示
+  const fileTitle = '光板平铺-白色.v2'
+  assert.equal(await page.locator('.asset-library-card strong').last().innerText(), fileTitle)
   await page.getByRole('button', {name: '新建可印区域方案'}).click()
+  const selected = page.locator('.bind-card[aria-pressed="true"]')
+  await page.getByText('已选 0 张', {exact: true}).waitFor()
+  assert.equal(await selected.count(), 0)
+  assert.equal(await page.locator('.bind-card strong').last().innerText(), fileTitle)
+  const sample = page.getByLabel('参照底图', {exact: true})
+  await sample.selectOption({label: fileTitle})
+  assert.equal(await selected.count(), 0)
+  await page.locator('.bind-card').last().click()
+  await sample.selectOption({label: '女童短袖模板-2高清版-白色'})
+  assert.deepEqual(await selected.locator('strong').allTextContents(), [fileTitle])
+  await selected.click()
   await page.getByRole('button', {name: '保存方案并应用'}).click()
   await page.getByText('请填写可印区域方案名称').waitFor()
 
-  // 2. 正常流程：创建「正面+背面」多区域方案，智能匹配默认已勾选白/粉/黑 3 张同姿势图，并同步未冻结模板（不动已冻结模板）
+  // 2. 正常流程：创建「正面+背面」多区域方案，手动选择同姿势图，并同步未冻结模板
   await page.getByLabel('方案名称').fill('女童模特2-正背同框')
   await page.getByLabel('区域 1 X').fill('0.12')
   await page.getByLabel('区域 1 Y').fill('0.24')
@@ -220,7 +233,8 @@ try {
   await page.getByLabel('区域 2 宽').fill('0.3')
   await page.getByLabel('区域 2 高').fill('0.38')
 
-  // 验证智能匹配默认选中了 3 张同姿势不同颜色图（不含光板平铺）
+  assert.equal(await selected.count(), 0)
+  await page.getByRole('button', {name: '智能勾选同姿势'}).click()
   await page.getByText('已选 3 张').waitFor()
   await page.getByRole('button', {name: '保存方案并应用'}).click()
   await page.getByText('已保存可印区域方案「女童模特2-正背同框」，绑定 3 张素材，已同步更新 1 套未冻结模板。').waitFor()
@@ -313,6 +327,7 @@ try {
   // 5. 失败边界：服务端 saveMaterials 失败时弹窗内提示错误并保留原有方案
   await page.evaluate(() => { window.stateMock.failSaveMaterials = true })
   await page.locator('.scheme-card').getByRole('button', {name: '编辑与批量绑定'}).click()
+  assert.equal(await selected.count(), 3)
   await page.getByLabel('方案名称').fill('修改失败测试')
   await page.getByRole('button', {name: '保存方案并应用'}).click()
   await page.getByText('mock saveMaterials failed').first().waitFor()

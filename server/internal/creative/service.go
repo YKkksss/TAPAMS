@@ -19,31 +19,30 @@ var ErrExtractionInProgress = errors.New("当前商品已有抠图任务进行�
 var ErrExtractionAlreadySucceeded = errors.New("当前商品已有成功抠取印花记录")
 
 type Settings struct {
-	Key          uuid.UUID   `json:"request_key"`
-	Mode         string      `json:"mode"`
-	Model        string      `json:"model"`
-	Versions     []uuid.UUID `json:"versions"`
-	Reference    []uuid.UUID `json:"reference"`
-	Prompt       string      `json:"prompt"`
-	Negative     string      `json:"negative"`
-	Style        string      `json:"style"`
-	Count        int         `json:"count"`
-	Width        int         `json:"width"`
-	Height       int         `json:"height"`
-	Strength     int         `json:"strength"`
-	Seed         int64       `json:"seed"`
-	Transparent  bool        `json:"transparent"`
-	ProductID    string      `json:"product_id,omitempty"`
-	AllowDuplicate bool      `json:"allow_duplicate,omitempty"`
-	SystemPrompt string      `json:"system_prompt,omitempty"`
+	Key            uuid.UUID   `json:"request_key"`
+	Mode           string      `json:"mode"`
+	Model          string      `json:"model"`
+	Versions       []uuid.UUID `json:"versions"`
+	Reference      []uuid.UUID `json:"reference"`
+	Prompt         string      `json:"prompt"`
+	Negative       string      `json:"negative"`
+	Style          string      `json:"style"`
+	Count          int         `json:"count"`
+	Width          int         `json:"width"`
+	Height         int         `json:"height"`
+	Strength       int         `json:"strength"`
+	Seed           int64       `json:"seed"`
+	Transparent    bool        `json:"transparent"`
+	ProductID      string      `json:"product_id,omitempty"`
+	AllowDuplicate bool        `json:"allow_duplicate,omitempty"`
+	SystemPrompt   string      `json:"system_prompt,omitempty"`
 }
 
-// ExtractionPanel 描述一张独立抠图参考图及其相对于衣服区域的定位数据。
-// Placement 保存在 CreativeFace 中，后续采纳到印花库时会原样带入 design_faces。
+// ExtractionPanel 描述一张独立抠图参考图及其正面/背面。
+// 印花位置由商品模板的可印区决定，抠图结果不再携带来源商品图坐标。
 type ExtractionPanel struct {
-	Asset     uuid.UUID
-	Side      string
-	Placement json.RawMessage
+	Asset uuid.UUID
+	Side  string
 }
 
 func (s Settings) valid() bool {
@@ -107,7 +106,15 @@ func Create(ctx context.Context, sc *identity.Scope, s Settings) (uuid.UUID, err
 		if err != nil || !complete(r.Mode, r.Faces) {
 			return uuid.Nil, Invalid
 		}
+		// 裂变任务的展示标题属于任务语义，不应沿用参考印花的来源名称。
+		// 否则从 AI 抠图印花发起裂变时，任务中心会误显示为“AI 抠图”。
+		if s.Mode == "variation" {
+			r.Label = "印花裂变"
+		}
 		inputs = append(inputs, r)
+	}
+	if s.Mode == "variation" {
+		inputs = mergePairedVariationInputs(inputs)
 	}
 	if len(inputs) == 0 {
 		ref := db.CreativeInput{Label: "自由创作", Mode: "front", Faces: []db.CreativeFace{}}
@@ -144,6 +151,84 @@ func Create(ctx context.Context, sc *identity.Scope, s Settings) (uuid.UUID, err
 	}
 	info, _ := json.Marshal(map[string]string{"model": s.Model})
 	return id, sc.Audit(ctx, "generation.create", "batch", id, info)
+}
+
+// mergePairedVariationInputs 将同一套正反面印花合并成一个 pair 输入。
+// 每个 pair 输入会在下方按 Count 创建独立变体，避免正面和背面被拆成
+// 两个互不相关的裂变任务。
+func mergePairedVariationInputs(inputs []db.CreativeInput) []db.CreativeInput {
+	if len(inputs) < 2 {
+		return inputs
+	}
+	groups := make(map[string][]int)
+	for index, input := range inputs {
+		if input.Mode != "front" && input.Mode != "back" || len(input.Faces) != 1 {
+			continue
+		}
+		if group := creativePairGroup(input); group != "" {
+			groups[group] = append(groups[group], index)
+		}
+	}
+	used := make(map[int]bool)
+	merged := make([]db.CreativeInput, 0, len(inputs))
+	for index, input := range inputs {
+		if used[index] {
+			continue
+		}
+		group := creativePairGroup(input)
+		if indexes := groups[group]; group != "" && len(indexes) == 2 {
+			first, second := inputs[indexes[0]], inputs[indexes[1]]
+			if first.Mode == second.Mode {
+				merged = append(merged, input)
+				used[index] = true
+				continue
+			}
+			pair := first
+			if first.Mode != "front" {
+				pair = second
+			}
+			back := second
+			if second.Mode != "back" {
+				back = first
+			}
+			pair.Mode = "pair"
+			pair.Label = strings.TrimSuffix(strings.TrimSuffix(pair.Label, " · 正面"), " · 背面")
+			pair.Faces = []db.CreativeFace{pair.Faces[0], back.Faces[0]}
+			if pair.PairGroupID == nil {
+				groupID := uuid.MustParse(group)
+				pair.PairGroupID = &groupID
+			}
+			merged = append(merged, pair)
+			for _, pairedIndex := range indexes {
+				used[pairedIndex] = true
+			}
+			continue
+		}
+		merged = append(merged, input)
+		used[index] = true
+	}
+	return merged
+}
+
+func creativePairGroup(input db.CreativeInput) string {
+	if input.PairGroupID != nil && *input.PairGroupID != uuid.Nil {
+		return input.PairGroupID.String()
+	}
+	if len(input.Faces) != 1 || len(input.Faces[0].Quality) == 0 {
+		return ""
+	}
+	var quality map[string]any
+	if json.Unmarshal(input.Faces[0].Quality, &quality) != nil {
+		return ""
+	}
+	for _, key := range []string{"pair_group_id", "batch_id"} {
+		if value, ok := quality[key].(string); ok {
+			if parsed, err := uuid.Parse(value); err == nil {
+				return parsed.String()
+			}
+		}
+	}
+	return ""
 }
 
 // CreateExtraction 创建独立的 AI 抠图批次。它与创作中心共用同一队列、凭据和
@@ -201,7 +286,7 @@ func CreateExtractionBatch(ctx context.Context, sc *identity.Scope, source, refI
 		inputs = append(inputs, db.CreativeInput{
 			Label: "AI 抠图",
 			Mode:  panel.Side,
-			Faces: []db.CreativeFace{{Side: panel.Side, Asset: panel.Asset, Reference: &refImageID, Placement: panel.Placement}},
+			Faces: []db.CreativeFace{{Side: panel.Side, Asset: panel.Asset, Reference: &refImageID}},
 		})
 	}
 	// 使用源素材做幂等键，重复点击不会重复创建任务。

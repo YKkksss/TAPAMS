@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
-import {UploadCloud,Image as Picture,RefreshCw,X,RotateCcw,Check,Copy,Download,Search,LayoutGrid,List,Layers,Sparkles,Ellipsis,GitBranch,ArrowUpLeft,Info,ZoomIn,ZoomOut,ShieldCheck,CheckCheck,Trash2,MapPin} from '@lucide/vue'
+import {UploadCloud,Image as Picture,RefreshCw,X,RotateCcw,Check,Copy,Download,Search,LayoutGrid,List,Layers,Sparkles,Ellipsis,GitBranch,ArrowUpLeft,Info,ZoomIn,ZoomOut,ShieldCheck,CheckCheck,Trash2} from '@lucide/vue'
 import type {Batch,Design,Profile} from './model'
 import MediaCard from './MediaCard.vue'
 
@@ -73,6 +73,42 @@ const composableSelection=computed(()=>selected.value.filter(canCompose).map(d=>
 const canVary=computed(()=>variations.value.length>0&&variations.value.length<=20)
 const available=computed(()=>visibleDesigns.value.filter(d=>d.state!=='rejected'))
 const selectionLimit=100
+const variationDialog=ref<HTMLDialogElement>(),variationIds=ref<string[]>([]),variationRelated=ref<Design[]>([])
+function pairGroup(item:Design):string {
+  const quality=item.faces[0]?.quality
+  const value=quality?.pair_group_id||quality?.batch_id
+  return typeof value==='string'?value:''
+}
+function referenceImage(item:Design):string {
+  const face=item.faces.find(value=>value.reference_image_id)
+  const value=face?.reference_image_id
+  return typeof value==='string'?value:''
+}
+function relatedDesigns(item:Design):Design[] {
+  const group=pairGroup(item)
+  const reference=referenceImage(item)
+  if((!group&&!reference) || (item.face_mode!=='front'&&item.face_mode!=='back'))return []
+  return designs.value.filter(candidate=>candidate.version_id!==item.version_id
+    && ((group&&pairGroup(candidate)===group)
+      || (!group&&reference&&referenceImage(candidate)===reference))
+    && candidate.face_mode!==item.face_mode
+    && candidate.state!=='rejected')
+}
+function requestVariation(ids:string[]) {
+  const unique=[...new Set(ids)]
+  const selectedItems=unique.map(id=>designs.value.find(item=>item.version_id===id)).filter((item):item is Design=>!!item)
+  const related=selectedItems.flatMap(item=>relatedDesigns(item)).filter(item=>!unique.includes(item.version_id))
+  if(!related.length){ emit('create',unique); return }
+  variationIds.value=unique
+  variationRelated.value=[...new Map(related.map(item=>[item.version_id,item])).values()]
+  variationDialog.value?.showModal()
+}
+function closeVariationDialog(){variationDialog.value?.close();variationIds.value=[];variationRelated.value=[]}
+function confirmVariation(withRelated:boolean){
+  const ids=withRelated?[...variationIds.value,...variationRelated.value.map(item=>item.version_id)]:variationIds.value
+  closeVariationDialog()
+  emit('create',[...new Set(ids)])
+}
 function chooseAll(items:Design[]){
   chosen.value=items.slice(0,selectionLimit).map(d=>d.version_id)
 }
@@ -185,7 +221,7 @@ async function retryDesign(item:Design) {
 }
 function createVariation(item:Design){
   detail.value?.close()
-  emit('create',[item.version_id])
+  requestVariation([item.version_id])
 }
 async function deleteDesign(item:Design){
   if(deleting.value||!window.confirm(`确定删除“${title(item)}”吗？删除后会从印花中心隐藏，但历史审核和发布记录会保留。`))return
@@ -230,32 +266,6 @@ async function uploadPrint(){
 const detail=ref<HTMLDialogElement>(),inspected=ref<Design>()
 const side=ref(0),zoom=ref(false),original=ref(''),imageError=ref(false)
 const currentFace=computed(()=>inspected.value?.faces[side.value])
-type RelativePlacement={x:number;y:number;width:number;height:number}
-function objectValue(value:unknown):Record<string,unknown>|undefined{
-  return value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined
-}
-const relativePlacement=computed<RelativePlacement|undefined>(()=>{
-  const placement=objectValue(currentFace.value?.placement)
-  const points=placement?.normalized_quad
-  if(!Array.isArray(points)||points.length!==4)return
-  const values=points.map(point=>{
-    const value=objectValue(point)
-    return value?{x:Number(value.x),y:Number(value.y)}:null
-  })
-  if(values.some(value=>!value||!Number.isFinite(value.x)||!Number.isFinite(value.y)))return
-  const xs=values.map(value=>value!.x),ys=values.map(value=>value!.y)
-  const left=Math.min(...xs),top=Math.min(...ys),right=Math.max(...xs),bottom=Math.max(...ys)
-  return {x:left,y:top,width:right-left,height:bottom-top}
-})
-const placementMode=computed(()=>{
-  const mode=currentFace.value?.placement?.placement_mode
-  return mode==='inherited_snapshot'?'继承快照（独立保存）':mode?'AI 自动分析':'AI 自动分析'
-})
-const placementConfidence=computed(()=>{
-  const value=Number(currentFace.value?.placement?.confidence)
-  return Number.isFinite(value)?`${Math.round(value*100)}%`:'—'
-})
-const percent=(value:number)=>`${Math.round(value*100)}%`
 const children=computed(()=>designs.value.filter(d=>parentOf(d)===inspected.value?.version_id))
 const parent=computed(()=>inspected.value&&designs.value.find(d=>d.version_id===parentOf(inspected.value!)))
 let request=0
@@ -335,7 +345,7 @@ onUnmounted(()=>{
     <div v-if="lineage" class="row lineage-filter"><button @click="lineage=''"><GitBranch/>来源与衍生<X/></button></div>
     <div v-if="chosen.length" class="row batch">
       <strong>已选 {{chosen.length}} 套</strong>
-      <button :disabled="!canVary" @click="emit('create',variations)"><Sparkles/>批量裂变{{canVary?'':'（最多 20 套）'}}</button>
+      <button :disabled="!canVary" @click="requestVariation(variations)"><Sparkles/>批量裂变{{canVary?'':'（最多 20 套）'}}</button>
       <button v-if="canVary" :disabled="saving" @click="quick">快速裂变 · 每款 5 组</button>
        <button :disabled="!composableSelection.length" @click="emit('compose',composableSelection)"><Layers/>组合贴图（{{composableSelection.length}}）</button>
       <button v-if="canDownload" :disabled="!numberedSelection.length||picking||download?.state==='downloading'" @click="savePrints(numberedSelection)"><Download/>下载原图（{{numberedSelection.length}}）</button>
@@ -363,14 +373,14 @@ onUnmounted(()=>{
         :selected="chosen.includes(d.version_id)" @select="toggle(d)" @open="open(d,$event)">
         <template #status><span class="badge" :class="d.state">{{labels[d.state]}}</span></template>
         <template v-if="d.state!=='rejected'" #tools>
-          <button title="裂变印花" aria-label="裂变印花" @click="emit('create',[d.version_id])"><Sparkles/></button>
+          <button title="裂变印花" aria-label="裂变印花" @click="requestVariation([d.version_id])"><Sparkles/></button>
         </template>
         <template #menu>
           <div class="more" @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (menu='')">
             <button title="更多操作" aria-label="更多操作" :aria-expanded="menu===d.version_id" @click="menu=menu===d.version_id?'':d.version_id"><Ellipsis/></button>
             <div v-if="menu===d.version_id" class="menu" @click="menu=''">
               <button @click="open(d)"><Info/>查看详情</button>
-              <button v-if="d.state!=='rejected'" @click="emit('create',[d.version_id])"><Sparkles/>AI 裂变</button>
+              <button v-if="d.state!=='rejected'" @click="requestVariation([d.version_id])"><Sparkles/>AI 裂变</button>
               <button v-if="parentOf(d)" @click="relatives(parentOf(d))"><ArrowUpLeft/>查看来源</button>
               <button @click="relatives(d.version_id)"><GitBranch/>查看衍生</button>
             </div>
@@ -392,7 +402,7 @@ onUnmounted(()=>{
           <template v-else-if="numbered(d)">
              <button v-if="canCompose(d)" class="primary" @click="emit('compose',[d.version_id])"><Layers/>组合贴图</button>
              <span v-else class="blocked-use">商品提取不可用于组合</span>
-             <button class="outline" title="直接裂变当前印花" @click="emit('create',[d.version_id])"><Sparkles/>裂变印花</button>
+             <button class="outline" title="直接裂变当前印花" @click="requestVariation([d.version_id])"><Sparkles/>裂变印花</button>
             <button v-if="canDownload" class="outline" title="下载原图" aria-label="下载原图" :disabled="picking||download?.state==='downloading'" @click="savePrints([d.version_id])"><Download/></button>
           </template>
           <template v-else>
@@ -400,11 +410,27 @@ onUnmounted(()=>{
             <button v-if="d.state==='rejected'&&d.origin==='extracted'" title="重新提取" @click="retryDesign(d)"><RotateCcw/>重新提取</button>
             <a v-else-if="d.state==='rejected'&&d.origin==='generated'" href="#/studio">重新创作</a>
                <button v-else-if="d.state==='rejected'" @click="uploadPrint">重新上传</button>
-             <button v-else @click="emit('create',[d.version_id])"><Sparkles/>裂变印花</button>
+             <button v-else @click="requestVariation([d.version_id])"><Sparkles/>裂变印花</button>
           </template>
         </template>
       </MediaCard>
     </div>
+      <dialog ref="variationDialog" class="variation-dialog" aria-labelledby="variation-title" @cancel="closeVariationDialog" @close="variationIds=[];variationRelated=[]">
+        <div class="row title">
+          <h2 id="variation-title">发现关联印花</h2>
+          <button type="button" aria-label="关闭" @click="closeVariationDialog"><X :size="16"/></button>
+        </div>
+        <p class="variation-lead">当前印花有关联的{{variationRelated.map(item=>item.face_mode==='back'?'背面':'正面').join('、')}}印花。</p>
+        <p class="variation-note">一起裂变会为每个生成套数同时创建正面和背面，并保持为同一套系；仅当前印花裂变则不会影响关联印花。</p>
+        <div class="variation-preview">
+          <span v-for="item in variationRelated" :key="item.version_id" class="badge approved">{{item.face_mode==='back'?'背面':'正面'}} · {{title(item)}}</span>
+        </div>
+        <div class="design-actions">
+          <button type="button" @click="closeVariationDialog">取消</button>
+          <button type="button" class="outline" @click="confirmVariation(false)">仅当前印花裂变</button>
+          <button type="button" class="primary" @click="confirmVariation(true)">一起裂变</button>
+        </div>
+      </dialog>
       <dialog ref="rejectDialog" class="reject-dialog" aria-labelledby="reject-title" @cancel="reviewing && $event.preventDefault()" @close="rejectTarget=undefined">
         <form @submit.prevent="rejectTarget && reviewDesign(rejectTarget,'reject')">
           <div class="row title">
@@ -444,16 +470,6 @@ onUnmounted(()=>{
               <dt>入库时间</dt><dd>{{new Date(inspected.created_at).toLocaleString()}}</dd>
               <dt>版本</dt><dd>v{{inspected.version_no||1}}</dd>
             </dl>
-            <h4><MapPin/>原图定位</h4>
-            <div v-if="relativePlacement" class="placement-panel">
-              <div class="placement-head"><span>{{placementMode}}</span><small>置信度 {{placementConfidence}}</small></div>
-              <dl>
-                 <dt>整图归一化位置</dt><dd>左 {{percent(relativePlacement.x)}} · 上 {{percent(relativePlacement.y)}}</dd>
-                 <dt>整图归一化比例</dt><dd>宽 {{percent(relativePlacement.width)}} · 高 {{percent(relativePlacement.height)}}</dd>
-               </dl>
-               <small class="muted">四点顺序为左上、右上、右下、左下；后续贴图按整张原图定位快照换算，原印花删除不会影响此结果。</small>
-            </div>
-            <small v-else class="muted">暂无可用的原图定位数据</small>
             <h4><ShieldCheck/>审核记录</h4>
             <dl>
               <dt>人工终审</dt><dd>{{labels[inspected.state]}}</dd>
@@ -545,6 +561,10 @@ dialog::backdrop {background:#0009;backdrop-filter:blur(5px)}
 .reject-dialog label {display:block;margin:16px 0 8px}
 .reject-dialog textarea {box-sizing:border-box;width:100%;resize:vertical;padding:10px;font:inherit;color:inherit;background:var(--cockpit-input);border:1px solid var(--line);border-radius:6px}
 .reject-dialog textarea:focus {outline:1px solid var(--accent)}
+.variation-dialog {width:min(520px,95%);overflow-wrap:anywhere}
+.variation-lead {margin:4px 0 10px;font-size:15px;font-weight:600}
+.variation-note {margin:0;color:var(--muted);line-height:1.6}
+.variation-preview {display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;padding:12px;border:1px solid var(--line);border-radius:6px;background:color-mix(in srgb,var(--cockpit-input) 72%,transparent)}
 .detail {width:min(1060px,94%)}
 .detail-body {display:grid;grid-template-columns:minmax(0,1fr) 275px;gap:24px}
 .canvas {display:grid;place-items:center;height:min(66vh,700px);overflow:auto;background-color:var(--panel);background-image:repeating-conic-gradient(#8595a115 0 25%,transparent 0 50%);background-size:28px 28px;border-radius:6px}
@@ -557,11 +577,6 @@ dialog::backdrop {background:#0009;backdrop-filter:blur(5px)}
 .facts dt,.facts small {color:var(--muted)}
 .facts h4 {border-top:1px solid var(--line);margin:16px 0 8px;padding-top:14px}
 .facts svg {width:16px;height:16px}
-.placement-panel {border:1px solid var(--line);border-radius:6px;padding:10px;background:color-mix(in srgb,var(--cockpit-input) 72%,transparent)}
-.placement-head {display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--accent);font-weight:600}
-.placement-head small {font-weight:400}
-.placement-panel dl {margin-top:9px}
-.placement-panel .muted {display:block;margin-top:8px;line-height:1.5}
 .facts>button {white-space:normal;max-width:100%;height:auto;padding:6px 0}
 .detail-actions {display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
 @container library (max-width:740px) {

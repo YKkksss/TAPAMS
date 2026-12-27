@@ -137,8 +137,7 @@ type outputFile struct {
 	alpha bool
 }
 
-// transparentBounds 根据最终 PNG 的非透明像素重新计算内容边界。AI 返回的画布
-// 经常带有透明留白，记录这个边界后，后续贴图可以使用真实印花尺寸而不是整张画布。
+// transparentBounds 校验最终 PNG 包含可见印花，并识别是否存在半透明像素。
 func transparentBounds(img image.Image) (bbox [4]float64, visible, hasPartialAlpha bool) {
 	b := img.Bounds()
 	minX, minY, maxX, maxY := b.Max.X, b.Max.Y, b.Min.X, b.Min.Y
@@ -175,26 +174,6 @@ func transparentBounds(img image.Image) (bbox [4]float64, visible, hasPartialAlp
 		float64(maxY-minY) / float64(b.Dy()),
 	}
 	return bbox, true, hasPartialAlpha
-}
-
-func correctPlacement(raw json.RawMessage, bbox [4]float64) json.RawMessage {
-	if len(raw) == 0 {
-		return raw
-	}
-	var value map[string]any
-	if json.Unmarshal(raw, &value) != nil {
-		return raw
-	}
-	value["transparent_bbox"] = map[string]float64{"x": bbox[0], "y": bbox[1], "width": bbox[2], "height": bbox[3]}
-	value["boundary_correction"] = map[string]any{
-		"method":  "alpha_nontransparent_bounds",
-		"applied": true,
-	}
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return raw
-	}
-	return encoded
 }
 
 func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, provider Provider, w db.CreativeWork) error {
@@ -275,9 +254,6 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 			f := db.CreativeFace{Side: "front"}
 			if len(w.Input.Faces) > 0 {
 				f = w.Input.Faces[i]
-			}
-			if s.Mode == "extract" {
-				f.Placement = correctPlacement(f.Placement, alphaBBox)
 			}
 			f.Asset = uuid.New()
 			key := w.Org.String() + "/print_art/" + f.Asset.String() + ".png"

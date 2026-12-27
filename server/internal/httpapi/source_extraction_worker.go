@@ -100,7 +100,7 @@ func processExtractionAnalysis(ctx context.Context, pool *pgxpool.Pool, store *s
 					failReason = err.Error()
 					return q.FailExtractionAnalysis(ctx, work, failReason)
 				}
-				inputs := buildExtractionStepInputs(work.Input, panels)
+				inputs := buildExtractionStepInputs(work.Input, panels, work.Batch)
 				if len(inputs) == 0 {
 					failReason = "未识别到可抠取的正面或背面印花区域"
 					return q.FailExtractionAnalysis(ctx, work, failReason)
@@ -151,7 +151,11 @@ func failExtractionAnalysisFreshTx(ctx context.Context, pool *pgxpool.Pool, work
 
 // buildExtractionStepInputs 按识别出的展示区域派生独立抠图步骤。
 // 正反面合成图拆分为正面与背面两条独立任务，分别调用算舟抠图并生成独立印花记录。
-func buildExtractionStepInputs(base db.CreativeInput, panels []creative.ExtractionPanel) []db.CreativeInput {
+func buildExtractionStepInputs(base db.CreativeInput, panels []creative.ExtractionPanel, batchIDs ...uuid.UUID) []db.CreativeInput {
+	var batchID uuid.UUID
+	if len(batchIDs) > 0 {
+		batchID = batchIDs[0]
+	}
 	inputs := make([]db.CreativeInput, 0, len(panels))
 	var ref *uuid.UUID
 	if len(base.Faces) > 0 {
@@ -177,12 +181,18 @@ func buildExtractionStepInputs(base db.CreativeInput, panels []creative.Extracti
 				label = baseLabel + " · 正面"
 			}
 		}
+		var pairGroupID *uuid.UUID
+		if len(panels) > 1 && batchID != uuid.Nil {
+			value := batchID
+			pairGroupID = &value
+		}
 		inputs = append(inputs, db.CreativeInput{
-			Source: base.Source,
-			Label:  label,
-			Mode:   side,
-			Faces:  []db.CreativeFace{{Side: side, Asset: panel.Asset, Reference: ref, Placement: panel.Placement}},
-			Slot:   index + 1,
+			Source:      base.Source,
+			Label:       label,
+			Mode:        side,
+			Faces:       []db.CreativeFace{{Side: side, Asset: panel.Asset, Reference: ref}},
+			Slot:        index + 1,
+			PairGroupID: pairGroupID,
 		})
 	}
 	return inputs

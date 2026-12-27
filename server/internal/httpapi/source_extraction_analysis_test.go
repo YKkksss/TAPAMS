@@ -2,12 +2,10 @@ package httpapi
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
 	"image/png"
-	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -18,71 +16,29 @@ import (
 	"tapams/server/internal/db"
 )
 
-func TestBuildPlacementUsesWholeImageNormalizedQuad(t *testing.T) {
-	placement, err := buildPlacement(analysisPanel{
-		Surface:     "front",
-		PanelBBox:   []float64{0, 0, 1, 1},
-		GarmentBBox: []float64{0.1, 0.2, 0.5, 0.6},
-		PrintBBox:   []float64{0.2, 0.35, 0.25, 0.3},
-		Confidence:  0.93,
-	}, "single", "front")
-	if err != nil {
+func TestValidateExtractionAnalysisOnlyRequiresLayoutAndSurface(t *testing.T) {
+	value := extractionAnalysis{Layout: "front_back", Panels: []analysisPanel{
+		{Surface: "front", Confidence: 0.9},
+		{Surface: "back", Confidence: 0.9},
+	}}
+	if err := validateExtractionAnalysis(value); err != nil {
 		t.Fatal(err)
-	}
-	var value struct {
-		Available      bool `json:"available"`
-		NormalizedQuad []struct {
-			X float64 `json:"x"`
-			Y float64 `json:"y"`
-		} `json:"normalized_quad"`
-		CoordinateSpace string `json:"coordinate_space"`
-	}
-	if err := json.Unmarshal(placement, &value); err != nil {
-		t.Fatal(err)
-	}
-	if !value.Available || value.CoordinateSpace != "image_normalized" || len(value.NormalizedQuad) != 4 {
-		t.Fatalf("定位数据未标记为整图四点坐标: %+v", value)
-	}
-	want := [4][2]float64{{0.2, 0.35}, {0.45, 0.35}, {0.45, 0.65}, {0.2, 0.65}}
-	for index, point := range value.NormalizedQuad {
-		if math.Abs(point.X-want[index][0]) > 1e-9 || math.Abs(point.Y-want[index][1]) > 1e-9 {
-			t.Fatalf("整图四点坐标计算错误: %+v", value.NormalizedQuad)
-		}
 	}
 }
 
 func TestValidateExtractionAnalysisRequiresTwoPanelsForFrontBack(t *testing.T) {
 	value := extractionAnalysis{Layout: "front_back", Panels: []analysisPanel{{
-		PanelBBox: []float64{0, 0, 0.5, 1}, GarmentBBox: []float64{0, 0, 1, 1}, Confidence: 0.9,
+		Surface: "front", Confidence: 0.9,
 	}}}
 	if err := validateExtractionAnalysis(value); err == nil {
 		t.Fatal("正反面分析缺少第二个区域时应拒绝自动拆图")
 	}
 }
 
-func TestValidateExtractionAnalysisRejectsPrintOutsideGarment(t *testing.T) {
-	value := extractionAnalysis{Layout: "single", Panels: []analysisPanel{{
-		PanelBBox: []float64{0, 0, 1, 1}, GarmentBBox: []float64{0.2, 0.2, 0.5, 0.5},
-		PrintBBox: []float64{0.8, 0.8, 0.1, 0.1}, Confidence: 0.9,
-	}}}
+func TestValidateExtractionAnalysisRejectsLowConfidence(t *testing.T) {
+	value := extractionAnalysis{Layout: "single", Panels: []analysisPanel{{Surface: "front", Confidence: 0.4}}}
 	if err := validateExtractionAnalysis(value); err == nil {
-		t.Fatal("印花超出衣服区域时应拒绝自动处理")
-	}
-}
-
-func TestValidateExtractionAnalysisRejectsOverlappingPanelsAndLowConfidence(t *testing.T) {
-	base := analysisPanel{GarmentBBox: []float64{0, 0, 1, 1}, PrintBBox: []float64{0.2, 0.2, 0.2, 0.2}}
-	value := extractionAnalysis{Layout: "multi_panel", Panels: []analysisPanel{
-		{Surface: "front", PanelBBox: []float64{0, 0, 0.7, 1}, GarmentBBox: base.GarmentBBox, PrintBBox: base.PrintBBox, Confidence: 0.9},
-		{Surface: "back", PanelBBox: []float64{0.4, 0, 0.6, 1}, GarmentBBox: base.GarmentBBox, PrintBBox: base.PrintBBox, Confidence: 0.9},
-	}}
-	if err := validateExtractionAnalysis(value); err == nil {
-		t.Fatal("明显重叠的展示区域应拒绝")
-	}
-	value.Panels[1].PanelBBox = []float64{0.7, 0, 0.3, 1}
-	value.Panels[1].Confidence = 0.4
-	if err := validateExtractionAnalysis(value); err == nil {
-		t.Fatal("低置信度区域应拒绝自动处理")
+		t.Fatal("低置信度面别应拒绝自动处理")
 	}
 }
 
@@ -117,7 +73,7 @@ func TestCropPanelReturnsOnlyRequestedRegion(t *testing.T) {
 	if err := png.Encode(&encoded, input); err != nil {
 		t.Fatal(err)
 	}
-	output, err := cropPanel(encoded.Bytes(), []float64{0.5, 0, 0.5, 1})
+	output, err := cropPanel(encoded.Bytes(), 1, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,11 +112,14 @@ func TestBuildExtractionStepInputsSplitsFrontBackIntoIndependentSteps(t *testing
 
 	// 双面商品应拆成两条独立单面抠图步骤，每条只包含一个面，避免算舟接口拒绝 2 面任务。
 	inputs := buildExtractionStepInputs(base, []creative.ExtractionPanel{
-		{Side: "front", Asset: frontAsset, Placement: json.RawMessage(`{"available":true}`)},
-		{Side: "back", Asset: backAsset, Placement: json.RawMessage(`{"available":true}`)},
+		{Side: "front", Asset: frontAsset},
+		{Side: "back", Asset: backAsset},
 	})
 	if len(inputs) != 2 {
 		t.Fatalf("双面拆图步骤数量不正确: %d", len(inputs))
+	}
+	if len(inputs[0].Faces[0].Placement) != 0 || len(inputs[1].Faces[0].Placement) != 0 {
+		t.Fatal("新抠图步骤不应携带来源图片坐标")
 	}
 	if inputs[0].Mode != "front" || len(inputs[0].Faces) != 1 || inputs[0].Faces[0].Side != "front" || inputs[0].Faces[0].Asset != frontAsset || inputs[0].Faces[0].Reference == nil || *inputs[0].Faces[0].Reference != refID || inputs[0].Slot != 1 || inputs[0].Label != "马年短袖 · 正面" {
 		t.Fatalf("正面步骤参数异常: %+v", inputs[0])

@@ -51,18 +51,22 @@ func (q *Queries) UploadedVersion(ctx context.Context, p RecordIntentParams) (uu
 
 // 创作中心以批次保存提交参数，一个步骤对应同一参考版本的一个完整候选。
 type CreativeFace struct {
-	Side      string          `json:"side"`
-	Asset     uuid.UUID       `json:"art_asset_id"`
-	Reference *uuid.UUID      `json:"reference_image_id,omitempty"`
+	Side      string     `json:"side"`
+	Asset     uuid.UUID  `json:"art_asset_id"`
+	Reference *uuid.UUID `json:"reference_image_id,omitempty"`
+	// Placement 仅用于读取历史记录；新抠图和新裂变由商品模板可印区决定，不再写入。
 	Placement json.RawMessage `json:"placement,omitempty"`
+	Quality   json.RawMessage `json:"quality,omitempty"`
 }
 type CreativeInput struct {
-	Version *uuid.UUID     `json:"version_id,omitempty"`
-	Source  *uuid.UUID     `json:"source_id,omitempty"`
-	Label   string         `json:"label"`
-	Mode    string         `json:"face_mode"`
-	Faces   []CreativeFace `json:"faces"`
-	Slot    int            `json:"slot"`
+	Version     *uuid.UUID     `json:"version_id,omitempty"`
+	Source      *uuid.UUID     `json:"source_id,omitempty"`
+	Label       string         `json:"label"`
+	Mode        string         `json:"face_mode"`
+	Faces       []CreativeFace `json:"faces"`
+	Slot        int            `json:"slot"`
+	PairGroupID *uuid.UUID     `json:"pair_group_id,omitempty"`
+	VariantNo   int            `json:"variant_no,omitempty"`
 }
 type CreativeResult struct {
 	Faces   []CreativeFace `json:"faces"`
@@ -94,7 +98,7 @@ type CreativeJob struct {
 func (q *Queries) CreativeReference(ctx context.Context, org, id uuid.UUID) (CreativeInput, error) {
 	var r CreativeInput
 	err := q.db.QueryRow(ctx, `SELECT v.id,d.source_id,coalesce(d.label,'印花'),v.face_mode,
- jsonb_agg(jsonb_build_object('side',f.side,'art_asset_id',f.art_asset_id,'reference_image_id',f.reference_image_id,'placement',f.placement) ORDER BY f.side DESC)
+ jsonb_agg(jsonb_build_object('side',f.side,'art_asset_id',f.art_asset_id,'reference_image_id',f.reference_image_id,'placement',f.placement,'quality',f.quality) ORDER BY f.side DESC)
  FROM app.design_versions v JOIN app.designs d ON d.org_id=v.org_id AND d.id=v.design_id
  JOIN app.design_faces f ON f.org_id=v.org_id AND f.design_version_id=v.id
  JOIN app.assets a ON a.org_id=f.org_id AND a.id=f.art_asset_id AND a.state='ready'
@@ -401,14 +405,14 @@ func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uu
 	if err = q.db.QueryRow(ctx, `SELECT selection->>'mode'='extract' FROM app.batches WHERE org_id=$1 AND id=$2`, org, batch).Scan(&extracted); err != nil {
 		return uuid.Nil, err
 	}
-	// 每次采纳都创建自己的来源记录。AI 裂变结果只携带定位快照，不复用
-	// 原印花的 source_id、reference_image_id 或绑定 ID，原印花删除/归档后不影响它。
+	// 每次采纳都创建自己的来源记录。印花位置由模板可印区决定，结果不再携带
+	// 原印花的坐标、定位快照或绑定 ID；原印花删除/归档后不影响它。
 	source := uuid.New()
 	metadata := []byte(`{"origin":"studio"}`)
 	if extracted {
 		metadata = []byte(`{"origin":"ai_extraction"}`)
 	} else {
-		metadata = []byte(`{"origin":"studio","placement_mode":"inherited_snapshot"}`)
+		metadata = []byte(`{"origin":"studio","placement_mode":"template_region"}`)
 		in.Version = nil
 	}
 	_, err = q.db.Exec(ctx, `INSERT INTO app.source_items(id,org_id,channel,source_key,batch_id,route,captured_at,metadata,category) VALUES($1,$2,'upload',$3,$4,'generate',now(),$5::jsonb,'print')`, source, org, "studio:"+step.String(), batch, metadata)
@@ -432,43 +436,21 @@ func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uu
 		return uuid.Nil, err
 	}
 	for _, f := range out.Faces {
-		placement := f.Placement
 		reference := f.Reference
 		quality := map[string]interface{}{"batch_id": batch, "slot": in.Slot}
+		if in.PairGroupID != nil && *in.PairGroupID != uuid.Nil {
+			quality["pair_group_id"] = in.PairGroupID.String()
+			quality["variant_no"] = in.Slot
+		}
 		if !extracted {
-			placement = clonePlacementSnapshot(placement)
 			reference = nil
-			quality["placement_mode"] = "inherited_snapshot"
 		}
 		_, err = q.db.Exec(ctx, `INSERT INTO app.design_faces(id,org_id,design_version_id,side,art_asset_id,reference_image_id,placement,quality)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, uuid.New(), org, version, f.Side, f.Asset, reference, placement, quality)
+		VALUES($1,$2,$3,$4,$5,$6,NULL,$7)`, uuid.New(), org, version, f.Side, f.Asset, reference, quality)
 		if err != nil {
 			return uuid.Nil, err
 		}
 	}
 	_, err = q.db.Exec(ctx, `UPDATE app.steps SET result=jsonb_set(result,'{version_id}',to_jsonb($3::uuid)),updated_at=now(),row_version=row_version+1 WHERE org_id=$1 AND id=$2`, org, step, version)
 	return version, err
-}
-
-// clonePlacementSnapshot 深复制定位数据，并为裂变结果生成新的绑定 ID。
-// 只复制可用于贴图的定位信息，不保留原印花的关系标识。
-func clonePlacementSnapshot(raw json.RawMessage) json.RawMessage {
-	if len(raw) == 0 || string(raw) == "null" {
-		return raw
-	}
-	var value map[string]interface{}
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return append(json.RawMessage(nil), raw...)
-	}
-	delete(value, "source_id")
-	delete(value, "source_image_id")
-	delete(value, "parent_version_id")
-	value["placement_binding_id"] = uuid.NewString()
-	value["placement_mode"] = "inherited_snapshot"
-	value["snapshot_copied_at"] = time.Now().UTC().Format(time.RFC3339Nano)
-	cloned, err := json.Marshal(value)
-	if err != nil {
-		return append(json.RawMessage(nil), raw...)
-	}
-	return cloned
 }

@@ -71,8 +71,8 @@ func TestSuanzhouRequestMatchesProviderContract(t *testing.T) {
 			if json.Unmarshal(body, &payload) != nil || payload["model"] != "gpt-image-2" || payload["size"] != "2x2" || payload["quality"] != "auto" || payload["response_format"] != "b64_json" {
 				t.Fatalf("生成请求体不符合接口契约：%s", body)
 			}
-		} else if !bytes.Contains(body, []byte("name=\"image[]\"")) || !bytes.Contains(body, []byte("name=\"response_format\"")) {
-			t.Fatalf("编辑请求未包含 image[] 或 response_format：%s", body)
+		} else if !bytes.Contains(body, []byte("name=\"image\"")) || !bytes.Contains(body, []byte("name=\"response_format\"")) {
+			t.Fatalf("编辑请求未包含 image 或 response_format：%s", body)
 		}
 		return studioResponse(200, `{"model":"gpt-image-2","data":[{"b64_json":"`+base64.StdEncoding.EncodeToString(imageBytes.Bytes())+`"}]}`), nil
 	})

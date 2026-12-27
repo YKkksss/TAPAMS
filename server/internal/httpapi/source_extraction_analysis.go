@@ -14,7 +14,6 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -36,15 +35,14 @@ var (
 	errExtractionNeedsReview    = errors.New("抠图前置图片需要人工确认")
 )
 
-const extractionAnalysisPrompt = `你是服装印花图片分析器。请分析这张商品图片，为后续自动抠图和贴图提供结构化数据。
+const extractionAnalysisPrompt = `你是服装印花图片分析器。请分析这张商品图片，为后续自动抠图提供结构化数据。
 只返回 JSON，不要返回 Markdown、解释文字或代码围栏。
-字段要求：layout 只能是 single、front_back、multi_panel、unknown；panels 是展示区域数组。
-每个 panel 必须包含 surface（front、back、sleeve、unknown 之一）、panel_bbox、garment_bbox、print_bbox、confidence。
-所有 bbox 都是相对于它们的父区域的归一化 [x,y,width,height]，取值范围 0 到 1：panel_bbox 相对于整张图片，garment_bbox 和 print_bbox 相对于该 panel。
-garment_bbox 表示衣服主体区域，print_bbox 表示衣服上的主要印花区域。若没有可见印花，print_bbox 返回 null。
-如果图片左右同时展示正面和背面，layout 返回 front_back，并分别返回两个 panel；不要把两面的印花合并。
+字段要求：layout 只能是 single、front_back、unknown；panels 是展示区域数组。
+每个 panel 只需要包含 surface（front、back、unknown 之一）和 confidence（0 到 1）。不要返回任何坐标、bbox、位置、比例或贴图区域字段。
+如果图片左右同时展示正面和背面，layout 返回 front_back，并按图片从左到右返回 front、back 两个 panel；不要把两面的印花合并。
+系统会在 front_back 时按左右两半固定拆分原图，模板可印区负责后续贴图位置和大小。
 如果无法可靠判断，请返回 unknown 或降低 confidence，不要猜测。
-JSON 示例：{"layout":"single","panels":[{"surface":"front","panel_bbox":[0,0,1,1],"garment_bbox":[0.1,0.1,0.8,0.8],"print_bbox":[0.3,0.3,0.4,0.2],"confidence":0.95}]}`
+JSON 示例：{"layout":"single","panels":[{"surface":"front","confidence":0.95}]}`
 
 type extractionAnalysis struct {
 	Layout string          `json:"layout"`
@@ -52,11 +50,8 @@ type extractionAnalysis struct {
 }
 
 type analysisPanel struct {
-	Surface     string    `json:"surface"`
-	PanelBBox   []float64 `json:"panel_bbox"`
-	GarmentBBox []float64 `json:"garment_bbox"`
-	PrintBBox   []float64 `json:"print_bbox"`
-	Confidence  float64   `json:"confidence"`
+	Surface    string  `json:"surface"`
+	Confidence float64 `json:"confidence"`
 }
 
 func analyzeExtractionImage(ctx context.Context, sc *identity.Scope, data []byte, mimeType string) (extractionAnalysis, error) {
@@ -112,7 +107,7 @@ func extractJSON(value string) string {
 }
 
 func validateExtractionAnalysis(value extractionAnalysis) error {
-	if value.Layout != "single" && value.Layout != "front_back" && value.Layout != "multi_panel" && value.Layout != "unknown" {
+	if value.Layout != "single" && value.Layout != "front_back" && value.Layout != "unknown" {
 		return fmt.Errorf("layout 无效：%s", value.Layout)
 	}
 	if len(value.Panels) == 0 {
@@ -126,18 +121,6 @@ func validateExtractionAnalysis(value extractionAnalysis) error {
 	}
 	surfaces := map[string]bool{}
 	for i, panel := range value.Panels {
-		if !validBox(panel.PanelBBox) || !validBox(panel.GarmentBBox) {
-			return fmt.Errorf("第 %d 个衣服区域坐标无效", i+1)
-		}
-		if !boxContained(panel.GarmentBBox, []float64{0, 0, 1, 1}, 0) {
-			return fmt.Errorf("第 %d 个衣服区域超出展示区域", i+1)
-		}
-		if panel.PrintBBox != nil && !validBox(panel.PrintBBox) {
-			return fmt.Errorf("第 %d 个印花区域坐标无效", i+1)
-		}
-		if panel.PrintBBox != nil && !boxContained(panel.PrintBBox, panel.GarmentBBox, 0.025) {
-			return fmt.Errorf("第 %d 个印花区域超出衣服区域允许范围", i+1)
-		}
 		if panel.Confidence < 0 || panel.Confidence > 1 {
 			return fmt.Errorf("第 %d 个区域置信度无效", i+1)
 		}
@@ -145,55 +128,24 @@ func validateExtractionAnalysis(value extractionAnalysis) error {
 			return fmt.Errorf("第 %d 个区域置信度 %.2f 低于自动处理阈值 %.2f", i+1, panel.Confidence, extractionAutoConfidence)
 		}
 		if panel.Surface != "" && panel.Surface != "unknown" {
+			if panel.Surface != "front" && panel.Surface != "back" {
+				return fmt.Errorf("第 %d 个区域面别无效：%s", i+1, panel.Surface)
+			}
 			if surfaces[panel.Surface] && value.Layout == "front_back" {
 				return fmt.Errorf("正反面区域重复标记为 %s", panel.Surface)
 			}
 			surfaces[panel.Surface] = true
 		}
 	}
-	for i := 0; i < len(value.Panels); i++ {
-		for j := i + 1; j < len(value.Panels); j++ {
-			if overlapRatio(value.Panels[i].PanelBBox, value.Panels[j].PanelBBox) > extractionPanelOverlapLimit {
-				return fmt.Errorf("第 %d、%d 个展示区域明显重叠", i+1, j+1)
-			}
-		}
+	if value.Layout == "front_back" && (!surfaces["front"] || !surfaces["back"]) {
+		return errors.New("正反面展示必须分别标记 front 和 back")
 	}
 	return nil
 }
 
 const (
-	extractionAutoConfidence    = 0.55
-	extractionPanelOverlapLimit = 0.35
+	extractionAutoConfidence = 0.55
 )
-
-// boxContained 判断内框相对外框的越界量是否在允许误差内。
-func boxContained(inner, outer []float64, tolerance float64) bool {
-	if !validBox(inner) || !validBox(outer) {
-		return false
-	}
-	return inner[0] >= outer[0]-tolerance && inner[1] >= outer[1]-tolerance &&
-		inner[0]+inner[2] <= outer[0]+outer[2]+tolerance && inner[1]+inner[3] <= outer[1]+outer[3]+tolerance
-}
-
-func overlapRatio(a, b []float64) float64 {
-	if !validBox(a) || !validBox(b) {
-		return 0
-	}
-	x1, y1 := math.Max(a[0], b[0]), math.Max(a[1], b[1])
-	x2, y2 := math.Min(a[0]+a[2], b[0]+b[2]), math.Min(a[1]+a[3], b[1]+b[3])
-	if x2 <= x1 || y2 <= y1 {
-		return 0
-	}
-	intersection := (x2 - x1) * (y2 - y1)
-	return intersection / math.Min(a[2]*a[3], b[2]*b[3])
-}
-
-func validBox(box []float64) bool {
-	return len(box) == 4 && finite(box[0]) && finite(box[1]) && finite(box[2]) && finite(box[3]) &&
-		box[0] >= 0 && box[1] >= 0 && box[2] > 0 && box[3] > 0 && box[0]+box[2] <= 1.001 && box[1]+box[3] <= 1.001
-}
-
-func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
 
 // normalizeExtractionImage 统一将常见栅格图片转换成 PNG。这样通用 AI、裁剪器和
 // 对象存储只需要处理一种稳定格式，同时保留原图内容和透明通道。
@@ -212,38 +164,6 @@ func normalizeExtractionImage(data []byte) ([]byte, int, int, error) {
 	return encoded.Bytes(), img.Bounds().Dx(), img.Bounds().Dy(), nil
 }
 
-func buildPlacement(panel analysisPanel, layout, surface string) (json.RawMessage, error) {
-	bindingID := uuid.NewString()
-	placement := map[string]any{
-		"version":              1,
-		"available":            panel.PrintBBox != nil,
-		"placement_binding_id": bindingID,
-		"layout":               layout,
-		"surface":              surface,
-		"panel_bbox":           panel.PanelBBox,
-		"garment_bbox":         panel.GarmentBBox,
-		"print_bbox":           panel.PrintBBox,
-		"confidence":           panel.Confidence,
-		"coordinate_space":     "image_normalized",
-	}
-	if panel.PrintBBox != nil {
-		p, panelBox := panel.PrintBBox, panel.PanelBBox
-		x := clamp(panelBox[0] + p[0]*panelBox[2])
-		y := clamp(panelBox[1] + p[1]*panelBox[3])
-		right := clamp(panelBox[0] + (p[0]+p[2])*panelBox[2])
-		bottom := clamp(panelBox[1] + (p[1]+p[3])*panelBox[3])
-		placement["normalized_quad"] = []map[string]float64{
-			{"x": x, "y": y},
-			{"x": right, "y": y},
-			{"x": right, "y": bottom},
-			{"x": x, "y": bottom},
-		}
-		placement["rotation_deg"] = 0
-	}
-	raw, err := json.Marshal(placement)
-	return raw, err
-}
-
 func normalizedSurface(value string) string {
 	switch value {
 	case "front", "back", "sleeve":
@@ -251,16 +171,6 @@ func normalizedSurface(value string) string {
 	default:
 		return "unknown"
 	}
-}
-
-func clamp(value float64) float64 {
-	if value < 0 {
-		return 0
-	}
-	if value > 1 {
-		return 1
-	}
-	return value
 }
 
 // prepareExtractionPanels 分析原图，并在识别到正反面拼图时本地裁剪为独立参考图。
@@ -303,13 +213,9 @@ func prepareExtractionPanels(ctx context.Context, sc *identity.Scope, assetServi
 				return nil, fmt.Errorf("%w：第 %d 个区域无法确认是正面还是背面", errExtractionNeedsReview, index+1)
 			}
 		}
-		placement, err := buildPlacement(panel, analysis.Layout, surface)
-		if err != nil {
-			return nil, err
-		}
 		assetID := originalAsset
 		if len(analysis.Panels) > 1 {
-			crop, err := cropPanel(data, panel.PanelBBox)
+			crop, err := cropPanel(data, index, len(analysis.Panels))
 			if err != nil {
 				return nil, fmt.Errorf("%w：第 %d 个展示区域裁剪失败：%v", errExtractionNeedsReview, index+1, err)
 			}
@@ -321,12 +227,12 @@ func prepareExtractionPanels(ctx context.Context, sc *identity.Scope, assetServi
 			}
 			assetID = completed.ID
 		}
-		panels = append(panels, creative.ExtractionPanel{Asset: assetID, Side: surface, Placement: placement})
+		panels = append(panels, creative.ExtractionPanel{Asset: assetID, Side: surface})
 	}
 	return panels, nil
 }
 
-const extractionPromptVersion = "garment-layout-v2"
+const extractionPromptVersion = "garment-layout-v3-template-regions"
 
 func imageDimensions(data []byte) (int, int) {
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
@@ -336,17 +242,23 @@ func imageDimensions(data []byte) (int, int) {
 	return config.Width, config.Height
 }
 
-func cropPanel(data []byte, box []float64) ([]byte, error) {
+// cropPanel 按固定的左右等分拆分正反面商品图，不使用 AI 返回的坐标。
+func cropPanel(data []byte, index, total int) ([]byte, error) {
+	if total != 2 || index < 0 || index >= total {
+		return nil, errors.New("双面图片拆分参数无效")
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
 	bounds := img.Bounds()
-	marginX, marginY := box[2]*0.03, box[3]*0.03
-	x0 := int(math.Floor(math.Max(0, box[0]-marginX) * float64(bounds.Dx())))
-	y0 := int(math.Floor(math.Max(0, box[1]-marginY) * float64(bounds.Dy())))
-	x1 := int(math.Ceil(math.Min(1, box[0]+box[2]+marginX) * float64(bounds.Dx())))
-	y1 := int(math.Ceil(math.Min(1, box[1]+box[3]+marginY) * float64(bounds.Dy())))
+	width := bounds.Dx() / total
+	x0 := index * width
+	x1 := (index + 1) * width
+	if index == total-1 {
+		x1 = bounds.Dx()
+	}
+	y0, y1 := 0, bounds.Dy()
 	if x1 <= x0 || y1 <= y0 {
 		return nil, errors.New("裁剪区域为空")
 	}

@@ -72,7 +72,9 @@ func (p *Suanzhou) generate(ctx context.Context, s Settings, prompt string, refs
 			}
 		}
 		for i, ref := range refs {
-			part, err := form.CreateFormFile("image[]", fmt.Sprintf("ref-%d.png", i))
+			// 算舟图片编辑接口的官方字段名是 image（单数）。
+			// 正反面成套裂变会分别提交单张参考图，不能使用 image[]。
+			part, err := form.CreateFormFile("image", fmt.Sprintf("ref-%d.png", i))
 			if err != nil {
 				return nil, err
 			}
@@ -148,10 +150,14 @@ func (p *Suanzhou) Render(ctx context.Context, s Settings, in db.CreativeInput, 
 		inputs := refs
 		if len(refs) == 2 {
 			if i == 0 {
-				prompt += "两张参考图依次为正背面，只输出全新正面图案。"
+				// 算舟兼容层对一次编辑请求的多张参考图支持不一致。
+				// 成套裂变仍由同一个 pair 步骤管理，但每一面单独提交自己的
+				// 原始参考图，避免把两张图作为 image[] 发送后被判定为参数无效。
+				inputs = []image.Image{refs[0]}
+				prompt += "这是同一套正反面印花中的正面。仅输出全新正面图案；后续背面会作为同一套系单独生成，请保持主题、色彩和艺术风格一致。"
 			} else {
-				inputs = []image.Image{refs[1], out[0]}
-				prompt += "第一张为原背面，第二张为新正面。只输出同主题、同色系的配套背面图案。"
+				inputs = []image.Image{refs[1]}
+				prompt += "这是同一套正反面印花中的背面。仅输出全新背面图案，并与正面保持同主题、同色系和同一艺术风格；不要输出正面或衣服效果图。"
 			}
 		} else if len(refs) == 1 {
 			prompt += "根据参考图的核心元素重新创作，变化构图和细节。"

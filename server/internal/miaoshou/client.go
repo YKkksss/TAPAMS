@@ -65,6 +65,7 @@ type CollectBoxCreateRequest struct {
 }
 
 type CollectBoxItemDetail struct {
+	Site                     string                       `json:"site,omitempty"`
 	Title                    string                       `json:"title"`
 	Notes                    string                       `json:"notes"`
 	ImgURLs                  []string                     `json:"imgUrls"`
@@ -449,7 +450,7 @@ func (c Client) CreateCollectBoxProduct(ctx context.Context, request CollectBoxC
 	if err := c.doSignedJSON(ctx, createCollectBoxItemPath, request, &response); err != nil {
 		return 0, err
 	}
-	if !success(response.Result, response.Code) {
+	if !writeAccepted(response.Result, response.Code) {
 		return 0, fmt.Errorf("妙手采集箱创建失败: %s", safeCode(first(response.Code, response.Result)))
 	}
 	var data struct {

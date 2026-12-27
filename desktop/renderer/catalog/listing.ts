@@ -69,6 +69,11 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
  const dims=['packageLength','packageWidth','packageHeight'].map(k=>Number(log[k]??raw[k]))
  if(!dims.every(n=>n>0&&n<=1000))issues.push('请补齐包裹长宽高')
  if(!/^[1-9]\d{0,19}$/.test(String(raw.cid)))issues.push('缺少有效末级类目 CID')
+ const pilot=shop.name==='END.Kids'&&shopKey==='20027987'&&String(raw.cid)==='1201296'&&raw.editModel==='shop'
+ if(pilot){
+   if(meta.sample_shop!==shopKey||!Array.isArray(meta.sample_keys)||!meta.sample_keys.length)issues.push('请在发布配置中匹配本店同类目样板规格')
+   if(style.currency!=='THB'||log.originCurrency!=='CNY'||!/^\d{1,9}(?:\.\d{1,2}0*)?$/.test(String(log.originPrice))||!(Number(log.originPrice)>0))issues.push('单店试点需要 THB 售价和 CNY 货源价')
+ }
  const main=d.images.filter(i=>i.kind==='main').sort((a,b)=>Number(b.asset_id===d.cover)-Number(a.asset_id===d.cover))
  if(main.length<1||main.length>9)issues.push('展示图须为 1～9 张')
  if(d.images.some(i=>i.transform.fallback))issues.push('存在自动复用的图片，请核对模板用途')
@@ -111,6 +116,11 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
    const amount=value.amount
    const stock=local.stock?Number(local.stock):manual?.stock??Number(meta.stock)
    if(!/^\d{1,10}(\.\d{1,4})?$/.test(amount)||Number(amount)<=0||!Number.isSafeInteger(stock)||stock<0||stock>99999999||!!local.stock&&!/^\d+$/.test(local.stock))throw Error('请检查售价与库存')
+   if(pilot){
+     if(stock!==0)throw Error('试点仅允许零库存，请将本店库存设为 0')
+     if(!/^\d{1,9}(?:\.\d{1,2}0*)?$/.test(amount))throw Error('售价最多保留两位小数')
+     row.priceIncludeVat=Number(amount);row.preSale={type:'NONE'}
+   }
    row.price=Number(amount);row.stock=stock
    if(Number(log.originPrice)>0)row.originPrice=Number(log.originPrice)
    row.shopIdToWarehouseIdAndStockMap=warehouse?{[shopKey]:{[String(warehouse)]:String(stock)}}:{}
@@ -123,10 +133,10 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
   })}))
   if(raw.deliveryOptionSetType!=='default')issues.push('配送模式待核实')
   if(raw.editModel!==undefined&&!['shop','site'].includes(String(raw.editModel)))issues.push('编辑模式值不在已核对范围')
-  if(raw.version===undefined||raw.version===null||raw.version==='')issues.push('接口版本未核对')
+  if(!pilot&&(raw.version===undefined||raw.version===null||raw.version===''))issues.push('接口版本未核对')
   if(raw.productCertifications===undefined&&record(raw.categoryConfig).eprIsRequired)issues.push('类目要求认证材料，但稿件没有认证引用')
   if(raw.mainImgVideoUrl)issues.push('视频引用尚未接入只读资产校验')
-  issues.push('计价协议待核实：售价 '+style.currency+'，货源价 '+String(log.originCurrency||'未设置')+'，税前价 '+String(raw.priceIncludeVat??'未设置'))
+  if(!pilot)issues.push('计价协议待核实：售价 '+style.currency+'，货源价 '+String(log.originCurrency||'未设置')+'，税前价 '+String(raw.priceIncludeVat??'未设置'))
   const plain=plainRows(attrs,list(attrs.product_materials))
   const detailShop=target?{shopId,site:'TH',brandId:target.brandId||undefined,manufacturerIds:target.manufacturerIds,responsiblePersonIds:target.responsiblePersonIds}:undefined
   // 预览同时保留请求根级店号和详情副本，后续组装器只取根级 shopIds，避免把店铺字段误塞进 itemDetail。

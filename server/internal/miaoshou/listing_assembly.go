@@ -13,6 +13,7 @@ import (
 
 // 单店服务端清单只能由当前组织的授权、规则和稿件快照生成，不作为桌面端请求结构。
 type ListingManifest struct {
+	OmitVersion                                                                                      bool
 	Organization, Draft, Digest, CID, Version, Mode                                                  string
 	Shop                                                                                             int64
 	Revision                                                                                         int
@@ -57,7 +58,7 @@ func AssembleListing(confirmed, live ListingManifest, d CollectBoxItemDetail, no
 	if !live.Authorized || live.Organization == "" || live.Shop <= 0 || live.Draft == "" || live.Revision < 1 || live.Digest == "" || !live.Expires.After(now) || !reflect.DeepEqual(confirmed, live) {
 		return empty, errManifest
 	}
-	if live.Mode != "shop" || len(live.Version) != 1 || d.DetailID != 0 || d.ShopID != 0 && d.ShopID != live.Shop || d.EditModel != "" && d.EditModel != live.Mode || d.Version != "" && d.Version != live.Version {
+	if live.Mode != "shop" || len(live.Version) > 1 || live.Version == "" && !live.OmitVersion || d.DetailID != 0 || d.ShopID != 0 && d.ShopID != live.Shop || d.EditModel != "" && d.EditModel != live.Mode || d.Version != "" && d.Version != live.Version {
 		return empty, errListing
 	}
 	d.ShopID = live.Shop

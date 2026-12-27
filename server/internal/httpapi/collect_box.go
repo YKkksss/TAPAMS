@@ -418,7 +418,11 @@ func miaoshouClient(ctx context.Context, sc *identity.Scope) (miaoshou.Client, e
 }
 
 func collectBoxItemMap(item db.CollectBoxItem) map[string]any {
-	return map[string]any{"id": item.ID, "draft_id": item.DraftID, "shop_id": item.ShopID, "state": item.State, "detail_id": item.DetailID, "last_error": item.LastError, "created_at": item.CreatedAt, "updated_at": item.UpdatedAt, "row_version": item.RowVersion}
+	var receipt struct {
+		Verified bool `json:"verified"`
+	}
+	verified := item.State == "created" && json.Unmarshal(item.ResponseSnapshot, &receipt) == nil && receipt.Verified
+	return map[string]any{"verified": verified, "id": item.ID, "draft_id": item.DraftID, "shop_id": item.ShopID, "state": item.State, "detail_id": item.DetailID, "last_error": item.LastError, "created_at": item.CreatedAt, "updated_at": item.UpdatedAt, "row_version": item.RowVersion}
 }
 
 func writeCollectBoxError(c *gin.Context, err error) {

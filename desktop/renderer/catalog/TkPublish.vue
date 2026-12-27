@@ -3,7 +3,7 @@ import {computed,onMounted,ref,reactive,watch,onUnmounted} from 'vue'
 import {Store,RefreshCw,Save,Package,SlidersHorizontal,Search,ChevronDown} from '@lucide/vue'
 import type {Shop,Result,MiaoshouCategoryAttribute as Attribute} from '../model'
 import type {ProductDraft} from './page'
-import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildSKUMap,axes,variantOptions,suggest} from './tk'
+import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildSKUMap,sampleVariants,axes,variantOptions,suggest} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
 
 const props=defineProps<{revision?:boolean;draft:ProductDraft; busy:boolean; categories:{cid:string;path:string;disabled:boolean}[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
@@ -24,7 +24,11 @@ const form=reactive({
 })
 const blank=():Choices=>({color:{attr:'',values:{}},size:{attr:'',values:{}},product:{}})
 const choices=ref<Choices>(saved.version===2?JSON.parse(JSON.stringify(saved.choices)):blank())
-const sales=ref<Attribute[]>([])
+type VariantSource=NonNullable<ReturnType<typeof sampleVariants>>
+const source=ref<VariantSource|undefined>(saved.sample_axes?saved as VariantSource:undefined)
+const variants=computed(()=>source.value?.sample_shop===ids.value[0]&&ids.value.length===1&&source.value?.sample_cid===cid.value?source.value:undefined)
+const official=ref<Attribute[]>([])
+const sales=computed<Attribute[]>(()=>official.value.map(a=>variants.value?.sample_axes.find(v=>a.attrId===v.attrId)||a))
 const products=ref<Attribute[]>([])
 const rules=ref<Data>({})
 const codAllowed=computed(()=>flag(rules.value.codIsSupported??rules.value.isSuppCod))
@@ -76,7 +80,7 @@ async function sync(refresh=false){
   undoField.value=undefined
   error.value='';warning.value='';message.value='';checked.value=''
   ready.value=false;loading.value=false
-  entries.value={};rules.value={};products.value=[];sales.value=[]
+  entries.value={};rules.value={};products.value=[];official.value=[]
   if(!selected.value.length||!category.value||missingShops.value.length||props.staleTree)return
   const keys=selected.value.map(s=>s.external_shop_id)
   const shop_ids=keys
@@ -94,7 +98,7 @@ async function sync(refresh=false){
     if(!Number.isSafeInteger(Number(cid.value)))throw Error('类目编号超出安全范围')
     const meta=record(data(await window.pod.miaoshouCategoryMetadata({site:'TH',cid:Number(cid.value),shop_ids,refresh})).categoryMetadata)
     if(!Array.isArray(meta.categorySaleAttrList))throw Error('未返回销售规格')
-    sales.value=meta.categorySaleAttrList as Attribute[]
+    official.value=meta.categorySaleAttrList as Attribute[]
     products.value=Array.isArray(meta.categoryProductAttrList)?(meta.categoryProductAttrList as Attribute[]).filter(appliesTH):[]
     rules.value=record(meta.categoryConfig)
     for(const a of products.value)choices.value.product[a.attrId]??=[]
@@ -178,7 +182,9 @@ async function readSample(){
     if(run!==revision||Number(sampleID.value)!==id)return
     const item=r.ok?record(record(r.value).shopCollectItemInfo):{}
     if(item.shopId!==shop||item.detailId!==id||item.site!=='TH'||!props.categories.some(c=>!c.disabled&&c.cid===String(item.cid)))throw Error()
+    const variants=sampleVariants(item)
     sample.value=Object.fromEntries(['cid','productAttributes','packageLength','packageWidth','packageHeight','weight','isCodOpen'].map(k=>[k,item[k]]))
+    if(variants)sample.value.variants=variants
   }catch{message.value='未能核对样板、店铺或类目，请检查详情编号'}
   finally{reading.value=false}
 }
@@ -187,13 +193,22 @@ function fillSample(){
   const item=sample.value
   if(!item)return
   if(category.value&&String(item.cid)!==cid.value){message.value='样板类目不同，请先核对类目';return}
-  const before=JSON.stringify({cid:cid.value,choices:choices.value,weight:d.weight_g,logistics:d.logistics,cod:form.cod})
+  const before=JSON.stringify({source:source.value,cid:cid.value,choices:choices.value,weight:d.weight_g,logistics:d.logistics,cod:form.cod})
   undoSample.value=()=>{
     const prior=JSON.parse(before)
-    cid.value=prior.cid;choices.value=prior.choices;d.weight_g=prior.weight;d.logistics=prior.logistics;form.cod=prior.cod
+    source.value=prior.source;cid.value=prior.cid;choices.value=prior.choices;d.weight_g=prior.weight;d.logistics=prior.logistics;form.cod=prior.cod
     undoSample.value=undefined;message.value='已撤回样板预填'
   }
   cid.value=String(item.cid)
+  if(item.variants&&ids.value.length===1){
+    source.value=item.variants as VariantSource
+    for(const [i,axis] of axes.entries()){
+      const mapping=choices.value[axis],a=source.value.sample_axes[i]
+      mapping.attr=a.attrId
+      for(const [code,id] of Object.entries(mapping.values))if(!a.values.some(v=>v.id===id))delete mapping.values[code]
+      suggest(d,axis,sales.value,mapping)
+    }
+  }
   for(const k of ['packageLength','packageWidth','packageHeight'])if(!d.logistics[k]&&Number(item[k])>0)d.logistics[k]=Number(item[k])
   if(!d.weight_g&&Number(item.weight)>0)d.weight_g=Math.round(Number(item.weight)*1000)
   if(old.isCodOpen==null&&saved.cod==null&&!form.cod)form.cod=flag(item.isCodOpen)
@@ -204,7 +219,7 @@ function fillSample(){
   sample.value=undefined;message.value='已预填空缺，尚未保存'
 }
 function stash(){
-  d.attributes.pending_tk=JSON.parse(JSON.stringify({version:2,cid:cid.value,choices:choices.value,custom:custom.value,shop_ids:ids.value,stock:form.stock,cod:form.cod,values,warehouses:warehouseIds,price_template_id:priceId.value}))
+  d.attributes.pending_tk=JSON.parse(JSON.stringify({...variants.value,version:2,cid:cid.value,choices:choices.value,custom:custom.value,shop_ids:ids.value,stock:form.stock,cod:form.cod,values,warehouses:warehouseIds,price_template_id:priceId.value}))
   undoSample.value=undefined
   emit('save')
 }
@@ -282,7 +297,7 @@ function save(){
     if(Object.values(custom.value).some(v=>v.trim()))throw Error('自定义值的传法待核实，请暂存或改用标准选项')
     const refPrice=appliedPrice.value
     if(priceId.value&&(refPrice.stock_source!==inventorySource.value||refPrice.cost!==d.logistics.originPrice||refPrice.cost_currency!==d.logistics.originCurrency||refPrice.id!==priceId.value||refPrice.amount!==String(d.price)||refPrice.currency!==d.currency||refPrice.stock!==form.stock||JSON.stringify(refPrice.shops)!==JSON.stringify([...ids.value].sort())||ids.value.some(k=>record(refPrice.warehouses)[k]!==warehouseIds[k])||(template.value&&refPrice.at!==priceAt.value)))throw Error('模板或适用范围已变化，请重新核对价格依据')
-    const attrs=buildAttributes(d,sales.value,products.value,choices.value)
+    const attrs=buildAttributes(d,sales.value,products.value,choices.value,variants.value?.sample_keys)
     const wh:Record<string,string>={}
     const shopList=selected.value.map(s=>{
       const key=s.external_shop_id, entry=entries.value[key], val=values[key]
@@ -295,8 +310,8 @@ function save(){
       return {shopId:Number.isSafeInteger(Number(key))?Number(key):key,site:'TH',brandId:val.brand,manufacturerIds:maker?[val.manufacturer]:[],responsiblePersonIds:person?[val.person]:[]}
     })
     const excluded=Array.isArray(d.attributes.excluded_variants)?d.attributes.excluded_variants:[]
-    buildSKUMap(d.variants.filter(v=>!excluded.includes(v.color_code+'+'+v.size_code)).map(v=>({...v,sku:v.color_code+'+'+v.size_code})),choices.value,wh,form.stock,Number(d.price),d.weight_g/1000)
-    const config:Data={...attrs,cid:cid.value,packageLength:d.logistics.packageLength,packageWidth:d.logistics.packageWidth,packageHeight:d.logistics.packageHeight,
+    buildSKUMap(d.variants.filter(v=>!excluded.includes(v.color_code+'+'+v.size_code)).map(v=>({...v,sku:v.color_code+'+'+v.size_code})),choices.value,wh,form.stock,Number(d.price),d.weight_g/1000,variants.value?.sample_keys)
+    const config:Data={...attrs,editModel:'shop',cid:cid.value,packageLength:d.logistics.packageLength,packageWidth:d.logistics.packageWidth,packageHeight:d.logistics.packageHeight,
       collectBoxDetailShopList:shopList,deliveryOptionSetType:'default'}
     delete config.skuMap
     delete config.brandId
@@ -306,7 +321,7 @@ function save(){
     d.attributes.miaoshou=config
     undoSample.value=undefined
     delete d.attributes.pending_tk
-    d.attributes.miaoshou_metadata={version:2,source:'miaoshou',site:'TH',cid:cid.value,path:category.value.path,shop_ids:Object.keys(wh),
+    d.attributes.miaoshou_metadata={...variants.value,version:2,source:'miaoshou',site:'TH',cid:cid.value,path:category.value.path,shop_ids:Object.keys(wh),
       dictionary_times:dictionaryTimes.value,choices:JSON.parse(JSON.stringify(choices.value)),stock:form.stock,warehouses:wh,fetched_at:checked.value,price_template_id:priceId.value,
       pricing_reference:priceId.value?appliedPrice.value:undefined,
       shop_rules:Object.fromEntries(selected.value.map(s=>{
@@ -338,9 +353,10 @@ function save(){
     </div>
     <details v-if="selected.length===1" class="fees"><summary>参考已有采集箱商品</summary>
       <div class="grid"><label>详情编号<input inputmode="numeric" v-model.trim="sampleID"></label><button type="button" :disabled="reading||!sampleID" @click="readSample">{{reading?'正在核对':'读取样板'}}</button></div>
+      <p v-if="variants">已关联本店样板的 {{variants.sample_keys.length}} 个规格组合</p>
       <button v-if="undoSample" type="button" @click="undoSample()">撤回样板预填</button>
       <p v-if="sample">类目 {{sample.cid}} · {{list(sample.productAttributes).length}} 项属性 · {{sample.weight}} kg · {{sample.packageLength}} × {{sample.packageWidth}} × {{sample.packageHeight}} cm · COD {{sample.isCodOpen}}
-      <button type="button" @click="fillSample">仅补空缺</button><button type="button" @click="sample=undefined">取消</button></p>
+      <button type="button" @click="fillSample">{{sample.variants&&ids.length===1?'补空缺并匹配样板规格':'仅补空缺'}}</button><button type="button" @click="sample=undefined">取消</button></p>
     </details>
     <div class="grid categories">
       <label>搜索类目<input type="search" v-model="search" placeholder="输入类目关键词"/></label>

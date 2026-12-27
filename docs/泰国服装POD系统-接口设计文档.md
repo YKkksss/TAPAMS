@@ -284,6 +284,8 @@ sequenceDiagram
 - `POST /publication-drafts`：confirmSources，正文 PublicationDraftInput（最多 256 KiB）。桌面端合成、上传后提交稿号、款式/模板/印花版本、编号、标题、描述、详情描述及详情素材、尺码表、颜色与图片变换。每稿 1～100 色、最多 300 张；校验审批、面别、资产及规格。成功 200 返回 id；同稿同内容复用，冲突或图片不合格 409。不能用 SKU 代替稿号。
 - `GET /publication-drafts`：listCatalog，返回组织内的 PublicationDraft 数组，含商品与模板快照、详情描述、详情素材、尺码表、颜色尺码 SKU 和创建时间。桌面端按完整 SKU 过滤、微调另存和导出；导出资料包包含详情素材和“详情尺码”工作表。 支持 id 单稿、id+revision 历史修订、limit（1～100）和 offset 分页；未指定 limit 兼容旧列表。可选 settings 为本稿类目、属性、包装覆盖，原始 base 不变。
 - `POST /publication-drafts/revisions`：confirmSources，提交稿号 id、previous、request_id、title_th、description_th、weight_g、cover 和按生产码索引的 overrides（price 为十进制字符串，stock 为整数，0 不是未填）。初稿版本 1；基线过期、主图或 SKU 不属于该稿、锁定及存在非失败采集记录时 409。相同内容和请求号重试复用，修订以独立 compose 批次追加。列表按原稿号返回最新修订；原始商品资料和生产关联不改。
+- `POST /publication-drafts/collect-one`：authorizeSubmission，单稿、单店、泰国 TK 零库存试点，仅开放已联验目标及类目。请求为 `{confirm:true,target:{draft_id,shop_id,revision,expected_digest,price?,stock?}}`；目标来自预检，价格及库存例外须保持一致，店铺用工作台 UUID。拒绝直接传商品体、外部图片或多个目标。旧批量入口仍禁用。
+- 服务端重新核对授权、最新稿件、字典、规格、价格及成品，先登记同组织同稿同店唯一记录，再转存图片并复核授权。创建只调用一次，不发布。响应含 `id/state/message/verified`，有有效编号时返回字符串 `detail_id`。HTTP 200 并不代表成功；`created` 为已取得编号，`verified=true` 为同店回读通过指定检查，非每项内容完全等价。列表增加 `verified`。断线、在途或 `uncertain` 时先查采集箱记录与妙手，不自动补发。转存后的图片编号保存在服务端回执，不返回签名链接。
 - `POST /publication-drafts/preflight`：confirmSources，targets 为 1～400 个 {draft_id, revision, shop_id}，店号为工作台 UUID。按序返回每个目标和 reasons 数组。检查组织、TH 授权、版本、印花审批、成品与重复记录。只读，不生成任务；空 reasons 不表示官方协议、计价或媒体地址通过。
 - `POST /publications/collect-box`：本阶段固定 403 PREVIEW_ONLY，不调用第三方。预览中的 asset: 标记不是可发送的 URL。
 - `PUT /styles/{id}`：带 expected_version_id 时校验当前商品版本，沿用最新登记的 product_materials；素材仍从专用接口更新。

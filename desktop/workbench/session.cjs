@@ -41,6 +41,7 @@ const sameAccess = (a,b) => same(a,b) && a.role === b.role;
 // 抠图提交会同步执行一次通用 AI 图片分析，服务端允许最长 3 分钟。
 // 客户端不能继续使用默认 8 秒，否则会在分析完成前主动取消请求。
 function requestTimeoutMs(path) {
+  if (path === '/publication-drafts/collect-one') return 200000;
   // 等待服务端完成妙手读取及历史快照回退，不能早于服务端的 20 秒超时。
   if (path.startsWith('/miaoshou/category-') || path.startsWith('/miaoshou/tk/')) return 25000;
   if (path === '/temu/recover') return 120000;
@@ -144,7 +145,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
     };
     try { return await send(); }
     catch (error) {
-      if (error.message !== 'unauthorized') throw error;
+      if (error.message !== 'unauthorized' || path === '/publication-drafts/collect-one') throw error;
     }
     try {
       // SSE、设备和文件共享一次刷新，迟到的 401 不能再次轮换。

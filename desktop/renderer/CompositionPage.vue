@@ -25,7 +25,7 @@ const props=defineProps<{profile:Profile;initial:string[]}>()
 const emit=defineEmits<{consumed:[]}>()
 const history=ref(false),busy=ref(false),notice=ref(''),error=ref('')
 const products=ref<Style[]>([]),styleID=ref(''),templates=ref<Template[]>([]),prints=ref<Design[]>([]),drafts=ref<Draft[]>([])
-const shops=ref<Shop[]>([]),publicationRows=ref<Publication[]>([]),collectBoxItems=ref<CollectBoxItem[]>([]),publishDrafts=ref<Draft[]>([]),selectedDraftIDs=ref<string[]>([]),shopSearch=ref('')
+const shops=ref<Shop[]>([]),publicationRows=ref<Publication[]>([]),collectBoxItems=ref<(CollectBoxItem&{verified?:boolean})[]>([]),publishDrafts=ref<Draft[]>([]),selectedDraftIDs=ref<string[]>([]),shopSearch=ref('')
 const draftShopSelections=ref<Record<string,string[]>>({})
 const search=ref(''),draftFilter=ref<'all'|'unpublished'|'failed'|'pending'|'completed'>('all')
 const draftPublications=(draft:Draft)=>publicationRows.value.filter(row=>row.product_id===draft.id)
@@ -309,7 +309,7 @@ function changeException(key:string,field:'price'|'stock',event:Event){
  exceptions.value[key]={...exceptions.value[key],[field]:(event.target as HTMLInputElement).value}
  delete assessments.value[key]
 }
-const reasons:Record<string,string>={STALE_DIGEST:'预检条件已变化',RULES_STALE:'类目规则需刷新',SHOP_CONFIG:'本店配置不完整',PRICE_INVALID:'本店售价无效',STOCK_INVALID:'本店库存无效',SHOP_UNAVAILABLE:'店铺授权或启用状态已变',INVALID_TARGET:'预检目标无效',LOCAL_INVALID:'本地校验未通过',INVALID_ASSETS:'图片或 SKU 不可用',DUPLICATE:'已提交或结果待核实',DESIGN_OR_DRAFT_LOCKED:'印花或发布稿不可用',DRAFT_MISSING:'未找到稿件',STALE_REVISION:'稿件版本已变化，请刷新',TITLE_INVALID:'泰语标题不符合长度要求',DESCRIPTION_INVALID:'商品描述为空或超过长度限制',NO_SKU:'没有可售 SKU',MAIN_IMAGE_COUNT:'主图数量不符合要求',NO_DETAIL_IMAGE:'缺少详情图'}
+const reasons:Record<string,string>={SINGLE_CONFIG:'检查同店样板、售价、零库存和图片用途',STALE_DIGEST:'预检条件已变化',RULES_STALE:'类目规则需刷新',SHOP_CONFIG:'本店配置不完整',PRICE_INVALID:'本店售价无效',STOCK_INVALID:'本店库存无效',SHOP_UNAVAILABLE:'店铺授权或启用状态已变',INVALID_TARGET:'预检目标无效',LOCAL_INVALID:'本地校验未通过',INVALID_ASSETS:'图片或 SKU 不可用',DUPLICATE:'已提交或结果待核实',DESIGN_OR_DRAFT_LOCKED:'印花或发布稿不可用',DRAFT_MISSING:'未找到稿件',STALE_REVISION:'稿件版本已变化，请刷新',TITLE_INVALID:'泰语标题不符合长度要求',DESCRIPTION_INVALID:'商品描述为空或超过长度限制',NO_SKU:'没有可售 SKU',MAIN_IMAGE_COUNT:'主图数量不符合要求',NO_DETAIL_IMAGE:'缺少详情图'}
 const issueGroups=computed(()=>{
  const groups=new Map<string,string[]>()
  for(const t of targets.value){
@@ -324,6 +324,35 @@ function revealIssue(key:string){
  const el=document.getElementById(key)
  if(el instanceof HTMLDetailsElement){el.open=true;el.scrollIntoView({block:'center'});el.querySelector('summary')?.focus()}
 }
+type Cell=typeof targets.value[number]
+function targetPayload(t:Cell,digest?:string){
+ const v=exceptions.value[t.key]||{}
+ return {draft_id:t.draft.id,shop_id:t.id,revision:t.draft.revision||1,price:v.price||undefined,
+   stock:v.stock&&/^\d{1,8}$/.test(v.stock)?Number(v.stock):undefined,expected_digest:digest}
+}
+const submitting=ref(false)
+const singleTarget=computed(()=>{
+ const t=targets.value[0]
+ if(targets.value.length!==1||!t||t.shop?.name!=='END.Kids'||t.shop.external_shop_id!=='20027987'||t.issues.length||!props.profile.permissions.includes('authorizeSubmission'))return
+ const result=assessments.value[t.key]
+ if(result?.digest&&result.reasons.length===0)return t
+})
+async function collectOne(){
+ const t=singleTarget.value
+ if(!t||!window.confirm('确认上传图片并在 END.Kids 创建 1 条真实采集箱商品？\n印花 '+t.draft.print_code+' · '+t.draft.skus.length+' 个规格 · 零库存\n本操作会占用妙手图片空间，不会正式发布。'))return
+ const target=targetPayload(t,assessments.value[t.key].digest)
+ submitting.value=true
+ delete assessments.value[t.key]
+ try{
+  const r=await api<{message:string;detail_id?:string}>('collectOne',{target,confirm:true})
+  notice.value=r.message+(r.detail_id?' · 详情编号 '+r.detail_id:'')
+ }catch{error.value='未取得创建回执。请刷新记录并核对采集箱，勿重复提交。'}
+ finally{
+  submitting.value=false
+  const reply=await window.pod.publications('collectBoxList',{})
+  if(reply.ok)collectBoxItems.value=(reply.value as {items?:CollectBoxItem[]}).items||[]
+ }
+}
 async function checkTargets(only?:string){
  const snapshot=targets.value
  const batch=snapshot.filter(t=>!only||t.key===only)
@@ -334,11 +363,7 @@ async function checkTargets(only?:string){
  for(const t of batch)delete current[t.key]
  for(let offset=0;offset<eligible.length;offset+=400){
   const cells=eligible.slice(offset,offset+400)
-  const requests=cells.map(t=>{
-   const v=exceptions.value[t.key]||{}
-   return {draft_id:t.draft.id,shop_id:t.id,revision:t.draft.revision||1,price:v.price||undefined,
-    stock:v.stock&&/^\\d{1,8}$/.test(v.stock)?Number(v.stock):undefined,expected_digest:prior[t.key]?.digest}
-  })
+  const requests=cells.map(t=>targetPayload(t,prior[t.key]?.digest))
   const results=await api<(Assessment&{draft_id:string;shop_id:string;revision:number})[]>('preflight',{targets:requests})
   if(current!==assessments.value||targets.value!==snapshot)return
   if(!Array.isArray(results)||results.length!==cells.length)throw Error('预检未完成')
@@ -724,7 +749,7 @@ async function revise(d:Draft){
  <select v-if="bulkGroups.length" v-model="bulkGroup" aria-label="批改分组"><option v-for="(key,i) in bulkGroups" :key="key" :value="key">第 {{i+1}} 组 · {{key.split(' / ').slice(0,2).join(' / ')}} · {{selectedBulk.filter(d=>!locked(d)&&groupOf(d)===key).length}} 稿</option></select>
  <input aria-label="统一售价" inputmode="decimal" v-model="batchPrice" placeholder="统一售价"><input aria-label="统一库存" type="number" min="0" v-model.number="batchStock" placeholder="统一库存"><button :disabled="busy||(!batchPrice&&batchStock==='')" @click="run(bulkEdit)">批量修改</button></div>
  <p v-if="!matches.length&&!busy">{{search?'没有匹配的发布稿':'暂无发布稿'}}</p>
- <section v-if="collectBoxItems.length" class="collect-box-status" aria-label="妙手采集箱记录"><div class="bar"><b>妙手采集箱记录</b><small>最近 {{collectBoxItems.length}} 条</small></div><div class="collect-box-grid"><div v-for="item in collectBoxItems.slice(0,20)" :key="item.id" class="collect-box-row"><span>{{item.draft_id.slice(0,8)}} · 店铺 {{item.shop_id.slice(0,8)}}</span><strong :class="{ready:item.state==='created',blocked:['failed','uncertain'].includes(item.state)}">{{collectBoxStateLabels[item.state]||item.state}}</strong><small v-if="item.detail_id">详情 {{item.detail_id}}</small><small v-if="item.last_error" class="blocked">{{item.last_error}}</small></div></div></section>
+ <section v-if="collectBoxItems.length" class="collect-box-status" aria-label="妙手采集箱记录"><div class="bar"><b>妙手采集箱记录</b><small>最近 {{collectBoxItems.length}} 条</small></div><div class="collect-box-grid"><div v-for="item in collectBoxItems.slice(0,20)" :key="item.id" class="collect-box-row"><span>{{item.draft_id.slice(0,8)}} · 店铺 {{item.shop_id.slice(0,8)}}</span><strong :class="{ready:item.state==='created',blocked:['failed','uncertain'].includes(item.state)}">{{item.state==='created'?(item.verified?'已创建 · 已核实':'已创建 · 待核实'):collectBoxStateLabels[item.state]||item.state}}</strong><small v-if="item.detail_id">详情 {{item.detail_id}}</small><small v-if="item.last_error" class="blocked">{{item.last_error}}</small></div></div></section>
  <details v-for="d in matches" :key="d.id" class="draft">
  <summary><AssetPreview v-if="main(d)" :id="main(d)!.asset_id" alt="主图"/>{{d.base.name}} · {{d.print_code}} · {{d.base.template_name}} v{{d.base.template_version}} · 修订 {{d.revision||1}} · 稿号 {{d.id.slice(0,8)}} · {{d.skus.length}} SKU · {{range(d)}}</summary>
  <div class="bar"><label class="draft-pick"><input type="checkbox" :checked="selectedDraftIDs.includes(d.id)" @change="toggleDraftSelection(d.id)"/>批量选择</label><button :disabled="busy||locked(d)" @click="startEdit(d)">编辑本稿</button><b>{{d.title_th}}</b><button :disabled="busy" @click="run(()=>revise(d))"><Layers :size="16"/>微调另存</button><button :disabled="busy" @click="run(()=>download(d.id))"><Download :size="16"/>导出资料包</button><button class="primary" :disabled="busy" @click="openPublish(d)"><Send :size="16"/>选店预检</button></div>
@@ -763,8 +788,8 @@ async function revise(d:Draft){
     </details>
    </div>
    <div class="publish-footer"><b>{{selectedPublishShopIDs.length}} 家店铺 · {{matrixTaskCount}} 个目标 · {{selectedPublishShopIDs.filter(id=>!availableShops.some(s=>s.id===id)).length}} 家已隐藏</b>
-    <div class="publish-actions"><button :disabled="busy||!matrixTaskCount" @click="run(checkTargets)">重新核对</button><button disabled>创建到妙手采集箱</button></div></div>
-  <p class="muted">仅预检，不会上传图片或创建采集箱商品。</p>
+    <div class="publish-actions"><button :disabled="busy||!matrixTaskCount" @click="run(checkTargets)">重新核对</button><button :disabled="busy||!singleTarget" @click="run(collectOne)">{{submitting?'正在转存并创建…':'创建到妙手采集箱'}}</button></div></div>
+  <p class="muted">{{submitting?'正在核对创建结果，请勿重复提交。':singleTarget?'确认后创建 1 条采集箱商品，不会正式上架。':'仅开放 END.Kids 单稿零库存试点，须先通过预检。'}}</p>
  </div>
  </template>
 </section>

@@ -2901,6 +2901,116 @@
         }
       }
     },
+    "/publication-drafts/collect-one": {
+      "post": {
+        "operationId": "createSingleDraftCollectBox",
+        "summary": "单稿单店试点：确认、转存并创建 TK 采集箱商品，不发布",
+        "x-actor": "authorizeSubmission",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "target",
+                  "confirm"
+                ],
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "target": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "draft_id",
+                      "shop_id",
+                      "revision",
+                      "expected_digest"
+                    ],
+                    "properties": {
+                      "draft_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "shop_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "price": {
+                        "type": "string"
+                      },
+                      "stock": {
+                        "type": "integer",
+                        "enum": [
+                          0
+                        ]
+                      },
+                      "expected_digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "必须同时检查 state 和 verified；不明状态禁止重发",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "state",
+                    "verified",
+                    "message"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "created",
+                        "uncertain"
+                      ]
+                    },
+                    "verified": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "detail_id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未授权、目标错误、预检变化或提交失败，先核对创建记录"
+          }
+        }
+      }
+    },
     "/publication-drafts/preflight": {
       "post": {
         "operationId": "checkDraftTargets",

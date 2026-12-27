@@ -1,0 +1,72 @@
+import {chromium} from 'playwright'
+import {createServer} from 'vite'
+import vue from '@vitejs/plugin-vue'
+import assert from 'node:assert/strict'
+import {existsSync} from 'node:fs'
+
+const vite=await createServer({root:'renderer',configFile:false,plugins:[vue(),{name:'vue-test',resolveId(id){if(id==='/vue-lib.js')return id},load(id){if(id==='/vue-lib.js')return `export * from 'vue'`}}],server:{host:'127.0.0.1',port:0,hmr:false},logLevel:'error'})
+let browser
+try{
+ await vite.listen()
+ const origin=vite.resolvedUrls.local[0]
+ browser=await chromium.launch(existsSync(chromium.executablePath())?{}:{channel:'chrome'})
+ const page=await browser.newPage({viewport:{width:360,height:800}})
+ page.setDefaultTimeout(5000)
+ const errors=[]
+ page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)})
+ page.on('response',r=>{if(r.status()>=400)console.error(r.url(),r.status())})
+ await page.route('**/*',route=>{
+   const url=route.request().url()
+   if(url===origin)return route.fulfill({contentType:'text/html',body:'<style>*{box-sizing:border-box}</style><div id="app"></div><script type="module" src="/test.js"></script>'})
+   if(url===origin+'test.js')return route.fulfill({contentType:'text/javascript',body:`
+    import {createApp} from '/vue-lib.js'
+    import Page from '/CompositionPage.vue'
+    const shop={id:crypto.randomUUID(),name:'END.Kids',enabled:true,external_shop_id:'20027987',site:'TH',provider:'miaoshou',platform:'tiktok',auth_state:'active'}
+    const cid='1201296',key=shop.external_shop_id
+    const miaoshou={cid,editModel:'shop',deliveryOptionSetType:'default',packageLength:36,packageWidth:28,packageHeight:2,
+     skuImageColorByValue:{abc:'BK'},skuPropertyList:[{attrId:'100000',attrValueList:[{attrValueId:'abc'}]},{attrId:'100007',attrValueList:[{attrValueId:'def'}]}],
+     collectBoxDetailShopList:[{shopId:Number(key),site:'TH'}]}
+    const miaoshou_metadata={version:2,stock:7,fetched_at:new Date().toISOString(),warehouses:{[key]:'90000000000000001'},sample_keys:[';abc;def;'],sample_shop:key,sample_cid:cid,
+     choices:{color:{values:{BK:'abc'}},size:{values:{100:'def'}}}}
+    const draft={id:crypto.randomUUID(),revision:1,title_th:'เสื้อยืดแขนสั้นสำหรับเด็กผู้ชาย',description_th:'ทดสอบ',print_code:'1',
+     base:{name:'测试短袖',template_name:'测试模板',style:{price:88,currency:'THB',weight_g:300,logistics:{originCurrency:'CNY',originPrice:'17.28'},attributes:{miaoshou,miaoshou_metadata}}},
+     skus:[{sku:'DS+BK+100+@1',color_code:'BK',size_code:'100'}],
+     images:['main','sku','detail'].map(kind=>({kind,transform:{},asset_id:crypto.randomUUID(),color_code:'BK'}))}
+    const ok=value=>({ok:true,value})
+    window.sends=[]
+    window.pod={catalog:async()=>ok([]),shops:async()=>ok([shop]),assetPreview:async()=>({ok:false}),
+      publications:async op=>ok(op==='collectBoxList'?{items:window.sends.length?[{id:'1',state:'created',verified:true,shop_id:shop.id,draft_id:draft.id}]:[]}:[]),
+      source:async(_,v)=>{
+        if(v.op==='list')return ok([draft])
+        if(v.op==='preflight')return ok(v.targets.map(t=>({...t,reasons:[],digest:'a'.repeat(64)})))
+        if(v.op==='collectOne'){window.sends.push(v);return ok({message:'已创建',detail_id:'1'})}
+        return ok([])
+      }}
+    createApp(Page,{initial:[],profile:{username:'test',permissions:['authorizeSubmission','confirmSources'],runtime:{}}}).mount('#app')
+   `})
+   return url.startsWith(origin)?route.continue():route.abort()
+ })
+ await page.goto(origin)
+ await page.getByText('独立发布稿',{exact:true}).click()
+ await page.locator('details.draft>summary').click()
+ await page.getByText('选店预检',{exact:true}).click()
+ await page.locator('.matrix-cell input').check()
+ const create=page.getByText('创建到妙手采集箱',{exact:true})
+ assert.ok(await create.isDisabled())
+ await page.locator('.target-review>summary').click()
+ await page.getByLabel('本店库存').fill('0')
+ await page.setViewportSize({width:1360,height:850})
+ await page.getByText('重新核对',{exact:true}).click()
+ await page.getByText(/服务器已核对通过/).first().waitFor()
+ assert.ok(await create.isEnabled(),await page.locator('.target-review').innerText())
+ page.once('dialog',d=>d.dismiss())
+ await create.click()
+ assert.equal(await page.evaluate(()=>window.sends.length),0)
+ page.once('dialog',d=>d.accept())
+ await create.click()
+ await page.getByText('已创建 · 已核实').waitFor()
+ assert.ok(await create.isDisabled())
+ assert.deepEqual(await page.evaluate(()=>window.sends.map(r=>r.target.stock)),[0])
+ assert.deepEqual(errors,[])
+ console.log('通过：单稿选店、零库存覆盖、预检、取消、确认、回执与防重')
+}finally{await browser?.close();await vite.close()}

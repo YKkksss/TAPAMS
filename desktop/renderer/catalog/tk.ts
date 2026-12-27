@@ -83,7 +83,19 @@ export function requiredAttributes(products:Attribute[],choices:Choices){
   }
   return required
 }
-export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attribute[],choices:Choices){
+// 只保留规格字典和组合键，不复制样板图、库存、价格或原商品标识。
+export function sampleVariants(item:Data){
+  const keys=Object.keys(record(item.skuMap))
+  const attrs=list(item.skuPropertyList).map(a=>({
+    attrId:String(a.attrId),name:String(a.attrName||''),
+    values:list(a.attrValueList).map(v=>({id:String(v.attrValueId||''),name:String(v.attrValue||'')}))
+  }))
+  if(attrs.length!==2||attrs[0].attrId!=='100000'||attrs[1].attrId!=='100007'||!keys.length||
+    keys.some(k=>!/^;[a-zA-Z0-9]{1,32};[a-zA-Z0-9]{1,32};$/.test(k))||
+    attrs.some(a=>!a.name||!a.values.length||a.values.some(v=>!v.name||!/^[a-zA-Z0-9]{1,32}$/.test(v.id))))return
+  return {sample_shop:String(item.shopId),sample_cid:String(item.cid),sample_keys:keys,sample_axes:attrs}
+}
+export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attribute[],choices:Choices,sampleKeys:string[]=[]){
   const required=requiredAttributes(products,choices)
   const productAttributes=products.map(a=>{
     const selected=choices.product[a.attrId]||[]
@@ -105,7 +117,7 @@ export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attrib
     const taken=new Set<string>()
     const attrValueList=variantOptions(d,axis).map(({code,name})=>{
       const v=a.values?.find(value=>value.id===m.values[code])
-      if(!v || !/^\d{1,20}$/.test(v.id))throw Error('缺少官方规格：'+name)
+      if(!v || !(sampleKeys.length?/^[a-zA-Z0-9]{1,32}$/:/^\d{1,20}$/).test(v.id))throw Error('缺少官方规格：'+name)
       if(taken.has(v.id))throw Error('重复映射了'+label(a)+'：'+name)
       taken.add(v.id)
       if(axis==='color')skuImageColorByValue[v.id]=code
@@ -119,14 +131,17 @@ export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attrib
 }
 
 export type DraftSKU={color_code:string;size_code:string;sku:string}
-export function buildSKUMap(rows:DraftSKU[],choices:Choices,warehouses:Record<string,string>,stock:number,price:number,weight:number){
+export function buildSKUMap(rows:DraftSKU[],choices:Choices,warehouses:Record<string,string>,stock:number,price:number,weight:number,sampleKeys:string[]=[]){
+  const known=new Set(sampleKeys)
   if(!rows.length||!Number.isSafeInteger(stock)||stock<0||!(price>0)||!(weight>0))throw Error('请核对售价、重量与库存')
   const skuMap:Data={}
   for(const row of rows){
     const ids=[choices.color.values[row.color_code],choices.size.values[row.size_code]]
-    if(!row.sku||row.sku.length>50||ids[0]===ids[1]||ids.some(id=>!/^[1-9]\d{0,19}$/.test(id)))throw Error('请核对 SKU 与颜色尺码映射')
+    if(!row.sku||row.sku.length>50||ids[0]===ids[1]||ids.some(id=>!id||!(known.size?/^[a-zA-Z0-9]{1,32}$/:/^[1-9]\d{0,19}$/).test(id)))throw Error('请核对 SKU 与颜色尺码映射')
     // 妙手要求值 ID 按数值排序，不能将长 ID 转成浮点数。
-    const key=';'+ids.sort((a,b)=>a.length-b.length||a.localeCompare(b)).join(';')+';'
+    const match=[';'+ids[0]+';'+ids[1]+';',';'+ids[1]+';'+ids[0]+';'].filter(k=>known.has(k))
+    if(known.size&&match.length!==1)throw Error('样板缺少对应的颜色尺码组合或组合不唯一：'+row.color_code+' / '+row.size_code)
+    const key=known.size?match[0]:';'+ids.sort((a,b)=>a.length-b.length||a.localeCompare(b)).join(';')+';'
     if(skuMap[key])throw Error('颜色尺码组合重复')
     skuMap[key]={price,stock,itemNum:row.sku,isDelete:'0',weight,
       shopIdToWarehouseIdAndStockMap:Object.fromEntries(Object.entries(warehouses).map(([shop,w])=>[shop,{[w]:String(stock)}]))}
@@ -140,7 +155,9 @@ export function configForDraft(attributes:Data,rows:DraftSKU[],price:number,weig
   if(saved.version!==2)return raw
   const choices=saved.choices as Choices
   const warehouses=saved.warehouses as Record<string,string>
-  const skuMap=buildSKUMap(rows,choices,warehouses,Number(saved.stock),price,weight)
+  const keys=Array.isArray(saved.sample_keys)?saved.sample_keys.map(String):[]
+  if(keys.length&&(saved.sample_cid!==raw.cid||Object.keys(warehouses).length!==1||!Object.hasOwn(warehouses,String(saved.sample_shop))))throw Error('样板所属店铺或类目已变化，请重新选择')
+  const skuMap=buildSKUMap(rows,choices,warehouses,Number(saved.stock),price,weight,keys)
   const skuPropertyList=list(raw.skuPropertyList).map((attr,i)=>{
     const ids=new Set(rows.map(r=>i===0?choices.color.values[r.color_code]:choices.size.values[r.size_code]))
     const attrValueList=list(attr.attrValueList).filter(v=>ids.has(String(v.attrValueId)))

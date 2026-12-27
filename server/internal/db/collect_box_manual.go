@@ -41,7 +41,7 @@ func (q *Queries) BeginCollectBoxItem(ctx context.Context, org, member, draft, s
 		}
 		updated, updateErr := q.db.Exec(ctx, `
 			UPDATE app.collect_box_items SET state='submitting',request_hash=$3,request_snapshot=$4,response_snapshot=NULL,last_error=NULL,updated_at=clock_timestamp(),row_version=row_version+1
-			WHERE org_id=$1 AND id=$2`, org, item.ID, requestHash, snapshot)
+			WHERE org_id=$1 AND id=$2 AND state='failed' AND row_version=$5`, org, item.ID, requestHash, snapshot, item.RowVersion)
 		if updateErr != nil || updated.RowsAffected() != 1 {
 			return CollectBoxItem{}, false, errors.Join(updateErr, pgx.ErrNoRows)
 		}

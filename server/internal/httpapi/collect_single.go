@@ -1,0 +1,537 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"tapams/server/internal/assets"
+	"tapams/server/internal/db"
+	"tapams/server/internal/identity"
+	m "tapams/server/internal/miaoshou"
+)
+
+// 仅支持当前已联验的泰国单店、THB 售价和 CNY 货源价。旧的任意配置入口仍不可用。
+type singleDraft struct {
+	db.Draft
+	Cover     uuid.UUID                   `json:"cover"`
+	Chart     uuid.UUID                   `json:"chart_cover"`
+	SKUImages map[string]uuid.UUID        `json:"sku_covers"`
+	WeightG   int                         `json:"weight_g"`
+	Settings  *db.DraftSettings           `json:"settings"`
+	Revision  int                         `json:"revision"`
+	Overrides map[string]db.DraftOverride `json:"overrides"`
+	Rows      []struct {
+		SKU   string `json:"sku"`
+		Color string `json:"color_code"`
+		Size  string `json:"size_code"`
+	} `json:"skus"`
+	Base struct {
+		Style struct {
+			Weight    int         `json:"weight_g"`
+			Currency  string      `json:"currency"`
+			Price     json.Number `json:"price"`
+			Logistics struct {
+				OriginPrice    json.Number
+				OriginCurrency string
+			}
+			Attributes struct {
+				Materials []struct {
+					ID         uuid.UUID `json:"asset_id"`
+					Processing string
+				} `json:"product_materials"`
+				Options map[string]struct{ Price json.Number } `json:"option_prices"`
+				Plain   []string                               `json:"plain_colors"`
+				Detail  struct{ Measurement string }           `json:"product_detail"`
+			}
+		}
+	} `json:"base"`
+}
+
+type storedListing struct {
+	Config struct {
+		CID        string
+		Attributes []m.CollectBoxProductAttribute `json:"productAttributes"`
+		Shops      []m.CollectBoxDetailShop       `json:"collectBoxDetailShopList"`
+		Props      []m.CollectBoxSKUProperty      `json:"skuPropertyList"`
+		Length     float64                        `json:"packageLength"`
+		Width      float64                        `json:"packageWidth"`
+		Height     float64                        `json:"packageHeight"`
+		COD        string                         `json:"isCodOpen"`
+	} `json:"miaoshou"`
+	Meta struct {
+		Stock         *int
+		Warehouses    map[string]string
+		ChartRequired bool `json:"size_chart_required"`
+		Choices       struct {
+			Color, Size struct{ Values map[string]string }
+		}
+		Keys       []string `json:"sample_keys"`
+		SampleCID  string   `json:"sample_cid"`
+		SampleShop string   `json:"sample_shop"`
+	} `json:"miaoshou_metadata"`
+}
+
+type singlePlan struct {
+	item                     m.CollectBoxItemDetail
+	main, detail             []uuid.UUID
+	chart                    uuid.UUID
+	sku                      map[string]uuid.UUID
+	description, measurement string
+}
+
+func (p singlePlan) pictures() []uuid.UUID {
+	ids := append(append([]uuid.UUID{}, p.main...), p.detail...)
+	if p.chart != uuid.Nil {
+		ids = append(ids, p.chart)
+	}
+	for _, id := range p.sku {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+var pilotMoney = regexp.MustCompile(`^[0-9]{1,9}(\.[0-9]{1,2}0*)?$`)
+
+func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, shop int64) (singlePlan, error) {
+	var p singlePlan
+	bad := identity.ErrInput
+	var a storedListing
+	if json.Unmarshal(config, &a) != nil || d.ID != t.Draft || d.Revision != t.Revision || len(d.Rows) == 0 || len(d.Base.Style.Attributes.Plain) > 0 {
+		return p, bad
+	}
+	c := a.Config
+	key := strconv.FormatInt(shop, 10)
+	style := d.Base.Style
+	cost, err := style.Logistics.OriginPrice.Float64()
+	if shop != 20027987 || len(c.Attributes) > 100 || err != nil || !pilotMoney.MatchString(style.Logistics.OriginPrice.String()) || cost <= 0 || style.Currency != "THB" || style.Logistics.OriginCurrency != "CNY" || c.CID != "1201296" || len(c.Props) != 2 || len(c.Attributes) == 0 || a.Meta.Stock == nil {
+		return p, bad
+	}
+	wh := a.Meta.Warehouses[key]
+	if wh == "" || len(a.Meta.Keys) == 0 || a.Meta.SampleCID != c.CID || a.Meta.SampleShop != key || len(c.Shops) != 1 || len(a.Meta.Warehouses) != 1 {
+		return p, bad
+	}
+	item := &p.item
+	for _, s := range c.Shops {
+		if s.ShopID == shop && s.Site == "TH" {
+			if s.BrandID != "" && s.BrandID != "0" || len(s.ManufacturerIDs)+len(s.ResponsiblePersonIDs) > 0 {
+				return p, bad
+			}
+			s.BrandID = "0"
+			item.CollectBoxDetailShopList = append(item.CollectBoxDetailShopList, s)
+		}
+	}
+	if len(item.CollectBoxDetailShopList) != 1 {
+		return p, bad
+	}
+	if d.WeightG == 0 {
+		d.WeightG = style.Weight
+	}
+	item.Weight = float64(d.WeightG) / 1000
+	item.Title = strings.TrimSpace(d.Title)
+	item.PackageLength, item.PackageWidth, item.PackageHeight = c.Length, c.Width, c.Height
+	if d.Settings != nil {
+		for name, n := range d.Settings.Package {
+			switch name {
+			case "packageLength":
+				item.PackageLength = n
+			case "packageWidth":
+				item.PackageWidth = n
+			case "packageHeight":
+				item.PackageHeight = n
+			}
+		}
+	}
+	if item.PackageLength < 1 || item.PackageWidth < 1 || item.PackageHeight < 1 || item.Weight <= 0 || item.Weight > 100 || item.PackageLength > 1000 || item.PackageHeight > 1000 || item.PackageWidth > 1000 || strings.IndexFunc(item.Title, func(r rune) bool { return unicode.Is(unicode.Thai, r) }) < 0 || c.COD != "" && c.COD != "0" && c.COD != "1" {
+		return p, bad
+	}
+	item.CID, item.IsCODOpen, item.DeliveryOptionSetType = c.CID, c.COD, "default"
+	attrIDs := map[string]bool{}
+	for _, attr := range c.Attributes {
+		if attr.AttributeID == "" || attr.AttributeName == "" || attrIDs[attr.AttributeID] || len(attr.AttributeValues) == 0 {
+			return p, bad
+		}
+		attrIDs[attr.AttributeID] = true
+		for _, v := range attr.AttributeValues {
+			if v.ValueID == "" || v.ValueName == "" {
+				return p, bad
+			}
+		}
+	}
+	item.ProductAttributes = c.Attributes
+	item.EditModel = "shop"
+	item.ShopID = shop
+	item.BrandID = "0"
+	p.description = d.Description
+	p.measurement = style.Attributes.Detail.Measurement
+	original := map[uuid.UUID]bool{}
+	for _, asset := range style.Attributes.Materials {
+		if asset.Processing == "original" {
+			original[asset.ID] = true
+		}
+	}
+	p.chart = d.Chart
+	foundChart := d.Chart == uuid.Nil
+	foundCover := d.Cover == uuid.Nil
+	p.sku = map[string]uuid.UUID{}
+	for _, image := range d.Images {
+		var flag struct {
+			Fallback bool
+			Chart    bool `json:"size_chart"`
+		}
+		if json.Unmarshal(image.Transform, &flag) != nil || flag.Fallback {
+			return p, bad
+		}
+		switch image.Kind {
+		case "main":
+			if image.Asset == d.Cover {
+				foundCover = true
+				p.main = append([]uuid.UUID{image.Asset}, p.main...)
+			} else {
+				p.main = append(p.main, image.Asset)
+			}
+		case "detail":
+			if image.Asset == d.Chart {
+				foundChart = true
+			}
+			if flag.Chart && p.chart == uuid.Nil {
+				p.chart = image.Asset
+			}
+			if !flag.Chart && image.Asset != p.chart {
+				p.detail = append(p.detail, image.Asset)
+			}
+		case "sku":
+			if p.sku[image.Color] == uuid.Nil || d.SKUImages[image.Color] == image.Asset {
+				p.sku[image.Color] = image.Asset
+			}
+		}
+	}
+	if !foundCover || !foundChart {
+		return p, bad
+	}
+	if p.chart == uuid.Nil && d.SizeChart != nil && d.SizeChart.Asset != nil {
+		p.chart = *d.SizeChart.Asset
+		if !original[p.chart] {
+			return p, bad
+		}
+	}
+	if d.ProductDetail != nil {
+		for _, id := range d.ProductDetail.AssetIDs {
+			if id != p.chart {
+				if !original[id] {
+					return p, bad
+				}
+				p.detail = append(p.detail, id)
+			}
+		}
+	}
+	if len(p.main) < 1 || len(p.main) > 9 || len(p.detail) > 30 || a.Meta.ChartRequired && p.chart == uuid.Nil {
+		return p, bad
+	}
+	item.SKUMap = map[string]m.CollectBoxSKU{}
+	known := map[string]m.CollectBoxSKU{}
+	for _, k := range a.Meta.Keys {
+		known[k] = m.CollectBoxSKU{}
+	}
+	used := [2]map[string]string{{}, {}}
+	selected := map[string]uuid.UUID{}
+	for _, row := range d.Rows {
+		if x := d.SKUImages[row.Color]; x != uuid.Nil && x != p.sku[row.Color] {
+			return p, bad
+		}
+		selected[row.Color] = p.sku[row.Color]
+		color, size := a.Meta.Choices.Color.Values[row.Color], a.Meta.Choices.Size.Values[row.Size]
+		if color == "" || size == "" || color == size || p.sku[row.Color] == uuid.Nil || row.SKU == "" || len(row.SKU) > 50 || strings.ContainsAny(row.SKU, " \n\t") {
+			return p, bad
+		}
+		k, e := m.MatchSaleKey(known, color, size)
+		if e != nil {
+			return p, bad
+		}
+		if _, ok := item.SKUMap[k]; ok {
+			return p, bad
+		}
+		used[0][color] = row.Color
+		used[1][size] = row.Size
+		price := style.Price.String()
+		if option := style.Attributes.Options[row.Color].Price; option != "" {
+			price = option.String()
+		}
+		stock := *a.Meta.Stock
+		manual := d.Overrides[row.SKU]
+		if manual.Price != "" {
+			price = manual.Price
+		}
+		if manual.Stock != nil {
+			stock = *manual.Stock
+		}
+		if t.Price != "" {
+			price = t.Price
+		}
+		if t.Stock != nil {
+			stock = *t.Stock
+		}
+		amount, e := strconv.ParseFloat(price, 64)
+		if e != nil || !pilotMoney.MatchString(price) || amount <= 0 || stock != 0 {
+			return p, bad
+		}
+		item.SKUMap[k] = m.CollectBoxSKU{ItemNum: row.SKU, Price: amount, PriceIncludeVAT: amount, OriginPrice: cost, Stock: stock, Weight: item.Weight, IsDelete: "0", PreSale: &m.CollectBoxPreSale{Type: "NONE"}, ShopIDToWarehouseIDAndStockMap: map[string]map[string]string{key: {wh: strconv.Itoa(stock)}}}
+	}
+	p.sku = selected
+	for i, axis := range c.Props {
+		if i == 0 && axis.AttrID != "100000" || i == 1 && axis.AttrID != "100007" {
+			return p, bad
+		}
+		prop := m.CollectBoxSKUProperty{AttrID: axis.AttrID, AttrName: axis.AttrName}
+		for _, v := range axis.AttrValueList {
+			code, ok := used[i][v.AttrValueID]
+			if !ok {
+				continue
+			}
+			delete(used[i], v.AttrValueID)
+			v.ImgURL = ""
+			if i == 0 {
+				v.ImgURL = p.sku[code].String()
+			}
+			prop.AttrValueList = append(prop.AttrValueList, v)
+		}
+		if len(used[i]) > 0 {
+			return p, bad
+		}
+		item.SKUPropertyList = append(item.SKUPropertyList, prop)
+	}
+	return p, nil
+}
+func (p *singlePlan) materialize(pictures map[uuid.UUID]m.PictureReceipt) error {
+	var details, sku []m.PictureReceipt
+	var chart *m.PictureReceipt
+	for _, id := range p.main {
+		img := pictures[id]
+		if img.Width != 1000 || img.Height != 1000 {
+			return identity.ErrInput
+		}
+		p.item.ImgURLs = append(p.item.ImgURLs, img.Path)
+	}
+	for _, id := range p.detail {
+		details = append(details, pictures[id])
+	}
+	if p.chart != uuid.Nil {
+		img := pictures[p.chart]
+		chart = &img
+		p.item.SizeChartType = "image"
+		p.item.SizeChart = img.Path
+	}
+	for i, v := range p.item.SKUPropertyList[0].AttrValueList {
+		id, e := uuid.Parse(v.ImgURL)
+		if e != nil {
+			return e
+		}
+		img := pictures[id]
+		if img.Width != 1000 || img.Height != 1000 {
+			return identity.ErrInput
+		}
+		sku = append(sku, img)
+		p.item.SKUPropertyList[0].AttrValueList[i].ImgURL = img.Path
+	}
+	notes, e := m.ListingNotes(p.description, p.measurement, details, sku, chart)
+	if e != nil {
+		return e
+	}
+	p.item.Notes = notes
+	return nil
+}
+
+func loadSinglePlan(ctx context.Context, sc *identity.Scope, assessment db.DraftAssessment) (singlePlan, error) {
+	target := assessment.DraftTarget
+	rows, err := sc.Queries().DraftPage(ctx, sc.OrganizationID(), target.Draft, target.Revision, 1, 0)
+	var d singleDraft
+	if err != nil {
+		return singlePlan{}, err
+	}
+	if len(rows) != 1 || json.Unmarshal(rows[0], &d) != nil {
+		return singlePlan{}, identity.ErrInput
+	}
+	return buildSinglePlan(d, assessment.Config, target, 20027987)
+}
+
+func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsService *assets.Service, cache tkCache) {
+	r.POST("/api/v1/publication-drafts/collect-one", func(c *gin.Context) {
+		var input struct {
+			Target  db.DraftTarget `json:"target"`
+			Confirm bool           `json:"confirm"`
+		}
+		if decodeLimitedJSON(c, &input, 4096) != nil || !input.Confirm || len(input.Target.Expected) != 64 {
+			fail(c, 400, "INVALID_ARGUMENT", "请先重新预检并确认单店提交", "correct")
+			return
+		}
+		target := input.Target
+		// 单次请求会串行转存多张图，仅延长本路由写回执的期限。
+		_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(195 * time.Second))
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 3*time.Minute)
+		defer cancel()
+		_, token, _ := strings.Cut(c.GetHeader("Authorization"), " ")
+		request := c.Writer.Header().Get("X-Request-ID")
+		auth := func(fn func(*identity.Scope) error) error {
+			return service.Authorized(ctx, token, request, "authorizeSubmission", fn)
+		}
+		var plan singlePlan
+		var client m.Client
+		var task db.CollectBoxItem
+		var shopID int64
+		var initialShop db.ShopRow
+		var initialConfig json.RawMessage
+		sources := map[uuid.UUID]string{}
+		err := auth(func(sc *identity.Scope) error {
+			org := sc.OrganizationID()
+			shops, e := sc.Queries().ListShops(ctx, org, "", false)
+			if e != nil {
+				return e
+			}
+			var shop db.ShopRow
+			for _, s := range shops {
+				if s.ID == target.Shop {
+					shop = s
+					break
+				}
+			}
+			shopID, e = strconv.ParseInt(shop.ExternalShopID, 10, 64)
+			if e != nil || shop.Name != "END.Kids" || shopID != 20027987 || !(tkQuery{site: "TH", shops: []int64{shopID}}).allowed([]db.ShopRow{shop}) {
+				return identity.ErrDenied
+			}
+			check, e := sc.Queries().PreflightDraft(ctx, org, target, shop)
+			if e != nil {
+				return e
+			}
+			if len(check.Reasons) > 0 || check.Digest != target.Expected {
+				return identity.ErrInput
+			}
+			client, e = miaoshouClient(ctx, sc)
+			if e != nil {
+				return e
+			}
+			if !currentListingRules(ctx, cache, client, org.String(), shop.ExternalShopID, check.Config, map[string]time.Time{}) {
+				return identity.ErrInput
+			}
+			initialShop = shop
+			initialConfig = check.Config
+			plan, e = loadSinglePlan(ctx, sc, check)
+			if e != nil {
+				return e
+			}
+			for _, id := range plan.pictures() {
+				if id == uuid.Nil {
+					return identity.ErrInput
+				}
+				if _, ok := sources[id]; ok {
+					continue
+				}
+				asset, e := assetsService.Get(ctx, sc, id)
+				if e != nil || asset.State != "ready" || asset.SizeBytes < 1 || asset.SizeBytes >= 2000000 || !strings.HasPrefix(asset.MimeType, "image/") {
+					return identity.ErrInput
+				}
+				if asset.Kind != "main" && asset.Kind != "sku" && asset.Kind != "detail" && asset.Kind != "template" {
+					return identity.ErrInput
+				}
+				link, _, e := assetsService.Download(ctx, sc, id)
+				if e != nil {
+					return e
+				}
+				sources[id] = link
+			}
+			// 外呼之前先提交占位。并发请求或网络中断不得重新发起。
+			snapshot, _ := json.Marshal(target)
+			digest := sha256.Sum256(snapshot)
+			key := "single:" + target.Draft.String() + ":" + shop.ID.String()
+			var reused bool
+			task, reused, e = sc.Queries().BeginCollectBoxItem(ctx, org, sc.Account().Member, target.Draft, shop.ID, key, digest[:], snapshot)
+			if reused {
+				return db.ErrShopConflict
+			}
+			return e
+		})
+		if err != nil {
+			writeCollectBoxError(c, err)
+			return
+		}
+		ids := map[uuid.UUID]string{}
+		pictures := map[uuid.UUID]m.PictureReceipt{}
+		var detailID int64
+		state, message := "uncertain", "图片转存结果待核实"
+		verified := false
+		for id, link := range sources {
+			var picture m.PictureReceipt
+			picture, err = client.UploadProductPicture(ctx, link)
+			if err != nil {
+				break
+			}
+			pictures[id] = picture
+			ids[id] = strconv.FormatInt(picture.ID, 10)
+		}
+		if err == nil {
+			message = "图片已转存，授权或规则需复核，未发起商品创建"
+			err = auth(func(sc *identity.Scope) error {
+				shops, e := sc.Queries().ListShops(ctx, sc.OrganizationID(), "", false)
+				if e != nil {
+					return e
+				}
+				for _, s := range shops {
+					if s.ID != initialShop.ID || s.Name != initialShop.Name || s.ExternalShopID != initialShop.ExternalShopID || s.RowVersion != initialShop.RowVersion {
+						continue
+					}
+					if !(tkQuery{site: "TH", shops: []int64{shopID}}).allowed([]db.ShopRow{s}) {
+						return identity.ErrDenied
+					}
+					current, e := miaoshouClient(ctx, sc)
+					if e != nil || current.AppKey != client.AppKey || !currentListingRules(ctx, cache, current, sc.OrganizationID().String(), s.ExternalShopID, initialConfig, map[string]time.Time{}) {
+						return identity.ErrInput
+					}
+					return nil
+				}
+				return identity.ErrDenied
+			})
+		}
+		if err == nil {
+			if err = plan.materialize(pictures); err != nil {
+				message = "转存图片规格或图文不符，请核查图片空间"
+			} else {
+				message = "创建结果待核实，禁止重复提交"
+				detailID, err = client.CreateCollectBoxProduct(ctx, m.CollectBoxCreateRequest{ShopIDs: []int64{shopID}, ItemDetail: plan.item})
+				if err == nil && detailID > 0 {
+					state = "created"
+					message = "已返回编号，回读未通过，请在妙手核实"
+					_, e := client.VerifyCollectReceipt(ctx, m.CollectReceipt{DetailID: detailID, ShopID: shopID, Title: plan.item.Title, CID: plan.item.CID, SKUCount: len(plan.item.SKUMap), Expected: &plan.item})
+					verified = e == nil
+					if verified {
+						message = "采集箱已创建，店铺、标题、类目及 SKU 数量已核对"
+					}
+				}
+			}
+		}
+		reply := gin.H{"id": task.ID, "state": state, "verified": verified, "message": message, "picture_ids": ids}
+		if detailID > 0 {
+			reply["detail_id"] = strconv.FormatInt(detailID, 10)
+		}
+		receipt, _ := json.Marshal(reply)
+		delete(reply, "picture_ids")
+		saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer stop()
+		err = service.Authorized(saveCtx, token, request, "authorizeSubmission", func(sc *identity.Scope) error {
+			if state == "created" {
+				return sc.Queries().FinishCollectBoxItem(saveCtx, sc.OrganizationID(), task.ID, strconv.FormatInt(detailID, 10), receipt)
+			}
+			return sc.Queries().FailCollectBoxItem(saveCtx, sc.OrganizationID(), task.ID, "uncertain", message, receipt)
+		})
+		if err != nil {
+			reply["message"] = "回执未保存，请人工核实，禁止重复创建"
+		}
+		c.JSON(http.StatusOK, reply)
+	})
+}

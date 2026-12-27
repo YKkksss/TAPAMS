@@ -1,0 +1,38 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"tapams/server/internal/miaoshou"
+	"testing"
+	"time"
+)
+
+type listingCache map[string][]byte
+
+func (c listingCache) load(_ context.Context, k string) ([]byte, error) { return c[k], nil }
+func (c listingCache) save(context.Context, string, []byte, time.Duration) error {
+	panic("预检禁止写入")
+}
+func TestListingSnapshotScope(t *testing.T) {
+	now := time.Now().UTC()
+	client := miaoshou.Client{}
+	raw, _ := json.Marshal(map[string]interface{}{"miaoshou_metadata": map[string]interface{}{"shop_ids": []string{"1"}, "cid": "5", "dictionary_times": []time.Time{now, now}}})
+	cache := listingCache{}
+	for _, q := range []tkQuery{{kind: "warehouses", site: "TH", shops: []int64{1}}, {kind: "category-metadata", site: "TH", cid: 5, shops: []int64{1}}} {
+		cache[q.key("org", client)], _ = json.Marshal(tkSnapshot{At: now, Data: json.RawMessage("{}")})
+	}
+	test := func(org, shop string) bool {
+		return currentListingRules(context.Background(), cache, client, org, shop, raw, map[string]time.Time{})
+	}
+	if !test("org", "1") || test("other", "1") || test("org", "2") {
+		t.Fatal("字典未按店铺与组织隔离")
+	}
+	for k := range cache {
+		delete(cache, k)
+		break
+	}
+	if test("org", "1") {
+		t.Fatal("缺失规则不能通过")
+	}
+}

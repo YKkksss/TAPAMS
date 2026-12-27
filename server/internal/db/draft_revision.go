@@ -168,6 +168,7 @@ type DraftTarget struct {
 	Expected string    `json:"expected_digest,omitempty"`
 }
 type DraftAssessment struct {
+	Config json.RawMessage `json:"-"`
 	DraftTarget
 	Digest   string         `json:"digest,omitempty"`
 	Reasons  []string       `json:"reasons"`
@@ -242,6 +243,7 @@ func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
 		out.Reasons = append(out.Reasons, code)
 		out.Findings = append(out.Findings, DraftFinding{Code: code, Path: path, Message: message})
 	}
+	out.Config = config
 	out.checkConfiguration(org, shop, config)
 	if current != t.Revision {
 		add("STALE_REVISION", "revision", "稿件版本已变化，请重新加载")

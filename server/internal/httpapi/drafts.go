@@ -2,18 +2,22 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
+	"tapams/server/internal/miaoshou"
 	"time"
 )
 
-func registerDrafts(r *gin.Engine, service *identity.Service) {
+func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 	handle := func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
 		defer cancel()
@@ -70,6 +74,7 @@ func registerDrafts(r *gin.Engine, service *identity.Service) {
 						allowed[shop.ID.String()] = shop
 					}
 				}
+				checked := map[string]time.Time{}
 				list := make([]db.DraftAssessment, 0, len(input.Targets))
 				for _, t := range input.Targets {
 					shop, ok := allowed[t.Shop.String()]
@@ -80,6 +85,13 @@ func registerDrafts(r *gin.Engine, service *identity.Service) {
 					check, err := sc.Queries().PreflightDraft(ctx, sc.OrganizationID(), t, shop)
 					if err != nil {
 						return err
+					}
+					if len(check.Reasons) == 0 {
+						client, e := miaoshouClient(ctx, sc)
+						if e != nil || !currentListingRules(ctx, cache, client, sc.OrganizationID().String(), shop.ExternalShopID, check.Config, checked) {
+							check.Reasons = append(check.Reasons, "RULES_STALE")
+							check.Findings = append(check.Findings, db.DraftFinding{Code: "RULES_STALE", Path: "settings.category", Message: "类目或仓库字典已变化，请在本稿刷新并保存发布配置"})
+						}
 					}
 					list = append(list, check)
 				}
@@ -127,4 +139,44 @@ func registerDrafts(r *gin.Engine, service *identity.Service) {
 	r.POST("/api/v1/publication-drafts", handle)
 	r.POST("/api/v1/publication-drafts/revisions", handle)
 	r.POST("/api/v1/publication-drafts/preflight", handle)
+}
+
+// 只查本组织当前账号的缓存，不在预检中触发外部读取或续期。
+func currentListingRules(ctx context.Context, cache tkCache, client miaoshou.Client, org, shop string, config json.RawMessage, seen map[string]time.Time) bool {
+	var attrs struct {
+		Meta struct {
+			Shops []string    `json:"shop_ids"`
+			CID   string      `json:"cid"`
+			Times []time.Time `json:"dictionary_times"`
+		} `json:"miaoshou_metadata"`
+	}
+	if cache == nil || json.Unmarshal(config, &attrs) != nil || len(attrs.Meta.Times) != 2 || !slices.Contains(attrs.Meta.Shops, shop) {
+		return false
+	}
+	for i, kind := range []string{"category-metadata", "warehouses"} {
+		args := url.Values{"shop_ids": {strings.Join(attrs.Meta.Shops, ",")}}
+		if i == 0 {
+			args.Set("site", "TH")
+			args.Set("cid", attrs.Meta.CID)
+		}
+		query, err := parseTKQuery(kind, args)
+		if err != nil {
+			return false
+		}
+		key := query.key(org, client)
+		at, found := seen[key]
+		if !found {
+			raw, e := cache.load(ctx, key)
+			var snapshot tkSnapshot
+			if e != nil || json.Unmarshal(raw, &snapshot) != nil || len(snapshot.Data) == 0 || snapshot.Data[0] != '{' {
+				return false
+			}
+			at = snapshot.At
+			seen[key] = at
+		}
+		if !at.Equal(attrs.Meta.Times[i]) || time.Since(at) < 0 || time.Since(at) >= 15*time.Minute {
+			return false
+		}
+	}
+	return true
 }

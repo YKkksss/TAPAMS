@@ -35,6 +35,7 @@ const values=reactive<Record<string,StoreValues>>(JSON.parse(JSON.stringify(reco
 const oldShops=list(old.collectBoxDetailShopList)
 const entries=ref<Record<string,{warehouses:Option[];brands:Option[];makers:Option[];people:Option[];next:string;keyword:string}>>({})
 const loading=ref(false), ready=ref(false), error=ref(''), warning=ref(''), message=ref('')
+const dictionaryTimes=ref<string[]>([])
 const checked=ref(''),reloading=ref(false)
 let revision=0
 onUnmounted(()=>{revision++})
@@ -114,6 +115,7 @@ async function sync(refresh=false){
       const people=flag(rules.value.responsiblePersonIsRequired)?options(data(await window.pod.miaoshouTkResponsiblePersons({shop_id,refresh})).responsiblePersonList):[]
       entries.value[key]={warehouses:available,brands:brandOptions(b),makers,people,next:String(b.nextPageToken||''),keyword:''}
     }
+    dictionaryTimes.value=times.slice(0,2)
     checked.value=times.sort()[0]
     ready.value=true;rollback=undefined
   }catch(e){if(run===revision){error.value=subject+'：'+(e instanceof Error?e.message:'读取失败');if(rollback){rollback();rollback=undefined;message.value='新类目读取失败，已恢复之前的选择'}}}
@@ -305,7 +307,7 @@ function save(){
     undoSample.value=undefined
     delete d.attributes.pending_tk
     d.attributes.miaoshou_metadata={version:2,source:'miaoshou',site:'TH',cid:cid.value,path:category.value.path,shop_ids:Object.keys(wh),
-      choices:JSON.parse(JSON.stringify(choices.value)),stock:form.stock,warehouses:wh,fetched_at:checked.value,price_template_id:priceId.value,
+      dictionary_times:dictionaryTimes.value,choices:JSON.parse(JSON.stringify(choices.value)),stock:form.stock,warehouses:wh,fetched_at:checked.value,price_template_id:priceId.value,
       pricing_reference:priceId.value?appliedPrice.value:undefined,
       shop_rules:Object.fromEntries(selected.value.map(s=>{
         const key=s.external_shop_id,e=entries.value[key]

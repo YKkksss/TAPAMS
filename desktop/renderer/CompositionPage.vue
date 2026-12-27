@@ -25,7 +25,7 @@ const props=defineProps<{profile:Profile;initial:string[]}>()
 const emit=defineEmits<{consumed:[]}>()
 const busy=ref(false),notice=ref(''),error=ref('')
 const products=ref<Style[]>([]),styleID=ref(''),templates=ref<Template[]>([]),prints=ref<Design[]>([])
-const printOriginLabels:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取',ai_extraction:'商品提取'}
+const printName=(p:Design)=>p.label?.trim()||'未命名印花'
 const composableDesign=(design:Design):boolean=>['uploaded','generated'].includes(design.origin)
 const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([])
 const focus=ref(''),positions=ref<Record<string,RegionAdjustment[]>>({})
@@ -217,10 +217,25 @@ function submit(){
  <section class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div><div class="color-options"><label v-for="[code,label] in shades" :key="code" class="color-option"><input type="checkbox" v-model="colors" :value="code"><span class="color-swatch" :data-color="code"></span><span>{{label||code}}</span></label></div></section>
  <section class="selection-section"><div class="section-heading"><div><b>已审核印花</b><small>只显示可用于组合的已编号版本</small></div><button @click="art=art.length?[]:prints.map(p=>p.version_id)">{{art.length?'清空':'全选'}}</button></div>
  <p v-if="!prints.length&&!busy">暂无已通过且已编号的印花 · <a href="#/prints">印花中心</a></p>
- <div v-if="!picking" class="tiles print-tiles"><label v-for="p in prints" :key="p.version_id" :title="p.label||printOriginLabels[p.origin]"><AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/><span><input type="checkbox" :value="p.version_id" v-model="art"><b>{{p.print_code}}</b><em>{{sideNames[p.face_mode]}}</em></span></label></div>
+ <div v-if="!picking" class="tiles print-tiles">
+  <label v-for="p in prints" :key="p.version_id" :title="printName(p)">
+   <AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/>
+   <span class="print-meta">
+    <input type="checkbox" :value="p.version_id" v-model="art">
+    <b>{{p.print_code}}</b><em>{{sideNames[p.face_mode]}}</em>
+   </span>
+   <small class="print-name">{{printName(p)}}</small>
+  </label>
+ </div>
  <template v-else>
   <div class="section-heading"><b>选择{{sideNames[picking]}}印花</b><button @click="picking=undefined">取消</button></div>
-  <div class="tiles print-tiles"><button v-for="p in choices" :key="p.version_id" @click="replace(p.face_mode==='front'?'front':'back',p.version_id)"><AssetPreview :id="p.faces[0].art_asset_id" alt="印花"/>{{p.print_code}}</button></div>
+  <div class="tiles print-tiles">
+   <button v-for="p in choices" :key="p.version_id" type="button" @click="replace(p.face_mode==='front'?'front':'back',p.version_id)">
+    <AssetPreview :id="p.faces[0].art_asset_id" alt="印花"/>
+    <span class="print-meta"><b>{{p.print_code}}</b><em>{{sideNames[p.face_mode]}}</em></span>
+    <small class="print-name">{{printName(p)}}</small>
+   </button>
+  </div>
   <small v-if="!choices.length">暂无可选的{{sideNames[picking]}}印花</small>
  </template>
  <div v-if="group&&group.source.face_mode!=='pair'" class="pairing">
@@ -302,7 +317,8 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
  .color-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:7px}
  .color-option{display:flex;align-items:center;gap:7px;min-width:0;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-bg);cursor:pointer;font-size:12px;transition:border-color .15s,background .15s}
  .color-option:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-bg));color:var(--accent)}.color-option input{margin:0}.color-swatch{width:13px;height:13px;flex:none;border:1px solid #8a969d;border-radius:50%;background:#85919a}.color-swatch[data-color*=black]{background:#17191c;border-color:#17191c}.color-swatch[data-color*=white]{background:#fff}.color-swatch[data-color*=red]{background:#d85858;border-color:#d85858}.color-swatch[data-color*=pink]{background:#e7a7b9;border-color:#e7a7b9}.color-swatch[data-color*=blue]{background:#718fb9;border-color:#718fb9}.color-swatch[data-color*=green]{background:#77a38d;border-color:#77a38d}.color-swatch[data-color*=yellow]{background:#e1bf67;border-color:#e1bf67}
-  .selection-section .tiles{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:10px;max-height:236px;padding:1px;scrollbar-width:thin}
+  .selection-section .tiles{gap:10px;padding:1px;scrollbar-width:thin}
+  .selection-section .print-tiles{grid-template-columns:repeat(auto-fill,minmax(min(100%,126px),1fr));max-height:386px;align-content:start}
   .selection-section .template-tiles{grid-template-columns:repeat(auto-fill,minmax(180px,220px));justify-content:start;max-height:280px}
   .selection-section .template-tiles>label{min-width:0}
  .selection-section .tiles label,.selection-section .tiles>div{gap:5px;padding:5px;border:1px solid transparent;border-radius:7px;background:var(--cockpit-bg);transition:border-color .15s,background .15s}
@@ -324,7 +340,12 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
 .faces small{display:block;margin-top:3px;color:var(--accent)}
 .faces .asset-preview{flex:none;width:38px;height:38px;border-radius:4px}
 .faces button:hover,.faces button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
-.print-tiles>button{display:grid;gap:4px;padding:5px;font-size:12px}
+.print-tiles>button{display:grid;align-content:start;gap:5px;padding:5px;text-align:left}
+.print-tiles>label,.print-tiles>button{min-width:0;grid-template-columns:minmax(0,1fr)}
+.print-meta{display:flex;align-items:center;gap:5px;min-width:0}
+.print-meta b{font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.print-meta em{flex:none;margin-left:auto;padding:2px 5px;border-radius:4px;background:var(--cockpit-input);color:var(--muted);font-style:normal;font-size:11px;line-height:1.35}
+.print-name{font-size:12px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
 .list{max-height:300px;overflow:auto;margin-bottom:12px}
  .blocked{color:#bd3f3f}
  @media(max-width:760px){.compose-head h1{font-size:25px}.selection-panel-head{align-items:flex-start;flex-direction:column;padding:14px}.selection-product{grid-template-columns:1fr;gap:8px;padding:12px 14px}.selection-product>strong{justify-self:start}.selection-section{padding:13px 14px}.section-heading{align-items:flex-start}}

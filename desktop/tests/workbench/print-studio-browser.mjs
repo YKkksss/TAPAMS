@@ -31,8 +31,9 @@ try{
     const slot=(slot_key,kind,color_code)=>({slot_key,kind,color_code,base_asset_id:slot_key,regions:[region]})
     const template={name:'经典短袖',template_version_id:'template',slots:[slot('main','main'),...variants.map(v=>slot(v.color_code,'sku',v.color_code)),slot('detail','detail')]}
     template.slots[0].regions.push({...region,side:'back',x:.8,width:.15})
-    const design={print_code:'100024',version_id:'flower',face_mode:'front',state:'approved',origin:'generated',review_decision:'approve',faces:[{side:'front',art_asset_id:'art'}]}
-    const back={...design,version_id:'reverse',face_mode:'back',print_code:'100030',faces:[{side:'back',art_asset_id:'reverse'}]}
+    const design={label:'AI 创作 · 印花裂变',print_code:'100024',version_id:'flower',face_mode:'front',state:'approved',origin:'generated',review_decision:'approve',faces:[{side:'front',art_asset_id:'art'}]}
+    const back={...design,label:'海边日落与椰子树夏季限定系列背面印花.png',version_id:'reverse',face_mode:'back',print_code:'100030',faces:[{side:'back',art_asset_id:'reverse'}]}
+    const extra=Array.from({length:18},(_,i)=>({...design,version_id:'extra'+i,print_code:i?String(100100+i):'00001234567890123456',label:i?'':'LongUnbrokenPrintNameToCheckWrapping.png'}))
     const ok=value=>({ok:true,value})
     const photo=id=>{
       const c=document.createElement('canvas')
@@ -56,7 +57,7 @@ try{
         return ok(photo(id))
       },
       source:async(k,input)=>{
-        if(k==='designs')return ok([design,back])
+        if(k==='designs')return ok([design,back,...extra])
         if(input.op==='templateUsage')return ok(window.testData.history||[])
         window.testData.calls.push(input)
         return ok({count:1,ids:['mock']})
@@ -71,6 +72,27 @@ try{
  await page.getByRole('heading',{name:'组合贴图',exact:true}).waitFor()
  assert.equal(await page.locator('.compose-tabs').count(),0)
  const button=name=>page.getByRole('button',{name,exact:true})
+ const grid=page.locator('.print-tiles')
+ await grid.locator('.print-name').first().waitFor()
+ const checkCards=async()=>{
+  const layout=await grid.evaluate(el=>({
+   height:el.clientHeight,scroll:el.scrollHeight>el.clientHeight,width:el.firstElementChild.clientWidth,
+   fits:el.scrollWidth<=el.clientWidth&&[...el.querySelectorAll('.print-meta,.print-meta b,.print-meta em,.print-name')].every(v=>
+    v.scrollWidth<=v.clientWidth+1&&v.scrollHeight<=v.clientHeight+1)
+  }))
+  assert.equal(layout.height,386)
+  assert.ok(layout.scroll&&layout.width>=124&&layout.fits,JSON.stringify(layout))
+ }
+ await checkCards()
+ assert.equal(await grid.locator('.print-name').nth(1).innerText(),'海边日落与椰子树夏季限定系列背面印花.png')
+ assert.equal(await grid.locator('.print-name').nth(3).innerText(),'未命名印花')
+ assert.equal(await grid.locator('b').nth(2).innerText(),'00001234567890123456')
+ await page.setViewportSize({width:2560,height:1369})
+ await page.evaluate(()=>{document.querySelector('.compose').style.maxWidth='2060px';document.documentElement.dataset.cockpitTheme='dark'})
+ await checkCards()
+ assert.equal(await grid.evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),6)
+ await page.evaluate(()=>{document.querySelector('.compose').style.maxWidth='';document.documentElement.dataset.cockpitTheme='light'})
+ await page.setViewportSize({width:1366,height:820})
  await page.locator('.print-tiles input').first().check()
  const sets=page.locator('.template-tiles input')
  await sets.nth(1).click()
@@ -140,6 +162,7 @@ try{
  await page.locator('.studio.full').waitFor()
  await button('退出放大').click()
  await button('添加背面印花').click()
+ assert.match(await grid.locator('button').innerText(),/海边日落与椰子树夏季限定系列背面印花.png/)
  await page.locator('.print-tiles button').click()
  await page.locator('.large .layer').nth(1).waitFor()
  await button('取消配对').click()
@@ -150,6 +173,7 @@ try{
  assert.ok(Math.abs((await pixels()).x-after.x)<.001)
  assert.equal(await page.evaluate(()=>window.testData.calls.length),0)
  await page.setViewportSize({width:390,height:800})
+ await checkCards()
  await page.evaluate(()=>document.documentElement.dataset.cockpitTheme='dark')
  await canvas.scrollIntoViewIfNeeded()
  await screenshot(2)

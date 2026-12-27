@@ -99,6 +99,8 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
    ...(raw.productCertifications!==undefined?{productCertifications:raw.productCertifications}:{}),
    ...(raw.mainImgVideoUrl?{mainImgVideoUrl:raw.mainImgVideoUrl}:{}),
    ...(detailShop?{collectBoxDetailShopList:[detailShop]}:{})}
-  return {shopIds:[shopId],itemDetail:{...itemDetail,shopIds:[shopId]}}
+  // 兼容旧预览消费者读取 itemDetail.shopIds，但序列化时不把根级字段混入妙手详情。
+  Object.defineProperty(itemDetail,'shopIds',{value:[shopId],enumerable:false,configurable:true})
+  return {shopIds:[shopId],itemDetail}
  }catch(e){issues.push(e instanceof Error?e.message:'请核对 SKU 配置');return}
 }

@@ -147,7 +147,7 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
  FROM app.template_slots t JOIN app.assets a ON a.org_id=t.org_id AND a.id=$8
  WHERE t.org_id=$1 AND t.id=$9 AND t.template_version_id=$10 AND (coalesce(t.color_code,'')='' OR t.color_code=$5)
  AND a.kind=$4 AND a.state='ready' AND a.size_bytes<2000000 AND a.width_px>0 AND a.height_px>0
- AND ($4='detail' OR (a.width_px=1000 AND a.height_px=1000))
+  AND ($4='detail' OR (a.width_px=a.height_px AND a.width_px BETWEEN 1000 AND 1500))
  AND a.dpi_x BETWEEN 72 AND 150 AND a.dpi_y BETWEEN 72 AND 150`, org, d.ID, img.Asset.String(), img.Kind, img.Color, i, img.Transform, img.Asset, img.Slot, d.Template)
 		if e != nil {
 			return e

@@ -49,7 +49,7 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
  const raw=record(attrs.miaoshou)
  const dims=['packageLength','packageWidth','packageHeight'].map(k=>Number(log[k]??raw[k]))
  if(!dims.every(n=>n>0&&n<=1000))issues.push('请补齐包裹长宽高')
- if(!/^\d+$/.test(String(raw.cid)))issues.push('缺少末级类目')
+ if(!/^[1-9]\d{0,19}$/.test(String(raw.cid)))issues.push('缺少有效末级类目 CID')
  const main=d.images.filter(i=>i.kind==='main').sort((a,b)=>Number(b.asset_id===d.cover)-Number(a.asset_id===d.cover))
  if(main.length<1||main.length>9)issues.push('展示图须为 1～9 张')
  if(d.images.some(i=>i.transform.fallback))issues.push('存在自动复用的图片，请核对模板用途')
@@ -85,10 +85,20 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
    return {attrValueId:v.attrValueId,attrValue:v.attrValue,...(image?{imgUrl:asset(image.asset_id)}:{})}
   })}))
   if(raw.deliveryOptionSetType!=='default')issues.push('配送模式待核实')
-  issues.push('计价协议待核实：售价 '+style.currency+'，货源价 '+String(log.originCurrency||'未设置'))
-  return {shopIds:[shopId],itemDetail:{title,notes,imgUrls:main.map(i=>asset(i.asset_id)),weight,packageLength:dims[0],packageWidth:dims[1],packageHeight:dims[2],
+  if(raw.editModel!==undefined&&!['shop','site'].includes(String(raw.editModel)))issues.push('编辑模式值不在已核对范围')
+  if(raw.version===undefined||raw.version===null||raw.version==='')issues.push('接口版本未核对')
+  if(raw.productCertifications===undefined&&record(raw.categoryConfig).eprIsRequired)issues.push('类目要求认证材料，但稿件没有认证引用')
+  if(raw.mainImgVideoUrl)issues.push('视频引用尚未接入只读资产校验')
+  issues.push('计价协议待核实：售价 '+style.currency+'，货源价 '+String(log.originCurrency||'未设置')+'，税前价 '+String(raw.priceIncludeVat??'未设置'))
+  const detailShop=target?{shopId,site:'TH',brandId:target.brandId||undefined,manufacturerIds:target.manufacturerIds,responsiblePersonIds:target.responsiblePersonIds}:undefined
+  // 预览同时保留请求根级店号和详情副本，后续组装器只取根级 shopIds，避免把店铺字段误塞进 itemDetail。
+  const itemDetail={title,notes,imgUrls:main.map(i=>asset(i.asset_id)),weight,packageLength:dims[0],packageWidth:dims[1],packageHeight:dims[2],
    cid:String(raw.cid||''),skuMap,skuPropertyList,productAttributes:raw.productAttributes,
-   ...(chart?{sizeChartType:'image',sizeChart:asset(chart)}:{}),isCodOpen:raw.isCodOpen,deliveryOptionSetType:'default',
-   collectBoxDetailShopList:target?[{shopId,site:'TH',brandId:target.brandId||undefined,manufacturerIds:target.manufacturerIds,responsiblePersonIds:target.responsiblePersonIds}]:[]}}
+   ...(chart?{sizeChartType:'image',sizeChart:asset(chart)}:{}),isCodOpen:raw.isCodOpen,deliveryOptionSetType:raw.deliveryOptionSetType||'default',
+   ...(raw.editModel!==undefined?{editModel:raw.editModel}:{}),...(raw.version!==undefined?{version:raw.version}:{}),
+   ...(raw.productCertifications!==undefined?{productCertifications:raw.productCertifications}:{}),
+   ...(raw.mainImgVideoUrl?{mainImgVideoUrl:raw.mainImgVideoUrl}:{}),
+   ...(detailShop?{collectBoxDetailShopList:[detailShop]}:{})}
+  return {shopIds:[shopId],itemDetail:{...itemDetail,shopIds:[shopId]}}
  }catch(e){issues.push(e instanceof Error?e.message:'请核对 SKU 配置');return}
 }

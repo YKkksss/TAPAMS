@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"golang.org/x/sync/singleflight"
 
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
@@ -43,6 +44,7 @@ type tkSnapshot struct {
 
 var errTKStorage = errors.New("妙手字典存储失败")
 var errTKShop = errors.New("店铺不可用")
+var tkDictionaryRequests singleflight.Group
 
 type tkQuery struct {
 	kind, site, name, token, siteType string
@@ -187,24 +189,34 @@ func (q tkQuery) resolve(ctx context.Context, org string, client miaoshou.Client
 		cached.Source = "cache"
 		return cached, nil
 	}
-	// 为快照写入和工作台会话事务留出时间。
-	remote, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	data, err := q.read(remote, client)
-	if err != nil {
-		if valid && errors.Is(err, miaoshou.ErrUnavailable) && ctx.Err() == nil {
+	// 同一组织、账号、站点和参数的并发读取只允许一个外部请求，避免多窗口刷新造成限流。
+	value, callErr, _ := tkDictionaryRequests.Do(key, func() (any, error) {
+		remote, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		data, readErr := q.read(remote, client)
+		if readErr != nil {
+			return nil, readErr
+		}
+		fresh := tkSnapshot{data, time.Now().UTC(), "live"}
+		encoded, marshalErr := json.Marshal(fresh)
+		ttl := 30 * 24 * time.Hour
+		if q.name != "" || q.token != "" || q.page > 1 {
+			ttl = 24 * time.Hour
+		}
+		if marshalErr != nil || cache.save(ctx, key, encoded, ttl) != nil {
+			return nil, errTKStorage
+		}
+		return fresh, nil
+	})
+	if callErr != nil {
+		if valid && errors.Is(callErr, miaoshou.ErrUnavailable) && ctx.Err() == nil {
 			cached.Source = "fallback"
 			return cached, nil
 		}
-		return tkSnapshot{}, err
+		return tkSnapshot{}, callErr
 	}
-	fresh := tkSnapshot{data, time.Now().UTC(), "live"}
-	encoded, err := json.Marshal(fresh)
-	ttl := 30 * 24 * time.Hour
-	if q.name != "" || q.token != "" || q.page > 1 {
-		ttl = 24 * time.Hour
-	}
-	if err != nil || cache.save(ctx, key, encoded, ttl) != nil {
+	fresh, ok := value.(tkSnapshot)
+	if !ok || len(fresh.Data) == 0 {
 		return tkSnapshot{}, errTKStorage
 	}
 	return fresh, nil

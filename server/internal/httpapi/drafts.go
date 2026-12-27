@@ -50,6 +50,14 @@ func registerDrafts(r *gin.Engine, service *identity.Service) {
 				if decodeLimitedJSON(c, &input, 256<<10) != nil || len(input.Targets) < 1 || len(input.Targets) > 400 {
 					return identity.ErrInput
 				}
+				seenTargets := map[string]bool{}
+				for _, target := range input.Targets {
+					key := target.Draft.String() + ":" + target.Shop.String() + ":" + strconv.Itoa(target.Revision)
+					if seenTargets[key] || target.Draft == uuid.Nil || target.Shop == uuid.Nil || target.Revision < 1 {
+						return identity.ErrInput
+					}
+					seenTargets[key] = true
+				}
 				shops, err := sc.Queries().ListShops(ctx, sc.OrganizationID(), "", false)
 				if err != nil {
 					return err

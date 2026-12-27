@@ -269,7 +269,8 @@ function toggleGroup(rows:Shop[]){
 }
 onMounted(()=>{emit('consumed');void run(load)})
 const exceptions=ref<Record<string,{price?:string;stock?:string}>>({})
-const assessments=ref<Record<string,string>>({})
+type Assessment={reasons:string[];findings?:{code:string;path:string;message:string}[]}
+const assessments=ref<Record<string,Assessment>>({})
 const targets=computed(()=>publishDrafts.value.flatMap(draft=>(draftShopSelections.value[draft.id]||[]).map(id=>{
  const shop=shops.value.find(s=>s.id===id)
  const key=[draft.id,draft.revision||1,id].join(':')
@@ -286,20 +287,25 @@ function changeException(key:string,field:'price'|'stock',event:Event){
  exceptions.value[key]={...exceptions.value[key],[field]:(event.target as HTMLInputElement).value}
  delete assessments.value[key]
 }
-const reasons:Record<string,string>={SHOP_UNAVAILABLE:'店铺授权或启用状态已变',INVALID_ASSETS:'图片或 SKU 不可用',DUPLICATE:'已提交或结果待核实',DESIGN_OR_DRAFT_LOCKED:'印花或发布稿不可用',DRAFT_MISSING:'未找到稿件',STALE_REVISION:'稿件版本已变化，请刷新'}
+const reasons:Record<string,string>={SHOP_UNAVAILABLE:'店铺授权或启用状态已变',INVALID_TARGET:'预检目标无效',LOCAL_INVALID:'本地校验未通过',INVALID_ASSETS:'图片或 SKU 不可用',DUPLICATE:'已提交或结果待核实',DESIGN_OR_DRAFT_LOCKED:'印花或发布稿不可用',DRAFT_MISSING:'未找到稿件',STALE_REVISION:'稿件版本已变化，请刷新',TITLE_INVALID:'泰语标题不符合长度要求',DESCRIPTION_INVALID:'商品描述为空或超过长度限制',NO_SKU:'没有可售 SKU',MAIN_IMAGE_COUNT:'主图数量不符合要求',NO_DETAIL_IMAGE:'缺少详情图'}
 async function checkTargets(){
  const batch=targets.value
  assessments.value={}
- for(let offset=0;offset<batch.length;offset+=400){
-  const cells=batch.slice(offset,offset+400)
-  const results=await api<{draft_id:string;shop_id:string;revision:number;reasons:string[]}[]>('preflight',{targets:cells.map(t=>({draft_id:t.draft.id,shop_id:t.id,revision:t.draft.revision||1}))})
+  const eligible=batch.filter(target=>{
+   if(!target.issues.length&&target.preview)return true
+   assessments.value[target.key]={reasons:['LOCAL_INVALID'],findings:target.issues.map(issue=>({code:'LOCAL_INVALID',path:'draft',message:issue}))}
+   return false
+  })
+  for(let offset=0;offset<eligible.length;offset+=400){
+   const cells=eligible.slice(offset,offset+400)
+   const results=await api<{draft_id:string;shop_id:string;revision:number;reasons:string[];findings?:Assessment['findings']}[]>('preflight',{targets:cells.map(t=>({draft_id:t.draft.id,shop_id:t.id,revision:t.draft.revision||1}))})
   if(!Array.isArray(results)||results.length!==cells.length)throw Error('预检未完成')
   for(const result of results){
    const key=[result.draft_id,result.revision,result.shop_id].join(':')
-   assessments.value[key]=result.reasons.length?result.reasons.map(r=>reasons[r]||'待核实').join('；'):'服务器已核对稿件、印花、资产和店铺状态'
+   assessments.value[key]={reasons:result.reasons||[],findings:result.findings||[]}
   }
  }
- notice.value='已核对 '+batch.length+' 个目标，未触发创建'
+  notice.value='已核对 '+batch.length+' 个目标，其中 '+eligible.length+' 个通过本地检查并完成服务端复核，未触发创建'
 }
 function switchTab(value:boolean){
  history.value=value
@@ -641,11 +647,12 @@ async function revise(d:Draft){
    <div v-if="selectedPublishShopIDs.length" class="preflight-list"><strong>店铺预检</strong><div v-for="check in shopChecks" :key="check.shop?.id || 'missing'" class="preflight-row"><span>{{check.shop?.name || '未知店铺'}}</span><span :class="check.ready?'ready':'blocked'">{{check.ready?'已启用且授权有效':check.shop?.removed?'已移除':check.shop?.auth_state!=='active'?'未授权或授权过期':'未启用'}}</span></div></div>
    <div class="preflight-list"><strong>逐店预检 · {{targets.length}} 个目标</strong>
     <details v-for="t in targets" :key="t.key" class="target-review">
-     <summary>{{t.draft.print_code}} · {{t.shop?.name||'店铺不可用'}} · <span :class="t.issues.length?'blocked':'ready'">{{t.issues[0]||'本地检查通过'}}{{t.issues.length>1?' 等 '+t.issues.length+' 项':''}}</span><small v-if="assessments[t.key]"> · {{assessments[t.key]}}</small></summary>
+     <summary>{{t.draft.print_code}} · {{t.shop?.name||'店铺不可用'}} · <span :class="(t.issues.length||assessments[t.key]?.reasons.length)?'blocked':'ready'">{{t.issues[0]||'本地检查通过'}}{{t.issues.length>1?' 等 '+t.issues.length+' 项':''}}</span><small v-if="assessments[t.key]"> · {{assessments[t.key].reasons.length?assessments[t.key].reasons.map(r=>reasons[r]||r).join('；'):'服务器已核对通过'}}</small></summary>
      <div class="bar"><label>本店售价 {{t.draft.base.style.currency}}<input :value="exceptions[t.key]?.price" inputmode="decimal" :placeholder="String(t.draft.base.style.price)" @input="changeException(t.key,'price',$event)"></label>
      <label>本店库存<input :value="exceptions[t.key]?.stock" type="number" min="0" placeholder="跟随发布稿" @input="changeException(t.key,'stock',$event)"></label>
      <button @click="delete exceptions[t.key];delete assessments[t.key]">恢复继承</button><button @click="toggleDraftShop(t.draft.id,t.id)">取消选择</button></div>
      <p v-for="issue in t.issues" :key="issue" class="blocked">{{issue}}</p>
+      <p v-for="finding in assessments[t.key]?.findings||[]" :key="finding.code+'-'+finding.path" class="blocked">{{finding.path}}：{{finding.message}}</p>
      <details v-if="t.preview"><summary>请求预览 · 图片未转存</summary><pre>{{JSON.stringify(t.preview,null,2)}}</pre></details>
     </details>
    </div>

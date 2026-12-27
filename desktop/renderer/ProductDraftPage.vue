@@ -19,7 +19,8 @@ export type TemplateSlot={id?:string;slot_key:string;base_asset_id:string;color_
 export type Template={name:string;template_version_id:string;version_no:number;slots:TemplateSlot[]}
 type ProductDetail={title:string;description:string;asset_ids:string[]}
 type SizeChart={asset_id?:string;rows:{size:string;chest:string;length:string}[]}
-type Override={price?:string;stock?:number}
+type Override={originPrice?:string;price?:string;stock?:number}
+type WireOverride=Override&{origin_price?:string}
 export type Draft={sku_covers?:Record<string,string>;chart_cover?:string;settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{slot_id:string;asset_id:string;kind:string;color_code:string;transform:{size_chart?:boolean;side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
 export type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
 export type RegionAdjustment={slot_key:string;region_index?:number;side:'front'|'back';color_code?:string;placement:Placement;source?:'default'|'manual'}
@@ -167,8 +168,9 @@ async function choose(){
 const more=ref(false)
 async function loadDrafts(append=false){
  const rows=await api<Draft[]>('list',{limit:50,offset:append?drafts.value.length:0})
- more.value=rows.length===50
- drafts.value=append?[...new Map([...drafts.value,...rows].map(d=>[d.id,d])).values()]:rows
+ const normalized=rows.map(normalizeDraft)
+ more.value=normalized.length===50
+ drafts.value=append?[...new Map([...drafts.value,...normalized].map(d=>[d.id,d])).values()]:normalized
  selectedDraftIDs.value=selectedDraftIDs.value.filter(id=>drafts.value.some(d=>d.id===id))
 }
 async function load(){
@@ -479,7 +481,7 @@ const prior=ref<Draft>(),revisionNo=ref(1)
 async function lookup(d:Draft){
  const [row]=await api<Draft[]>('list',{id:d.id,revision:revisionNo.value})
  if(!row||row.id!==d.id||row.revision!==revisionNo.value)throw Error('未找到这个修订')
- prior.value=row
+ prior.value=normalizeDraft(row)
 }
 function restore(d:Draft){
  if(!prior.value||prior.value.id!==d.id)return
@@ -498,6 +500,15 @@ function cloneDraft(d:Draft):Draft{
  copy.overrides??={}
  for(const row of d.skus)copy.overrides[row.sku]??={}
  return copy
+}
+function normalizeDraft(d:Draft):Draft{
+ const overrides=d.overrides
+ if(!overrides)return d
+ d.overrides=Object.fromEntries(Object.entries(overrides).map(([sku,value])=>{
+  const wire=value as WireOverride
+  return [sku,{originPrice:wire.originPrice??wire.origin_price,price:wire.price,stock:wire.stock}]
+ }))
+ return d
 }
 let scrollState:{element:Element;top:number}[]=[]
 function leaveEdit(){
@@ -537,11 +548,12 @@ function startEdit(d:Draft){
  configure(editing.value)
 }
 async function saveRevision(d:Draft){
- const overrides=Object.fromEntries(Object.entries(d.overrides||{}).map(([k,v])=>[k,{price:v.price?String(v.price):undefined,stock:String(v.stock)===''?undefined:v.stock}]))
+ const localOverrides=Object.fromEntries(Object.entries(d.overrides||{}).map(([k,v])=>[k,{originPrice:v.originPrice?String(v.originPrice):undefined,price:v.price?String(v.price):undefined,stock:String(v.stock)===''?undefined:v.stock}]))
+ const overrides=Object.fromEntries(Object.entries(localOverrides).map(([k,v])=>[k,{origin_price:v.originPrice,price:v.price,stock:v.stock}]))
  const result=await api<{revision:number;id:string}>('revision',{revision:{id:d.id,previous:d.revision||1,request_id:crypto.randomUUID(),title_th:d.title_th,description_th:d.description_th,cover:d.cover,weight_g:d.weight_g,settings:d.settings,images:d.images,sku_covers:d.sku_covers,chart_cover:d.chart_cover,overrides}})
  if(result?.id!==d.id||result.revision!==(d.revision||1)+1)throw Error('修订未确认，请刷新后核对')
  for(const key of Object.keys(assessments.value))if(key.startsWith(d.id+':'))delete assessments.value[key]
- d.revision=result.revision;d.overrides=overrides
+ d.revision=result.revision;d.overrides=localOverrides
  drafts.value=drafts.value.map(row=>row.id===d.id?d:row)
  publishDrafts.value=[]
 }

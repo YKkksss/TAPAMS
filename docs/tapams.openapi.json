@@ -2867,6 +2867,9 @@
                     "additionalProperties": {
                       "type": "object",
                       "properties": {
+                        "origin_price": {
+                          "type": "string"
+                        },
                         "price": {
                           "type": "string"
                         },

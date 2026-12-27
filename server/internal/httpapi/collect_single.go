@@ -286,6 +286,16 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 		}
 		stock := *a.Meta.Stock
 		manual := d.Overrides[row.SKU]
+		rowCost := cost
+		if manual.OriginPrice != "" {
+			if !listingMoney.MatchString(manual.OriginPrice) {
+				return p, bad
+			}
+			rowCost, e = strconv.ParseFloat(manual.OriginPrice, 64)
+			if e != nil || rowCost <= 0 {
+				return p, bad
+			}
+		}
 		if manual.Price != "" {
 			price = manual.Price
 		}
@@ -302,7 +312,7 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 		if e != nil || !listingMoney.MatchString(price) || amount <= 0 || stock < 0 {
 			return p, bad
 		}
-		item.SKUMap[k] = m.CollectBoxSKU{ItemNum: row.SKU, Price: amount, PriceIncludeVAT: amount, OriginPrice: cost, Stock: stock, Weight: item.Weight, IsDelete: "0", PreSale: &m.CollectBoxPreSale{Type: "NONE"}, ShopIDToWarehouseIDAndStockMap: map[string]map[string]string{key: {wh: strconv.Itoa(stock)}}}
+		item.SKUMap[k] = m.CollectBoxSKU{ItemNum: row.SKU, Price: amount, PriceIncludeVAT: amount, OriginPrice: rowCost, Stock: stock, Weight: item.Weight, IsDelete: "0", PreSale: &m.CollectBoxPreSale{Type: "NONE"}, ShopIDToWarehouseIDAndStockMap: map[string]map[string]string{key: {wh: strconv.Itoa(stock)}}}
 	}
 	p.sku = selected
 	for i, axis := range c.Props {

@@ -70,7 +70,7 @@ type PreviewDraft={
  sku_covers?:Record<string,string>;chart_cover?:string;title_th:string;description_th:string;cover?:string;weight_g?:number;size_chart?:{asset_id?:string;rows:unknown[]}
  base:{style:{attributes?:Data;logistics?:Data;weight_g:number;price:number;currency:string}}
  images:{kind:string;asset_id:string;color_code:string;transform:{fallback?:boolean;size_chart?:boolean}}[]
- product_detail?:{asset_ids:string[]};skus:DraftSKU[];overrides?:Record<string,{price?:string;stock?:number}>
+ product_detail?:{asset_ids:string[]};skus:DraftSKU[];overrides?:Record<string,{originPrice?:string;price?:string;stock?:number}>
 }
 export function verifyCertificate(file:Data,org:string,shop:string,cid:string,now=Date.now()){
  return !!org&&!!shop&&!!cid&&file.organization===org&&file.shop===shop&&file.cid===cid&&!!file.id&&
@@ -175,7 +175,8 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
    const stock=local.stock?Number(local.stock):manual?.stock??Number(meta.stock)
    if(!/^\d{1,10}(\.\d{1,4})?$/.test(amount)||Number(amount)<=0||!Number.isSafeInteger(stock)||stock<0||stock>99999999||!!local.stock&&!/^\d+$/.test(local.stock))throw Error('请检查售价与库存')
    row.price=Number(amount);row.stock=stock
-    if(Number(log.originPrice)>0)row.originPrice=Number(log.originPrice)
+    const originPrice=manual?.originPrice||String(log.originPrice||'')
+    if(Number(originPrice)>0)row.originPrice=Number(originPrice)
    row.shopIdToWarehouseIdAndStockMap=warehouse?{[shopKey]:{[String(warehouse)]:String(stock)}}:{}
   }
   const skuPropertyList=list(cfg.skuPropertyList).map((a,i)=>({attrId:a.attrId,attrName:a.attrName,attrValueList:list(a.attrValueList).map(v=>{

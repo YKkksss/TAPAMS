@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
-import {RotateCcw} from '@lucide/vue'
+import {RotateCcw,X} from '@lucide/vue'
 import type {Draft} from '../CompositionPage.vue'
 
 const props=defineProps<{draft:Draft;stock?:number}>()
@@ -9,31 +9,59 @@ const style=d.base.style
 const colors=[...new Set(d.skus.map(s=>s.color_code))]
 const sizes=[...new Set(d.skus.map(s=>s.size_code))]
 const color=ref(''),size=ref(''),query=ref('')
-const price=ref(''),stock=ref<number|''>('')
 const selected=ref<string[]>([])
 const rows=computed(()=>d.skus.filter(row=>
   (!color.value||row.color_code===color.value)&&(!size.value||row.size_code===size.value)
   &&row.sku.toLowerCase().includes(query.value.trim().toLowerCase())))
 watch([color,size,query],()=>{selected.value=[]})
 const all=computed(()=>!!rows.value.length&&rows.value.length===selected.value.length)
-const previous=ref<Record<string,{price?:string;stock?:number}>>()
+const previous=ref<Record<string,{originPrice?:string;price?:string;stock?:number}>>()
 const amount=/^[0-9]{1,10}(\.[0-9]{1,4})?$/
-const valid=computed(()=>(price.value!==''||stock.value!=='')&&(!price.value||(amount.test(price.value)&&Number(price.value)>0))
- &&(stock.value===''||(Number.isInteger(stock.value)&&stock.value>=0&&stock.value<=99999999)))
-function apply(){
- if(!valid.value||!d.overrides)return
- const keys=selected.value.length?selected.value:rows.value.map(r=>r.sku)
- previous.value=Object.fromEntries(keys.map(key=>[key,{...d.overrides![key]}]))
- for(const key of keys){
-  if(price.value)d.overrides[key].price=price.value
-  if(stock.value!=='')d.overrides[key].stock=stock.value
- }
- price.value='';stock.value=''
+type BatchField='originPrice'|'price'|'stock'
+const batchDialog=ref<HTMLDialogElement>()
+const batchField=ref<BatchField>('price')
+const batchValue=ref<string|number>('')
+const batchScope=ref<'all'|'selected'>('all')
+const batchTitle=computed(()=>({originPrice:'批量修改货源价格',price:'批量修改售价',stock:'批量修改库存'}[batchField.value]))
+const batchLabel=computed(()=>({originPrice:'货源价格',price:'售价',stock:'库存'}[batchField.value]))
+const batchCurrency=computed(()=>batchField.value==='originPrice'?String(style.logistics?.originCurrency||''):batchField.value==='price'?style.currency:'')
+const batchKeys=computed(()=>batchScope.value==='selected'?selected.value:rows.value.map(row=>row.sku))
+const batchValid=computed(()=>{
+  const value=String(batchValue.value).trim()
+  if(batchField.value==='stock')return /^\d+$/.test(value)&&Number(value)>=0&&Number(value)<=99999999
+  return amount.test(value)&&Number(value)>0
+})
+function openBatch(field:BatchField){
+  batchField.value=field
+  batchValue.value=''
+  batchScope.value='all'
+  batchDialog.value?.showModal()
+}
+function applyBatch(){
+  if(!batchValid.value||!d.overrides||!batchKeys.value.length)return
+  const keys=batchKeys.value
+  previous.value=Object.fromEntries(keys.map(key=>[key,{...d.overrides![key]}]))
+  for(const key of keys){
+    const override=d.overrides[key]??(d.overrides[key]={})
+    if(batchField.value==='originPrice')override.originPrice=String(batchValue.value).trim()
+    else if(batchField.value==='price')override.price=String(batchValue.value).trim()
+    else override.stock=Number(batchValue.value)
+  }
+  batchDialog.value?.close()
+  batchValue.value=''
 }
 function undo(){
- if(d.overrides&&previous.value)Object.assign(d.overrides,previous.value)
- previous.value=undefined
+  if(!d.overrides||!previous.value)return
+  for(const [key,before] of Object.entries(previous.value)){
+    const target=d.overrides[key]??(d.overrides[key]={})
+    delete target.originPrice
+    delete target.price
+    delete target.stock
+    Object.assign(target,before)
+  }
+  previous.value=undefined
 }
+function originPrice(sku:string){return d.overrides?.[sku]?.originPrice||String(style.logistics?.originPrice||'未填')}
 </script>
 <template>
  <div v-if="draft.overrides" class="sku-editor">
@@ -42,22 +70,23 @@ function undo(){
    <select v-model="color" aria-label="按颜色筛选"><option value="">全部颜色</option><option v-for="c in colors" :key="c">{{c}}</option></select>
    <select v-model="size" aria-label="按尺码筛选"><option value="">全部尺码</option><option v-for="s in sizes" :key="s">{{s}}</option></select>
    <input type="search" v-model="query" placeholder="搜索 SKU" aria-label="筛选 SKU"/>
-   <input inputmode="decimal" v-model.trim="price" placeholder="统一售价" aria-label="统一售价"/>
-   <input type="number" v-model.number="stock" min="0" max="99999999" placeholder="统一库存" aria-label="统一库存"/>
-   <button type="button" :disabled="!rows.length||!valid" @click="apply">应用到 {{selected.length||rows.length}} 个 SKU</button>
    <button type="button" v-if="previous" title="撤销批量修改" aria-label="撤销批量修改" @click="undo"><RotateCcw :size="15"/></button>
   </div>
   <div class="sheet">
    <table>
     <thead><tr>
      <th><input type="checkbox" aria-label="全选筛选结果" :checked="all" :indeterminate="!!selected.length&&!all" @change="selected=all?[]:rows.map(r=>r.sku)"/></th>
-     <th>颜色</th><th>尺码</th><th>货源价格</th><th>售价 · {{style.currency}}</th><th>库存</th><th>平台 SKU</th>
+     <th>颜色</th><th>尺码</th>
+     <th>货源价格 <button type="button" class="batch-link" @click="openBatch('originPrice')">批量</button></th>
+     <th>售价 · {{style.currency}} <button type="button" class="batch-link" @click="openBatch('price')">批量</button></th>
+     <th>库存 <button type="button" class="batch-link" @click="openBatch('stock')">批量</button></th>
+     <th>平台 SKU</th>
     </tr></thead>
     <tbody @input="previous=undefined">
      <tr v-for="s in rows" :key="s.sku" :class="{picked:selected.includes(s.sku)}">
       <td><input type="checkbox" :aria-label="'选择 '+s.sku" :value="s.sku" v-model="selected"/></td>
       <td>{{s.color_code}}</td><td>{{s.size_code}}</td>
-      <td>{{style.logistics?.originCurrency}} {{style.logistics?.originPrice||'未填'}}</td>
+      <td>{{style.logistics?.originCurrency}} {{originPrice(s.sku)}}</td>
       <td><input inputmode="decimal" :aria-label="s.sku+' 售价'" :placeholder="String(style.price)" v-model.trim="draft.overrides[s.sku].price"/></td>
       <td><input type="number" min="0" max="99999999" :aria-label="s.sku+' 库存'" :placeholder="String(props.stock??'未设置')" v-model.number="draft.overrides[s.sku].stock"/></td>
       <td>{{s.sku}}</td>
@@ -66,6 +95,19 @@ function undo(){
    </table>
    <p v-if="!rows.length">没有匹配的 SKU</p>
   </div>
+  <dialog ref="batchDialog" class="batch-modal" :aria-label="batchTitle">
+   <form @submit.prevent="applyBatch">
+    <header><strong>{{batchTitle}}</strong><button type="button" title="关闭" aria-label="关闭" @click="batchDialog?.close()"><X :size="18"/></button></header>
+    <div class="batch-body">
+     <label class="batch-value">统一设置{{batchLabel}}<span><b v-if="batchCurrency">{{batchCurrency}}</b><input v-if="batchField!=='stock'" v-model.trim="batchValue" :aria-label="'统一设置'+batchLabel" inputmode="decimal" placeholder="请输入数值"/><input v-else v-model.number="batchValue" :aria-label="'统一设置'+batchLabel" type="number" min="0" max="99999999" step="1" placeholder="请输入库存"/></span></label>
+     <fieldset><legend>修改范围</legend>
+      <label><input type="radio" value="all" v-model="batchScope"/>此产品全部 SKU</label>
+      <label><input type="radio" value="selected" v-model="batchScope" :disabled="!selected.length"/>指定规格的 SKU <small v-if="selected.length">（{{selected.length}} 个）</small></label>
+     </fieldset>
+    </div>
+    <footer><button type="button" @click="batchDialog?.close()">取消</button><button type="submit" class="primary" :disabled="!batchValid||!batchKeys.length">确定</button></footer>
+   </form>
+  </dialog>
  </div>
 </template>
 <style scoped>
@@ -81,5 +123,26 @@ th,td{padding:8px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
 th{background:var(--cockpit-input);position:sticky;top:0;z-index:1;color:var(--muted);font-weight:500}
 td:last-child{font-family:monospace}
 .picked,tbody tr:hover{background:var(--soft)}
+.batch-link{margin-left:5px;border:0;border-bottom:1px solid currentColor;border-radius:0;background:transparent;color:var(--accent);padding:0 2px;font:inherit;cursor:pointer}
+.batch-link:hover{color:var(--cockpit-text)}
 .sheet p{padding:18px;text-align:center}
+.batch-modal{width:min(560px,calc(100% - 32px));padding:0;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--cockpit-text)}
+.batch-modal::backdrop{background:rgba(5,12,18,.58)}
+.batch-modal form{display:grid;gap:0}
+.batch-modal header,.batch-modal footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 18px}
+.batch-modal header{border-bottom:1px solid var(--line)}
+.batch-modal header button{display:grid;place-items:center;border:0;background:transparent;color:var(--muted);cursor:pointer}
+.batch-body{display:grid;gap:18px;padding:20px 18px}
+.batch-value{display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center;gap:12px}
+.batch-value>span{display:flex;align-items:center;gap:8px;min-width:0}
+.batch-value input{min-width:0;flex:1;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);color:var(--cockpit-text);padding:8px 10px;font:inherit}
+.batch-value b{font-size:12px;color:var(--muted);font-weight:500}
+.batch-modal fieldset{display:grid;gap:10px;border:0;padding:0;margin:0}
+.batch-modal legend{margin-bottom:2px;color:var(--muted);font-size:12px}
+.batch-modal fieldset label{display:flex;align-items:center;gap:8px}
+.batch-modal fieldset input{accent-color:var(--accent)}
+.batch-modal footer{justify-content:flex-end;border-top:1px solid var(--line)}
+.batch-modal footer button{min-height:34px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);color:var(--cockpit-text);padding:7px 14px;font:inherit;cursor:pointer}
+.batch-modal footer button.primary{border-color:transparent;background:var(--accent);color:var(--cockpit-bg)}
+.batch-modal footer button:disabled{opacity:.5;cursor:not-allowed}
 </style>

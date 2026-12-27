@@ -16,6 +16,7 @@ import (
 )
 
 type DraftOverride struct {
+	OriginPrice string `json:"origin_price,omitempty"`
 	Price string `json:"price,omitempty"`
 	Stock *int   `json:"stock,omitempty"`
 }
@@ -64,6 +65,9 @@ func (r DraftRevision) valid() bool {
 		}
 	}
 	for _, v := range r.Overrides {
+		if v.OriginPrice != "" && (!listingAmount.MatchString(v.OriginPrice) || strings.Trim(v.OriginPrice, "0.") == "") {
+			return false
+		}
 		if v.Price != "" && (!listingAmount.MatchString(v.Price) || strings.Trim(v.Price, "0.") == "") {
 			return false
 		}

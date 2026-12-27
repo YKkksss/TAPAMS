@@ -64,6 +64,7 @@ function save(mode:string){
  if(!d.description_th.trim()||[...d.description_th].length>10000)return fail(0,'描述需填写 1 至 10000 个字符')
  const stockOK=(v:number)=>Number.isInteger(v)&&v>=0&&v<=99999999
  for(const [sku,row] of Object.entries(d.overrides||{})){
+  if(row.originPrice&&(!/^\d{1,10}(\.\d{1,4})?$/.test(row.originPrice)||Number(row.originPrice)<=0))return fail(2,sku+' 货源价须为正数，最多 4 位小数')
   if(row.price&&(!/^\d{1,10}(\.\d{1,4})?$/.test(row.price)||Number(row.price)<=0))return fail(2,sku+' 售价须为正数，最多 4 位小数')
   if(row.stock!=null&&String(row.stock)!==''&&!stockOK(row.stock))return fail(2,sku+' 库存应为 0 至 99999999 的整数')
  }

@@ -1,4 +1,4 @@
-import {record,list,configForDraft,type DraftSKU,type Data,validShop} from './tk'
+import {record,list,configForDraft,type DraftSKU,type Data,validShop,needsThaiSales} from './tk'
 import type {Shop} from '../model'
 
 const fingerprint=(s:string)=>s.normalize('NFC').toLowerCase().replace(/[\s\p{P}\d]+/gu,'')
@@ -146,6 +146,7 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
   if(!d.description_th.trim()||Array.from(notes).length>10000)issues.push('请核对商品描述和插图长度')
   if(meta.version!==2)throw Error('缺少已确认的规格映射')
   const cfg=configForDraft(attrs,d.skus,Number(style.price),weight)
+  if(needsThaiSales(raw))issues.push('旧稿需更新泰语规格，请点击「修正本稿」后保存，已匹配的规格会自动转换')
   const target=list(raw.collectBoxDetailShopList).find(s=>String(s.shopId)===shopKey&&s.site==='TH')
   if(!target)issues.push('缺少本店品牌与合规配置')
   const skuMap=record(cfg.skuMap)

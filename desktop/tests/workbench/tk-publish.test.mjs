@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {buildAttributes,buildSKUMap,configForDraft,suggest,validShop,warehouses,normalizeAttribute,ensureSalesMappings,sampleMappingsComplete,matchSampleColors,sampleVariants} from '../../renderer/catalog/tk.ts'
+import {buildAttributes,buildSKUMap,configForDraft,suggest,validShop,warehouses,normalizeAttribute,ensureSalesMappings,sampleMappingsComplete,matchSampleColors,sampleVariants,previousSales,reuseSales,saleOptionLabel,needsThaiSales} from '../../renderer/catalog/tk.ts'
 
 const d={variants:[{color_code:'BK',color_label:'黑色',size_code:'M',size_label:'M'},{color_code:'WH',color_label:'白色',size_code:'M',size_label:'M'}]}
 const sales=[
@@ -152,9 +152,38 @@ test('本店短袖按中文样板匹配 17 项，保留每个 SKU 的实际键�
  assert.deepEqual(colors.map(c=>choices.color.values[c]),colorIds)
  assert.deepEqual(sizes.map(s=>choices.size.values[s]),sizeIds)
  assert.ok(sampleMappingsComplete(product,choices,sample.sample_keys))
- const raw={...buildAttributes(product,sample.sample_axes,[],choices,sample.sample_keys),cid:'1201296'}
- const meta={...sample,version:2,sales_mapping_source:'miaoshou_category',choices,warehouses:{20027987:'42'},stock:6}
+ const scope={shop:'20027987',cid:'1201296'}
+ const raw={...buildAttributes(product,sample.sample_axes,[],choices,sample.sample_keys,true),cid:scope.cid}
+ const meta={...sample,version:2,site:'TH',cid:scope.cid,shop_ids:[scope.shop],sales_mapping_source:'miaoshou_category',choices,warehouses:{20027987:'42'},stock:6}
  const cfg=configForDraft({miaoshou:raw,miaoshou_metadata:meta},rows,88,0.3)
+ const thai=['สีดำ','สีขาว','สีเทาอ่อน','สีเบจ','สีชมพู','สีม่วง','สีแดง','สีน้ำตาล','สีเขียว','สีน้ำเงิน']
+ assert.deepEqual(cfg.skuPropertyList,[
+  {attrId:'100000',attrName:'สี',attrValueList:thai.map((attrValue,i)=>({attrValue,attrValueId:colorIds[i]}))},
+  {attrId:'100007',attrName:'ขนาด',attrValueList:sizes.map((attrValue,i)=>({attrValue,attrValueId:sizeIds[i]}))}
+ ])
+ assert.equal(needsThaiSales(raw),false)
+ assert.equal(needsThaiSales(buildAttributes(product,sample.sample_axes,[],choices,sample.sample_keys)),true)
+ assert.deepEqual(sample.sample_axes[0].values.map(v=>v.name),[...names].reverse())
+ const source=sampleVariants({...cfg,shopId:scope.shop})
+ const blank=()=>({color:{attr:'',values:{}},size:{attr:'',values:{}},product:{}})
+ const matched=blank()
+ ensureSalesMappings(product,source.sample_axes,matched,source.sample_keys,source.sample_axes)
+ matchSampleColors(product,source,matched.color)
+ assert.deepEqual(matched,choices)
+ assert.deepEqual(source.sample_axes[0].values.map(v=>saleOptionLabel('color',v).split(' · ')[0]),names)
+ const attrs={miaoshou:raw,miaoshou_metadata:meta}
+ const official=sample.sample_axes.map(a=>({...a,values:[]}))
+ const prior=previousSales(attrs,scope.shop,scope.cid)
+ assert.deepEqual(reuseSales(product,official,blank(),prior),choices)
+ assert.equal(previousSales(attrs,'9',scope.cid),undefined)
+ assert.equal(previousSales(attrs,scope.shop,'21'),undefined)
+ assert.equal(previousSales({...attrs,pending_tk:{}},scope.shop,scope.cid),undefined)
+ const cleared=blank()
+ cleared.color.values.black=''
+ assert.equal(reuseSales(product,official,cleared,prior),undefined)
+ for(const keys of [sample.sample_keys.slice(1),[...sample.sample_keys,';'+colorIds[0]+';'+sizeIds[0]+';']]){
+  assert.equal(reuseSales(product,official,blank(),{...prior,sample:{...prior.sample,sample_keys:keys}}),undefined)
+ }
  assert.equal(Object.keys(cfg.skuMap).length,70)
  for(const row of rows){
   assert.equal(cfg.skuMap[row.key].itemNum,row.sku)
@@ -164,6 +193,15 @@ test('本店短袖按中文样板匹配 17 项，保留每个 SKU 的实际键�
  assert.equal(raw.skuImageColorByValue[colorIds[3]],'apricot')
  assert.equal(raw.skuImageColorByValue[colorIds[7]],'darkbrown')
  assert.equal(raw.skuImageColorByValue[colorIds[9]],'darkblue')
+})
+
+test('未知颜色禁止猜译或套用其他颜色，非泰国站保持原值',()=>{
+ const product={site:'TH',variants:[{color_code:'BK',size_code:'M'}]}
+ const attrs=[{attrId:'100000',name:'颜色',values:[{id:'001',name:'Special ink'}]},
+  {attrId:'100007',name:'尺码',values:[{id:'002',name:'M'}]}]
+ const choices={color:{attr:'100000',values:{BK:'001'}},size:{attr:'100007',values:{M:'002'}},product:{}}
+ assert.throws(()=>buildAttributes(product,attrs,[],choices,[],true),/未找到泰语颜色名称/)
+ assert.equal(buildAttributes({...product,site:'VN'},attrs,[],choices,[],true).skuPropertyList[0].attrValueList[0].attrValue,'Special ink')
 })
 
 test('本款颜色对应不跨店、站点、类目或款号，不抢占手选与歧义值',()=>{

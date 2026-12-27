@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import {record,validShop,type DraftSKU} from './catalog/tk'
+import {record,validShop,saleLookupKey,previousSales,type DraftSKU} from './catalog/tk'
 import {compositionIssue,previewListing,titleCandidates,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
 import {productionPair} from '../workbench/composition-layout.mjs'
-import {computed,nextTick,onMounted,ref,watch} from 'vue'
+import {computed,nextTick,onMounted,provide,ref,watch} from 'vue'
 import {Layers,Download,RefreshCw,Image,RotateCcw,Search,Store,CheckSquare,Trash2,Ellipsis,Eye,Pencil,SlidersHorizontal,X} from '@lucide/vue'
 import DraftPreview from './catalog/DraftPreview.vue'
 import {draftEvents,overview,priceRange as range} from './catalog/draftOverview'
@@ -450,6 +450,31 @@ function effectiveDraft(row:Draft){
  if(!value.attributes.pending_tk)delete attributes.pending_tk
  return {...row,base:{...row.base,style:{...style,attributes,logistics:{...style.logistics,...value.package}}}}
 }
+// 本机只记住成功保存的稿号。跨页或重启后仍通过当前登录的接口读取并核对来源。
+function salesKey(d:Draft,shop:Shop,cid:string){
+ const style=String(record(d.base.style).style_id||d.base.style_code||'')
+ return style&&JSON.stringify(['tapams.tk.sales.v1',shop.id,shop.external_shop_id,shop.site,cid,style])
+}
+provide(saleLookupKey,async(shop,cid)=>{
+ const current=editing.value
+ if(!current)return []
+ const key=salesKey(current,shop,cid)
+ if(!key)return []
+ const rows=drafts.value.filter(d=>d.id!==current.id&&salesKey(d,shop,cid)===key)
+ let id=''
+ try{id=localStorage.getItem(key)||''}catch{ /* 禁用本地存储时仍可使用已加载的稿件。 */ }
+ if(id&&id!==current.id){
+  const index=rows.findIndex(d=>d.id===id)
+  if(index>=0)rows.unshift(...rows.splice(index,1))
+  else if(/^[a-f0-9-]{36}$/i.test(id)){
+   try{
+    const [row]=await api<Draft[]>('list',{id})
+    if(row?.id===id&&salesKey(row,shop,cid)===key)rows.unshift(row)
+   }catch{ /* 已失效或不可读的稿件不给新稿提供映射。 */ }
+  }
+ }
+ return rows.map(row=>row.settings?.attributes||{})
+})
 const configDraft=ref<ProductDraft>(),categoryRows=ref<ReturnType<typeof flattenMiaoshouCategoryTree>>([])
 const loadingTree=ref(false),oldTree=ref(false),treeFailure=ref('')
 let treeRequest=0
@@ -561,6 +586,12 @@ async function saveRevision(d:Draft){
  const overrides=Object.fromEntries(Object.entries(localOverrides).map(([k,v])=>[k,{origin_price:v.originPrice,price:v.price,stock:v.stock}]))
  const result=await api<{revision:number;id:string}>('revision',{revision:{id:d.id,previous:d.revision||1,request_id:crypto.randomUUID(),title_th:d.title_th,description_th:d.description_th,cover:d.cover,weight_g:d.weight_g,settings:d.settings,images:d.images,sku_covers:d.sku_covers,chart_cover:d.chart_cover,overrides}})
  if(result?.id!==d.id||result.revision!==(d.revision||1)+1)throw Error('修订未确认，请刷新后核对')
+ if(d.settings){
+  const {attributes,category_id:cid}=d.settings
+  const shop=shops.value.find(s=>validShop(s)&&previousSales(attributes,s.external_shop_id,cid))
+  const key=shop&&salesKey(d,shop,cid)
+  if(key)try{localStorage.setItem(key,d.id)}catch{ /* 不影响已完成的发布稿保存。 */ }
+ }
  for(const key of Object.keys(assessments.value))if(key.startsWith(d.id+':'))delete assessments.value[key]
  d.revision=result.revision;d.overrides=localOverrides
  drafts.value=drafts.value.map(row=>row.id===d.id?d:row)

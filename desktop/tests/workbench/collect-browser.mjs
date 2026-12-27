@@ -24,9 +24,9 @@ try{
     const shop={id:crypto.randomUUID(),name:'Demo.Shop',enabled:true,external_shop_id:'30000001',site:'TH',provider:'miaoshou',platform:'tiktok',auth_state:'active'}
     const cid='1201296',key=shop.external_shop_id
     const miaoshou={cid,editModel:'shop',deliveryOptionSetType:'default',packageLength:36,packageWidth:28,packageHeight:2,
-     skuImageColorByValue:{abc:'BK'},skuPropertyList:[{attrId:'100000',attrValueList:[{attrValueId:'abc'}]},{attrId:'100007',attrValueList:[{attrValueId:'def'}]}],
+     skuImageColorByValue:{abc:'BK'},skuPropertyList:[{attrId:'100000',attrName:'สี',attrValueList:[{attrValueId:'abc',attrValue:'สีดำ'}]},{attrId:'100007',attrName:'ขนาด',attrValueList:[{attrValueId:'def',attrValue:'100'}]}],
      collectBoxDetailShopList:[{shopId:Number(key),site:'TH'}]}
-    const miaoshou_metadata={version:2,stock:7,fetched_at:new Date().toISOString(),warehouses:{[key]:'90000000000000001'},sample_keys:[';abc;def;'],sample_shop:key,sample_cid:cid,
+    const miaoshou_metadata={version:2,sales_mapping_source:'miaoshou_category',stock:7,fetched_at:new Date().toISOString(),warehouses:{[key]:'90000000000000001'},sample_keys:[';abc;def;'],sample_shop:key,sample_cid:cid,
      choices:{color:{values:{BK:'abc'}},size:{values:{100:'def'}}}}
     const draft={id:crypto.randomUUID(),revision:1,title_th:'เสื้อยืดแขนสั้นสำหรับเด็กผู้ชาย',description_th:'ทดสอบ',print_code:'1',
      base:{name:'测试短袖',template_name:'测试模板',style:{price:88,currency:'THB',weight_g:300,logistics:{originCurrency:'CNY',originPrice:'17.28'},attributes:{miaoshou,miaoshou_metadata}}},

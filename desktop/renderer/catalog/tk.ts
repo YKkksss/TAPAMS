@@ -1,5 +1,6 @@
 import type {MiaoshouCategoryAttribute as Attribute, Shop} from '../model'
 import type {ProductDraft} from './page'
+import type {InjectionKey} from 'vue'
 
 export type Data = Record<string,unknown>
 export const record = (v:unknown):Data => v && typeof v==='object' && !Array.isArray(v) ? v as Data : {}
@@ -65,19 +66,29 @@ export function variantOptions(d:ProductDraft,axis:Axis){
     ([code,name])=>({code,name:name||code}))
 }
 
-// 只匹配语义确定的同色名称，不把相近色或光板款合并成同一规格。
-const basicColors=new Map([
-  ['black','black'],['黑','black'],['สีดำ','black'],
-  ['white','white'],['白','white'],['สีขาว','white'],
-  ['red','red'],['红','red'],['สีแดง','red'],
-  ['purple','purple'],['紫','purple'],['สีม่วง','purple'],
-  ['pink','pink'],['粉','pink'],['粉红','pink'],['สีชมพู','pink'],
-  ['green','green'],['绿','green'],['สีเขียว','green'],
-  ['darkblue','darkblue'],['深蓝','darkblue'],['藏青','darkblue'],['navy','darkblue'],['navyblue','darkblue'],
-  ['darkbrown','darkbrown'],['深棕','darkbrown'],['咖啡','brown'],['棕','brown'],
-  ['lightgrey','lightgrey'],['lightgray','lightgrey'],['浅灰','lightgrey'],
-  ['apricot','apricot'],['杏','apricot'],['杏色','apricot']
-])
+// 工作台名称与泰国站提交名称分开。字典只翻译文字，绝不能用它生成属性值 ID。
+const colors=[
+  ['black','黑色','สีดำ'],['white','白色','สีขาว'],['red','红色','สีแดง'],
+  ['purple','紫色','สีม่วง'],['pink','粉色','สีชมพู','粉红'],['green','绿色','สีเขียว'],
+  ['lightgrey','浅灰色','สีเทาอ่อน','lightgray'],['grey','灰色','สีเทา','gray'],
+  ['beige','米色','สีเบจ'],['brown','棕色','สีน้ำตาล','咖啡'],['blue','蓝色','สีน้ำเงิน'],
+  ['darkblue','深蓝色','สีน้ำเงินเข้ม','藏青','navy','navyblue'],['darkbrown','深棕色','สีน้ำตาลเข้ม'],
+  ['apricot','杏色','สีแอปริคอต'],['lightblue','浅蓝色','สีฟ้า'],['khaki','卡其色','สีกากี'],
+  ['yellow','黄色','สีเหลือง'],['orange','橙色','สีส้ม'],['royalblue','宝蓝色','สีน้ำเงินรอยัล']
+]
+const basicColors=new Map<string,string>()
+for(const row of colors)for(const word of row)basicColors.set(compact(word).replace(/色$/,''),row[0])
+const colorLabels=new Map(colors.map(row=>[row[0],row]))
+export function saleOptionLabel(axis:Axis,option:{name:string;valueNameAlias?:string}){
+  const row=axis==='color'&&colorLabels.get(colorName(option.name))
+  if(row)return row[1]+' · '+row[0]
+  return [...new Set([option.name,option.valueNameAlias].filter(Boolean))].join(' · ')
+}
+export function saleAxisLabel(a:Attribute){
+  if(a.attrId==='100000')return '颜色 · Color'
+  if(a.attrId==='100007')return '尺码 · Size'
+  return label(a)
+}
 export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mapping){
   const re=axis==='color'?/^(颜色|颜色分类|colou?r|สี)$/i:/^(尺码|尺寸|size|ขนาด)$/i
   const matches=attrs.filter(a=>re.test(a.name)||re.test(a.attributeNameAlias||''))
@@ -98,10 +109,12 @@ function colorName(s:string){
 }
 
 // 运营已确认的同款样板用色，仅在该店该类目的短袖上补空缺，值 ID 始终取自样板。
-const shirtColors=new Map([['apricot','米'],['darkbrown','brown'],['darkblue','蓝']])
+const shirtColors=new Map([['apricot','beige'],['darkbrown','brown'],['darkblue','blue']])
+function isShirtSample(d:ProductDraft,shop:string,cid:string){
+  return d.site==='TH'&&d.style_code?.trim().toUpperCase()==='DS01'&&shop==='20027987'&&cid==='1201296'
+}
 export function matchSampleColors(d:ProductDraft,sample:ReturnType<typeof sampleVariants>,mapping:Mapping){
-  if(!sample||d.site!=='TH'||d.style_code?.trim().toUpperCase()!=='DS01'||
-     sample.sample_shop!=='20027987'||sample.sample_cid!=='1201296'||mapping.attr!=='100000')return
+  if(!sample||!isShirtSample(d,sample.sample_shop,sample.sample_cid)||mapping.attr!=='100000')return
   const values=sample.sample_axes.find(a=>a.attrId===mapping.attr)?.values||[]
   const used=new Set(Object.values(mapping.values))
   const colors=variantOptions(d,'color')
@@ -117,6 +130,20 @@ export function matchSampleColors(d:ProductDraft,sample:ReturnType<typeof sample
     mapping.values[code]=candidates[0].id
     used.add(candidates[0].id)
   }
+}
+
+// 按选中的官方选项翻译，保留手动匹配、色图索引、生产编码与样板组合键。
+function thaiColor(value:string,alias:string|undefined){
+  if(/[ก-ฮ]/u.test(value))return value
+  const row=colorLabels.get(colorName(value))??(alias?colorLabels.get(colorName(alias)):undefined)
+  if(row)return row[2]
+  throw Error('未找到泰语颜色名称：'+value+'，请匹配本店泰语样板')
+}
+
+export function needsThaiSales(raw:Data){
+  return list(raw.skuPropertyList).some(a=>
+    String(a.attrId)==='100000'&&(a.attrName!=='สี'||list(a.attrValueList).some(v=>!/[ก-ฮ]/u.test(String(v.attrValue||''))))||
+    String(a.attrId)==='100007'&&a.attrName!=='ขนาด')
 }
 
 // 仅使用类目字典或已核验的本店样板。商品库编码不能充当妙手销售属性 ID。
@@ -195,6 +222,56 @@ export function sampleVariants(item:Data){
       a.values.some(v=>!v.name||!/^[a-zA-Z0-9]{1,32}$/.test(v.id))))return
   return {sample_shop:String(item.shopId),sample_cid:String(item.cid),sample_keys:keys,sample_axes:attrs}
 }
+
+export type SaleLookup=(shop:Shop,cid:string)=>Promise<Data[]>
+export const saleLookupKey:InjectionKey<SaleLookup>=Symbol('同款发布稿销售规格')
+
+// 只从已保存的单店配置提取规格。仓库、价格、库存、图片、详情编号都属于原稿。
+export function previousSales(attrs:Data,shop:string,cid:string){
+  const meta=record(attrs.miaoshou_metadata),raw=record(attrs.miaoshou)
+  if(attrs.pending_tk||meta.version!==2||meta.site!=='TH'||meta.cid!==cid||raw.cid!==cid||
+    meta.sales_mapping_source!=='miaoshou_category'||!Array.isArray(meta.shop_ids)||
+    meta.shop_ids.length!==1||String(meta.shop_ids[0])!==shop)return
+  const choices=record(meta.choices)
+  if(!Array.isArray(meta.sample_keys)||!meta.sample_keys.length)return {choices}
+  if(meta.sample_shop!==shop||meta.sample_cid!==cid)return
+  const sample=sampleVariants({shopId:shop,cid,
+    skuMap:Object.fromEntries(meta.sample_keys.map(k=>[k,{}])),
+    skuPropertyList:list(meta.sample_axes).map(a=>({attrId:a.attrId,attrName:a.name,
+      attrValueList:list(a.values).map(v=>({attrValueId:v.id,attrValue:v.name}))}))})
+  if(sample)return {choices,sample}
+}
+
+export function reuseSales(d:ProductDraft,official:Attribute[],current:Choices,prior:NonNullable<ReturnType<typeof previousSales>>){
+  const {sample}=prior
+  const choices:Choices={color:{attr:'',values:{}},size:{attr:'',values:{}},product:current.product}
+  for(const [index,axis] of axes.entries()){
+    const old=record(prior.choices[axis]),savedValues=record(old.values)
+    const attr=official.find(a=>a.attrId===old.attr)
+    const sampleAxis=sample?.sample_axes[index]
+    if(!attr||sampleAxis&&sampleAxis.attrId!==attr.attrId||current[axis].attr&&current[axis].attr!==attr.attrId)return
+    const values=sampleAxis?.values??attr.values??[]
+    const chosen=choices[axis]
+    chosen.attr=attr.attrId
+    for(const {code} of variantOptions(d,axis)){
+      const id=current[axis].values[code]??savedValues[code]
+      if(typeof id==='string'&&id&&values.some(v=>v.id===id))chosen.values[code]=id
+      else if(Object.hasOwn(current[axis].values,code))return
+    }
+  }
+  const sales=official.map(a=>sample?.sample_axes.find(s=>s.attrId===a.attrId)??a)
+  ensureSalesMappings(d,sales,choices,sample?.sample_keys,sample?.sample_axes)
+  matchSampleColors(d,sample,choices.color)
+  if(sample&&!sampleMappingsComplete(d,choices,sample.sample_keys))return
+  if(!sample){
+    if(choices.color.attr===choices.size.attr)return
+    for(const axis of axes){
+      const ids=variantOptions(d,axis).map(v=>choices[axis].values[v.code])
+      if(new Set(ids).size!==ids.length||ids.some(id=>!/^\d{1,20}$/.test(id)))return
+    }
+  }
+  return choices
+}
 export function buildProductAttributes(products:Attribute[],choices:Choices){
   const required=requiredAttributes(products,choices)
   const productAttributes=products.map(a=>{
@@ -210,7 +287,8 @@ export function buildProductAttributes(products:Attribute[],choices:Choices){
   }
   return productAttributes
 }
-export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attribute[],choices:Choices,sampleKeys:string[]=[]){
+export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attribute[],choices:Choices,sampleKeys:string[]=[],forCollectBox=false){
+  const thai=forCollectBox&&d.site==='TH'
   const productAttributes=buildProductAttributes(products,choices)
   ensureSalesMappings(d,sales,choices,sampleKeys)
   if(choices.color.attr===choices.size.attr) throw Error('颜色和尺码必须对应不同的销售属性')
@@ -227,9 +305,12 @@ export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attrib
       if(taken.has(id))throw Error('重复映射了'+label(a)+'：'+name)
       taken.add(id)
       if(axis==='color')skuImageColorByValue[id]=code
-      return {attrValueId:id,attrValue:v.name||v.valueNameAlias||name}
+      const value=v.name||v.valueNameAlias||name
+      const attrValue=thai&&axis==='color'?thaiColor(value,v.valueNameAlias):value
+      return {attrValueId:id,attrValue}
     })
-    return {attrId:a.attrId,attrName:a.name||a.attributeNameAlias,attrValueList}
+    const attrName=thai?(axis==='color'?'สี':'ขนาด'):a.name||a.attributeNameAlias
+    return {attrId:a.attrId,attrName,attrValueList}
   })
   const extra=sales.find(a=>flag(a.isMandatory)&&!skuPropertyList.some(s=>s.attrId===a.attrId))
   if(extra)throw Error('此类目还要求销售规格：'+label(extra))

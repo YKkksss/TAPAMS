@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onMounted,ref,reactive,watch,onUnmounted} from 'vue'
+import {computed,onMounted,ref,reactive,watch,onUnmounted,inject} from 'vue'
 import {Store,RefreshCw,Save,Package,SlidersHorizontal,Search,ChevronDown} from '@lucide/vue'
 import type {Shop,Result,CollectBoxItem,MiaoshouCategoryAttribute as Attribute} from '../model'
 import type {ProductDraft} from './page'
@@ -8,11 +8,14 @@ import ProductAttribute from './ProductAttribute.vue'
 import type {MiaoshouCategoryOption} from './category'
 import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,matchSampleColors,normalizeAttributes,ensureSalesMappings,sampleMappingsComplete} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
+import {saleLookupKey,previousSales,reuseSales,saleAxisLabel,saleOptionLabel,needsThaiSales} from './tk'
 
 const props=defineProps<{embedded?:boolean;revision?:boolean;draft:ProductDraft;receipts?:CollectBoxItem[]; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
 const emit=defineEmits<{save:[];reload:[]}>()
 const d=props.draft
 const inDraft=props.embedded&&props.revision
+const lookupSales=inject(saleLookupKey,undefined)
+const reused=ref(false)
 const modified=ref(false)
 function markChanged(){if(inDraft)modified.value=true}
 function onFieldChange(event:Event){
@@ -106,6 +109,7 @@ function autoMatch(){
 }
 function useCategoryValues(){
   source.value=undefined
+  reused.value=false
   undoSample.value=undefined
   sampleError.value=''
   for(const axis of axes)choices.value[axis].values={}
@@ -149,6 +153,22 @@ async function sync(refresh=false){
       message.value='当前类目与样板销售属性不一致，请重新核对规格'
     }
     matchSales()
+    // 类目选项不足时，复用同店同款已确认的销售轴。核对期间切换店铺时丢弃旧响应。
+    if(inDraft&&lookupSales&&selected.value.length===1&&!variants.value&&unmatched.value.length&&!warning.value){
+      const shop=selected.value[0]
+      const history=await lookupSales(shop,cid.value)
+      if(run!==requestVersion)return
+      for(const attrs of history){
+        const prior=previousSales(attrs,shop.external_shop_id,cid.value)
+        if(!prior)continue
+        const matched=reuseSales(d,official.value,choices.value,prior)
+        if(!matched)continue
+        source.value=prior.sample
+        choices.value=matched
+        reused.value=true
+        break
+      }
+    }
     subject='仓库'
     const wh=keys.length?data(await window.pod.miaoshouTkWarehouses({shop_ids,refresh})):{}
     for(const key of keys){
@@ -231,8 +251,8 @@ const sampleID=ref(''),sample=ref<Data>(),reading=ref(false),sampleError=ref('')
 const undoSample=ref<()=>void>()
 const detailOptions=computed(()=>Array.from(new Set(props.receipts?.filter(r=>r.state==='created'&&r.shop_id===selected.value[0]?.id&&r.detail_id).map(r=>r.detail_id))))
 watch([sampleID,ids,cid],()=>{sample.value=undefined;sampleError.value=''},{deep:true})
-watch(ids,()=>{sampleID.value='';undoSample.value=undefined},{deep:true})
-watch(cid,(_,previous)=>{if(previous){sampleID.value='';undoSample.value=undefined}})
+watch(ids,()=>{sampleID.value='';undoSample.value=undefined;reused.value=false},{deep:true})
+watch(cid,(_,previous)=>{if(previous){sampleID.value='';undoSample.value=undefined;reused.value=false}})
 async function readSample(onlySales=false){
   const id=Number(sampleID.value),shop=Number(selected.value[0]?.external_shop_id),run=requestVersion
   sampleError.value=''
@@ -277,6 +297,7 @@ function fillSample(item=sample.value,onlySales=false){
   }
   cid.value=String(item.cid)
   if(item.variants&&ids.value.length===1){
+    reused.value=false
     source.value=item.variants as VariantSource
     for(const [i,axis] of axes.entries()){
       const mapping=choices.value[axis],a=source.value.sample_axes[i]
@@ -403,7 +424,7 @@ function prepareRevision(){
   const warehouseNeedsMigration=selected.value.some(shop=>!String(savedWarehouses[shop.external_shop_id]||'').trim())
   const confirmedWarehouseConfig=!pending.choices&&saved.version===2&&saved.site==='TH'&&selected.value.length>0&&!warehouseNeedsMigration
   if(!modified.value&&!selected.value.length)return ''
-  if(!modified.value&&confirmedWarehouseConfig&&ready.value&&!sampleNeedsMigration&&!unmatched.value.length&&saved.sales_mapping_source==='miaoshou_category')return ''
+  if(!modified.value&&!reused.value&&!needsThaiSales(old)&&confirmedWarehouseConfig&&ready.value&&!sampleNeedsMigration&&!unmatched.value.length&&saved.sales_mapping_source==='miaoshou_category')return ''
   if(!selected.value.length||!save()){
     stageConfig()
     return message.value||'店铺与规格尚未核对'
@@ -423,7 +444,7 @@ function save(){
     // 站点字典不一定提供店铺实际使用的规格值，未匹配的规格在发布稿内核实。
     const productOnly=!props.revision&&(unmatched.value.length>0||!choices.value.color.attr||!choices.value.size.attr)
     const attrs=productOnly?{productAttributes:buildProductAttributes(products.value,choices.value)}
-      :buildAttributes(d,sales.value,products.value,choices.value,variants.value?.sample_keys)
+      :buildAttributes(d,sales.value,products.value,choices.value,variants.value?.sample_keys,props.revision)
     const wh:Record<string,string>={}
     const shopList=selected.value.map(s=>{
       const key=s.external_shop_id, entry=entries.value[key], val=values[key]
@@ -509,10 +530,10 @@ function save(){
       <summary>销售规格匹配 <small>{{d.variants.length}} 个 SKU · {{sampleConflict?'样板组合待核对':unmatched.length?'待匹配 '+unmatched.length+' 项':'已匹配'}}</small><ChevronDown/></summary>
       <div class="mapping-toolbar">
         <small v-if="!sales.length" role="alert">未读取到销售属性，请核对店铺和类目后刷新妙手资料。</small>
-        <small v-else-if="emptyAxes" role="status">当前类目缺少{{emptyAxes}}选项。可先保存本稿，提交前需补齐规格。{{selected.length===1?'':'请选择一家店铺核对采集箱样板。'}}</small>
+        <small v-else-if="emptyAxes" role="status">当前类目缺少{{emptyAxes}}选项。{{selected.length===1?'用本店同类目样板匹配并保存后，同款新稿可自动沿用。':'请选择一家店铺核对采集箱样板。'}}</small>
         <small v-else-if="sampleConflict" role="alert">样板缺少对应的 SKU 组合或组合不唯一，请核对选项或更换样板。</small>
         <small v-else-if="unmatched.length">请核对未匹配的颜色或尺码，名称不一致时可手动选择。</small>
-        <small v-else role="status">{{variants?'已按本店样板核对':'已匹配'}}全部颜色和尺码</small>
+        <small v-else role="status">{{reused?'已沿用本店同款的规格，已匹配':variants?'已按本店样板核对':'已匹配'}}全部颜色和尺码。提交时使用泰语颜色名。</small>
         <button v-if="unmatched.length&&axes.some(axis=>saleValues(axis).length)" type="button" @click="autoMatch" :disabled="loading||busy||reading">按商品库名称匹配</button>
         <button v-if="emptyAxes||!sales.length" type="button" @click="refreshAll" :disabled="treeBusy||loading||reloading||busy||reading">刷新类目选项</button>
         <template v-if="selected.length===1&&sales.length&&(unmatched.length||variants)">
@@ -530,7 +551,7 @@ function save(){
           <label>{{axis==='color'?'颜色':'尺码'}}对应的销售属性
             <select v-model="choices[axis].attr" @change="changeAxis(axis)" :required="revision">
               <option value="">请选择销售属性</option>
-              <option v-for="a in sales" :key="a.attrId" :value="a.attrId">{{label(a)}}</option>
+              <option v-for="a in sales" :key="a.attrId" :value="a.attrId">{{saleAxisLabel(a)}}</option>
             </select>
           </label>
           <small v-if="!saleValues(axis).length">商品库{{axis==='color'?'颜色':'尺码'}} · {{variantOptions(d,axis).map(v=>v.name).join('、')}}</small>
@@ -542,7 +563,7 @@ function save(){
                 @change="setSaleMapping(axis,v.code,($event.target as HTMLSelectElement).value)">
                 <option value="">请选择妙手官方值</option>
                 <option v-for="option in saleValues(axis)" :key="option.id" :value="option.id" :disabled="saleValueUsed(axis,v.code,option.id)">
-                  {{option.name}}{{option.valueNameAlias&&option.valueNameAlias!==option.name?' · '+option.valueNameAlias:''}}
+                  {{saleOptionLabel(axis,option)}}
                 </option>
               </select>
               <small v-if="choices[axis].values[v.code]" class="mapping-id">官方 ID：{{choices[axis].values[v.code]}}</small>

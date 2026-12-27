@@ -26,14 +26,19 @@ try{
     const sizes=['100','110','120','130','140','150','160']
     const skus=colors.flatMap(color_code=>sizes.map(size_code=>({color_code,size_code,sku:'T-'+color_code+'-'+size_code})))
     const image=(kind,asset_id,color_code='')=>({kind,asset_id,slot_id:asset_id,color_code,transform:{side:'front'}})
-    const draft={id:'first',revision:1,title_th:'เสื้อยืดเด็ก',description_th:'เสื้อยืดแขนสั้น',print_code:'123',colors,skus,
+    const draft={id:'20000000-0000-4000-8000-000000000001',revision:1,title_th:'เสื้อยืดเด็ก',description_th:'เสื้อยืดแขนสั้น',print_code:'123',colors,skus,
       base:{name:'短袖',template_name:'基础款',template_version:1,style:{currency:'THB',price:89,weight_g:180,attributes:{miaoshou:{cid:'20'}},logistics:{originPrice:'17.28',originCurrency:'CNY',packageLength:28,packageWidth:36,packageHeight:1}}},
       images:[image('main','m1'),image('main','m2'),image('detail','d1'),image('detail','d2'),...colors.map(c=>image('sku',c,c)),image('sku','alternate','black')]}
+    draft.base.style_code='DS01'
     const ok=value=>({ok:true,value}),empty=async()=>ok([])
     const data=data=>ok({source:'remote',data,fetched_at:new Date().toISOString()})
     window.payloads=[]
     window.pod={
-      source:async(_,{op,revision})=>{
+      source:async(_,{op,revision,id})=>{
+        if(op==='list'&&window.previousRevision){
+          if(id===draft.id)return ok([{...draft,settings:window.previousRevision.settings}])
+          return ok([{...draft,id:'another',print_code:'333'}])
+        }
         if(op==='list')return ok([{...draft,images:draft.images.map((img,i)=>i?img:{...img,transform:{...img.transform,paired_print_codes:{front:'000055',back:'000038'}}})},{...draft,id:'next',print_code:'222',title_th:'ใหม่'}])
         if(op==='revision'){
           window.payloads.push(revision)
@@ -204,6 +209,11 @@ try{
  const saved=await page.evaluate(()=>window.payloads[1])
  assert.equal(saved.settings.attributes.miaoshou_metadata.sample_keys.length,70)
  assert.equal(saved.settings.attributes.miaoshou_metadata.choices.color.values.apricot,'c6')
+ const [colorAxis,sizeAxis]=saved.settings.attributes.miaoshou.skuPropertyList
+ assert.equal(colorAxis.attrName,'สี')
+ assert.equal(sizeAxis.attrName,'ขนาด')
+ assert.deepEqual(colorAxis.attrValueList[0],{attrValueId:'c0',attrValue:'สีดำ'})
+ assert.deepEqual(sizeAxis.attrValueList[6],{attrValueId:'s160',attrValue:'160'})
  assert.equal(saved.settings.attributes.pending_tk,undefined)
  assert.equal(saved.cover,'m2')
  assert.equal(saved.sku_covers.black,'alternate')
@@ -219,6 +229,11 @@ try{
  assert.ok(await editor.locator('.body').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
  await page.getByLabel('测试店铺').check()
  await page.getByLabel('发货仓库').waitFor()
+ await toolbar.getByText(/已沿用本店同款的规格/).waitFor()
+ assert.equal(await editor.getByLabel('颜色 apricot 的妙手官方值').inputValue(),'c6')
+ assert.equal(await editor.getByLabel('尺码 160 的妙手官方值').inputValue(),'s160')
+ assert.equal(await editor.getByLabel('颜色 black 的妙手官方值').locator('option:checked').innerText(),'黑色 · black')
+ await toolbar.getByRole('button',{name:'改用类目选项'}).click()
  await toolbar.getByText(/当前类目缺少颜色、尺码选项/).waitFor()
  assert.ok(await editor.locator('.body').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
  await page.getByLabel('每个 SKU 库存').fill('15')
@@ -229,6 +244,14 @@ try{
  assert.equal(pending.warehouses['1'],'2')
  assert.deepEqual(pending.shop_ids,['1'])
  assert.equal(await page.locator('.matrix-cell input:checked').count(),0)
+ // 重新打开工作台且原稿不在当前页时，按已记住的稿号读取成功保存的修订。
+ await page.addInitScript(revision=>{window.previousRevision=revision},saved)
+ await page.reload()
+ await button('编辑本稿').click()
+ await page.getByLabel('测试店铺').check()
+ await toolbar.getByText(/已沿用本店同款的规格/).waitFor()
+ assert.equal(await editor.getByLabel('颜色 apricot 的妙手官方值').inputValue(),'c6')
+ assert.equal(await editor.getByLabel('尺码 160 的妙手官方值').inputValue(),'s160')
  assert.deepEqual(errors,[])
  console.log('发布稿编辑：70 SKU、样板匹配与撤回、跨店和错类目拦截、批改、图片选择、断线保留、连续保存和窄屏通过')
 }finally{

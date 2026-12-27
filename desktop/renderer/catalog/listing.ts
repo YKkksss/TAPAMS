@@ -17,6 +17,49 @@ export function titleCandidates(raw:string,existing:string[],code:string){
  if(!titles.length)throw Error('没有符合要求的泰语标题')
  return titles
 }
+export type DetailRun={text:string;bold?:boolean;italic?:boolean;underline?:boolean}
+export type DetailBlock={kind:'p'|'ul'|'ol'|'asset'|'template'|'chart';runs?:DetailRun[];id?:string}
+export const plainDetail=(blocks:DetailBlock[])=>blocks.filter(b=>b.runs).map(b=>b.runs!.map(r=>r.text).join('')).join('\n').trim()
+const escapeText=(v:string)=>v.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&#34;').replaceAll("'","&#39;")
+export function renderDetail(blocks:DetailBlock[],body:string,templates:string[],chart?:string){
+ let html='',group='',count=0
+ const seen=new Set<string>()
+ const custom=body.trim()!==plainDetail(blocks)
+ let inserted=false
+ const override=()=>{if(!inserted){html+=body.split(/\r?\n/).map(t=>'<p>'+escapeText(t)+'</p>').join('');inserted=true}}
+ const close=()=>{if(group)html+='</'+group+'>';group=''}
+ for(const b of blocks){
+  if(b.kind==='template'||b.kind==='asset'||b.kind==='chart'){
+   close()
+   const key=b.id||b.kind
+   if(seen.has(key))throw Error('详情图不能重复插入')
+   seen.add(key)
+   const ids=b.kind==='template'?templates:[b.kind==='chart'?chart:b.id]
+   if(!ids.length)throw Error('模板缺少详情图')
+   for(const id of ids){
+    if(!id)throw Error('未设置尺码图或公共图片')
+    html+='<img src="'+asset(id)+'">';count++
+   }
+   continue
+  }
+  if(custom){override();continue}
+  const list=b.kind==='ul'||b.kind==='ol'?b.kind:''
+  if(group!==list){close();group=list;if(group)html+='<'+group+'>'}
+  const tag=list?'li':'p'
+  html+='<'+tag+'>'
+  for(const run of b.runs||[]){
+   let s=escapeText(run.text)
+   if(run.underline)s='<u>'+s+'</u>'
+   if(run.italic)s='<em>'+s+'</em>'
+   if(run.bold)s='<strong>'+s+'</strong>'
+   html+=s
+  }
+  html+='</'+tag+'>'
+ }
+ close()
+ if(custom&&!inserted)override()
+ return {html,count}
+}
 export function description(attributes:Data,fallback:string){
  const detail=record(attributes.product_detail)
  const lines=[detail.description,...(Array.isArray(detail.sections)?detail.sections:[]),detail.care]
@@ -93,11 +136,13 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
  const chart=d.chart_cover||d.images.find(i=>i.transform.size_chart)?.asset_id||d.size_chart?.asset_id
  if(meta.size_chart_required&&!chart)issues.push('该类目需要尺码图')
  const inserts=[...d.images.filter(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==chart).map(i=>i.asset_id),...(d.product_detail?.asset_ids||[]).filter(id=>id!==chart)]
- if(inserts.length>30)issues.push('详情插图超过 30 张')
+ const layout=record(attrs.product_detail).layout
  try{
-  const paragraphs=(value:string)=>value.split(/\r?\n/).map(line=>'<p>'+line.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&#34;').replaceAll("'","&#39;")+'</p>').join('')
+  const paragraphs=(value:string)=>value.split(/\r?\n/).map(line=>'<p>'+escapeText(line)+'</p>').join('')
   const measure=record(attrs.product_detail).measurement
-  const notes=paragraphs(d.description_th)+inserts.map(id=>'<img src="'+asset(id)+'">').join('')+(typeof measure==='string'&&measure?paragraphs(measure):'')
+  const rendered=Array.isArray(layout)?renderDetail(layout,d.description_th,d.images.filter(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==chart).map(i=>i.asset_id),chart):undefined
+  if((rendered?.count??inserts.length)>30)issues.push('详情插图超过 30 张')
+  const notes=rendered?.html??paragraphs(d.description_th)+inserts.map(id=>'<img src="'+asset(id)+'">').join('')+(typeof measure==='string'&&measure?paragraphs(measure):'')
   if(!d.description_th.trim()||Array.from(notes).length>10000)issues.push('请核对商品描述和插图长度')
   if(meta.version!==2)throw Error('缺少已确认的规格映射')
   const cfg=configForDraft(attrs,d.skus,Number(style.price),weight)

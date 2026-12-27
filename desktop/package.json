@@ -24,6 +24,7 @@
   "dependencies": {
     "eventsource-parser": "3.1.1",
     "https-proxy-agent": "7.0.6",
+    "quill": "2.0.3",
     "sharp": "^0.35.5",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },

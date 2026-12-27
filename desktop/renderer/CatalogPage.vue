@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
+import {defineAsyncComponent,computed,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
 import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload,FileText,Ruler} from '@lucide/vue'
 import TkPublish from './catalog/TkPublish.vue'
 import {record} from './catalog/tk'
@@ -245,14 +245,15 @@ let treeRevision=0
 const miaoshouCategoryTree = ref<Record<string, MiaoshouCategoryNode> | null>(null)
 const miaoshouCategoryTreeBusy = ref(false)
 const miaoshouCategoryTreeError = ref('')
-const detailTitle = ref('')
-const detailDescription = ref('')
-const careText=ref(''),measureText=ref('')
-const detailAssetIDs = ref<string[]>([])
+const DetailEditor=defineAsyncComponent(()=>import('./catalog/DetailEditor.vue'))
+const invalidDetailColors=computed(()=>[...new Set(draft.value.variants.map(v=>v.color_code).filter(code=>/\s/.test(code)))])
+function changeDetail(value:Record<string,unknown>){
+  draft.value.attributes.product_detail=value
+  productMessage.value=''
+}
 const chartAsset=ref('')
 const chartRows=ref<{size:string;chest:string;length:string}[]>([])
 const styleSearch=ref(''),bulkColors=ref(''),bulkSizes=ref('')
-const sections=ref<string[]>([])
 function parseCodes(raw:string){
   return Array.from(new Map(raw.split(/[,，\n]+/).map(t=>t.trim()).filter(Boolean).map(t=>{
     const [code,...label]=t.split(/[:：]/)
@@ -1228,16 +1229,6 @@ function selectMiaoshouCategory(cid:string):void {
 }
 
 function syncDetailAndSizeText(): void {
-  const detail = draft.value?.attributes?.product_detail
-  detailTitle.value = detail && typeof detail === 'object' && !Array.isArray(detail) && typeof (detail as any).title === 'string' ? (detail as any).title : ''
-  detailDescription.value = detail && typeof detail === 'object' && !Array.isArray(detail) && typeof (detail as any).description === 'string' ? (detail as any).description : ''
-  detailAssetIDs.value = detail && typeof detail === 'object' && !Array.isArray(detail) && Array.isArray((detail as any).asset_ids)
-    ? (detail as any).asset_ids.filter((id: unknown): id is string => typeof id === 'string')
-    : []
-  careText.value=String(record(detail).care||'')
-  measureText.value=String(record(detail).measurement||'')
-  const parts=record(detail).sections
-  sections.value=Array.isArray(parts)?parts.filter((v):v is string=>typeof v==='string'):[]
   const chart = draft.value?.attributes?.size_chart
   const rows=record(chart).rows
   chartAsset.value=String(record(chart).asset_id||'')
@@ -1245,9 +1236,6 @@ function syncDetailAndSizeText(): void {
 }
 
 function applyDetailAndSizeText(): void {
-  if (activeTab.value === 'detail') {
-    draft.value.attributes.product_detail = {...record(draft.value.attributes.product_detail),care:careText.value.trim(),measurement:measureText.value.trim(),sections:sections.value.filter(v=>v.trim()),title: detailTitle.value.trim(), description: detailDescription.value.trim(), asset_ids: detailAssetIDs.value}
-  }
   if (activeTab.value === 'size') {
     draft.value.attributes.size_chart = {...record(draft.value.attributes.size_chart),asset_id:chartAsset.value,unit:'cm',rows:chartRows.value.filter(row=>row.size.trim()).map(row=>({...row,size:row.size.trim()}))}
   }
@@ -2021,17 +2009,10 @@ function variantDraftSummary(): string {
         </template>
 
         <template v-else-if="activeTab==='detail'">
-          <div class="editor-head"><h2><FileText/>商品详情</h2><small>{{ productRecord?.style_code }} · 描述和详情素材会随商品版本保存</small></div>
-          <form class="product-form" @submit.prevent="saveProduct">
-            <fieldset class="form-block"><legend>详情文案</legend><div class="form-grid"><label><span>详情标题</span><input v-model="detailTitle" maxlength="255" placeholder="例如 女童纯棉短袖印花 T 恤" /></label><label class="json-field"><span>商品详情描述</span><textarea v-model="detailDescription" rows="8" maxlength="10000" placeholder="填写面料、版型、洗护和注意事项。"></textarea></label></div><div v-for="(_,i) in sections" :key="i" class="inline-actions"><textarea v-model="sections[i]" :aria-label="'段落 '+(i+1)"/><button type="button" :disabled="!i" @click="sections.splice(i-1,0,...sections.splice(i,1))">上移</button><button type="button" title="移除段落" @click="sections.splice(i,1)"><Trash2/></button></div><button type="button" @click="sections.push('')"><Plus/>添加段落</button>
-              <div class="form-grid">
-                <label><span>洗护说明</span><textarea rows="3" maxlength="1000" v-model="careText"/></label>
-                <label><span>测量说明（插图后）</span><textarea rows="3" maxlength="1000" v-model="measureText"/></label>
-              </div>
-            </fieldset>
-            <fieldset class="form-block"><legend>详情素材</legend><div v-if="!productMaterials.length" class="asset-library-empty">暂无商品素材，请先到“图片与模板”上传详情图。</div><div v-else class="material-picker"><label v-for="asset in productMaterials" :key="asset.asset_id" class="material-choice"><input type="checkbox" v-model="detailAssetIDs" :value="asset.asset_id" /><AssetPreview :id="asset.asset_id" :alt="asset.file_name" /><span>{{ materialKindLabel(asset.kind) }} · {{ asset.file_name }}</span></label></div></fieldset>
-            <div class="form-actions"><button type="submit" class="primary"><Save/>保存商品详情</button><button type="button" @click="switchTab('template')"><RotateCcw/>返回图片与模板</button></div>
-          </form>
+          <div v-if="invalidDetailColors.length" class="error-summary" role="status">生产色码包含空格：{{invalidDetailColors.join('、')}}。保存商品前请先修正。<button type="button" @click="switchTab('product')">去基础资料</button></div>
+          <DetailEditor :key="state.selected_key" :name="draft.name" :materials="productMaterials" :value="record(draft.attributes.product_detail)" :chart="chartAsset" :saving="remoteSyncing" @change="changeDetail" @save="saveProduct"/>
+          <p v-if="productMessage" role="status" :class="productMessage.startsWith('已保存')?'success':'error-summary'">{{productMessage}}</p>
+          <div v-if="productErrors.length" role="alert" class="error-summary"><p v-for="e in productErrors" :key="e.field">{{e.message}}</p></div>
         </template>
 
         <template v-else-if="activeTab==='size'">

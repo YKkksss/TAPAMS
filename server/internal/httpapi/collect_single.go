@@ -50,7 +50,10 @@ type singleDraft struct {
 				} `json:"product_materials"`
 				Options map[string]struct{ Price json.Number } `json:"option_prices"`
 				Plain   []string                               `json:"plain_colors"`
-				Detail  struct{ Measurement string }           `json:"product_detail"`
+				Detail  struct {
+					Measurement string
+					Layout      []detailBlock
+				} `json:"product_detail"`
 			}
 		}
 	} `json:"base"`
@@ -86,6 +89,7 @@ type singlePlan struct {
 	chart                    uuid.UUID
 	sku                      map[string]uuid.UUID
 	description, measurement string
+	layout                   []detailBlock
 }
 
 func (p singlePlan) pictures() []uuid.UUID {
@@ -172,8 +176,11 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 	item.BrandID = "0"
 	p.description = d.Description
 	p.measurement = style.Attributes.Detail.Measurement
+	p.layout = style.Attributes.Detail.Layout
 	original := map[uuid.UUID]bool{}
+	materials := map[uuid.UUID]bool{}
 	for _, asset := range style.Attributes.Materials {
+		materials[asset.ID] = true
 		if asset.Processing == "original" {
 			original[asset.ID] = true
 		}
@@ -223,7 +230,11 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 			return p, bad
 		}
 	}
-	if d.ProductDetail != nil {
+	if p.layout != nil {
+		if err := p.arrangeDetail(materials); err != nil {
+			return p, bad
+		}
+	} else if d.ProductDetail != nil {
 		for _, id := range d.ProductDetail.AssetIDs {
 			if id != p.chart {
 				if !original[id] {
@@ -344,6 +355,12 @@ func (p *singlePlan) materialize(pictures map[uuid.UUID]m.PictureReceipt) error 
 	notes, e := m.ListingNotes(p.description, p.measurement, details, sku, chart)
 	if e != nil {
 		return e
+	}
+	if p.layout != nil {
+		notes, e = p.richNotes(pictures)
+		if e != nil {
+			return e
+		}
 	}
 	p.item.Notes = notes
 	return nil

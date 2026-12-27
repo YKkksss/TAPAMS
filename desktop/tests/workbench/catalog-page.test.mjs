@@ -23,6 +23,7 @@ import {
   createMemoryStorage,
   deriveProductMaterialsFromTemplates,
   draftFromProduct,
+  editDraftColor,
   freezeTemplateVersion,
   listTemplateSets,
   loadCatalogState,
@@ -91,6 +92,40 @@ function savedProductState() {
   assert.equal(result.ok, true, JSON.stringify(result))
   return {storage, state, product: result.product}
 }
+
+test('编辑颜色一次更新整行，保留停售尺码、光板、售价与妙手映射，保存前不改原商品', () => {
+  const {state,product} = savedProductState()
+  const draft = activeProductDraft(state)
+  const from = 'dark brown'
+  draft.variants.push(...['100','110'].map(size_code => ({
+    color_code:from, color_label:'咖啡色', size_code, size_label:size_code+' 码', merchant_sku:'原始'+size_code,
+  })))
+  Object.assign(draft.attributes, {
+    plain_colors:[from], plain_options:{[from]:{stock:10,price:'79'}},
+    excluded_variants:[from+'+110','black+100'], option_prices:{[from]:{price:'88'}},
+    miaoshou_metadata:{choices:{color:{values:{[from]:'11'}}}},
+    pending_tk:{choices:{color:{values:{[from]:'12'}}}},
+  })
+  const original = structuredClone(draft)
+  for (const code of ['','dark brown','brown+','brown@','black']) {
+    assert.ok(editDraftColor(draft,from,code,'棕色'))
+    assert.deepEqual(draft,original)
+  }
+  assert.ok(editDraftColor(draft,from,'brown','  '))
+  assert.equal(editDraftColor(draft,from,'darkbrown','Dark Brown'),'')
+  assert.deepEqual(draft.attributes.excluded_variants,['darkbrown+110','black+100'])
+  assert.deepEqual(draft.attributes.plain_colors,['darkbrown'])
+  assert.deepEqual(draft.attributes.plain_options,{darkbrown:{stock:10,price:'79'}})
+  assert.deepEqual(draft.attributes.option_prices,{darkbrown:{price:'88'}})
+  assert.deepEqual(draft.attributes.miaoshou_metadata.choices.color.values,{darkbrown:'11'})
+  assert.deepEqual(draft.attributes.pending_tk.choices.color.values,{darkbrown:'12'})
+  assert.equal(product.variants.length,1)
+  const result = saveProductDraft(state,rules,deterministicOptions())
+  assert.ok(result.ok,JSON.stringify(result))
+  assert.deepEqual(result.product.variants.slice(1).map(v=>[v.garment_code,v.color_label,v.merchant_sku]),[
+    ['DS01+darkbrown+100','Dark Brown','原始100'],['DS01+darkbrown+110','Dark Brown','原始110'],
+  ])
+})
 
 test('模板删除只移除模板引用：历史槽位素材先独立登记，模板清空后素材仍保留', () => {
   const template = {

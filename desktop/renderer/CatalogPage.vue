@@ -23,6 +23,8 @@ import {
   addTemplateRegion,
   addTemplateSlot,
   addVariantRow,
+  colorEditError,
+  editDraftColor,
   applyProductContext,
   closeTemplateEditor,
   draftFromProduct,
@@ -269,6 +271,24 @@ function addMissing(){
   bulkColors.value=bulkSizes.value=''
 }
 const salesOptions=computed(()=>Array.from(new Set(draft.value.variants.map(v=>v.color_code).filter(Boolean))))
+const colorLabels=computed(()=>new Map(draft.value.variants.map(row=>[row.color_code,row.color_label])))
+const colorDialog=ref<HTMLDialogElement>()
+const colorEdit=reactive({from:'',code:'',name:''})
+const colorError=computed(()=>colorEditError(draft.value,colorEdit.from,colorEdit.code,colorEdit.name))
+const colorCount=computed(()=>draft.value.variants.filter(v=>v.color_code===colorEdit.from).length)
+const linkedColor=computed(()=>productMaterials.value.some(m=>m.color_code===colorEdit.from)
+  ||templateSets.value.some(set=>set.latest.slots.some(slot=>slot.color_code===colorEdit.from)))
+function openColorEditor(code:string){
+  Object.assign(colorEdit,{from:code,code,name:colorLabels.value.get(code)||code})
+  colorDialog.value?.showModal()
+}
+function confirmColorEdit(){
+  if(remoteSyncing.value||editDraftColor(draft.value,colorEdit.from,colorEdit.code,colorEdit.name))return
+  productErrors.value=[]
+  productMessage.value=''
+  colorDialog.value?.close()
+}
+watch(()=>state.selected_key,()=>colorDialog.value?.close())
 const sizes=computed(()=>Array.from(new Set(draft.value.variants.map(v=>v.size_code).filter(Boolean))))
 function includeSizes(){
   for(const size of sizes.value)if(!chartRows.value.some(r=>r.size===size))chartRows.value.push({size,chest:'',length:''})
@@ -1317,7 +1337,7 @@ async function saveProduct(): Promise<boolean> {
   if(Object.entries(priceRules.value).some(([key,rule])=>rule.mode!=='base'&&(!/^-?\d{1,10}(\.\d{1,4})?$/.test(rule.amount)||Number(amountFor(key))<=0))){productMessage.value='请检查套系价格，最终售价必须大于零';return false}
   if(!selectCount.value&&draft.value.variants.length){productMessage.value='请至少保留一种在售规格';return false}
   if(activeTab.value==='size'&&new Set(chartRows.value.map(r=>r.size.trim())).size!==chartRows.value.length){productMessage.value='尺码表存在重复尺码';return false}
-  if(draft.value.variants.some(v=>/\s/.test(v.color_code))){productMessage.value='生产色码不能包含空格，请将颜色名称与生产码分开';return false}
+  if(invalidDetailColors.value.length){productMessage.value='生产色码不能包含空格，请将颜色名称与生产码分开';return false}
   for(const code of plainColors.value){
     const v=plainOptions.value[code]
     if(!v?.sizes.length||v.sizes.some(size=>!draft.value.variants.some(row=>row.color_code===code&&row.size_code===size))||
@@ -1950,7 +1970,14 @@ function variantDraftSummary(): string {
                 <button type="button" :disabled="!missing.length" @click="addMissing">添加 {{missing.length}} 组</button><small v-if="additions.length">已有 {{additions.length-missing.length}} 组</small></div>
               <div class="sales-matrix" v-if="salesOptions.length && sizes.length"><table>
                 <thead><tr><th>颜色</th><th v-for="size in sizes" :key="size"><input type="checkbox" :aria-label="size+' 整列'" :checked="!exclusions.some(k=>k.endsWith('+'+size))" @change="setRange('',size,eventChecked($event))"> {{size}}</th><th>光板原款</th></tr></thead>
-                <tbody><tr v-for="color in salesOptions" :key="color"><th><input type="checkbox" :aria-label="color+' 整行'" :checked="!exclusions.some(k=>k.startsWith(color+'+'))" @change="setRange(color,'',eventChecked($event))"> {{color}}</th>
+                <tbody><tr v-for="color in salesOptions" :key="color"><th scope="row">
+                  <div class="color-cell" :class="{invalid:invalidDetailColors.includes(color)}">
+                    <input type="checkbox" :aria-label="color+' 整行'" :checked="!exclusions.some(k=>k.startsWith(color+'+'))" @change="setRange(color,'',eventChecked($event))">
+                    <span :title="color">{{color}}</span>
+                    <button type="button" class="color-pencil" :disabled="remoteSyncing" :aria-label="'编辑颜色 '+color" :title="invalidDetailColors.includes(color)?'修改含空格的颜色编码':'编辑颜色编码与名称'" @click="openColorEditor(color)"><Pencil :size="14"/></button>
+                    <small v-if="colorLabels.get(color)!==color" :title="colorLabels.get(color)">{{colorLabels.get(color)}}</small>
+                  </div>
+                </th>
                   <td v-for="size in sizes" :key="size"><input v-if="draft.variants.some(v=>v.color_code===color&&v.size_code===size)" type="checkbox" :aria-label="color+' '+size" :checked="!exclusions.includes(color+'+'+size)" @change="setRange(color,size,($event.target as HTMLInputElement).checked)" /></td>
                   <td><input type="checkbox" :aria-label="color+' 光板原款'" v-model="draft.attributes.plain_colors" :value="color" @change="addPlain(color)"></td>
                 </tr></tbody>
@@ -2009,7 +2036,7 @@ function variantDraftSummary(): string {
         </template>
 
         <template v-else-if="activeTab==='detail'">
-          <div v-if="invalidDetailColors.length" class="error-summary" role="status">生产色码包含空格：{{invalidDetailColors.join('、')}}。保存商品前请先修正。<button type="button" @click="switchTab('product')">去基础资料</button></div>
+          <div v-if="invalidDetailColors.length" class="error-summary" role="status">颜色编码不能包含空格：{{invalidDetailColors.join('、')}}。<button type="button" @click="switchTab('product');openColorEditor(invalidDetailColors[0])">修改颜色编码</button></div>
           <DetailEditor :key="state.selected_key" :name="draft.name" :materials="productMaterials" :value="record(draft.attributes.product_detail)" :chart="chartAsset" :saving="remoteSyncing" @change="changeDetail" @save="saveProduct"/>
           <p v-if="productMessage" role="status" :class="productMessage.startsWith('已保存')?'success':'error-summary'">{{productMessage}}</p>
           <div v-if="productErrors.length" role="alert" class="error-summary"><p v-for="e in productErrors" :key="e.field">{{e.message}}</p></div>
@@ -2401,6 +2428,28 @@ function variantDraftSummary(): string {
       <footer class="material-dialog-actions"><span class="template-picker-selected">{{ templateUploadFiles.length ? `已选择 ${templateUploadFiles.length} 张` : '尚未选择图片' }}</span><div><button type="button" :disabled="templateImageUploading" @click="closeTemplateUploadDialog">取消</button><button type="button" class="primary" :disabled="!templateUploadFiles.length || templateImageUploading" @click="confirmTemplateImageUpload"><Upload :size="15"/>{{ templateImageUploading ? '上传中…' : '开始上传' }}</button></div></footer>
     </section>
   </div>
+  <dialog ref="colorDialog" aria-labelledby="color-title" class="material-dialog color-dialog">
+    <form @submit.prevent="confirmColorEdit">
+      <header class="material-dialog-head">
+        <h2 id="color-title">编辑颜色</h2>
+        <button type="button" class="icon-button" aria-label="关闭" @click="colorDialog?.close()"><X :size="16"/></button>
+      </header>
+      <div class="material-edit-grid">
+        <label><span>颜色编码 <b>*</b></span><input v-model="colorEdit.code" aria-label="颜色编码" autocomplete="off" autofocus required /></label>
+        <button v-if="/\s/.test(colorEdit.code)" type="button" class="compact-code" @click="colorEdit.code=colorEdit.code.replace(/\s/g,'')">去掉空格</button>
+        <label><span>颜色名称 <b>*</b></span><input v-model="colorEdit.name" aria-label="颜色名称" autocomplete="off" required /></label>
+        <span v-if="colorError" role="alert" class="field-error">{{colorError}}</span>
+        <small v-if="colorEdit.code!==colorEdit.from&&linkedColor">已有图片或模板使用原编码，保存后请在「图片与模板」核对颜色。</small>
+      </div>
+      <footer class="material-dialog-actions">
+        <small>同步修改 {{colorCount}} 个尺码</small>
+        <div>
+          <button type="button" @click="colorDialog?.close()">取消</button>
+          <button type="submit" class="primary" :disabled="!!colorError||remoteSyncing"><Check :size="16"/>确认</button>
+        </div>
+      </footer>
+    </form>
+  </dialog>
   <div v-if="materialEdit" class="material-dialog-backdrop" role="presentation" @click.self="closeMaterialEditor">
     <section class="material-dialog" role="dialog" aria-modal="true" aria-labelledby="material-dialog-title">
       <header class="material-dialog-head">
@@ -2432,6 +2481,19 @@ function variantDraftSummary(): string {
 .sales-matrix table{width:100%;border-collapse:collapse}
 .sales-matrix :is(th,td){padding:9px 12px;text-align:center;border-bottom:1px solid var(--line);white-space:nowrap}
 .sales-matrix input[type=checkbox]{width:17px;height:17px;min-height:0;accent-color:var(--accent)}
+.color-cell{display:flex;align-items:center;gap:6px;text-align:left}
+.color-cell :is(span,small){overflow:hidden;text-overflow:ellipsis;max-width:130px}
+.color-cell small,.color-dialog small{color:var(--muted);font-weight:400}
+.catalog .color-pencil{display:grid;place-items:center;min-height:28px;width:28px;height:28px;padding:0;border:0;background:transparent;color:var(--muted)}
+.color-cell.invalid :is(span,.color-pencil){color:var(--cockpit-danger)}
+.catalog .color-pencil:is(:hover,:focus-visible){background:var(--soft);color:var(--accent)}
+.catalog dialog.color-dialog{padding:0;margin:auto;width:min(410px,calc(100% - 32px));color:var(--cockpit-text);border-radius:8px}
+.color-dialog::backdrop{background:rgba(5,12,18,.64)}
+.catalog .color-dialog .material-edit-grid{padding:18px 20px;grid-template-columns:minmax(0,1fr) auto;align-items:end}
+.color-dialog .material-edit-grid :is(label,small,.field-error){grid-column:1/-1}
+.color-dialog .material-edit-grid label:first-child:has(+.compact-code){grid-column:1}
+.color-dialog .compact-code{height:42px;color:var(--accent)}
+.color-dialog .material-dialog-actions{flex-wrap:wrap}
 .measure{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:12px;align-items:end;margin-top:10px}
 .measure label{display:grid;gap:6px;min-width:0}
 .catalog {min-height:65vh}

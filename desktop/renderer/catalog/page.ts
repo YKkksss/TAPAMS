@@ -554,6 +554,55 @@ export function activeProductDraft(state: CatalogState): ProductDraft {
   return state.product_drafts[key]
 }
 
+function colorMaps(attributes: ProductDraft['attributes']) {
+  const maps = [attributes.plain_options, attributes.option_prices]
+  for (const metadata of [attributes.miaoshou_metadata, attributes.pending_tk]) {
+    if (!isRecord(metadata) || !isRecord(metadata.choices)) continue
+    const color = metadata.choices.color
+    if (isRecord(color)) maps.push(color.values)
+  }
+  return maps.filter(isRecord)
+}
+
+export function colorEditError(draft: ProductDraft, from: string, code: string, name: string) {
+  if (!code.trim()) return '请输入颜色编码'
+  if (/\s/.test(code)) return '颜色编码不能包含空格'
+  if (/[+@]/.test(code)) return '颜色编码不能包含 + 或 @'
+  if (!name.trim()) return '请输入颜色名称'
+  if (!draft.variants.some(v => v.color_code === from)) return '颜色已变更，请重新选择'
+  if (from !== code && (Object.hasOwn(Object.prototype, code) || draft.variants.some(v => v.color_code === code)
+      || colorMaps(draft.attributes).some(map => Object.hasOwn(map, code)))) {
+    return '颜色编码已被占用，请换一个编码'
+  }
+  return ''
+}
+
+// 同一色码下的所有尺码一起变更。仅更新草稿，不改已保存的版本。
+export function editDraftColor(draft: ProductDraft, from: string, code: string, name: string) {
+  const error = colorEditError(draft, from, code, name)
+  if (error) return error
+  for (const row of draft.variants) {
+    if (row.color_code !== from) continue
+    row.color_code = code
+    row.color_label = name.trim()
+  }
+  if (from === code) return ''
+  const attrs = draft.attributes
+  if (Array.isArray(attrs.excluded_variants)) {
+    attrs.excluded_variants = attrs.excluded_variants.map(key =>
+      typeof key === 'string' && key.startsWith(from + '+') ? code + key.slice(from.length) : key)
+  }
+  if (Array.isArray(attrs.plain_colors)) {
+    attrs.plain_colors = attrs.plain_colors.map(value => value === from ? code : value)
+  }
+  for (const map of colorMaps(attrs)) {
+    if (!Object.hasOwn(map, from)) continue
+    map[code] = map[from]
+    delete map[from]
+  }
+  return ''
+}
+
 export function addVariantRow(draft: ProductDraft): void {
   draft.variants.push({color_code: '', color_label: '', size_code: '', size_label: ''})
 }
@@ -621,7 +670,9 @@ export function validateProductDraft(
       errors.push({field: issue.field, code: issue.code, message: issue.message})
     }
   }
-  const variantResult = rules.resolveSelectedVariants(draft.style_code, draft.variants)
+  // Excel 原始商家编码只作本地留档，不属于 VariantIn 的四个可编辑字段。
+  const variants = draft.variants.map(({merchant_sku: _original, ...row}) => row)
+  const variantResult = rules.resolveSelectedVariants(draft.style_code, variants)
   if (!variantResult.ok) {
     for (const issue of variantResult.errors) {
       errors.push({field: issue.path, code: issue.code, message: issue.message})

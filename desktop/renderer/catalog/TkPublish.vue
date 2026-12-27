@@ -4,6 +4,7 @@ import {Store,RefreshCw,Save,Package,SlidersHorizontal,Search,ChevronDown} from 
 import type {Shop,Result,MiaoshouCategoryAttribute as Attribute} from '../model'
 import type {ProductDraft} from './page'
 import CategoryCascader from './CategoryCascader.vue'
+import ProductAttribute from './ProductAttribute.vue'
 import type {MiaoshouCategoryOption} from './category'
 import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,suggest} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
@@ -132,35 +133,30 @@ const unmatched=computed(()=>axes.flatMap(axis=>{
  const values=sales.value.find(a=>a.attrId===mapping.attr)?.values||[]
  return variantOptions(d,axis).filter(v=>!values.some(o=>o.id===mapping.values[v.code]))
 }))
-const keyword=reactive<Record<string,string>>({})
-const custom=ref<Record<string,string>>(JSON.parse(JSON.stringify(record(saved.custom))))
-const shown=reactive<Record<string,number>>({})
+// 兼容旧草稿的单个字符串；自定义文本与官方值编号始终分开。
+const custom=ref<Record<string,string[]>>(Object.fromEntries(Object.entries(record(saved.custom)).map(([key,value])=>
+  [key,(Array.isArray(value)?value:[value]).filter((v):v is string=>typeof v==='string'&&!!v.trim())]
+)))
+const hasCustom=computed(()=>Object.values(custom.value).some(values=>values.length>0))
+function changeAttribute(key:string,ids:string[],texts:string[]){
+  choices.value.product[key]=ids
+  custom.value[key]=texts
+  undoField.value=undefined
+  message.value=''
+}
+function attributeExample(field:Attribute){
+  const duplicate=products.value.some(other=>other.attrId!==field.attrId&&other.name===field.name&&label(other)===label(field))
+  if(duplicate&&field.values?.length)return '如：'+field.values.slice(0,2).map(v=>v.valueNameAlias||v.name).join('、')
+}
 const undoField=ref<()=>void>()
 function clearField(a:Attribute){
- const key=a.attrId,before=choices.value.product[key],prior=custom.value[key],run=requestVersion
+ const key=a.attrId,before=choices.value.product[key],prior=custom.value[key]??[],run=requestVersion
  choices.value.product[key]=[]
- custom.value[key]=''
+ custom.value[key]=[]
  undoField.value=()=>{
   if(run===requestVersion){choices.value.product[key]=before;custom.value[key]=prior}
   undoField.value=undefined
  }
-}
-function commitCustom(a:Attribute,event:KeyboardEvent){
- if(event.isComposing)return
- event.preventDefault()
- const key=a.attrId,text=custom.value[key].normalize('NFC').trim()
- const match=a.values?.filter(v=>[v.name,v.valueNameAlias].some(x=>x&&x.normalize('NFC').trim()===text))
- if(match?.length===1){
-  choices.value.product[key]=[...new Set([...(flag(a.isMultipleSelected)?choices.value.product[key]:[]),match[0].id])]
-  custom.value[key]=''
- }else custom.value[key]=text
-}
-function pageValues(a:Attribute){
- return filteredValues(a).filter((v,i)=>i<(shown[a.attrId]||40)||choices.value.product[a.attrId]?.includes(v.id))
-}
-function filteredValues(a:Attribute){
-  const q=(keyword[a.attrId]||'').trim().toLowerCase()
-  return (a.values||[]).filter(v=>choices.value.product[a.attrId]?.includes(v.id)||[v.name,v.valueNameAlias].some(t=>t?.toLowerCase().includes(q)))
 }
 function selectCategory(next:string){
   if(next===cid.value||!props.categories.some(c=>c.cid===next&&!c.disabled))return
@@ -213,7 +209,7 @@ function fillSample(){
   if(old.isCodOpen==null&&saved.cod==null&&!form.cod)form.cod=flag(item.isCodOpen)
   for(const a of list(item.productAttributes)){
     const key=String(a.attributeId)
-    if(/^\d+$/.test(key)&&!choices.value.product[key]?.length)choices.value.product[key]=list(a.attributeValues).map(v=>String(v.valueId)).filter(v=>/^\d+$/.test(v))
+    if(/^\d+$/.test(key)&&!choices.value.product[key]?.length&&!custom.value[key]?.length)choices.value.product[key]=list(a.attributeValues).map(v=>String(v.valueId)).filter(v=>/^\d+$/.test(v))
   }
   sample.value=undefined;message.value='已预填空缺，尚未保存'
 }
@@ -293,7 +289,7 @@ function save(){
   try{
     if(products.value.some(a=>Object.keys(record(record(a).requirementConditions)).length))throw Error('类目包含未核实的条件规则，请先暂存')
     if(certificates.value.length)throw Error('关联认证待核实，请暂存配置')
-    if(Object.values(custom.value).some(v=>v.trim()))throw Error('自定义值的传法待核实，请暂存或改用标准选项')
+    if(hasCustom.value)throw Error('自定义属性可暂存，提交采集箱前请改用官方选项')
     const refPrice=appliedPrice.value
     if(priceId.value&&(refPrice.stock_source!==inventorySource.value||refPrice.cost!==d.logistics.originPrice||refPrice.cost_currency!==d.logistics.originCurrency||refPrice.id!==priceId.value||refPrice.amount!==String(d.price)||refPrice.currency!==d.currency||refPrice.stock!==form.stock||JSON.stringify(refPrice.shops)!==JSON.stringify([...ids.value].sort())||ids.value.some(k=>record(refPrice.warehouses)[k]!==warehouseIds[k])||(template.value&&refPrice.at!==priceAt.value)))throw Error('模板或适用范围已变化，请重新核对价格依据')
     // 站点字典不一定提供店铺实际使用的规格值，未匹配的规格在发布稿内核实。
@@ -368,25 +364,12 @@ function save(){
   <template v-if="ready">
     <section v-if="products.length">
       <h3><SlidersHorizontal/>商品属性 <button type="button" v-if="undoField" @click="undoField()">撤销清空</button></h3>
-      <div class="grid">
-        <div v-for="a in products" :key="a.attrId" class="tk-field">
-          <span>{{label(a)}} <b v-if="needed.has(a.attrId)">*</b></span>
-          <input v-if="(a.values?.length||0)>12" type="search" v-model="keyword[a.attrId]" :placeholder="'搜索'+label(a)">
-          <input v-if="flag(record(a).isCustomized)" v-model="custom[a.attrId]" placeholder="自定义值 · 仅暂存，待核实" maxlength="255" @keydown.enter="commitCustom(a,$event)">
-          <div class="line" v-if="choices.product[a.attrId].length||custom[a.attrId]||filteredValues(a).length>(shown[a.attrId]||40)">
-            <button type="button" v-if="choices.product[a.attrId].length||custom[a.attrId]" @click="clearField(a)">清空</button>
-            <button type="button" v-if="filteredValues(a).length>(shown[a.attrId]||40)" @click="shown[a.attrId]=(shown[a.attrId]||40)+40">更多选项</button>
-          </div>
-          <small v-if="!a.values?.length">妙手未返回标准选项，暂不能匹配</small>
-          <details v-else-if="flag(a.isMultipleSelected)">
-            <summary>{{choices.product[a.attrId].length?'已选 '+choices.product[a.attrId].length+' 项':'请选择'}}<ChevronDown/></summary>
-            <div class="checks"><label v-for="v in pageValues(a)" :key="v.id" class="check"><input type="checkbox" v-model="choices.product[a.attrId]" :value="v.id"/>{{v.valueNameAlias||v.name}}</label></div>
-          </details>
-          <select v-else :aria-label="label(a)" :required="needed.has(a.attrId)" :value="choices.product[a.attrId][0]||''" @change="choices.product[a.attrId]=($event.target as HTMLSelectElement).value?[($event.target as HTMLSelectElement).value]:[]">
-            <option value="">请选择</option><option v-for="v in pageValues(a)" :key="v.id" :value="v.id">{{v.valueNameAlias||v.name}}</option>
-          </select>
-        </div>
+      <div class="grid attributes">
+        <ProductAttribute v-for="a in products" :key="a.attrId" :field="a" :example="attributeExample(a)"
+          :required="needed.has(a.attrId)" :ids="choices.product[a.attrId]||[]" :custom="custom[a.attrId]||[]"
+          @change="(ids,texts)=>changeAttribute(a.attrId,ids,texts)" @clear="clearField(a)"/>
       </div>
+      <small v-if="hasCustom" role="status">自定义属性仅可暂存，提交采集箱前需改用官方选项。</small>
     </section>
     <section v-if="revision || sales.length">
       <p v-if="certificates.length" role="alert">所选属性需要 {{certificates.length}} 项认证，暂不能确认配置。</p>
@@ -464,8 +447,8 @@ function save(){
   <footer>
     <span v-if="message" role="alert">{{message}}</span>
     <small v-else-if="!ready||warning||treeError">{{error||warning||treeError||(revision&&!selected.length?'请选择店铺':!category?'请选择末级类目':'等待妙手资料核对')}}</small>
-    <button type="button" :disabled="busy||loading" @click="stash">暂存配置</button>
-    <button class="primary" type="submit" :disabled="busy||reloading||treeBusy||!ready||loading||!!warning||!!treeError||staleTree"><Save/>{{busy?'保存中…':props.revision?'应用到本稿':'保存发布配置'}}</button>
+    <button type="button" :class="{primary:hasCustom}" :disabled="busy||loading" @click="stash">暂存配置</button>
+    <button v-if="!hasCustom" class="primary" type="submit" :disabled="busy||reloading||treeBusy||!ready||loading||!!warning||!!treeError||staleTree"><Save/>{{busy?'保存中…':props.revision?'应用到本稿':'保存发布配置'}}</button>
   </footer>
 </form>
 </template>
@@ -484,7 +467,7 @@ section{border-top:1px solid var(--line);display:grid;gap:15px;padding:20px 0;gr
 label,.tk-field,.axis{display:grid;align-content:start;gap:7px;min-width:0;overflow-wrap:anywhere}
 .axis{gap:10px}
 .pair{grid-template-columns:minmax(66px,1fr) 2fr;align-items:center}
-.tk :is(input:not([type=checkbox]),select,button,summary):not(:where(.picker *)){border:1px solid var(--line);border-radius:6px;min-height:36px;background:var(--cockpit-input);font:inherit;color:var(--cockpit-text);padding:7px 10px;min-width:0;transition:border-color .14s,background-color .14s}
+.tk :is(input:not([type=checkbox]),select,button,summary):not(:where(.picker *, .attr-field *)){border:1px solid var(--line);border-radius:6px;min-height:36px;background:var(--cockpit-input);font:inherit;color:var(--cockpit-text);padding:7px 10px;min-width:0;transition:border-color .14s,background-color .14s}
 .tk input:not([type=checkbox]),.tk select{width:100%;text-overflow:ellipsis}
 .tk :is(input,select,button,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .tk :is(button,summary):hover{border-color:var(--accent)}
@@ -496,7 +479,8 @@ small{font-size:12px;font-weight:400;color:var(--muted)}
 [role=alert],b{color:var(--danger,#c43f36)}
 summary{justify-content:space-between;list-style:none}
 details>*+*{margin-top:10px}
-.checks{max-height:180px;overflow:auto;display:grid;gap:8px}
+.attributes{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px}
+@container(min-width:1240px){.attributes{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .tk .line input[type=search]{flex:1}
 footer{border-top:1px solid var(--line);background:var(--panel)}
 @container(max-width:540px){.grid{grid-template-columns:minmax(0,1fr)}}

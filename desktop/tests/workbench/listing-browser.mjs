@@ -47,7 +47,12 @@ try{
         if(status==='slow')await new Promise(r=>window.resume=r)
         if(status==='超时'||status==='限流')return {ok:false,detail:status}
         const name='属性'+shop_ids.join('')
-        return success({categoryMetadata:{categorySaleAttrList:[],categoryProductAttrList:[{attrId:'1',name,valueIdAndRequiredCertificationIdsMap:{1:['C']},values:Array.from({length:88},(_,i)=>({id:String(i+1),name:'长选项'.repeat(35)+i}))}]}})
+        return success({categoryMetadata:{categorySaleAttrList:[],categoryProductAttrList:[
+          {attrId:'1',name,valueIdAndRequiredCertificationIdsMap:{1:['C']},values:Array.from({length:88},(_,i)=>({id:String(i+1),name:'长选项'.repeat(35)+i}))},
+          {attrId:'2',name:'วัสดุ',attributeNameAlias:'材质',isCustomized:true,isMultipleSelected:true,values:[{id:'7',name:'ฝ้าย',valueNameAlias:'棉'}]},
+          {attrId:'3',name:'วัสดุ',attributeNameAlias:'材质',isCustomized:true,values:[{id:'8',name:'丝绒'}]},
+          {attrId:'4',name:'季节',isCustomized:false,isMultipleSelected:true,values:[{id:'9',name:'夏'},{id:'10',name:'秋'}]}
+        ]}})
       },
       miaoshouTkWarehouses:async()=>{window.shopReads++;return success({shopWarehouseList:[]})},
       miaoshouTkBrands:async({next_page_token})=>success({brandList:[],nextPageToken:'T'})
@@ -71,10 +76,10 @@ try{
       window.vueApp.mount('#app')
     }
     window.shopReads=0
-    window.mountConfig=revision=>{
+    window.mountConfig=(revision,restore=false)=>{
       window.vueApp?.unmount()
       window.requests=[]
-      const draft=reactive({category_id:'pending',variants:[],attributes:{},logistics:{},price:'88',weight_g:180})
+      const draft=reactive(restore?structuredClone(window.savedConfig):{category_id:'pending',variants:[],attributes:{},logistics:{},price:'88',weight_g:180})
       window.vueApp=createApp(TK,{draft,categories,revision,onSave:()=>window.savedConfig=JSON.parse(JSON.stringify(draft))})
       window.vueApp.mount('#app')
     }
@@ -95,8 +100,10 @@ try{
  await trigger.click()
  await search.fill('男童T恤')
  await search.press('Enter')
- const common=page.getByLabel('属性',{exact:true})
- await common.selectOption('2')
+ const common=page.getByRole('combobox',{name:'属性',exact:true})
+ await common.click()
+ const options=page.getByRole('listbox').getByRole('option')
+ await options.nth(1).click()
  await page.getByText('保存发布配置').click()
  const saved=await page.evaluate(()=>window.savedConfig)
  assert.equal(saved.category_id,'20')
@@ -104,6 +111,40 @@ try{
  assert.equal(saved.attributes.miaoshou.productAttributes[0].attributeValues[0].valueId,'2')
  assert.equal(saved.attributes.miaoshou.collectBoxDetailShopList,undefined)
  assert.equal(await page.evaluate(()=>window.shopReads),0)
+ const fields=page.locator('.attr-field')
+ assert.equal(await fields.count(),4)
+ assert.equal(await fields.locator('input,select').count(),4)
+ await common.fill('非官方内容')
+ await common.press('Enter')
+ assert.equal(await options.count(),0)
+ await common.press('Escape')
+ const season=page.getByRole('combobox',{name:'季节'})
+ await season.click()
+ await page.getByRole('option',{name:'夏',exact:true}).click()
+ await page.getByRole('option',{name:'秋',exact:true}).click()
+ await season.fill('自定义季节')
+ await season.press('Enter')
+ await season.press('Escape')
+ const material=page.getByRole('combobox',{name:'材质'})
+ await material.first().fill('ฝ้าย')
+ await material.first().press('Enter')
+ for(const text of ['棉','新材质','新材质','另一种']){
+   await material.first().fill(text)
+   await material.first().press('Enter')
+ }
+ await material.first().press('Escape')
+ await material.last().fill('自定义一')
+ await material.last().press('Enter')
+ await material.last().fill('自定义二')
+ await material.last().press('Enter')
+ await page.getByText('暂存配置',{exact:true}).click()
+ const pending=await page.evaluate(()=>window.savedConfig.attributes.pending_tk)
+ assert.deepEqual(pending.choices.product,{'1':['2'],'2':['7'],'3':[],'4':['9','10']})
+ assert.deepEqual(pending.custom['2'],['新材质','另一种'])
+ assert.deepEqual(pending.custom['3'],['自定义二'])
+ await page.evaluate(()=>window.mountConfig(false,true))
+ await fields.getByText('自定义二',{exact:true}).waitFor()
+ assert.equal(await material.first().getAttribute('title'),'棉、新材质、另一种')
  await page.evaluate(()=>window.mountConfig(true))
  await page.getByLabel('店铺1').check()
  await trigger.click()
@@ -132,7 +173,7 @@ try{
  assert.ok(await withinViewport())
  await option('男童 T 恤').click()
  assert.match(await trigger.innerText(),/儿童时尚 \/ 男童服饰 \/ 上装 \/ 男童 T 恤/)
- const select=page.getByLabel('属性1',{exact:true})
+ const select=page.getByRole('combobox',{name:'属性1',exact:true})
  await select.waitFor()
  await trigger.click()
  assert.equal(await menu.getByRole('group').count(),4)
@@ -162,17 +203,16 @@ try{
  await search.press('Enter')
  await trigger.getByText('儿童时尚 / 女童服饰 / 女童 T 恤',{exact:true}).waitFor()
  assert.deepEqual(await page.evaluate(()=>window.requests),[20,5])
- assert.equal(await select.locator('option').count(),41)
- await page.getByText('更多选项').click()
- assert.equal(await select.locator('option').count(),81)
- await select.focus()
+ await select.click()
+ assert.equal(await options.count(),88)
  await page.keyboard.press('ArrowDown')
+ await page.keyboard.press('Enter')
  await page.getByText(/所选属性需要/).waitFor()
- await page.getByText('清空',{exact:true}).click()
+ await page.getByRole('button',{name:'清空属性1'}).click()
  await page.getByText(/所选属性需要/).waitFor({state:'hidden'})
  await page.getByText('撤销清空').click()
  await page.getByText(/所选属性需要/).waitFor()
- assert.equal(await select.inputValue(),'1')
+ assert.equal(await select.getAttribute('title'),'长选项'.repeat(35)+'0')
  await page.getByText('查找更多品牌').click()
  await page.getByText('更多',{exact:true}).click()
  await page.getByText('更多',{exact:true}).waitFor({state:'hidden'})
@@ -182,7 +222,7 @@ try{
  await page.waitForFunction(()=>!!window.resume)
  await page.evaluate(()=>window.mode='')
  await page.getByLabel('店铺1').uncheck()
- await page.getByLabel('属性2',{exact:true}).waitFor()
+ await page.getByRole('combobox',{name:'属性2',exact:true}).waitFor()
  await page.evaluate(()=>window.resume())
  for(const mode of ['超时','限流']){
   await page.evaluate(mode=>window.mode=mode,mode)

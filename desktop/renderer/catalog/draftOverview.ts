@@ -62,8 +62,8 @@ export function overview(d:Draft,events:DraftEvent[],failed:Set<string>,historyM
  if([...colors].some(c=>!skuImages.has(c)))issues.push('部分颜色缺少 SKU 图')
  const chart=draftChart(d)
  if(meta.size_chart_required&&!chart)issues.push('缺少尺码图')
- const reused=d.images.filter(i=>i.transform.fallback).length
- if(reused)warnings.push(reused+' 张图片自动复用，需核对用途')
+ // 模板缺少某个颜色图时，组合引擎会复用同套系中已就绪的成品图。
+ // 复用是已支持的发布策略，不应再把发布稿标成“待核对”或阻断选店。
  if(d.images.some(i=>failed.has(i.asset_id))||d.product_detail?.asset_ids?.some(id=>failed.has(id))||chart&&failed.has(chart))warnings.push('图片加载失败，请重试')
  if(meta.version===2&&!(Date.parse(String(meta.fetched_at))>Date.now()-86400000))warnings.push('类目及属性资料需重新核对')
  if(historyMissing)warnings.push('投店记录未完整加载')

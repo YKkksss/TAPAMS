@@ -290,7 +290,20 @@ function switchSource(source:SourceKind){sourceTab.value=source}
 async function openTemuSearch(){
   if(!temuBrowserKey.value){temuFeedback.value='请先在设置中绑定妙手浏览器。';return}
   const result=await window.pod.miaoshouBrowser('openTemu',{key:temuBrowserKey.value,keyword:temuKeyword.value})
-  temuFeedback.value=result.ok?'Temu 搜索页已打开，请按商品逐个点击妙手插件采集。':(result.error||'无法打开 Temu 页面。')
+  temuFeedback.value=result.ok?'Temu 搜索页已打开，请按商品逐个点击妙手插件采集。':temuError(result,'打开 Temu 页面失败')
+}
+function temuError(result: {error?: string; detail?: string; code?: string}, fallback: string): string {
+  if (result.detail) return result.detail
+  const messages: Record<string, string> = {
+    MIAOSHOU_NOT_CONFIGURED: '妙手 AppKey 或 AppSecret 未配置，请到设置中完成配置。',
+    MIAOSHOU_UNAVAILABLE: '妙手公共采集箱接口暂不可用，请检查妙手授权、签名和网络。',
+    UPSTREAM_UNAVAILABLE: '读取妙手公共采集箱失败：服务器未取得外部接口结果。',
+    SESSION_EXPIRED: '登录会话已过期，请重新登录后再获取公共采集箱数据。',
+    FORBIDDEN: '当前账号没有读取妙手公共采集箱的权限。',
+  }
+  if (result.code && messages[result.code]) return messages[result.code]
+  if (result.error && result.error !== 'offline') return result.error
+  return `${fallback}：网络请求超时或服务器未响应，请检查服务连接后重试。`
 }
 async function startTemuRun(){
   if(temuBusy.value)return
@@ -349,7 +362,7 @@ async function syncTemuCollection(){
       if(updated.ok)temuRun.value=updated.value as {id:string;state:string}
     }
     await loadTemu();temuFeedback.value=`已从公共采集箱核对 ${saved} 条新增商品，跳过 ${skipped} 条已采集记录（只读）。`
-  }catch(error){temuFeedback.value=error instanceof Error?error.message:'读取公共采集箱失败。'}finally{temuBusy.value=false}
+  }catch(error){temuFeedback.value=error instanceof Error?error.message:'获取公共采集箱数据失败。'}finally{temuBusy.value=false}
 }
 onMounted(()=>{void loadCollection();void loadTemu()})
 onUnmounted(()=>{disposed=true;clearTimeout(timer);if(temuAutomationTimer)clearInterval(temuAutomationTimer)})
@@ -367,7 +380,7 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer);if(temuAutomationTimer)clearI
     </div>
     <section v-if="sourceTab==='temu'" class="temu-panel" aria-labelledby="temu-title">
       <div class="temu-panel-head"><div><h2 id="temu-title">Temu 妙手采集</h2><p>在绑定的独立 Chrome 中自动搜索商品、点击妙手插件并等待回执；完成后由服务器只读回收公共采集箱。</p></div><span class="temu-count">{{temuTotal}} 条已入库</span></div>
-      <div class="temu-controls"><label class="temu-keyword-field">关键词<input v-model="temuKeyword" placeholder="短袖、卫衣" /></label><label class="temu-browser-field">浏览器<select v-model="temuBrowserKey"><option value="">选择妙手浏览器</option><option v-for="browser in temuBrowsers" :key="browser.key" :value="browser.key">{{browser.name}}</option></select></label><div class="temu-actions"><button class="primary" :disabled="temuBusy||['starting','running'].includes(temuAutomationJob?.state||'')" @click="startTemuRun"><RefreshCw/>{{temuBusy?'启动中…':'自动采集 Temu'}}</button><button v-if="['starting','running'].includes(temuAutomationJob?.state||'')" class="temu-secondary" @click="stopTemuRun">停止自动采集</button><button class="temu-secondary" :disabled="temuBusy" @click="openTemuSearch"><RefreshCw/>打开 Temu</button><button class="primary" :disabled="temuBusy||['starting','running'].includes(temuAutomationJob?.state||'')" @click="syncTemuCollection"><RefreshCw/>{{temuBusy?'核对中…':'回收公共采集箱'}}</button></div></div>
+      <div class="temu-controls"><label class="temu-keyword-field">关键词<input v-model="temuKeyword" placeholder="短袖、卫衣" /></label><label class="temu-browser-field">浏览器<select v-model="temuBrowserKey"><option value="">选择妙手浏览器</option><option v-for="browser in temuBrowsers" :key="browser.key" :value="browser.key">{{browser.name}}</option></select></label><div class="temu-actions"><button class="primary" :disabled="temuBusy||['starting','running'].includes(temuAutomationJob?.state||'')" @click="startTemuRun"><RefreshCw/>{{temuBusy?'启动中…':'自动采集 Temu'}}</button><button v-if="['starting','running'].includes(temuAutomationJob?.state||'')" class="temu-secondary" @click="stopTemuRun">停止自动采集</button><button class="primary" :disabled="temuBusy||['starting','running'].includes(temuAutomationJob?.state||'')" @click="syncTemuCollection"><RefreshCw/>{{temuBusy?'核对中…':'获取公共采集箱数据'}}</button><button class="temu-secondary" :disabled="temuBusy" @click="openTemuSearch"><RefreshCw/>打开 Temu</button></div></div>
       <p v-if="temuFeedback" class="temu-feedback" role="status">{{temuFeedback}}</p>
       <section class="selection-panel temu-selection-panel" aria-labelledby="temu-selection-title">
         <div class="section-head">

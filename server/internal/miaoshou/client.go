@@ -483,13 +483,13 @@ func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, o
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return ErrUnavailable
+		return fmt.Errorf("%w: 请求参数编码失败", ErrUnavailable)
 	}
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	signature := sign(c.AppSecret, apiPath, timestamp, c.AppKey, body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+apiPath, bytes.NewReader(body))
 	if err != nil {
-		return ErrUnavailable
+		return fmt.Errorf("%w: 创建请求失败", ErrUnavailable)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-app-key", c.AppKey)
@@ -497,18 +497,27 @@ func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, o
 	req.Header.Set("x-sign", signature)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return ErrUnavailable
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: 请求超时", ErrUnavailable)
+		}
+		return fmt.Errorf("%w: 网络连接失败", ErrUnavailable)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 429 {
-		return errors.New("妙手拒绝请求")
+	if err != nil {
+		return fmt.Errorf("%w: 读取妙手响应失败", ErrUnavailable)
 	}
-	if err != nil || resp.StatusCode != http.StatusOK {
-		return ErrUnavailable
+	if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 429 {
+		return fmt.Errorf("%w: 妙手接口拒绝请求（HTTP %d，凭据或权限可能失效）", ErrUnavailable, resp.StatusCode)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return fmt.Errorf("%w: 妙手接口请求频率受限（HTTP 429）", ErrUnavailable)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%w: 妙手接口返回 HTTP %d", ErrUnavailable, resp.StatusCode)
 	}
 	if err := json.Unmarshal(data, output); err != nil {
-		return ErrUnavailable
+		return fmt.Errorf("%w: 妙手响应格式无效", ErrUnavailable)
 	}
 	var envelope struct {
 		Result string `json:"result"`
@@ -516,12 +525,26 @@ func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, o
 		Reason string `json:"reason"`
 	}
 	if err := json.Unmarshal(data, &envelope); err != nil {
-		return ErrUnavailable
+		return fmt.Errorf("%w: 妙手响应格式无效", ErrUnavailable)
 	}
 	if !success(envelope.Result, envelope.Code) {
-		return fmt.Errorf("妙手接口返回错误: %s", safeCode(first(envelope.Code, envelope.Reason)))
+		return fmt.Errorf("%w: 妙手接口返回业务错误（%s）", ErrUnavailable, safeCode(first(envelope.Code, envelope.Reason)))
 	}
 	return nil
+}
+
+// UnavailableDetail 返回妙手接口不可用错误中不包含凭据的具体原因。
+// 仅返回客户端主动生成的安全文本，避免把第三方响应原文透传到前端。
+func UnavailableDetail(err error) string {
+	if err == nil || !errors.Is(err, ErrUnavailable) {
+		return ""
+	}
+	detail := strings.TrimSpace(strings.TrimPrefix(err.Error(), ErrUnavailable.Error()))
+	detail = strings.TrimSpace(strings.TrimLeft(detail, ":："))
+	if len(detail) > 180 {
+		return detail[:180]
+	}
+	return detail
 }
 
 func sign(secret, path, timestamp, key string, body []byte) string {

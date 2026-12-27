@@ -337,7 +337,11 @@ func temuHandler(service *identity.Service, assetService *assets.Service, op str
 		case errors.Is(err, ErrMiaoshouNotConfigured):
 			fail(c, 409, "MIAOSHOU_NOT_CONFIGURED", "请先配置妙手 AppKey 和 AppSecret", "settings")
 		case errors.Is(err, miaoshou.ErrUnavailable):
-			fail(c, 503, "MIAOSHOU_UNAVAILABLE", "妙手公共采集箱接口暂不可用，请稍后重试", "wait")
+			message := "妙手公共采集箱接口暂不可用，请稍后重试"
+			if detail := miaoshou.UnavailableDetail(err); detail != "" {
+				message += "：" + detail
+			}
+			fail(c, 503, "MIAOSHOU_UNAVAILABLE", message, "wait")
 		case errors.Is(err, pgx.ErrNoRows):
 			fail(c, 404, "NOT_FOUND", "Temu 采集记录不存在", "correct")
 		default:

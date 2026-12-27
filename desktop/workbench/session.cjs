@@ -690,8 +690,17 @@ function createSession({origin, version, store, accountStore, deviceKey = random
           : (['integrity','unsupported_format','invalid_file','size_limit','transfer','offline','denied','expired','busy'].includes(error?.code || error?.message)
             ? (error.code || error.message)
             : 'offline');
+        const detail = error instanceof Failure
+          ? error.detail
+          : error?.name === 'TimeoutError'
+            ? '请求超时：服务器或外部平台未在规定时间内返回结果。'
+            : error?.name === 'AbortError'
+              ? '请求被中止：请检查服务器连接后重试。'
+              : error?.message
+                ? `网络请求失败：${String(error.message).slice(0, 180)}`
+                : '网络请求失败：未收到服务器响应。';
         return {ok:false,error:error instanceof Failure ? error.message : (safeCode || 'offline'),
-          ...(error?.detail ? {detail:error.detail} : {}),
+          ...(detail ? {detail} : {}),
           ...(safeCode ? {code:safeCode} : {})};
       });
     return queue;

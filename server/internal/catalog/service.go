@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"tapams/server/internal/db"
@@ -51,6 +52,13 @@ type StyleWrite struct {
 	Attributes      json.RawMessage `json:"attributes"`
 	SchemaVersion   string          `json:"schema_version"`
 	Variants        []VariantInput  `json:"variants"`
+}
+
+// CopyInput 是从已有商品复制新商品时需要用户确认的字段。其余内部 ID 由服务端生成。
+type CopyInput struct {
+	StyleCode     string `json:"style_code"`
+	Name          string `json:"name"`
+	CopyTemplates *bool  `json:"copy_templates,omitempty"`
 }
 
 // ProductMaterialWrite 是商品素材登记的最小写入模型。
@@ -264,6 +272,247 @@ func (s *Service) GetStyle(ctx context.Context, sc *identity.Scope, id uuid.UUID
 		return Style{}, e
 	}
 	return styleOutput(ctx, sc.Queries(), row)
+}
+
+// CopyStyle 在同一事务内复制商品基础资料、规格、素材方案和当前模板。
+// 图片资产继续复用原引用，但所有商品、版本、模板和方案记录都生成新 ID。
+func (s *Service) CopyStyle(ctx context.Context, sc *identity.Scope, sourceID uuid.UUID, in CopyInput) (Style, error) {
+	if sourceID == uuid.Nil {
+		return Style{}, ErrInvalid
+	}
+	org := pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}
+	source, err := sc.Queries().CatalogLockStyle(ctx, org, pgtype.UUID{Bytes: sourceID, Valid: true})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Style{}, ErrMissing
+	}
+	if err != nil {
+		return Style{}, err
+	}
+	if source.ArchivedAt.Valid {
+		return Style{}, ErrConflict
+	}
+	latest, err := sc.Queries().CatalogGetLatestStyleVersion(ctx, org, source.ID)
+	if err != nil {
+		return Style{}, err
+	}
+	variants, err := sc.Queries().CatalogListVariants(ctx, org, source.ID, false)
+	if err != nil {
+		return Style{}, err
+	}
+	styleCode := strings.TrimSpace(in.StyleCode)
+	name := strings.TrimSpace(in.Name)
+	if styleCode == "" || name == "" {
+		return Style{}, ErrInvalid
+	}
+	if exists, e := sc.Queries().CatalogStyleCodeExists(ctx, org, styleCode); e != nil {
+		return Style{}, e
+	} else if exists {
+		return Style{}, ErrConflict
+	}
+
+	copyTemplates := in.CopyTemplates == nil || *in.CopyTemplates
+	templates := make([]Template, 0)
+	if copyTemplates {
+		templates, err = s.ListTemplates(ctx, sc, sourceID)
+		if err != nil {
+			return Style{}, err
+		}
+	}
+	attrs, err := cloneStyleAttributes(latest.Attributes, copyTemplates)
+	if err != nil {
+		return Style{}, err
+	}
+	logistics, err := cloneStyleLogistics(latest.Logistics)
+	if err != nil {
+		return Style{}, err
+	}
+	styleInput := StyleWrite{
+		StyleCode: styleCode, Name: name, Platform: latest.Platform, Site: latest.Site,
+		CategoryID: latest.CategoryID, Price: numericString(latest.Price), Currency: latest.Currency,
+		WeightG: latest.WeightG, Logistics: logistics, Attributes: attrs,
+		SchemaVersion: latest.SchemaVersion, Variants: make([]VariantInput, 0, len(variants)),
+	}
+	for _, variant := range variants {
+		styleInput.Variants = append(styleInput.Variants, VariantInput{ColorCode: variant.ColorCode, ColorLabel: variant.ColorLabel, SizeCode: variant.SizeCode, SizeLabel: variant.SizeLabel})
+	}
+	if err := validateStyle(styleInput); err != nil {
+		return Style{}, err
+	}
+
+	newStyleID := uuid.New()
+	newStyle, err := sc.Queries().CatalogCreateStyle(ctx, db.AppStyle{ID: pgtype.UUID{Bytes: newStyleID, Valid: true}, OrgID: org, StyleCode: styleCode, Name: name})
+	if err != nil {
+		if isUniqueViolation(err) {
+			return Style{}, ErrConflict
+		}
+		return Style{}, err
+	}
+	templateVersions := map[string]string{}
+	for _, template := range templates {
+		copy, e := s.CreateTemplate(ctx, sc, newStyleID, TemplateWrite{
+			SetKey: template.SetKey, Name: template.Name, LayoutSchema: template.LayoutSchema,
+			Slots: templateSlotsInput(template.Slots),
+		})
+		if e != nil {
+			if isUniqueViolation(e) {
+				return Style{}, ErrConflict
+			}
+			return Style{}, e
+		}
+		templateVersions[template.VersionID.String()] = copy.VersionID.String()
+	}
+	attrs, err = remapTemplatePriceRules(attrs, templateVersions)
+	if err != nil {
+		return Style{}, err
+	}
+	version, err := sc.Queries().CatalogCreateStyleVersion(ctx, db.AppStyleVersion{
+		ID: pgtype.UUID{Bytes: uuid.New(), Valid: true}, OrgID: org, StyleID: newStyle.ID, VersionNo: 1,
+		Platform: styleInput.Platform, Site: styleInput.Site, CategoryID: styleInput.CategoryID,
+		Price: parseNumeric(styleInput.Price), Currency: styleInput.Currency, WeightG: styleInput.WeightG,
+		Logistics: logistics, Attributes: attrs, SchemaVersion: styleInput.SchemaVersion,
+	})
+	if err != nil {
+		return Style{}, err
+	}
+	_ = version
+	for _, variant := range styleInput.Variants {
+		if _, err = sc.Queries().CatalogCreateVariant(ctx, db.AppVariant{
+			ID: pgtype.UUID{Bytes: uuid.New(), Valid: true}, OrgID: org, StyleID: newStyle.ID,
+			ColorCode: strings.TrimSpace(variant.ColorCode), ColorLabel: strings.TrimSpace(variant.ColorLabel),
+			SizeCode: strings.TrimSpace(variant.SizeCode), SizeLabel: strings.TrimSpace(variant.SizeLabel),
+			GarmentCode: styleCode + "+" + strings.TrimSpace(variant.ColorCode) + "+" + strings.TrimSpace(variant.SizeCode),
+		}); err != nil {
+			if isUniqueViolation(err) {
+				return Style{}, ErrConflict
+			}
+			return Style{}, err
+		}
+	}
+	changes, _ := json.Marshal(map[string]any{"source_style_id": sourceID, "new_style_id": newStyleID, "copy_templates": copyTemplates})
+	if err := sc.Audit(ctx, "catalog.style.copy", "style", newStyleID, changes); err != nil {
+		return Style{}, err
+	}
+	return styleOutput(ctx, sc.Queries(), newStyle)
+}
+
+func templateSlotsInput(slots []Slot) []SlotInput {
+	result := make([]SlotInput, 0, len(slots))
+	for _, slot := range slots {
+		var color *string
+		if slot.ColorCode != "" {
+			value := slot.ColorCode
+			color = &value
+		}
+		result = append(result, SlotInput{SlotKey: slot.SlotKey, Kind: slot.Kind, ColorCode: color, SortNo: slot.SortNo, BaseAssetID: slot.BaseAssetID, Regions: slot.Regions})
+	}
+	return result
+}
+
+func cloneStyleAttributes(raw json.RawMessage, copyTemplates bool) (json.RawMessage, error) {
+	attrs := map[string]json.RawMessage{}
+	if len(raw) > 0 && json.Unmarshal(raw, &attrs) != nil {
+		return nil, ErrInvalid
+	}
+	// 妙手店铺、仓库、品牌和待提交状态都属于外部身份，复制后必须重新核对，不能沿用原商品。
+	delete(attrs, "miaoshou")
+	delete(attrs, "miaoshou_metadata")
+	delete(attrs, "pending_tk")
+	if !copyTemplates {
+		delete(attrs, "template_prices")
+	}
+	var schemes []PrintRegionSchemeWrite
+	if value, ok := attrs["print_region_schemes"]; ok {
+		if json.Unmarshal(value, &schemes) != nil {
+			return nil, ErrInvalid
+		}
+		mapping := make(map[string]string, len(schemes))
+		for index := range schemes {
+			old := strings.TrimSpace(schemes[index].ID)
+			fresh := uuid.NewString()
+			if old != "" {
+				mapping[old] = fresh
+			}
+			schemes[index].ID = fresh
+		}
+		encoded, err := json.Marshal(schemes)
+		if err != nil {
+			return nil, err
+		}
+		attrs["print_region_schemes"] = encoded
+		if value, ok := attrs["product_materials"]; ok && len(mapping) > 0 {
+			var materials []ProductMaterialWrite
+			if json.Unmarshal(value, &materials) != nil {
+				return nil, ErrInvalid
+			}
+			for index := range materials {
+				if materials[index].RegionSchemeID == nil {
+					continue
+				}
+				if fresh, ok := mapping[strings.TrimSpace(*materials[index].RegionSchemeID)]; ok {
+					*materials[index].RegionSchemeID = fresh
+				}
+			}
+			encoded, err = json.Marshal(materials)
+			if err != nil {
+				return nil, err
+			}
+			attrs["product_materials"] = encoded
+		}
+	}
+	return json.Marshal(attrs)
+}
+
+func cloneStyleLogistics(raw json.RawMessage) (json.RawMessage, error) {
+	logistics := map[string]json.RawMessage{}
+	if len(raw) > 0 && json.Unmarshal(raw, &logistics) != nil {
+		return nil, ErrInvalid
+	}
+	// 仓库归属跟随店铺配置，不应把源商品的妙手仓库 ID 带到新商品。
+	delete(logistics, "tk_warehouses")
+	return json.Marshal(logistics)
+}
+
+func remapTemplatePriceRules(raw json.RawMessage, versions map[string]string) (json.RawMessage, error) {
+	if len(versions) == 0 {
+		attrs := map[string]json.RawMessage{}
+		if len(raw) == 0 {
+			return raw, nil
+		}
+		if json.Unmarshal(raw, &attrs) != nil {
+			return nil, ErrInvalid
+		}
+		delete(attrs, "template_prices")
+		return json.Marshal(attrs)
+	}
+	attrs := map[string]json.RawMessage{}
+	if json.Unmarshal(raw, &attrs) != nil {
+		return nil, ErrInvalid
+	}
+	value, ok := attrs["template_prices"]
+	if !ok {
+		return raw, nil
+	}
+	prices := map[string]json.RawMessage{}
+	if json.Unmarshal(value, &prices) != nil {
+		return nil, ErrInvalid
+	}
+	remapped := make(map[string]json.RawMessage, len(prices))
+	for old, rule := range prices {
+		if fresh, ok := versions[old]; ok {
+			remapped[fresh] = rule
+		}
+	}
+	encoded, err := json.Marshal(remapped)
+	if err != nil {
+		return nil, err
+	}
+	attrs["template_prices"] = encoded
+	return json.Marshal(attrs)
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
 func (s *Service) CreateStyle(ctx context.Context, sc *identity.Scope, in StyleWrite) (Style, error) {

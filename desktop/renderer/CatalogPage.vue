@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {defineAsyncComponent,computed,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
-import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload,FileText,Ruler,ChevronDown,Copy} from '@lucide/vue'
+import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload,FileText,Ruler,ChevronDown,Copy,MoreHorizontal} from '@lucide/vue'
 import TkPublish from './catalog/TkPublish.vue'
 import {record} from './catalog/tk'
 import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
@@ -106,6 +106,7 @@ const copying = ref(false)
 const copySource = ref<ProductRecord | null>(null)
 const copyError = ref('')
 const copyForm = reactive({style_code: '', name: '', copy_templates: true})
+const productActionMenuId = ref<string | null>(null)
 const templateErrors = ref<CatalogFieldError[]>([])
 const templateMessage = ref('')
 const canReloadTemplate = ref(false)
@@ -1479,6 +1480,7 @@ function variantGeneralErrors(): CatalogFieldError[] {
 
 function chooseProduct(key: string): void {
   if(remoteSyncing.value)return
+  productActionMenuId.value = null
   bulkColors.value=bulkSizes.value=''
   if (materialUploading.value) {
     productMessage.value = '当前还有商品素材正在上传，请完成后再切换商品。'
@@ -1514,15 +1516,19 @@ function nextCopyStyleCode(source: ProductRecord): string {
   return candidate
 }
 
-function openCopyDialog(): void {
-  const source = productRecord.value
-  if (!source || isNew.value || remoteSyncing.value) return
+function openCopyDialog(source = productRecord.value): void {
+  if (!source || remoteSyncing.value) return
+  productActionMenuId.value = null
   copySource.value = source
   copyForm.style_code = nextCopyStyleCode(source)
   copyForm.name = `${source.name}（复制）`
   copyForm.copy_templates = true
   copyError.value = ''
   copyDialogOpen.value = true
+}
+
+function toggleProductActionMenu(id: string): void {
+  productActionMenuId.value = productActionMenuId.value === id ? null : id
 }
 
 function closeCopyDialog(): void {
@@ -2208,20 +2214,30 @@ function variantDraftSummary(): string {
           <span>暂无已保存商品</span>
           <small>填写右侧表单并保存后，商品会显示在这里</small>
         </div>
-        <button
+        <div
           v-for="item in products.filter(p=>(p.style_code+p.name).toLowerCase().includes(styleSearch.trim().toLowerCase()))"
           :key="item.id"
-          type="button"
-          class="product-item"
-          :aria-pressed="state.selected_key===item.id"
-          @click="chooseProduct(item.id)"
+          class="product-row"
         >
-          <span class="item-icon"><PackageOpen/></span>
-          <span class="item-copy">
-            <strong>{{ item.style_code }} · {{ item.name }}</strong>
-            <small>{{item.templates.length?'可组合 · '+item.templates.length+' 个模板套系':'待配模板'}} · {{record(item.attributes.miaoshou_metadata).path||'待配类目'}}</small>
-          </span>
-        </button>
+          <button
+            type="button"
+            class="product-item"
+            :aria-pressed="state.selected_key===item.id"
+            @click="chooseProduct(item.id)"
+          >
+            <span class="item-icon"><PackageOpen/></span>
+            <span class="item-copy">
+              <strong>{{ item.style_code }} · {{ item.name }}</strong>
+              <small>{{item.templates.length?'可组合 · '+item.templates.length+' 个模板套系':'待配模板'}} · {{record(item.attributes.miaoshou_metadata).path||'待配类目'}}</small>
+            </span>
+          </button>
+          <div class="product-actions">
+            <button type="button" class="icon-button" title="商品操作" aria-label="打开商品操作菜单" :aria-expanded="productActionMenuId===item.id" @click.stop="toggleProductActionMenu(item.id)"><MoreHorizontal :size="18"/></button>
+            <div v-if="productActionMenuId===item.id" class="product-action-menu" role="menu">
+              <button type="button" role="menuitem" @click.stop="openCopyDialog(item)"><Copy :size="15"/>复制为新商品</button>
+            </div>
+          </div>
+        </div>
       </aside>
 
       <div class="catalog-main">
@@ -2240,7 +2256,7 @@ function variantDraftSummary(): string {
           <div class="editor-head">
             <h2>{{ isNew ? '新建商品' : `编辑商品 · ${draft.style_code || '未命名'}` }}</h2>
             <div class="editor-head-meta">
-              <button v-if="productRecord" type="button" class="secondary" :disabled="remoteSyncing" @click="openCopyDialog"><Copy :size="15"/>复制为新商品</button>
+              <button v-if="productRecord" type="button" class="secondary" :disabled="remoteSyncing" @click="openCopyDialog()"><Copy :size="15"/>复制为新商品</button>
               <small v-if="productRecord">草稿已自动保存在当前会话；上次保存 {{ productRecord.updated_at.slice(0,19).replace('T',' ') }}</small>
               <small v-else>新草稿会先本地校验，再尝试写入服务器商品库</small>
             </div>
@@ -2970,7 +2986,7 @@ function variantDraftSummary(): string {
           <label><span>商品名称 <b>*</b></span><input v-model="copyForm.name" autocomplete="off" /></label>
           <label class="check copy-template-check"><input v-model="copyForm.copy_templates" type="checkbox" />复制当前图片与模板套系</label>
         </div>
-        <p class="material-dialog-help">会复制基础资料、规格、商品素材登记、可印区域和模板布局，并生成新的商品、版本、模板及方案编号。发布记录、店铺状态和任务记录不会复制。</p>
+        <p class="material-dialog-help">会复制基础资料、规格、商品素材登记、可印区域和模板布局，并生成新的商品、版本、模板及方案编号。妙手店铺、仓库、品牌等平台配置需重新核对；发布记录、店铺状态和任务记录不会复制。</p>
         <p v-if="copyError" class="field-error" role="alert">{{ copyError }}</p>
       </div>
       <footer class="material-dialog-actions">
@@ -3108,6 +3124,14 @@ function variantDraftSummary(): string {
 .item-copy strong,.item-copy small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .item-copy small {color:var(--muted);font-weight:400}
 .new-item {border-style:dashed}
+.product-row {position:relative;display:flex;align-items:stretch;gap:6px;min-width:0}
+.product-row .product-item {flex:1;min-width:0}
+.product-actions {position:relative;display:flex;align-items:center}
+.product-actions>.icon-button {height:100%;min-width:34px;padding:7px;color:var(--muted);background:var(--panel)}
+.product-actions>.icon-button:hover {color:var(--accent);border-color:var(--accent)}
+.product-action-menu {position:absolute;z-index:20;top:calc(100% + 4px);right:0;min-width:150px;padding:5px;border:1px solid var(--line);border-radius:7px;background:var(--panel);box-shadow:0 12px 28px rgba(0,0,0,.25)}
+.product-action-menu button {display:flex;align-items:center;gap:7px;width:100%;padding:8px 9px;border:0;background:transparent;text-align:left;white-space:nowrap}
+.product-action-menu button:hover {color:var(--accent);background:var(--soft)}
 .catalog-main {min-width:0}
 .editor-head {justify-content:space-between;align-items:baseline;margin-bottom:12px}
 .editor-head h2 {margin:0;font-size:18px}

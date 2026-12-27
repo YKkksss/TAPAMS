@@ -25,6 +25,7 @@ func decodeStyleWrite(c *gin.Context, in *catalog.StyleWrite) error {
 func registerCatalog(r *gin.Engine, auth *identity.Service, service *catalog.Service) {
 	r.GET("/api/v1/styles", catalogHandler(auth, service, "listStyles"))
 	r.POST("/api/v1/styles", catalogHandler(auth, service, "createStyle"))
+	r.POST("/api/v1/styles/:id/copy", catalogHandler(auth, service, "copyStyle"))
 	r.PUT("/api/v1/styles/:id", catalogHandler(auth, service, "updateStyle"))
 	r.PATCH("/api/v1/styles/:id/materials", catalogHandler(auth, service, "updateMaterials"))
 	r.GET("/api/v1/styles/:id", catalogHandler(auth, service, "getStyle"))
@@ -50,7 +51,7 @@ func catalogHandler(auth *identity.Service, service *catalog.Service, op string)
 		var output any
 		err := auth.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), map[string]string{
 			"listStyles": "listCatalog", "getStyle": "listCatalog", "listTemplates": "listCatalog", "getTemplate": "listCatalog",
-			"createStyle": "manageCatalog", "updateStyle": "manageCatalog", "updateMaterials": "manageCatalog", "createTemplate": "manageCatalog", "saveTemplate": "manageCatalog", "freezeTemplate": "manageCatalog", "unfreezeTemplate": "manageCatalog", "archiveStyle": "manageCatalog", "archiveTemplate": "manageCatalog",
+			"createStyle": "manageCatalog", "copyStyle": "manageCatalog", "updateStyle": "manageCatalog", "updateMaterials": "manageCatalog", "createTemplate": "manageCatalog", "saveTemplate": "manageCatalog", "freezeTemplate": "manageCatalog", "unfreezeTemplate": "manageCatalog", "archiveStyle": "manageCatalog", "archiveTemplate": "manageCatalog",
 		}[op], func(sc *identity.Scope) error {
 			switch op {
 			case "listStyles":
@@ -71,6 +72,17 @@ func catalogHandler(auth *identity.Service, service *catalog.Service, op string)
 				}
 				var e error
 				output, e = service.CreateStyle(ctx, sc, in)
+				return e
+			case "copyStyle":
+				id, e := uuid.Parse(c.Param("id"))
+				if e != nil || id == uuid.Nil {
+					return identity.ErrInput
+				}
+				var in catalog.CopyInput
+				if decodeLimitedJSON(c, &in, 64<<10) != nil {
+					return identity.ErrInput
+				}
+				output, e = service.CopyStyle(ctx, sc, id, in)
 				return e
 			case "updateStyle":
 				id, e := uuid.Parse(c.Param("id"))

@@ -5074,6 +5074,56 @@
         }
       }
     },
+    "/styles/{id}/copy": {
+      "post": {
+        "tags": [
+          "商品库与视觉模板"
+        ],
+        "summary": "复制商品为新款式",
+        "description": "复制商品基础资料、有效规格、素材登记和可选模板布局，生成独立的新商品。发布记录、店铺状态和任务记录不会复制。 操作身份：运营。",
+        "operationId": "copyStyle",
+        "x-actor": "运营",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/Key"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StyleCopyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已复制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Style"
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/Error400"},
+          "401": {"$ref": "#/components/responses/Error401"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "404": {"$ref": "#/components/responses/Error404"},
+          "409": {"$ref": "#/components/responses/Error409"},
+          "422": {"$ref": "#/components/responses/Error422"},
+          "429": {"$ref": "#/components/responses/Error429"},
+          "503": {"$ref": "#/components/responses/Error503"},
+          "default": {"$ref": "#/components/responses/Errordefault"}
+        }
+      }
+    },
     "/styles/{id}/materials": {
       "patch": {
         "tags": [
@@ -11814,6 +11864,31 @@
           "garment_code": {
             "type": "string",
             "minLength": 1
+          }
+        }
+      },
+      "StyleCopyInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "style_code",
+          "name"
+        ],
+        "properties": {
+          "style_code": {
+            "type": "string",
+            "minLength": 1,
+            "description": "新商品款号，由用户确认且必须在当前组织内唯一",
+            "pattern": "^[^+@\\s]+$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "copy_templates": {
+            "type": "boolean",
+            "default": true,
+            "description": "是否复制当前图片与模板套系"
           }
         }
       },

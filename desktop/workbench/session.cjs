@@ -391,7 +391,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       const params = input?.params && typeof input.params === 'object' && !Array.isArray(input.params) ? input.params : {};
       const op = input.action;
       if (['listStyles','getStyle','listTemplates','getTemplate'].includes(op) && !current.user.permissions.includes('listCatalog')) throw new Failure('denied');
-      if (['createStyle','updateStyle','saveMaterials','createTemplate','saveTemplate','freezeTemplate','unfreezeTemplate','archiveStyle','archiveTemplate','importTemplateAssets'].includes(op) && !current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
+      if (['createStyle','copyStyle','updateStyle','saveMaterials','createTemplate','saveTemplate','freezeTemplate','unfreezeTemplate','archiveStyle','archiveTemplate','importTemplateAssets'].includes(op) && !current.user.permissions.includes('manageCatalog')) throw new Failure('denied');
       if (op === 'importTemplateAssets') {
         check(valid(params.style_id));
         check(params.style_code === undefined || valid(params.style_code));
@@ -491,6 +491,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       let requestPath;
       if (op === 'listStyles') requestPath = '/styles?keyword=' + encodeURIComponent(typeof params.keyword === 'string' ? params.keyword : '') + '&include_archived=' + (params.include_archived === true ? 'true' : 'false');
       else if (op === 'createStyle') requestPath = '/styles';
+      else if (op === 'copyStyle') { check(valid(params.id)); requestPath = '/styles/' + encodeURIComponent(params.id) + '/copy'; }
       else if (op === 'getStyle' || op === 'updateStyle' || op === 'saveMaterials' || op === 'archiveStyle' || op === 'listTemplates') {
         check(valid(params.id));
         requestPath = '/styles/' + encodeURIComponent(params.id)
@@ -499,12 +500,12 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       else if (op === 'createTemplate') { check(valid(params.style_id)); requestPath = '/styles/' + encodeURIComponent(params.style_id) + '/templates'; }
       else if (op === 'getTemplate' || op === 'saveTemplate' || op === 'freezeTemplate' || op === 'unfreezeTemplate' || op === 'archiveTemplate') { check(valid(params.id)); requestPath = '/templates/' + encodeURIComponent(params.id) + (op === 'freezeTemplate' ? '/freeze' : op === 'unfreezeTemplate' ? '/unfreeze' : ''); }
       else throw new Failure('invalid');
-      const method = ['createStyle','createTemplate','freezeTemplate','unfreezeTemplate'].includes(op) ? 'POST' : ['updateStyle','saveTemplate'].includes(op) ? 'PUT' : op === 'saveMaterials' ? 'PATCH' : ['archiveStyle','archiveTemplate'].includes(op) ? 'DELETE' : 'GET';
+      const method = ['createStyle','copyStyle','createTemplate','freezeTemplate','unfreezeTemplate'].includes(op) ? 'POST' : ['updateStyle','saveTemplate'].includes(op) ? 'PUT' : op === 'saveMaterials' ? 'PATCH' : ['archiveStyle','archiveTemplate'].includes(op) ? 'DELETE' : 'GET';
       // 路径参数只用于 URL，不能再混入严格解码的请求体；PUT 也必须携带业务字段。
       const body = ['POST','PATCH','PUT'].includes(method)
         ? op === 'createTemplate'
           ? Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'style_id'))
-          : ['updateStyle','saveMaterials','saveTemplate','freezeTemplate','unfreezeTemplate'].includes(op)
+          : ['copyStyle','updateStyle','saveMaterials','saveTemplate','freezeTemplate','unfreezeTemplate'].includes(op)
             ? Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'id'))
             : params
         : undefined;

@@ -41,6 +41,12 @@ func (q *Queries) CatalogGetStyle(ctx context.Context, org, id pgtype.UUID) (App
 	return v, err
 }
 
+func (q *Queries) CatalogStyleCodeExists(ctx context.Context, org pgtype.UUID, code string) (bool, error) {
+	var exists bool
+	err := q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.styles WHERE org_id=$1 AND style_code=$2)`, org, code).Scan(&exists)
+	return exists, err
+}
+
 func (q *Queries) CatalogGetLatestStyleVersion(ctx context.Context, org, styleID pgtype.UUID) (AppStyleVersion, error) {
 	var v AppStyleVersion
 	err := q.db.QueryRow(ctx, `SELECT id,org_id,style_id,version_no,platform,site,category_id,price,currency,weight_g,logistics,attributes,schema_version,frozen_at,created_at,updated_at,row_version FROM app.style_versions WHERE org_id=$1 AND style_id=$2 ORDER BY version_no DESC LIMIT 1`, org, styleID).Scan(&v.ID, &v.OrgID, &v.StyleID, &v.VersionNo, &v.Platform, &v.Site, &v.CategoryID, &v.Price, &v.Currency, &v.WeightG, &v.Logistics, &v.Attributes, &v.SchemaVersion, &v.FrozenAt, &v.CreatedAt, &v.UpdatedAt, &v.RowVersion)

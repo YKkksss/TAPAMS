@@ -78,7 +78,7 @@ export function verifyCertificate(file:Data,org:string,shop:string,cid:string,no
 }
 export function resolvePrice(base:string,option:string|undefined,draft:string|undefined,shop:string|undefined,currency:string){
  const amount=shop||draft||option||base
- if(!['CNY','THB'].includes(currency)||!/^\d{1,10}(\.\d{1,4})?$/.test(amount)||Number(amount)<=0)throw Error('请检查售价与币种')
+ if(!/^[A-Za-z]{3}$/.test(currency)||!/^\d{1,10}(\.\d{1,4})?$/.test(amount)||Number(amount)<=0)throw Error('请检查售价与币种')
  return {amount,source:shop?'目标店':draft?'发布稿':option?'销售选项':'商品及套系',currency}
 }
 export function compositionIssue(variants:{garment_code:string;color_code:string;color_label:string}[],pairs:{code:string;template:string;name:string}[],price:string|number|undefined,rules:Data){

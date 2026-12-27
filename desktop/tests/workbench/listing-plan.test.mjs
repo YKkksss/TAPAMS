@@ -69,12 +69,17 @@ test('S1-S5 受控样本及桌面外发边界',()=>{
  assert.match(source('../../../server/internal/httpapi/collect_box.go'),/PREVIEW_ONLY/)
 })
 const ts=stripTypeScriptTypes(source('../../renderer/catalog/listing.ts')).replace("'./tk'","'"+new URL('../../renderer/catalog/tk.ts',import.meta.url).href+"'")
-const {previewListing,titleCandidates}=await import('data:text/javascript;base64,'+Buffer.from(ts).toString('base64'))
+const {previewListing,titleCandidates,resolvePrice}=await import('data:text/javascript;base64,'+Buffer.from(ts).toString('base64'))
 const title='เสื้อแขนสั้นสำหรับเด็กพิมพ์ลายกราฟิก'
 test('AI 标题要求三个候选且拒绝违规和重复',()=>{
  assert.throws(()=>titleCandidates('{"titles":[]}',[],'123'))
  assert.deepEqual(titleCandidates(JSON.stringify({titles:[title,title,'Nike']}),[],'123'),[title+' 123'])
  assert.throws(()=>titleCandidates(JSON.stringify({titles:[title,title,title]}),[title+' 124'],'123'))
+})
+test('正式上架允许非 THB/CNY 的三位货币代码',()=>{
+ assert.equal(resolvePrice('88',undefined,undefined,undefined,'USD').currency,'USD')
+ assert.equal(resolvePrice('17.28',undefined,undefined,undefined,'EUR').amount,'17.28')
+ assert.throws(()=>resolvePrice('88',undefined,undefined,undefined,'US'))
 })
 test('单店草稿预览保留 0 库存、消除跨店数据、转义图文与主图排序',()=>{
  const shop={external_shop_id:'1',site:'TH',platform:'tiktok',enabled:true,provider:'miaoshou',auth_state:'active'}

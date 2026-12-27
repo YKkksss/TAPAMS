@@ -12,6 +12,12 @@ import type {Choices,Data,Option,Axis} from './tk'
 const props=defineProps<{embedded?:boolean;revision?:boolean;draft:ProductDraft; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
 const emit=defineEmits<{save:[];reload:[]}>()
 const d=props.draft
+const inDraft=props.embedded&&props.revision
+const modified=ref(false)
+function markChanged(){if(inDraft)modified.value=true}
+function onFieldChange(event:Event){
+  if(event.target instanceof HTMLSelectElement||event.target instanceof HTMLInputElement)markChanged()
+}
 const old=record(d.attributes.miaoshou)
 const pending=record(d.attributes.pending_tk)
 const saved= pending.choices ? pending : record(d.attributes.miaoshou_metadata)
@@ -57,7 +63,7 @@ async function loadShops(){
     const result=await window.pod.shops('list')
     if(!result.ok||!Array.isArray(result.value))throw Error('店铺列表读取失败')
     shops.value=(result.value as Shop[]).filter(validShop)
-    if(!ids.value.length&&shops.value.length===1)ids.value=[shops.value[0].external_shop_id]
+    if(!inDraft&&!ids.value.length&&shops.value.length===1)ids.value=[shops.value[0].external_shop_id]
     for(const s of shops.value){
       const key=s.external_shop_id
       const prior=oldShops.find(x=>String(x.shopId)===key)
@@ -82,7 +88,7 @@ async function sync(refresh=false){
   error.value='';warning.value='';message.value='';checked.value=''
   ready.value=false;loading.value=false
   entries.value={};rules.value={};products.value=[];official.value=[]
-  if(!category.value||props.staleTree||(props.revision&&(!selected.value.length||missingShops.value.length)))return
+  if(!category.value||props.staleTree||(props.revision&&((!inDraft&&!selected.value.length)||missingShops.value.length)))return
   const keys=selected.value.map(s=>s.external_shop_id)
   const shop_ids=keys
   loading.value=true
@@ -105,7 +111,7 @@ async function sync(refresh=false){
     for(const a of products.value)choices.value.product[a.attrId]??=[]
     for(const axis of axes)suggest(d,axis,sales.value,choices.value[axis])
     subject='仓库'
-    const wh=props.revision?data(await window.pod.miaoshouTkWarehouses({shop_ids,refresh})):{}
+    const wh=keys.length?data(await window.pod.miaoshouTkWarehouses({shop_ids,refresh})):{}
     for(const key of keys){
       const shop_id=key
       const available=warehouses(wh,key)
@@ -139,6 +145,7 @@ const custom=ref<Record<string,string[]>>(Object.fromEntries(Object.entries(reco
 )))
 const hasCustom=computed(()=>Object.values(custom.value).some(values=>values.length>0))
 function changeAttribute(key:string,ids:string[],texts:string[]){
+  markChanged()
   choices.value.product[key]=ids
   custom.value[key]=texts
   undoField.value=undefined
@@ -150,6 +157,7 @@ function attributeExample(field:Attribute){
 }
 const undoField=ref<()=>void>()
 function clearField(a:Attribute){
+ markChanged()
  const key=a.attrId,before=choices.value.product[key],prior=custom.value[key]??[],run=requestVersion
  choices.value.product[key]=[]
  custom.value[key]=[]
@@ -161,6 +169,7 @@ function clearField(a:Attribute){
 function selectCategory(next:string){
   if(next===cid.value||!props.categories.some(c=>c.cid===next&&!c.disabled))return
   if(category.value&&!window.confirm('更换类目将重新匹配颜色、尺码和 '+Object.values(choices.value.product).filter(x=>x.length).length+' 个已选属性。继续吗？'))return
+  markChanged()
   const previous={cid:cid.value,choices:choices.value,custom:custom.value,cod:form.cod}
   cid.value=next;choices.value=blank();custom.value={};form.cod=false
   rollback=()=>{cid.value=previous.cid;choices.value=previous.choices;custom.value=previous.custom;form.cod=previous.cod}
@@ -211,6 +220,7 @@ function fillSample(){
     const key=String(a.attributeId)
     if(/^\d+$/.test(key)&&!choices.value.product[key]?.length&&!custom.value[key]?.length)choices.value.product[key]=list(a.attributeValues).map(v=>String(v.valueId)).filter(v=>/^\d+$/.test(v))
   }
+  markChanged()
   sample.value=undefined;message.value='已预填空缺，尚未保存'
 }
 function stageConfig(){
@@ -254,6 +264,7 @@ const trial=computed(()=>{
 })
 const appliedPrice=ref(record(saved.pricing_reference))
 function applyPricing(){
+ markChanged()
  const value=template.value
  if(!value||priceError.value||priceBusy.value||!inventorySource.value)return
  appliedPrice.value={id:priceId.value,at:priceAt.value,version:String(value.version??value.gmtModified??priceAt.value),
@@ -286,7 +297,7 @@ const fees=computed(()=>[
   ['买家默认运费','siteAndBuyerLogisticDefaultChargeMap'],['基础设施费','siteAndDefaultPlatformInfrastructureChargeMap'],['平台支持费','siteAndDefaultPlatformSupportChargeMap']
 ].map(([name,key])=>({name,value:record(priceInfo.value[key]).TH})).filter(f=>f.value!=null))
 const template=computed(()=>templates.value.find(t=>String(t.priceTemplateId)===priceId.value))
-if(props.embedded){
+if(props.embedded&&!props.revision){
   // 只有运营编辑才暂存；读取类目字典时补入的空选项不算修改。
   watch(()=>JSON.stringify([cid.value,form,priceId.value,appliedPrice.value,custom.value,
     Object.entries(choices.value.product).filter(([,ids])=>ids.length)]),stageConfig)
@@ -306,7 +317,19 @@ function prepareProduct():string{
   }
   return ''
 }
-defineExpose({prepareProduct})
+function toggleShop(id:string){
+  markChanged()
+  ids.value=ids.value.includes(id)?ids.value.filter(key=>key!==id):[...ids.value,id]
+}
+function prepareRevision(){
+  if(!modified.value&&(!pending.choices||!ready.value))return pending.choices?'店铺与规格尚未核对':''
+  if(!selected.value.length||!save()){
+    stageConfig()
+    return message.value||'店铺与规格尚未核对'
+  }
+  return ''
+}
+defineExpose({prepareProduct,prepareRevision,shops,ids,toggleShop,reloading,modified,form})
 function save(){
   message.value=''
   if(!category.value||!ready.value||warning.value||props.staleTree||props.treeError||loading.value||props.busy)return
@@ -362,21 +385,21 @@ function save(){
 </script>
 
 <template>
-<component :is="embedded?'div':'form'" class="tk" @submit.prevent="save">
+<component :is="embedded?'div':'form'" class="tk" @submit.prevent="save" @change="onFieldChange">
   <header>
-    <strong><Store/> TikTok Shop · 泰国</strong>
+    <strong><Store/> {{inDraft?'类目与属性':'TikTok Shop · 泰国'}}</strong>
     <small v-if="checked">资料同步于 {{new Date(checked).toLocaleString('zh-CN')}}</small>
     <button type="button" @click="refreshAll" :disabled="treeBusy||loading||reloading||busy"><RefreshCw :class="{spin:treeBusy||loading||reloading}"/>刷新妙手资料</button>
   </header>
   <section>
-    <h3 v-if="revision">适用店铺 <small>已选 {{selected.length}} 家</small></h3>
+    <h3 v-if="revision&&!inDraft">适用店铺 <small>已选 {{selected.length}} 家</small></h3>
     <div v-if="revision" class="line">
-      <label v-for="s in shops" :key="s.id" class="check"><input type="checkbox" v-model="ids" :value="s.external_shop_id"/>{{s.name}}</label>
+      <template v-if="!inDraft"><label v-for="s in shops" :key="s.id" class="check"><input type="checkbox" v-model="ids" :value="s.external_shop_id"/>{{s.name}}</label></template>
       <small v-if="!shops.length&&!reloading&&!error">暂无可用的泰国 TikTok 店铺，请先在店铺库核对授权和启用状态。</small>
-      <button v-if="missingShops.length&&!reloading&&shops.length" type="button" @click="ids=selected.map(s=>s.external_shop_id)">移除 {{missingShops.length}} 家不可用店铺</button>
+      <button v-if="missingShops.length&&!reloading&&shops.length" type="button" @click="markChanged();ids=selected.map(s=>s.external_shop_id)">移除 {{missingShops.length}} 家不可用店铺</button>
     </div>
     <details v-if="selected.length===1" class="fees"><summary>参考已有采集箱商品</summary>
-      <div class="grid"><label>详情编号<input inputmode="numeric" v-model.trim="sampleID"></label><button type="button" :disabled="reading||!sampleID" @click="readSample">{{reading?'正在核对':'读取样板'}}</button></div>
+      <div class="grid"><label>详情编号<input inputmode="numeric" v-model.trim="sampleID" @change.stop></label><button type="button" :disabled="reading||!sampleID" @click="readSample">{{reading?'正在核对':'读取样板'}}</button></div>
       <p v-if="variants">已关联本店样板的 {{variants.sample_keys.length}} 个规格组合</p>
       <button v-if="undoSample" type="button" @click="undoSample()">撤回样板预填</button>
       <p v-if="sample">类目 {{sample.cid}} · {{list(sample.productAttributes).length}} 项属性 · {{sample.weight}} kg · {{sample.packageLength}} × {{sample.packageWidth}} × {{sample.packageHeight}} cm · COD {{sample.isCodOpen}}
@@ -399,8 +422,9 @@ function save(){
     <section v-if="revision || certificates.length || sizesRequired || unmatched.length">
       <p v-if="certificates.length" role="alert">所选属性需要 {{certificates.length}} 项认证，暂不能确认配置。</p>
       <small v-if="!revision && unmatched.length">{{unmatched.length}} 项规格待在发布稿中按店铺核对</small>
-      <h3 v-if="revision">颜色与尺码 <small>{{d.variants.length}} 个基础 SKU · 待匹配 {{unmatched.length}} 项</small></h3>
-      <div v-if="revision" class="grid two">
+      <details v-if="revision" :open="!inDraft">
+      <summary>销售规格匹配 <small>{{d.variants.length}} 个 SKU · 待匹配 {{unmatched.length}} 项</small><ChevronDown/></summary>
+      <div class="grid two">
         <div v-for="axis in axes" :key="axis" class="axis">
           <label>{{axis==='color'?'颜色':'尺码'}}对应的销售属性
             <select v-model="choices[axis].attr" @change="changeAxis(axis)" :required="revision">
@@ -417,6 +441,7 @@ function save(){
           </label>
         </div>
       </div>
+      </details>
       <small v-if="sizesRequired">此类目要求提供尺码表</small>
     </section>
     <section v-for="{external_shop_id:key,name} in selected" :key="key">
@@ -433,7 +458,7 @@ function save(){
             <option v-for="b in entries[key].brands" :key="b.id" :value="b.id">{{b.name}}</option>
           </select></label>
           <details><summary>查找更多品牌 <Search/></summary>
-            <div class="line"><input type="search" placeholder="品牌名称" v-model="entries[key].keyword" @input="entries[key].next=''" @keydown.enter.prevent="searchBrands(key)"/>
+            <div class="line"><input type="search" placeholder="品牌名称" v-model="entries[key].keyword" @change.stop @input="entries[key].next=''" @keydown.enter.prevent="searchBrands(key)"/>
             <button type="button" @click="searchBrands(key)" :disabled="loading">搜索</button>
             <button v-if="entries[key].next" type="button" :disabled="loading" @click="searchBrands(key,true)">更多</button></div>
           </details>
@@ -495,7 +520,7 @@ section{border-top:1px solid var(--line);display:grid;gap:15px;padding:20px 0;gr
 label,.tk-field,.axis{display:grid;align-content:start;gap:7px;min-width:0;overflow-wrap:anywhere}
 .axis{gap:10px}
 .pair{grid-template-columns:minmax(66px,1fr) 2fr;align-items:center}
-.tk :is(input:not([type=checkbox]),select,button,summary):not(:where(.picker *, .attr-field *)){border:1px solid var(--line);border-radius:6px;min-height:36px;background:var(--cockpit-input);font:inherit;color:var(--cockpit-text);padding:7px 10px;min-width:0;transition:border-color .14s,background-color .14s}
+.tk :is(input:not([type=checkbox]),select,button,summary):not(:where(.picker *, .attr-field *, .draft-block *)){border:1px solid var(--line);border-radius:6px;min-height:36px;background:var(--cockpit-input);font:inherit;color:var(--cockpit-text);padding:7px 10px;min-width:0;transition:border-color .14s,background-color .14s}
 .tk input:not([type=checkbox]),.tk select{width:100%;text-overflow:ellipsis}
 .tk :is(input,select,button,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .tk :is(button,summary):hover{border-color:var(--accent)}

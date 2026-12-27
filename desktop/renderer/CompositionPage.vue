@@ -4,7 +4,7 @@ import {compositionIssue,previewListing,titleCandidates,description} from './cat
 import {computed,nextTick,onMounted,ref,watch} from 'vue'
 import {Layers,Download,RefreshCw,Image,RotateCcw,Send,Search,Store,CheckSquare} from '@lucide/vue'
 import AssetPreview from './AssetPreview.vue'
-import TkPublish from './catalog/TkPublish.vue'
+import DraftEditor from './catalog/DraftEditor.vue'
 import type {ProductDraft} from './catalog/page'
 import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
 import type {CollectBoxItem,Design,Profile,Publication,Shop} from './model'
@@ -14,9 +14,9 @@ type TemplateRegion={side?:string;placement?:Partial<Placement>;x?:number;y?:num
 type TemplateSlot={slot_key:string;base_asset_id:string;color_code?:string;kind?:string;processing?:'print'|'original'|'pending';side?:string;regions?:TemplateRegion[]|{placements?:TemplateRegion[]}}
 type Template={name:string;template_version_id:string;version_no:number;slots:TemplateSlot[]}
 type ProductDetail={title:string;description:string;asset_ids:string[]}
-type SizeChart={rows:{size:string;chest:string;length:string}[]}
+type SizeChart={asset_id?:string;rows:{size:string;chest:string;length:string}[]}
 type Override={price?:string;stock?:number}
-type Draft={sku_covers?:Record<string,string>;chart_cover?:string;settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{slot_id:string;asset_id:string;kind:string;color_code:string;transform:{size_chart?:boolean;side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
+export type Draft={sku_covers?:Record<string,string>;chart_cover?:string;settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{slot_id:string;asset_id:string;kind:string;color_code:string;transform:{size_chart?:boolean;side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
 type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
 type RegionAdjustment={slot_key:string;region_index?:number;side:'front'|'back';color_code?:string;placement:Placement;source?:'default'|'manual'}
 type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number};adjustments:RegionAdjustment[]}
@@ -439,7 +439,7 @@ function submit(check:boolean){
   else {notice.value='已提交 '+output.count+' 份发布稿，进度见任务中心。';omit.value=pairs.value.map(p=>p.key)}
  })
 }
-const editing=ref<Draft>(),skuSearch=ref(''),batchPrice=ref(''),batchStock=ref<number|string>('')
+const editing=ref<Draft>(),batchPrice=ref(''),batchStock=ref<number|string>('')
 function locked(d:Draft){
  return collectBoxItems.value.some(r=>r.draft_id===d.id&&r.state!=='failed')||draftPublications(d).some(p=>p.state!=='failed')
 }
@@ -468,25 +468,25 @@ async function readCategories(refresh=false){
  }catch{if(run===treeRequest)treeFailure.value='类目读取失败，请刷新'}
  finally{if(run===treeRequest)loadingTree.value=false}
 }
+const editorGeneration=ref(0)
 function configure(d:Draft){
+ editorGeneration.value++
  const style=effectiveDraft(d).base.style
  configDraft.value=JSON.parse(JSON.stringify({platform:'Tiktok shop',site:'TH',category_id:d.settings?.category_id||record(style.attributes?.miaoshou).cid||'',schema_version:'catalog-v1',
   style_code:d.base.style_code,name:d.base.name,weight_g:d.weight_g??style.weight_g,price:String(style.price),currency:style.currency,
   logistics:style.logistics||{},attributes:style.attributes||{},variants:d.skus.map(s=>({...s,color_label:s.color_code,size_label:s.size_code}))}))
  void readCategories()
 }
-const packageKeys={packageLength:'长',packageWidth:'宽',packageHeight:'高'}
 function applyConfig(){
  const d=editing.value,c=configDraft.value
  if(!d||!c)return
  const values:Record<string,number>={}
- for(const key of Object.keys(packageKeys)){
+ for(const key of ['packageLength','packageWidth','packageHeight']){
   const n=Number(c.logistics[key])
   if(n>0&&n<=1000)values[key]=n
  }
  d.settings={category_id:String(c.category_id),package:values,attributes:Object.fromEntries(Object.entries(c.attributes).filter(([k])=>['miaoshou','miaoshou_metadata','pending_tk'].includes(k)))}
- d.weight_g=c.weight_g;configDraft.value=undefined
- notice.value='已应用至当前稿件，尚未保存'
+ d.weight_g=c.weight_g
 }
 const prior=ref<Draft>(),revisionNo=ref(1)
 async function lookup(d:Draft){
@@ -496,9 +496,10 @@ async function lookup(d:Draft){
 }
 function restore(d:Draft){
  if(!prior.value||prior.value.id!==d.id)return
+ if(!window.confirm('载入此版本将替换当前未保存的内容，继续吗？'))return
  const old=cloneDraft(prior.value)
  old.revision=d.revision
- editing.value=old;prior.value=undefined
+ startEdit(old)
  notice.value='已载入历史内容，保存后将新增修订'
 }
 function cloneDraft(d:Draft):Draft{
@@ -511,17 +512,6 @@ function cloneDraft(d:Draft):Draft{
  for(const row of d.skus)copy.overrides[row.sku]??={}
  return copy
 }
-const groupColor=ref(''),rowPrice=ref(''),rowStock=ref<number|string>('')
-const filteredSkus=computed(()=>editing.value?.skus.filter(row=>(!groupColor.value||row.color_code===groupColor.value)&&row.sku.toLowerCase().includes(skuSearch.value.trim().toLowerCase()))||[])
-function applyRows(){
- const values=editing.value?.overrides
- if(!values)return
- for(const row of filteredSkus.value){
-  if(rowPrice.value)values[row.sku].price=rowPrice.value
-  if(rowStock.value!=='')values[row.sku].stock=Number(rowStock.value)
- }
- rowPrice.value='';rowStock.value=''
-}
 function range(d:Draft){
  const prices=d.skus.map(row=>Number(d.overrides?.[row.sku]?.price||d.base.style.price))
  const min=Math.min(...prices),max=Math.max(...prices)
@@ -530,22 +520,21 @@ function range(d:Draft){
 let scrollState:{element:Element;top:number}[]=[]
 function leaveEdit(){
  editing.value=undefined
+ configDraft.value=undefined
  void nextTick(()=>{for(const s of scrollState)s.element.scrollTop=s.top})
 }
 const imageUndo=ref<Draft>()
-const adjustImage=ref(-1),shift=ref({scale:100,x:0,y:0})
-async function replaceImage(index:number){
+async function replaceImage(index:number,adjust:{scale:number;x:number;y:number}){
  const row=editing.value
  if(!row)return
  const previous=row.images[index]
- const image=await api<Draft['images'][number]>('rerender',{id:row.id,revision:row.revision||1,index,adjust:shift.value})
+ const image=await api<Draft['images'][number]>('rerender',{id:row.id,revision:row.revision||1,index,adjust})
  if(editing.value!==row||!image?.asset_id||image.slot_id!==previous.slot_id||image.kind!==previous.kind||image.color_code!==previous.color_code)throw Error('图片未更新，已保留原图')
  imageUndo.value=cloneDraft(row)
  row.images[index]=image
  if(row.cover===previous.asset_id)row.cover=image.asset_id
  if(row.sku_covers?.[image.color_code]===previous.asset_id)row.sku_covers[image.color_code]=image.asset_id
  if(row.chart_cover===previous.asset_id)row.chart_cover=image.asset_id
- adjustImage.value=-1
  notice.value='已重贴当前图片，保存本稿后生效'
 }
 function restoreImages(row:Draft){
@@ -555,15 +544,14 @@ function restoreImages(row:Draft){
  imageUndo.value=undefined
 }
 function startEdit(d:Draft){
- imageUndo.value=undefined;adjustImage.value=-1
+ imageUndo.value=undefined;notice.value='';error.value=''
  const ancestors=[]
  let element:Element|null=document.querySelector('.compose')
  while(element){ancestors.push({element,top:element.scrollTop});element=element.parentElement}
  if(!editing.value)scrollState=ancestors
- void nextTick(()=>document.querySelector('.revision')?.scrollIntoView({block:'start'}))
- editing.value=cloneDraft(d);skuSearch.value='';publishDrafts.value=[]
- configDraft.value=prior.value=undefined;revisionNo.value=Math.max(1,(d.revision||1)-1)
- groupColor.value='';rowPrice.value='';rowStock.value=''
+ editing.value=cloneDraft(d);publishDrafts.value=[]
+ prior.value=undefined;revisionNo.value=Math.max(1,(d.revision||1)-1)
+ configure(editing.value)
 }
 async function saveRevision(d:Draft){
  const overrides=Object.fromEntries(Object.entries(d.overrides||{}).map(([k,v])=>[k,{price:v.price?String(v.price):undefined,stock:String(v.stock)===''?undefined:v.stock}]))
@@ -574,7 +562,8 @@ async function saveRevision(d:Draft){
  drafts.value=drafts.value.map(row=>row.id===d.id?d:row)
  publishDrafts.value=[]
 }
-function finishEdit(mode:string){
+function finishEdit(mode:string,pending:string){
+ applyConfig()
  const d=editing.value
  if(!d)return
  const next=matches.value.slice(matches.value.findIndex(row=>row.id===d.id)+1).find(row=>!locked(row))
@@ -583,8 +572,13 @@ function finishEdit(mode:string){
   if(mode==='save'||(mode==='next'&&!next))leaveEdit()
   else if(mode==='shops')editing.value=undefined
   if(mode==='next'&&next)startEdit(next)
-  if(mode==='shops')openPublish(d)
-  notice.value='已保存修订 v'+d.revision
+  if(mode==='shops'){
+   openPublish(d)
+   const ids=record(d.settings?.attributes.miaoshou_metadata).shop_ids
+   const confirmed=!pending&&Array.isArray(ids)?shops.value.filter(s=>validShop(s)&&ids.includes(s.external_shop_id)):[]
+   draftShopSelections.value={[d.id]:confirmed.map(s=>s.id)}
+  }
+  notice.value='已保存修订 v'+d.revision+(pending?' · 已暂存配置：'+pending:'')
  })
 }
 const bulkUndo=ref<Draft[]>([])
@@ -717,48 +711,20 @@ async function revise(d:Draft){
  </div><div v-else class="preview">尚未选择组合</div></div>
  </template>
  <template v-else>
- <section v-if="editing&&configDraft" class="revision">
-  <div class="bar"><h3>{{editing.base.name}} · 本稿发布配置</h3><button @click="configDraft=undefined">取消</button></div>
-  <div class="bar"><label v-for="(title,k) in packageKeys" :key="k">包装{{title}}（cm）<input type="number" min="1" max="1000" step="0.1" v-model="configDraft.logistics[k]"></label></div>
-  <TkPublish revision :draft="configDraft" :categories="categoryRows" :tree-error="treeFailure" :tree-busy="loadingTree" :stale-tree="oldTree" :busy="busy" @reload="readCategories(true)" @save="applyConfig"/>
- </section>
- <form v-else-if="editing&&editing.overrides" class="revision" @submit.prevent="finishEdit('save')">
- <h3>{{editing.base.name}} · {{editing.print_code}} · v{{editing.revision||1}}</h3>
- <fieldset :disabled="busy">
- <div class="bar"><button type="button" @click="configure(editing)">修改本稿类目与发布配置</button>
- <span>{{record(effectiveDraft(editing).base.style.attributes?.miaoshou_metadata).path||'类目待配置'}}</span>
- <button type="button" v-if="editing.settings" @click="editing.settings=undefined">恢复初稿配置</button></div>
- <div v-if="(editing.revision||1)>1" class="bar"><label>历史版本<input type="number" min="1" :max="(editing.revision||1)-1" v-model.number="revisionNo" @input="prior=undefined"></label>
- <button type="button" @click="run(()=>lookup(editing!))">查看历史</button>
- <template v-if="prior"><span>v{{prior.revision}} · {{prior.title_th}} · {{range(prior)}}</span><button type="button" @click="restore(editing)">载入此版</button></template></div>
- <label>泰语标题<input required maxlength="255" v-model="editing.title_th"></label>
- <div class="bar"><button type="button" :disabled="!!generating" @click="draftTitles">{{generating===editing.id?'生成中…':candidates[editing.id]?'重新生成':'AI 生成候选'}}</button><small>{{Array.from(editing.title_th).length}} / 255</small></div>
- <button v-for="title in candidates[editing.id]" type="button" :key="title" :aria-pressed="editing.title_th===title" @click="editing.title_th=title">{{title}}</button>
- <label>商品描述<textarea required rows="4" maxlength="10000" v-model="editing.description_th"/></label>
- <div class="bar"><b>本稿图片</b><button type="button" v-if="imageUndo" @click="restoreImages(editing)">撤回重贴</button></div>
- <div class="tiles"><div v-for="(image,i) in editing.images" :key="image.asset_id">
-  <AssetPreview :id="image.asset_id" alt="本稿图片"/>
-  <label v-if="image.kind==='main'"><input type="radio" v-model="editing.cover" :value="image.asset_id">主图</label>
-  <label v-else-if="image.kind==='sku'&&editing.sku_covers"><input type="radio" v-model="editing.sku_covers[image.color_code]" :value="image.asset_id">{{image.color_code}} 选色图</label>
-  <label v-else><input type="radio" v-model="editing.chart_cover" :value="image.asset_id">尺码图</label>
-  <button type="button" v-if="!image.transform.size_chart" @click="adjustImage=adjustImage===i?-1:i;shift={scale:100,x:0,y:0}">{{adjustImage===i?'收起':'单图重贴'}}</button>
- </div></div>
- <div class="bar" v-if="adjustImage>=0">
-  <label>缩放 %<input type="number" min="10" max="200" v-model.number="shift.scale"></label>
-  <label>左右 %<input type="number" min="-50" max="50" v-model.number="shift.x"></label>
-  <label>上下 %<input type="number" min="-50" max="50" v-model.number="shift.y"></label>
-  <button type="button" @click="run(()=>replaceImage(adjustImage))">应用到第 {{adjustImage+1}} 张</button>
- </div>
- <div class="bar"><label>包裹重量（克）<input required type="number" min="1" max="100000" v-model.number="editing.weight_g"></label><label>筛选 SKU<input type="search" v-model="skuSearch"></label></div>
- <div class="bar"><select aria-label="按颜色筛选" v-model="groupColor"><option value="">全部颜色</option><option v-for="code in new Set(editing.skus.map(s=>s.color_code))" :key="code">{{code}}</option></select>
- <input v-model.trim="rowPrice" placeholder="统一售价" inputmode="decimal"><input type="number" min="0" placeholder="统一库存" v-model.number="rowStock">
- <button type="button" :disabled="!filteredSkus.length||(!rowPrice&&rowStock==='')" @click="applyRows">应用到 {{filteredSkus.length}} 个 SKU</button></div>
- <div class="sku-lines"><div class="bar" v-for="v in filteredSkus" :key="v.sku"><strong>{{v.sku}}</strong>
- <label>售价 {{editing.base.style.currency}}<input inputmode="decimal" :placeholder="String(editing.base.style.price)" v-model="editing.overrides[v.sku].price"></label>
- <label>库存<input type="number" min="0" :placeholder="String(record(editing.base.style.attributes?.miaoshou_metadata).stock??'未设置')" v-model.number="editing.overrides[v.sku].stock"></label></div></div>
- <div class="bar"><button type="button" @click="leaveEdit">放弃修改</button><button type="submit">保存本稿</button><button type="button" @click="finishEdit('next')">保存并下一份</button><button class="primary" type="button" @click="finishEdit('shops')">保存并选店</button></div>
- </fieldset>
- </form>
+ <DraftEditor v-if="editing&&configDraft" :key="editorGeneration" :draft="editing" :config="configDraft"
+   :busy="busy" :error="error" :notice="notice" :categories="categoryRows" :tree-error="treeFailure"
+   :tree-busy="loadingTree" :stale-tree="oldTree" :generating="!!generating" :titles="candidates[editing.id]||[]"
+   :undoable="!!imageUndo" @close="leaveEdit" @save="finishEdit" @titles="draftTitles" @reload="readCategories(true)"
+   @replace="(i,adjust)=>run(()=>replaceImage(i,adjust))" @undo="restoreImages(editing)"
+   @reset="editing.settings=undefined;configure(editing)">
+   <template #history>
+    <template v-if="(editing.revision||1)>1">
+     <label>历史版本 <input type="number" min="1" :max="(editing.revision||1)-1" v-model.number="revisionNo" @input="prior=undefined"></label>
+     <button type="button" @click="run(()=>lookup(editing!))">查看历史</button>
+     <template v-if="prior"><span>v{{prior.revision}} · {{prior.title_th}} · {{range(prior)}}</span><button type="button" @click="restore(editing)">载入此版</button></template>
+    </template>
+   </template>
+ </DraftEditor>
  <template v-else>
  <div class="bar"><input type="search" v-model="search" placeholder="完整 SKU、印花编号、商品、店铺或稿号" aria-label="查找发布稿" size="34"><select v-model="draftFilter" aria-label="发布稿结果筛选"><option value="all">全部结果</option><option value="unpublished">未投店</option><option value="pending">进行中</option><option value="failed">失败或待核实</option><option value="completed">已完成</option></select><small>{{matches.length}} 份 · 已选 {{selectedDraftIDs.length}} 份</small><button :disabled="busy||!selectedDraftIDs.length" @click="openSelectedPublish"><Store :size="16"/>批量选择店铺</button><a href="#/inbox">打开任务中心</a></div>
  <button v-if="bulkUndo.length" :disabled="busy" @click="run(revertBatch)"><RotateCcw :size="14"/>撤销上次批量修改</button>
@@ -815,15 +781,9 @@ async function revise(d:Draft){
 .target-review{padding:12px 0;border-bottom:1px solid var(--line);min-width:0}
 .target-review summary{cursor:pointer;overflow-wrap:anywhere}
 .target-review pre{max-height:380px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
-.draft>summary{display:flex;align-items:center;gap:10px;min-height:68px;padding:10px 14px;overflow:hidden}
-.draft>summary :deep(.asset-preview){display:grid;width:58px;height:58px;min-width:58px;aspect-ratio:1;flex:none;overflow:hidden;border:1px solid var(--line);border-radius:7px;background:#fff}
-.draft>summary :deep(.asset-preview img){display:block;width:100%;height:100%;margin:0;object-fit:contain}
-.revision fieldset{border:0;margin:0;padding:0;min-width:0;display:grid;gap:14px}
-.revision label{display:grid;gap:6px;min-width:0}
-.revision .sku-lines{max-height:38vh;overflow:auto}
-.sku-lines .bar{padding:8px 0;border-bottom:1px solid var(--line)}
-.sku-lines strong{flex:1;overflow-wrap:anywhere}
-.draft summary :deep(img){width:44px;height:44px;vertical-align:middle;object-fit:contain;margin-right:10px}
+ .draft>summary{display:flex;align-items:center;gap:10px;min-height:68px;padding:10px 14px;overflow:hidden}
+ .draft>summary :deep(.asset-preview){display:grid;width:58px;height:58px;min-width:58px;aspect-ratio:1;flex:none;overflow:hidden;border:1px solid var(--line);border-radius:7px;background:#fff}
+ .draft>summary :deep(.asset-preview img){display:block;width:100%;height:100%;margin:0;object-fit:contain}
  .compose{font-size:13px;overflow-wrap:anywhere}
  .compose-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;border-bottom:1px solid var(--line);padding-bottom:22px;margin-bottom:12px}.compose-head h1{margin:2px 0 4px;font-size:29px}.eyebrow{margin:0;color:var(--accent);font-size:12px}.compose-context{display:flex;align-items:center;gap:8px;color:var(--muted);white-space:nowrap}.status-dot{width:8px;height:8px;border-radius:50%;background:var(--accent)}
  .workflow-steps{display:flex;align-items:center;gap:10px;padding:12px 0 16px;border-bottom:1px solid var(--line)}.workflow-steps button{display:flex;align-items:center;gap:8px;color:var(--muted);border:1px solid var(--line);background:var(--cockpit-input);border-radius:7px;padding:6px 10px}.workflow-steps button b{display:grid;place-items:center;width:24px;height:24px;border:1px solid var(--line);border-radius:50%;font-size:12px}.workflow-steps button.active{border-color:var(--accent);color:var(--accent)}.workflow-steps button.active b{border-color:var(--accent);background:var(--soft)}.workflow-steps i{height:1px;background:var(--line);flex:1;min-width:22px}.compose-tabs{margin-top:4px}
@@ -851,9 +811,9 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
  .color-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:7px}
  .color-option{display:flex;align-items:center;gap:7px;min-width:0;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-bg);cursor:pointer;font-size:12px;transition:border-color .15s,background .15s}
  .color-option:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-bg));color:var(--accent)}.color-option input{margin:0}.color-swatch{width:13px;height:13px;flex:none;border:1px solid #8a969d;border-radius:50%;background:#85919a}.color-swatch[data-color*=black]{background:#17191c;border-color:#17191c}.color-swatch[data-color*=white]{background:#fff}.color-swatch[data-color*=red]{background:#d85858;border-color:#d85858}.color-swatch[data-color*=pink]{background:#e7a7b9;border-color:#e7a7b9}.color-swatch[data-color*=blue]{background:#718fb9;border-color:#718fb9}.color-swatch[data-color*=green]{background:#77a38d;border-color:#77a38d}.color-swatch[data-color*=yellow]{background:#e1bf67;border-color:#e1bf67}
- .selection-section .tiles{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:10px;max-height:236px;padding:1px;scrollbar-width:thin}
- .selection-section .template-tiles{grid-template-columns:repeat(auto-fill,minmax(180px,220px));justify-content:start;max-height:280px}
- .selection-section .template-tiles>label{min-width:0}
+  .selection-section .tiles{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:10px;max-height:236px;padding:1px;scrollbar-width:thin}
+  .selection-section .template-tiles{grid-template-columns:repeat(auto-fill,minmax(180px,220px));justify-content:start;max-height:280px}
+  .selection-section .template-tiles>label{min-width:0}
  .selection-section .tiles label,.selection-section .tiles>div{gap:5px;padding:5px;border:1px solid transparent;border-radius:7px;background:var(--cockpit-bg);transition:border-color .15s,background .15s}
  .selection-section .tiles label:hover,.selection-section .tiles>div:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}.selection-section .tiles label:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-bg))}
  .selection-section .tiles .asset-preview{border-radius:4px;background:#fff}.selection-section .tiles label>span:last-child,.selection-section .tiles>div{font-size:11px}.selection-section .tiles label>span:last-child{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selection-section .tiles label>span:last-child em{font-style:normal;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selection-section .tiles input{flex:none;margin:0}.template-tiles label>span:last-child{display:grid;gap:3px;white-space:normal}.template-tiles label>span:last-child small{font-size:10px;line-height:1.35;white-space:normal}

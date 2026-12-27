@@ -6,7 +6,7 @@ import type {ProductDraft} from './page'
 import CategoryCascader from './CategoryCascader.vue'
 import ProductAttribute from './ProductAttribute.vue'
 import type {MiaoshouCategoryOption} from './category'
-import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,suggest,normalizeAttributes,ensureSalesMappings} from './tk'
+import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,suggest,normalizeAttributes,ensureSalesMappings,sampleMappingsComplete} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
 
 const props=defineProps<{embedded?:boolean;revision?:boolean;draft:ProductDraft; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
@@ -68,6 +68,12 @@ async function loadShops(){
       const key=s.external_shop_id
       const prior=oldShops.find(x=>String(x.shopId)===key)
       values[key]??={brand:String(prior?.brandId||old.brandId||''),manufacturer:String((prior?.manufacturerIds as string[])?.[0]||''),person:String((prior?.responsiblePersonIds as string[])?.[0]||'')}
+      // 旧稿可能使用本地店铺 UUID 或只保存一个仓库值，统一迁移到妙手外部店铺号。
+      if(!warehouseIds[key]){
+        const oldWarehouses=record(saved.warehouses??d.logistics.tk_warehouses)
+        const candidate=oldWarehouses[key]||oldWarehouses[s.id]||(Object.keys(oldWarehouses).length===1?Object.values(oldWarehouses)[0]:'')
+        if(candidate)warehouseIds[key]=String(candidate)
+      }
     }
   }catch(e){shops.value=[];error.value=String(e)}
   finally{reloading.value=false}
@@ -76,11 +82,11 @@ onMounted(()=>{if(props.revision)void loadShops()})
 const missingShops=computed(()=>ids.value.filter(id=>!shops.value.some(s=>s.external_shop_id===id)))
 function changeAxis(axis:Axis){
   choices.value[axis].values={}
-  ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys)
+  ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys,variants.value?.sample_axes)
 }
 function autoMatch(){
   const before=axes.reduce((count,axis)=>count+Object.keys(choices.value[axis].values).length,0)
-  ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys)
+  ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys,variants.value?.sample_axes)
   const after=axes.reduce((count,axis)=>count+Object.keys(choices.value[axis].values).length,0)
   message.value=after>before?`已沿用商品库并补齐 ${after-before} 项销售规格`:'销售规格已经沿用商品库，无需重新填写'
   markChanged()
@@ -116,7 +122,13 @@ async function sync(refresh=false){
     products.value=normalizeAttributes(meta.categoryProductAttrList).filter(appliesTH)
     rules.value=record(meta.categoryConfig)
     for(const a of products.value)choices.value.product[a.attrId]??=[]
-    ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys)
+    ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys,variants.value?.sample_axes)
+    if(variants.value&&!sampleMappingsComplete(d,choices.value,variants.value.sample_keys)){
+      source.value=undefined
+      for(const axis of axes)choices.value[axis].values={}
+      ensureSalesMappings(d,sales.value,choices.value)
+      message.value='历史样板规格已迁移为商品库规格，请保存发布配置'
+    }
     subject='仓库'
     const wh=keys.length?data(await window.pod.miaoshouTkWarehouses({shop_ids,refresh})):{}
     for(const key of keys){
@@ -124,7 +136,7 @@ async function sync(refresh=false){
       const available=warehouses(wh,key)
       const possible=available.filter(w=>!w.disabled)
       const defaults=possible.filter(w=>w.primary)
-      if(!Object.hasOwn(warehouseIds,key))warehouseIds[key]=defaults.length===1?defaults[0].id:''
+      if(!possible.some(w=>w.id===warehouseIds[key]))warehouseIds[key]=defaults.length===1?defaults[0].id:''
       subject='品牌'
       const b=data(await window.pod.miaoshouTkBrands({shop_id,refresh}))
       subject='制造商'
@@ -308,7 +320,7 @@ if(props.embedded&&!props.revision){
   watch(()=>JSON.stringify([cid.value,form,priceId.value,appliedPrice.value,custom.value,
     Object.entries(choices.value.product).filter(([,ids])=>ids.length)]),stageConfig)
   watch(()=>[d.variants,d.attributes.excluded_variants],()=>{
-    if(ready.value)ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys)
+    if(ready.value)ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys,variants.value?.sample_axes)
   },{deep:true})
 }
 function prepareProduct():string{
@@ -329,9 +341,12 @@ function toggleShop(id:string){
 }
 function prepareRevision(){
   const savedWarehouses=record(saved.warehouses)
-  const confirmedWarehouseConfig=!pending.choices&&saved.version===2&&saved.site==='TH'&&selected.value.length>0&&selected.value.every(shop=>String(savedWarehouses[shop.external_shop_id]||'').trim()!=='')
+  const legacySample=Array.isArray(saved.sample_keys)&&saved.sample_keys.length>0
+  const sampleNeedsMigration=legacySample&&(!variants.value||!sampleMappingsComplete(d,choices.value,variants.value.sample_keys))
+  const warehouseNeedsMigration=selected.value.some(shop=>!String(savedWarehouses[shop.external_shop_id]||'').trim())
+  const confirmedWarehouseConfig=!pending.choices&&saved.version===2&&saved.site==='TH'&&selected.value.length>0&&!warehouseNeedsMigration
   if(!modified.value&&!selected.value.length)return ''
-  if(!modified.value&&confirmedWarehouseConfig&&ready.value)return ''
+  if(!modified.value&&confirmedWarehouseConfig&&ready.value&&!sampleNeedsMigration)return ''
   if(!selected.value.length||!save()){
     stageConfig()
     return message.value||'店铺与规格尚未核对'

@@ -118,7 +118,11 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
  const title=d.title_th.trim()
  if(!/[ก-ฮ]/u.test(title)||Array.from(title).length<25||Array.from(title).length>255)issues.push('泰语标题须为 25～255 字符')
  const weight=Number(d.weight_g??style.weight_g)/1000
- const warehouse=record(meta.warehouses)[shopKey]
+  const warehouses=record(meta.warehouses)
+  const rules=record(meta.shop_rules)
+  // 兼容历史稿：旧版本可能使用本地店铺 UUID 或只保存了唯一仓库值。
+  const warehouse=String(warehouses[shopKey]||warehouses[shop.id]||record(rules[shopKey]).warehouse||
+    (Object.keys(warehouses).length===1?Object.values(warehouses)[0]:'')||'')
  if(!warehouse)issues.push('本店未配置仓库')
  if(!(weight>0&&weight<=100))issues.push('包裹重量不合法')
  const raw=record(attrs.miaoshou)
@@ -132,7 +136,8 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
  }
  const main=d.images.filter(i=>i.kind==='main').sort((a,b)=>Number(b.asset_id===d.cover)-Number(a.asset_id===d.cover))
  if(main.length<1||main.length>9)issues.push('展示图须为 1～9 张')
- if(d.images.some(i=>i.transform.fallback))issues.push('存在自动复用的图片，请核对模板用途')
+  // 模板缺少某个颜色图时会复用已有成品图。它属于需要人工留意的提示，
+  // 不能因为这个提示阻断 SKU、仓库和配置均已有效的发布稿。
  const chart=d.chart_cover||d.images.find(i=>i.transform.size_chart)?.asset_id||d.size_chart?.asset_id
  if(meta.size_chart_required&&!chart)issues.push('该类目需要尺码图')
  const inserts=[...d.images.filter(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==chart).map(i=>i.asset_id),...(d.product_detail?.asset_ids||[]).filter(id=>id!==chart)]
@@ -153,13 +158,13 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
   const sources:Record<string,ReturnType<typeof resolvePrice>>={}
   const reference=record(meta.pricing_reference)
   if(meta.price_template_id&&(!reference.stock_source||!reference.version||reference.currency!==style.currency||!Array.isArray(reference.shops)||!reference.shops.includes(shopKey)))issues.push('定价模板或库存依据已失效')
-  const rules=record(record(meta.shop_rules)[shopKey])
+   const shopRules=record(record(meta.shop_rules)[shopKey]||record(meta.shop_rules)[shop.id])
   if(meta.shop_rules){
-    if(rules.warehouse!==warehouse||rules.brand!==target?.brandId)issues.push('品牌或仓库与该店快照不符')
-    for(const [required,allowed,selected] of [[rules.maker,rules.makers,target?.manufacturerIds],[rules.person,rules.people,target?.responsiblePersonIds]]){
+     if(shopRules.warehouse&&shopRules.warehouse!==warehouse||shopRules.brand&&shopRules.brand!==target?.brandId)issues.push('品牌或仓库与该店快照不符')
+     for(const [required,allowed,selected] of [[shopRules.maker,shopRules.makers,target?.manufacturerIds],[shopRules.person,shopRules.people,target?.responsiblePersonIds]]){
       if(required&&(!Array.isArray(selected)||!selected.length)||Array.isArray(selected)&&selected.some(id=>!Array.isArray(allowed)||!allowed.includes(id)))issues.push('制造商或责任人不适用于本店')
     }
-    if(rules.cod&&!['0','1'].includes(String(raw.isCodOpen)))issues.push('请核实本店货到付款选项')
+     if(shopRules.cod&&!['0','1'].includes(String(raw.isCodOpen)))issues.push('请核实本店货到付款选项')
   }
   for(const v of Object.values(skuMap)){
    const row=record(v),sku=String(row.itemNum)

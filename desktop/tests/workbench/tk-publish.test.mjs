@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {buildAttributes,buildSKUMap,configForDraft,suggest,validShop,warehouses,normalizeAttribute} from '../../renderer/catalog/tk.ts'
+import {buildAttributes,buildSKUMap,configForDraft,suggest,validShop,warehouses,normalizeAttribute,ensureSalesMappings,sampleMappingsComplete} from '../../renderer/catalog/tk.ts'
 
 const d={variants:[{color_code:'BK',color_label:'黑色',size_code:'M',size_label:'M'},{color_code:'WH',color_label:'白色',size_code:'M',size_label:'M'}]}
 const sales=[
@@ -79,4 +79,31 @@ test('店铺和仓库必须属于本店且授权有效',()=>{
   const data={shopWarehouseList:[{shopId:10,warehouseList:[{warehouseId:'7',warehouseName:'旧仓',warehouseEffectStatus:'inactive',isDefault:'1'},{shopId:'11',warehouseId:'3',warehouseName:'异店'}]}]}
   assert.equal(warehouses(data,'10').length,1)
   assert.ok(warehouses(data,'10')[0].disabled)
+})
+test('旧样板按商品库名称迁移颜色尺码，完整后继续沿用样板组合',()=>{
+ const product={variants:[
+  {color_code:'black',color_label:'黑色',size_code:'M',size_label:'M'},
+  {color_code:'white',color_label:'白色',size_code:'M',size_label:'M'}
+ ]}
+ const choices={color:{attr:'',values:{}},size:{attr:'',values:{}},product:{}}
+ const sampleAxes=[
+  {attrId:'100000',name:'颜色',values:[{id:'blk01',name:'Black'},{id:'wht01',name:'White'}]},
+  {attrId:'100007',name:'尺码',values:[{id:'sizeM',name:'M'}]}
+ ]
+ const keys=[';blk01;sizeM;',';wht01;sizeM;']
+ ensureSalesMappings(product,sampleAxes,choices,keys,sampleAxes)
+ assert.deepEqual(choices.color.values,{black:'blk01',white:'wht01'})
+ assert.equal(choices.size.values.M,'sizeM')
+ assert.equal(sampleMappingsComplete(product,choices,keys),true)
+})
+test('不完整旧样板配置回退商品库稳定编号，不再抛出 SKU 映射错误',()=>{
+ const product={variants:[{color_code:'black',color_label:'黑色',size_code:'M',size_label:'M'}]}
+ const choices={color:{attr:'100000',values:{}},size:{attr:'100007',values:{}},product:{}}
+ const attrs={miaoshou:{cid:'1201296',skuPropertyList:[
+  {attrId:'100000',attrName:'颜色',attrValueList:[{attrValueId:'oldBlack',attrValue:'黑色'}]},
+  {attrId:'100007',attrName:'尺码',attrValueList:[{attrValueId:'oldM',attrValue:'M'}]}
+ ]},miaoshou_metadata:{version:2,stock:5,choices,warehouses:{'20027987':'warehouse-1'},sample_cid:'1201296',sample_shop:'20027987',sample_keys:[';oldBlack;oldM;']}}
+ const config=configForDraft(attrs,[{...product.variants[0],sku:'black+M'}],99,0.25)
+ assert.equal(Object.keys(config.skuMap).length,1)
+ assert.match(Object.keys(config.skuMap)[0],/^;\d+;\d+;$/)
 })

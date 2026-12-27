@@ -105,14 +105,44 @@ export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mappi
   }
 }
 
-// 自动补齐商品库已有的颜色/尺码值；有样板时只沿用样板编号，没有样板时使用草稿稳定编号。
-export function ensureSalesMappings(d:ProductDraft,sales:Attribute[],choices:Choices,sampleKeys:string[]=[]){
+function optionKey(axis:Axis,value:string){
+  const key=value.trim().toLowerCase().replace(/[\s_-]+/g,'')
+  if(axis==='size')return key
+  return basicColors.get(key.replace(/色$/,''))??key
+}
+
+function sampleValue(d:ProductDraft,axis:Axis,name:string,attr:Attribute|undefined){
+  const key=optionKey(axis,name)
+  return attr?.values?.find(v=>optionKey(axis,v.valueNameAlias||v.name)===key)?.id
+}
+
+// 自动补齐商品库已有的颜色/尺码值。旧稿中的样板快照优先按名称迁移；
+// 样板无法覆盖当前商品时，调用方会清除样板并回退到商品库稳定编号。
+export function ensureSalesMappings(d:ProductDraft,sales:Attribute[],choices:Choices,sampleKeys:string[]=[],sampleAxes:Attribute[]=[]){
   for(const axis of axes){
     const mapping=choices[axis]
     suggest(d,axis,sales,mapping)
+    const sample=sampleAxes[axes.indexOf(axis)]
+    if(sample){
+      if(!mapping.attr)mapping.attr=sample.attrId
+      for(const {code,name} of variantOptions(d,axis)){
+        const value=sampleValue(d,axis,name,sample)
+        if(value)mapping.values[code]??=value
+      }
+    }
     if(sampleKeys.length)continue
     for(const {code} of variantOptions(d,axis))mapping.values[code]??=localValueId(axis,code)
   }
+}
+
+export function sampleMappingsComplete(d:ProductDraft,choices:Choices,sampleKeys:string[]){
+  if(!sampleKeys.length)return false
+  const known=new Set(sampleKeys)
+  return axes.every(axis=>variantOptions(d,axis).every(v=>/^[a-zA-Z0-9]{1,32}$/.test(String(choices[axis].values[v.code]||'')))) &&
+    d.variants.every(row=>{
+      const color=choices.color.values[row.color_code],size=choices.size.values[row.size_code]
+      return known.has(';'+color+';'+size+';')||known.has(';'+size+';'+color+';')
+    })
 }
 
 function regions(a:Attribute,key:string){
@@ -229,15 +259,37 @@ export function configForDraft(attributes:Data,rows:DraftSKU[],price:number,weig
   const raw=record(attributes.miaoshou)
   const saved=record(attributes.miaoshou_metadata)
   if(saved.version!==2)return raw
-  const choices=saved.choices as Choices
-  const warehouses=saved.warehouses as Record<string,string>
+  const rawChoices=record(saved.choices)
+  const choices={
+    color:record(rawChoices.color) as Mapping,
+    size:record(rawChoices.size) as Mapping,
+    product:record(rawChoices.product) as Record<string,string[]>
+  } as Choices
+  choices.color.attr=String(choices.color.attr||'')
+  choices.color.values=record(choices.color.values) as Record<string,string>
+  choices.size.attr=String(choices.size.attr||'')
+  choices.size.values=record(choices.size.values) as Record<string,string>
+  const warehouses=record(saved.warehouses) as Record<string,string>
   const keys=Array.isArray(saved.sample_keys)?saved.sample_keys.map(String):[]
-  if(keys.length&&(saved.sample_cid!==raw.cid||Object.keys(warehouses).length!==1||!Object.hasOwn(warehouses,String(saved.sample_shop))))throw Error('样板所属店铺或类目已变化，请重新选择')
-  const skuMap=buildSKUMap(rows,choices,warehouses,Number(saved.stock),price,weight,keys)
+  const usableKeys=keys.length&&saved.sample_cid===raw.cid&&Object.keys(warehouses).length===1&&Object.hasOwn(warehouses,String(saved.sample_shop)) &&
+    rows.every(row=>{
+      const color=choices.color?.values?.[row.color_code],size=choices.size?.values?.[row.size_code]
+      return color&&size&&(keys.includes(';'+color+';'+size+';')||keys.includes(';'+size+';'+color+';'))
+    }) ? keys : []
+  for(const row of rows){
+    if(keys.length&&!usableKeys.length){
+      choices.color.values[row.color_code]=localValueId('color',row.color_code)
+      choices.size.values[row.size_code]=localValueId('size',row.size_code)
+    }else{
+      choices.color.values[row.color_code]??=localValueId('color',row.color_code)
+      choices.size.values[row.size_code]??=localValueId('size',row.size_code)
+    }
+  }
+  const skuMap=buildSKUMap(rows,choices,warehouses,Number(saved.stock),price,weight,usableKeys)
   const skuPropertyList=list(raw.skuPropertyList).map((attr,i)=>{
     const ids=new Set(rows.map(r=>i===0?choices.color.values[r.color_code]:choices.size.values[r.size_code]))
     const attrValueList=list(attr.attrValueList).filter(v=>ids.has(String(v.attrValueId)))
-    if(ids.size!==attrValueList.length) throw Error('请重新核对 SKU 规格')
+    if(usableKeys.length&&ids.size!==attrValueList.length) throw Error('请重新核对 SKU 规格')
     return {...attr,attrValueList}
   })
   return {...raw,skuMap,skuPropertyList}

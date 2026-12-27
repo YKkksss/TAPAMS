@@ -249,6 +249,9 @@ const miaoshouCategoryTreeBusy = ref(false)
 const miaoshouCategoryTreeError = ref('')
 const DetailEditor=defineAsyncComponent(()=>import('./catalog/DetailEditor.vue'))
 const invalidDetailColors=computed(()=>[...new Set(draft.value.variants.map(v=>v.color_code).filter(code=>/\s/.test(code)))])
+function isProductSuccessMessage(message: string): boolean {
+  return /^已(保存|自动保存|导入|清空|恢复)/.test(message)
+}
 function changeDetail(value:Record<string,unknown>){
   draft.value.attributes.product_detail=value
   productMessage.value=''
@@ -438,10 +441,12 @@ function remoteTemplateToTemplate(raw: any): CatalogTemplate | null {
 }
 
 function applyRemoteTemplates(product: ProductRecord, rawTemplates: unknown[]): void {
+  // 始终写入 state.products 中的响应式代理，确保 templateSets 计算属性与模板列表及时刷新。
+  const target = state.products.find(item => item.id === product.id) || product
   const mapped = rawTemplates.map(remoteTemplateToTemplate).filter((item): item is CatalogTemplate => !!item)
-  product.templates = mapped
-  const source = rawTemplates.filter((item): item is {id: string; template_version_id?: string; frozen?: boolean} => !!item && typeof item === 'object' && typeof (item as any).id === 'string')
-  product.frozen_templates = Object.fromEntries(mapped.map(template => {
+  target.templates = mapped
+  const source = rawTemplates.filter((item): item is {id: string; template_version_id?: string; frozen?: boolean} => !!item && typeof item === 'object' && typeof (item as {id?: unknown}).id === 'string')
+  target.frozen_templates = Object.fromEntries(mapped.map(template => {
     const raw = source.find(item => item.id === template.id && item.template_version_id === template.template_version_id)
     return [template.template_version_id, raw?.frozen === true]
   }))
@@ -461,6 +466,7 @@ async function loadRemoteTemplates(product: ProductRecord): Promise<boolean> {
 async function loadRemoteCatalog(preferredId = ''): Promise<void> {
   remoteSyncing.value = true
   const reply = await window.pod.catalog('listStyles', {})
+  if (disposed) return
   if (!reply.ok || !Array.isArray(reply.value)) {
     remoteError.value = '服务器商品库暂不可用，当前显示本地草稿。'
     remoteSyncing.value = false
@@ -469,32 +475,41 @@ async function loadRemoteCatalog(preferredId = ''): Promise<void> {
   const remote = sortCatalogProducts(
     reply.value.map(remoteStyleToProduct).filter((item): item is ProductRecord => !!item),
   )
+  let templateLoadFailed = false
   if (remote.length) {
     const before=new Map(state.products.map(p=>[p.id,p]))
     const preferred=preferredId||state.selected_key
     state.products = remote
-    for (const product of remote) {
+    // 遍历响应式代理而非原始数组，避免绕过 Vue Proxy 导致切页回来后模板不展示。
+    for (const product of state.products) {
       // 上传成功但商品版本保存失败时，保留本地素材登记，避免切页重新加载后图片消失。
       const localDraft = state.product_drafts[product.id]
       const previous=before.get(product.id)
+      if (previous) {
+        product.templates = previous.templates
+        product.frozen_templates = previous.frozen_templates
+      }
       const dirty=previous&&localDraft&&JSON.stringify(draftFromProduct(previous))!==JSON.stringify(localDraft)
       if(!dirty) state.product_drafts[product.id]=draftFromProduct(product)
       else if(previous.conflict||previous.style_version_id!==product.style_version_id){
         product.conflict=true
         notice.value='商品版本已变化，已保留本机修改。核对后可放弃本机修改并载入新版。'
       }
-      await loadRemoteTemplates(product)
+      if (!await loadRemoteTemplates(product)) templateLoadFailed = true
+      if (disposed) return
     }
     closeTemplateEditor(state, false)
-    state.selected_key = remote.some(item => item.id === preferred) ? preferred : remote[0].id
-    state.selected_tab = 'product'
+    const nextKey = state.products.some(item => item.id === preferred) ? preferred : state.products[0].id
+    const productChanged = state.selected_key !== nextKey
+    state.selected_key = nextKey
+    if (productChanged || state.selected_key === 'new') state.selected_tab = 'product'
     const selected = selectedProduct(state)
     const selectedDraft = state.product_drafts[state.selected_key]
     materialSaveState.value = selected && Array.isArray(selectedDraft?.attributes?.product_materials)
       && JSON.stringify(selectedDraft.attributes.product_materials) !== JSON.stringify(selected.attributes?.product_materials)
       ? 'pending' : 'saved'
   }
-  remoteError.value = ''
+  if (!templateLoadFailed) remoteError.value = ''
   remoteSyncing.value = false
 }
 
@@ -1325,8 +1340,8 @@ function changeContext(field: 'platform' | 'site' | 'category_id' | 'schema_vers
 }
 async function saveProduct(): Promise<boolean> {
   if(remoteSyncing.value)return false
+  productErrors.value = []
   if(productRecord.value?.conflict){productMessage.value='版本冲突，请先核对本机修改，再取消编辑以载入最新版本';return false}
-  if (remoteSyncing.value) return false
   const publishing=activeTab.value==='publish'
   applyDetailAndSizeText()
   initBasics()
@@ -1378,7 +1393,8 @@ async function saveProduct(): Promise<boolean> {
   if(state.selected_key!==remote.id)return true
   const current=state.product_drafts[remote.id]
   if(current&&Array.isArray(remote.attributes.product_materials))current.attributes.product_materials=remote.attributes.product_materials
-  if(publishing){state.selected_tab='publish';await loadRemoteTemplates(remote)}
+  const target = state.products.find(p => p.id === remote.id)
+  if(publishing){state.selected_tab='publish';if(target)await loadRemoteTemplates(target)}
   productMessage.value = changed?'已保存提交版本，后续修改尚未保存':`已保存到服务器：${remote.style_code} · ${remote.name}`
   return true
 }
@@ -1877,7 +1893,7 @@ function variantDraftSummary(): string {
             <small v-else>新草稿会先本地校验，再尝试写入服务器商品库</small>
           </div>
 
-          <p v-if="productMessage" role="status" class="success"><Check/>{{ productMessage }}</p>
+          <p v-if="productMessage" role="status" :class="isProductSuccessMessage(productMessage) ? 'success' : 'error-summary'"><Check v-if="isProductSuccessMessage(productMessage)"/>{{ productMessage }}</p>
           <div v-if="productErrors.length" class="error-summary" role="alert">
             <strong>保存未完成，请修正以下问题：</strong>
             <span v-for="(error, index) in productErrors" :key="`e-${index}-${error.field}-${error.code}`">{{ error.message }}</span>
@@ -2038,12 +2054,21 @@ function variantDraftSummary(): string {
         <template v-else-if="activeTab==='detail'">
           <div v-if="invalidDetailColors.length" class="error-summary" role="status">颜色编码不能包含空格：{{invalidDetailColors.join('、')}}。<button type="button" @click="switchTab('product');openColorEditor(invalidDetailColors[0])">修改颜色编码</button></div>
           <DetailEditor :key="state.selected_key" :name="draft.name" :materials="productMaterials" :value="record(draft.attributes.product_detail)" :chart="chartAsset" :saving="remoteSyncing" @change="changeDetail" @save="saveProduct"/>
-          <p v-if="productMessage" role="status" :class="productMessage.startsWith('已保存')?'success':'error-summary'">{{productMessage}}</p>
+          <p v-if="productMessage" role="status" :class="isProductSuccessMessage(productMessage)?'success':'error-summary'"><Check v-if="isProductSuccessMessage(productMessage)"/>{{productMessage}}</p>
           <div v-if="productErrors.length" role="alert" class="error-summary"><p v-for="e in productErrors" :key="e.field">{{e.message}}</p></div>
         </template>
 
         <template v-else-if="activeTab==='size'">
           <div class="editor-head"><h2><Ruler/>尺码表</h2><small>{{ productRecord?.style_code }} · 同款默认复用，跨款不会自动同步</small></div>
+          <div v-if="invalidDetailColors.length" class="error-summary" role="status">生产色码包含空格：{{invalidDetailColors.join('、')}}。保存尺码表前请先修正。<button type="button" @click="switchTab('product');openColorEditor(invalidDetailColors[0])">修改颜色编码</button></div>
+          <p v-if="productMessage" role="status" :class="isProductSuccessMessage(productMessage) ? 'success' : 'error-summary'"><Check v-if="isProductSuccessMessage(productMessage)"/>{{ productMessage }}</p>
+          <div v-if="productErrors.length" class="error-summary" role="alert">
+            <strong>保存未完成，请修正以下问题：</strong>
+            <span v-for="(error, index) in productErrors" :key="`se-${index}-${error.field}-${error.code}`">{{ error.message }}</span>
+          </div>
+          <div v-if="productWarnings.length" class="warning-summary">
+            <span v-for="(warning, index) in productWarnings" :key="`sw-${index}-${warning.field}`">{{ warning.message }}</span>
+          </div>
           <form class="product-form" @submit.prevent="saveProduct">
             <fieldset class="form-block"><legend>尺码表 · cm</legend>
               <div class="inline-actions"><button type="button" @click="includeSizes"><Plus/>补齐商品尺码</button><button type="button" @click="chartRows.push({size:'',chest:'',length:''})"><Plus/>新增尺码</button></div>
@@ -2054,7 +2079,7 @@ function variantDraftSummary(): string {
               </div>
             </fieldset>
             <fieldset class="form-block"><legend>尺码图素材</legend><button v-if="chartAsset" type="button" @click="chartAsset=''">取消选择</button><div class="material-picker"><label v-for="asset in productMaterials.filter(item=>item.kind==='size')" :key="asset.asset_id" class="material-choice"><input type="radio" v-model="chartAsset" :value="asset.asset_id"><AssetPreview :id="asset.asset_id" :alt="asset.file_name" /><span>{{asset.file_name}}</span></label><small v-if="!productMaterials.some(item=>item.kind==='size')">暂无尺码图，请先到“图片与模板”上传。</small></div></fieldset>
-            <div class="form-actions"><button type="submit" class="primary"><Save/>保存尺码表</button><button type="button" @click="switchTab('template')"><RotateCcw/>返回图片与模板</button></div>
+            <div class="form-actions"><button type="submit" class="primary" :disabled="remoteSyncing"><Save/>{{ remoteSyncing ? '保存中…' : '保存尺码表' }}</button><button type="button" @click="switchTab('template')"><RotateCcw/>返回图片与模板</button></div>
           </form>
         </template>
 
@@ -2063,7 +2088,7 @@ function variantDraftSummary(): string {
             <h2><PackageOpen/>发布配置</h2>
             <small>{{ productRecord?.style_code }} · {{ draft.name }}</small>
           </div>
-          <p v-if="productMessage" role="status" class="success"><Check/>{{ productMessage }}</p>
+          <p v-if="productMessage" role="status" :class="isProductSuccessMessage(productMessage) ? 'success' : 'error-summary'"><Check v-if="isProductSuccessMessage(productMessage)"/>{{ productMessage }}</p>
           <p v-if="productErrors.length" class="error-summary" role="alert">{{productErrors.map(e=>e.message).join('；')}}</p>
           <TkPublish :key="state.selected_key" :draft="draft" :busy="remoteSyncing" :categories="miaoshouCategoryOptions"
             :stale-tree="staleTree" :tree-busy="miaoshouCategoryTreeBusy" :tree-error="miaoshouCategoryTreeError"

@@ -353,7 +353,10 @@ async function syncTemuCollection(){
   temuBusy.value=true;temuFeedback.value='正在只读核对妙手公共采集箱…'
   try{
     const recovered=await window.pod.temu('recover',{keyword:temuKeyword.value,region:temuRegion.value,target_count:5})
-    if(!recovered.ok)throw new Error(recovered.detail||recovered.error||'读取公共采集箱失败')
+    if(!recovered.ok){
+      temuFeedback.value=temuError(recovered,'获取公共采集箱数据失败')
+      return
+    }
     const summary=recovered.value as {new_count?:number;skipped_count?:number;failed_count?:number;total_scanned?:number}
     const saved=Number(summary.new_count||0), skipped=Number(summary.skipped_count||0), total=Number(summary.total_scanned||0)
     if(temuRun.value){

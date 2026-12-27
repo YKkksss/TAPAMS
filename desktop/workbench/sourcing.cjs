@@ -190,7 +190,7 @@ function createSourcing(options) {
       await dialogs.copyCode(input.code);
       return null;
     }
-    if (action==='downloadPrints') return downloadPrints(input.items);
+    if (action==='downloadPrints') return downloadPrints(input.items,undefined,input.format);
     if (action==='retry' || action==='cancel') {
       const job=jobs.find(item=>item.kind==='download' && item.key===id);
       if (job) {

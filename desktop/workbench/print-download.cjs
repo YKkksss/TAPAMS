@@ -3,6 +3,7 @@ const path=require('node:path');
 const {randomUUID}=require('node:crypto');
 const {uuid}=require('./executor.cjs');
 const {createFiles}=require('./files.cjs');
+const {savePrintWorkbook}=require('./print-workbook.cjs');
 
 const validCode=code=>typeof code==='string' && /^\d{1,64}$/.test(code);
 
@@ -46,6 +47,16 @@ function createPrintDownload(options,jobs,publish) {
     const pending=new Set(job.remaining);
     let failure='';
     try {
+      if (job.format==='xlsx') {
+        await savePrintWorkbook(options,folder,job.remaining,cancel,progress=>{
+          job.progress=progress;
+          publish();
+        });
+        pending.clear();
+        job.progress=100;
+        job.state='saved';
+        return;
+      }
       const approved=await api('/designs?state=approved','GET',undefined,{signal:cancel});
       const versions=new Map(approved.map(item=>[item.version_id,item]));
       for (const ref of job.remaining) {
@@ -63,24 +74,32 @@ function createPrintDownload(options,jobs,publish) {
       }
       job.state=pending.size?'failed':'saved';
       if (pending.size) job.error=failure+'，未完成 '+pending.size+' 套';
-    } catch {
+    } catch (error) {
       job.state=cancel.aborted?'cancelled':'failed';
       if (!cancel.aborted) job.error='无法核对印花编号，请重试';
+      if (!cancel.aborted && job.format==='xlsx') {
+        job.error=error.code==='EEXIST'?'文件已存在，请换一个文件名重试':
+          error.message==='changed'?'印花或审核状态已变化，请刷新后重新选择':
+          error.message==='source'?'无法读取抠图使用的商品图，请核对来源后重试':
+          error.message==='write'?'无法保存 Excel，请检查文件名和目录权限后重试':
+          '导出失败，请检查网络和印花图片后重试';
+      }
     } finally {
       job.remaining=[...pending];
       delete job.controller;
       publish();
     }
   }
-  return async function start(items,previous) {
+  return async function start(items,previous,format=previous?.format) {
     if (!allowed('assetDownload') || !allowed('assetRead')) throw Error('denied');
+    const workbook=format==='xlsx';
     if (!Array.isArray(items) || !items.length || items.length>100 ||
-        items.some(item=>!uuid.test(item?.id) || !validCode(item.code)) ||
-        new Set(items.map(item=>item.code)).size!==items.length) throw Error('input');
+        items.some(item=>!uuid.test(item?.id) || !(validCode(item.code)||workbook&&item.code==='')) ||
+        new Set(items.map(item=>workbook?item.id:item.code)).size!==items.length) throw Error('input');
     if (jobs.some(job=>job.kind==='download' && job.controller)) return 'busy';
-    const folder=await dialogs.printDirectory();
+    const folder=workbook?await dialogs.printWorkbook():await dialogs.printDirectory();
     if (!folder || signal.aborted) return null;
-    const job=previous || {key:'download-'+randomUUID(),kind:'download',name:'印花原图 · '+items.length+' 套',
+    const job=previous || {key:'download-'+randomUUID(),kind:'download',format,name:(workbook?'印花数据 Excel':'印花原图')+' · '+items.length+' 套',
       total:items.length,remaining:items.map(({id,code})=>({id,code})),progress:0};
     if (!previous) jobs.push(job);
     void run(job,folder);

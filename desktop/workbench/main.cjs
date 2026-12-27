@@ -51,6 +51,12 @@ async function start() {
         return result.canceled?null:result.filePaths[0];
       },
       copyCode: code => clipboard.writeText(code),
+      async printWorkbook() {
+        const stamp=new Date().toISOString().replace(/\D/g,'').slice(0,14);
+        const result=await dialog.showSaveDialog(win,{title:'导出印花数据',defaultPath:'印花数据-'+stamp+'.xlsx',
+          filters:[{name:'Excel 工作簿',extensions:['xlsx']}]});
+        return result.canceled ? null : result.filePath;
+      },
       async printDirectory() {
         const result=await dialog.showOpenDialog(win,{title:'选择印花原图保存目录',properties:['openDirectory','createDirectory']});
         return result.canceled ? null : result.filePaths[0];

@@ -3,6 +3,7 @@ import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import {UploadCloud,Image as Picture,RefreshCw,X,RotateCcw,Check,Copy,Download,Search,LayoutGrid,List,Layers,Sparkles,Ellipsis,GitBranch,ArrowUpLeft,Info,ZoomIn,ZoomOut,ShieldCheck,CheckCheck,Trash2} from '@lucide/vue'
 import type {Batch,Design,Profile} from './model'
 import MediaCard from './MediaCard.vue'
+import {FileSpreadsheet} from '@lucide/vue'
 
 const props=defineProps<{profile:Profile;batches:Batch[]}>()
 const generating=computed(()=>props.batches.filter(b=>b.kind==='generate'&&b.state==='running'&&b.counts.pending>0))
@@ -69,6 +70,25 @@ const eligible=computed(()=>visibleDesigns.value.filter(numbered))
 const selected=computed(()=>visibleDesigns.value.filter(d=>chosen.value.includes(d.version_id)))
 const variations=computed(()=>selected.value.map(d=>d.version_id))
 const numberedSelection=computed(()=>selected.value.filter(numbered).map(d=>d.version_id))
+const exportDialog=ref<HTMLDialogElement>()
+const unnumberedCount=computed(()=>selected.value.length-numberedSelection.value.length)
+function keepNumbered(){
+  chosen.value=[...numberedSelection.value]
+  if(!chosen.value.length)exportDialog.value?.close()
+}
+async function exportPrintData(){
+  if(!selected.value.length||picking.value)return
+  const items=selected.value.map(d=>({id:d.version_id,code:numbered(d)?d.print_code:''}))
+  exportDialog.value?.close()
+  picking.value=true
+  error.value=message.value=''
+  try{
+    const result=await source<string|null>('downloadPrints',{format:'xlsx',items})
+    if(!result.ok)error.value='无法开始导出，请刷新印花中心后重试。'
+    else if(result.value==='busy')error.value='有印花正在下载或导出，请稍后再试。'
+  }catch{error.value='无法开始导出，请稍后重试。'}
+  finally{picking.value=false}
+}
 const composableSelection=computed(()=>selected.value.filter(canCompose).map(d=>d.version_id))
 const canVary=computed(()=>variations.value.length>0&&variations.value.length<=20)
 const available=computed(()=>visibleDesigns.value.filter(d=>d.state!=='rejected'))
@@ -349,6 +369,7 @@ onUnmounted(()=>{
       <button v-if="canVary" :disabled="saving" @click="quick">快速裂变 · 每款 5 组</button>
        <button :disabled="!composableSelection.length" @click="emit('compose',composableSelection)"><Layers/>组合贴图（{{composableSelection.length}}）</button>
       <button v-if="canDownload" :disabled="!numberedSelection.length||picking||download?.state==='downloading'" @click="savePrints(numberedSelection)"><Download/>下载原图（{{numberedSelection.length}}）</button>
+      <button v-if="canDownload" :disabled="picking||download?.state==='downloading'" @click="exportDialog?.showModal()"><FileSpreadsheet/>批量导出印花数据</button>
       <button class="danger-button" :disabled="deleting" @click="deleteSelected"><Trash2/>批量删除</button>
       <button title="清空选择" aria-label="清空选择" @click="chosen=[]"><X/></button>
     </div>
@@ -415,6 +436,22 @@ onUnmounted(()=>{
         </template>
       </MediaCard>
     </div>
+      <dialog ref="exportDialog" class="variation-dialog" aria-labelledby="export-title">
+        <div class="row title">
+          <h2 id="export-title">批量导出印花数据</h2>
+          <button type="button" aria-label="关闭导出窗口" @click="exportDialog?.close()"><X/></button>
+        </div>
+        <p class="variation-lead" aria-live="polite">共 {{selected.length}} 套 · 已通过并发号 {{numberedSelection.length}} 套 · 未通过或未发号 {{unnumberedCount}} 套</p>
+        <template v-if="unnumberedCount">
+          <p role="alert" class="policy-warning">导出印花数据内尚有未通过审核的印花，导出后，无对应印花编码数据</p>
+          <button type="button" class="outline" @click="keepNumbered">一键取消未通过审核印花</button>
+        </template>
+        <p v-else class="variation-note">将导出包含图片和编号的 Excel 文件，每套印花占一行。</p>
+        <div class="design-actions">
+          <button type="button" @click="exportDialog?.close()">取消</button>
+          <button type="button" class="primary" :disabled="!selected.length||picking" @click="exportPrintData">导出</button>
+        </div>
+      </dialog>
       <dialog ref="variationDialog" class="variation-dialog" aria-labelledby="variation-title" @cancel="closeVariationDialog" @close="variationIds=[];variationRelated=[]">
         <div class="row title">
           <h2 id="variation-title">发现关联印花</h2>

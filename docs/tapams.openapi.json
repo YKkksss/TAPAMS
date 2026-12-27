@@ -2976,6 +2976,19 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "findings": {
+                        "type": "array",
+                        "description": "逐字段预检问题；不触发外部写入",
+                        "items": {
+                          "type": "object",
+                          "required": ["code", "path", "message"],
+                          "properties": {
+                            "code": {"type": "string"},
+                            "path": {"type": "string"},
+                            "message": {"type": "string"}
+                          }
+                        }
                       }
                     }
                   }

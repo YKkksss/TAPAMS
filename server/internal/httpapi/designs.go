@@ -19,6 +19,7 @@ func registerDesigns(r *gin.Engine, identityService *identity.Service, designSer
 	group := r.Group("/api/v1/designs")
 	group.GET("", designHandler(identityService, designService, complianceService, "list"))
 	group.POST("", designHandler(identityService, designService, complianceService, "create"))
+	group.POST("/pair", designHandler(identityService, designService, complianceService, "pair"))
 	group.DELETE("/:id", designHandler(identityService, designService, complianceService, "delete"))
 	group.POST("/:id/review", designHandler(identityService, designService, complianceService, "review"))
 }
@@ -34,7 +35,7 @@ func designHandler(identityService *identity.Service, designService *designs.Ser
 		}
 		requestID := c.Writer.Header().Get("X-Request-ID")
 		var output any
-		err := identityService.Authorized(ctx, token, requestID, map[string]string{"list": "listSources", "create": "confirmSources", "delete": "confirmSources", "review": "confirmSources"}[op], func(sc *identity.Scope) error {
+		err := identityService.Authorized(ctx, token, requestID, map[string]string{"list": "listSources", "create": "confirmSources", "pair": "confirmSources", "delete": "confirmSources", "review": "confirmSources"}[op], func(sc *identity.Scope) error {
 			switch op {
 			case "list":
 				var e error
@@ -47,6 +48,14 @@ func designHandler(identityService *identity.Service, designService *designs.Ser
 				}
 				var e error
 				output, e = designService.Create(ctx, sc, in)
+				return e
+			case "pair":
+				var in designs.PairInput
+				if decodeAssetJSON(c, &in) != nil {
+					return identity.ErrInput
+				}
+				var e error
+				output, e = designService.Pair(ctx, sc, complianceService, in)
 				return e
 			case "delete":
 				id, e := uuid.Parse(c.Param("id"))

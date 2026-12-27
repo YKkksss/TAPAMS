@@ -2,7 +2,8 @@
 import {record,type DraftSKU} from './catalog/tk'
 import {compositionIssue,description} from './catalog/listing'
 import {computed,onMounted,ref,watch} from 'vue'
-import {Layers,RefreshCw,Image} from '@lucide/vue'
+import {Layers,RefreshCw,Image,Link2,Unlink,Plus,X} from '@lucide/vue'
+import {pairDesign} from '../workbench/composition-layout.mjs'
 import AssetPreview from './AssetPreview.vue'
 import PrintStudio from './catalog/PrintStudio.vue'
 import type {Design,Profile} from './model'
@@ -18,7 +19,7 @@ export type Draft={sku_covers?:Record<string,string>;chart_cover?:string;setting
 export type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
 export type RegionAdjustment={slot_key:string;region_index?:number;side:'front'|'back';color_code?:string;placement:Placement;source?:'default'|'manual'}
 export type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number};adjustments:RegionAdjustment[]}
-type Pair=Edit&{template:string;design:string;key:string;name:string;code:string}
+type Pair=Edit&{template:string;design:string;back?:string;key:string;name:string;code:string;label:string}
 const props=defineProps<{profile:Profile;initial:string[]}>()
 const emit=defineEmits<{consumed:[]}>()
 const busy=ref(false),notice=ref(''),error=ref('')
@@ -26,7 +27,25 @@ const products=ref<Style[]>([]),styleID=ref(''),templates=ref<Template[]>([]),pr
 const printOriginLabels:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取',ai_extraction:'商品提取'}
 const composableDesign=(design:Design):boolean=>['uploaded','generated'].includes(design.origin)
 const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([]),omit=ref<string[]>([])
-const focus=ref(''),edits=ref<Record<string,Edit>>({})
+const focus=ref(''),positions=ref<Record<string,RegionAdjustment[]>>({})
+const links=ref<Record<string,string>>({})
+const byId=computed(()=>new Map(prints.value.map(d=>[d.version_id,d])))
+const sides=['front','back'] as const
+type Side=typeof sides[number]
+const sideNames={front:'正面',back:'背面',pair:'双面'}
+const picking=ref<Side>()
+const selected=computed(()=>prints.value.filter(d=>art.value.includes(d.version_id)))
+const groups=computed(()=>{
+ const backs=new Set(Object.values(links.value))
+ return selected.value.filter(d=>!backs.has(d.version_id)).map(d=>{
+  const back=byId.value.get(links.value[d.version_id])
+  return {source:d,back,preview:back?pairDesign(d,back):d}
+ })
+})
+watch(art,ids=>{
+ picking.value=undefined
+ for(const [front,back] of Object.entries(links.value))if(!ids.includes(front)||!ids.includes(back))delete links.value[front]
+},{flush:'sync'})
 const product=computed(()=>products.value.find(p=>p.id===styleID.value))
 const availableVariants=computed(()=>{
  const excluded=product.value?.attributes?.excluded_variants
@@ -36,28 +55,70 @@ const shades=computed(()=>Array.from(new Map(availableVariants.value.map(v=>[v.c
 const variants=computed(()=>availableVariants.value.filter(v=>colors.value.includes(v.color_code)))
 const missingTitles=ref<Record<string,string>>({})
 const active=computed(()=>props.profile.runtime.imports?.filter(j=>j.kind==='compose')||[])
-const pairs=computed<Pair[]>(()=>prints.value.filter(d=>art.value.includes(d.version_id)).flatMap(d=>templates.value.filter(t=>sets.value.includes(t.template_version_id)).map(t=>{
- const key=d.version_id+':'+t.template_version_id
+const pairs=computed<Pair[]>(()=>groups.value.flatMap(({source:d,back,preview})=>templates.value.filter(t=>sets.value.includes(t.template_version_id)).map(t=>{
+ const key=preview.version_id+':'+t.template_version_id
  const garment=product.value?.name||''
  const noun=/裤/.test(garment)?'กางเกง':/长袖/.test(garment)?'เสื้อแขนยาว':/短袖/.test(garment)?'เสื้อแขนสั้น':'เสื้อผ้า'
  const index=templates.value.indexOf(t)
  const phrase=['ลายกราฟิก','ดีไซน์ลายพิมพ์','พิมพ์ลายสไตล์โมเดิร์น'][index%3]
- const code=d.print_code||''
-  return {key,code,design:d.version_id,template:t.template_version_id,name:t.name,
-  ...(edits.value[key]||{title:noun+' '+phrase+' รุ่น '+product.value?.style_code+' ลาย '+code+' แบบ '+(index+1),
+ const code=back?'{print_code}':d.print_code||''
+ const frontKey=d.version_id+':'+t.template_version_id,backKey=back?.version_id+':'+t.template_version_id
+ return {key,code:d.print_code||'',label:back?preview.label||'双面':code,design:d.version_id,back:back?.version_id,template:t.template_version_id,name:t.name,
+  title:noun+' '+phrase+' รุ่น '+product.value?.style_code+' ลาย '+code+' แบบ '+(index+1),
   description:description(product.value?.attributes||{},noun+' รุ่น '+product.value?.style_code+' ลาย '+code+' เลือกสีและขนาดตามตัวเลือกสินค้า'),
-  adjust:{original:false,scale:100,x:0,y:0},adjustments:[]})}
+  adjust:{original:false,scale:100,x:0,y:0},
+  // 微调归属于原印花和模板，合并或拆开时只切换视图。
+  get adjustments(){
+   const first=positions.value[frontKey]||[]
+   return back?[...first,...(positions.value[backKey]||[])]:first
+  },
+  set adjustments(rows:RegionAdjustment[]){
+   positions.value[frontKey]=back?rows.filter(row=>row.side==='front'):rows
+   if(back)positions.value[backKey]=rows.filter(row=>row.side==='back')
+  }}
 })))
 const included=computed(()=>pairs.value.filter(p=>!omit.value.includes(p.key)))
 const composeWarning=computed(()=>compositionIssue(variants.value,included.value,product.value?.price,record(product.value?.attributes?.template_prices)))
 const item=computed(()=>pairs.value.find(p=>p.key===focus.value)||pairs.value[0])
-const edit=computed(()=>item.value?edits.value[item.value.key]:undefined)
-const selectedDesign=computed(()=>prints.value.find(d=>d.version_id===item.value?.design))
+const group=computed(()=>groups.value.find(g=>g.source.version_id===item.value?.design)||groups.value[0])
+const selectedDesign=computed(()=>group.value?.preview)
+const currentFaces=computed(()=>({
+ front:group.value?.source.face_mode==='front'?group.value.source:undefined,
+ back:group.value?.back||(group.value?.source.face_mode==='back'?group.value.source:undefined)
+}))
+const choices=computed(()=>prints.value.filter(d=>d.face_mode===picking.value&&!links.value[d.version_id]&&!Object.values(links.value).includes(d.version_id)&&d!==currentFaces.value[picking.value!]))
+const quickPair=computed(()=>{
+ const singles=groups.value.filter(g=>!g.back&&g.source.face_mode!=='pair')
+ if(singles.length!==2||singles[0].source.face_mode===singles[1].source.face_mode)return
+ return singles.find(g=>g.source.face_mode==='front')?.source
+})
+function link(front:string,back:string){
+ const template=item.value?.template
+ links.value[front]=back
+ focus.value=front+'+'+back+':'+template
+ picking.value=undefined
+}
+function merge(){
+ const front=quickPair.value,back=groups.value.find(g=>g.source.face_mode==='back')?.source
+ if(front&&back)link(front.version_id,back.version_id)
+}
+function separate(){
+ const front=currentFaces.value.front
+ if(!front)return
+ focus.value=front.version_id+':'+item.value?.template
+ delete links.value[front.version_id]
+ picking.value=undefined
+}
+function replace(side:Side,id?:string){
+ const old=currentFaces.value[side]?.version_id,other=currentFaces.value[side==='front'?'back':'front']?.version_id
+ const template=item.value?.template
+ art.value=[...new Set([...art.value.filter(v=>v!==old),...(id?[id]:[])])]
+ if(id&&other)link(side==='front'?id:other,side==='back'?id:other)
+ else focus.value=(id||other)+':'+template
+}
 const selectedTemplate=computed(()=>templates.value.find(t=>t.template_version_id===item.value?.template))
 const colorLabels=computed(()=>new Map(shades.value))
-watch(item,v=>{
- if(v&&!edits.value[v.key])edits.value[v.key]={title:v.title,description:v.description,adjust:{...v.adjust},adjustments:[]}
-},{flush:'post'})
+watch(()=>group.value?.source.version_id,()=>{picking.value=undefined})
 function templateSummary(template:Template):string {
  const mainCount=template.slots.filter(slot=>slot.kind==='main').length
  const skuColors=new Set(template.slots.filter(slot=>slot.kind==='sku'&&slot.color_code).map(slot=>slot.color_code))
@@ -82,7 +143,7 @@ let chooseToken=0
 async function choose(){
  const token=++chooseToken
  const selectedStyleID=styleID.value
- templates.value=[];sets.value=[];omit.value=[];edits.value={};focus.value=''
+ templates.value=[];sets.value=[];omit.value=[];positions.value={};focus.value='';picking.value=undefined
  colors.value=shades.value.map(s=>s[0])
  if(!selectedStyleID)return
  const r=await window.pod.catalog('listTemplates',{id:selectedStyleID})
@@ -119,7 +180,9 @@ function submit(){
   if(rows.some(r=>!r.description.trim()))throw Error('请在商品库补充商品描述。')
   const output=await api<{error?:string;missing?:string[];count:number;ids:string[]}>('create',{
    style:styleID.value,version:product.value?.style_version_id,materials:product.value?.attributes?.product_materials,
-   pairs:rows,colors:colors.value,includeIds:true,adjust:rows[0].adjust,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart})
+   pairs:rows,confirmPair:rows.some(r=>r.back),colors:colors.value,includeIds:true,adjust:rows[0].adjust,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart})
+  if(output.error==='pair')throw Error('双面印花未能确认，请检查印花审核状态或连接后重试。相同配对会复用编号。')
+  if(output.error==='duplicate')throw Error('已选择相同的双面款和模板，请取消重复组合。')
   if(output.error)throw Error(output.missing?.length?'缺少可印区域：'+output.missing.join('、'):'选中颜色缺少对应面别的模板图位，请调整颜色或模板。')
   notice.value='已提交 '+output.count+' 份发布稿，进度见任务中心。'
   submitted.value=output.ids||[]
@@ -144,24 +207,47 @@ function submit(){
  <section class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div><div class="color-options"><label v-for="[code,label] in shades" :key="code" class="color-option"><input type="checkbox" v-model="colors" :value="code"><span class="color-swatch" :data-color="code"></span><span>{{label||code}}</span></label></div></section>
  <section class="selection-section"><div class="section-heading"><div><b>已审核印花</b><small>只显示可用于组合的已编号版本</small></div><button @click="art=art.length?[]:prints.map(p=>p.version_id)">{{art.length?'清空':'全选'}}</button></div>
  <p v-if="!prints.length&&!busy">暂无已通过且已编号的印花 · <a href="#/prints">印花中心</a></p>
- <div class="tiles print-tiles"><label v-for="p in prints" :key="p.version_id"><AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/><span><input type="checkbox" :value="p.version_id" v-model="art"><b>{{p.print_code}}</b><em>{{printOriginLabels[p.origin]||'其他来源'}}</em></span></label></div></section>
+ <div v-if="!picking" class="tiles print-tiles"><label v-for="p in prints" :key="p.version_id" :title="p.label||printOriginLabels[p.origin]"><AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/><span><input type="checkbox" :value="p.version_id" v-model="art"><b>{{p.print_code}}</b><em>{{sideNames[p.face_mode]}}</em></span></label></div>
+ <template v-else>
+  <div class="section-heading"><b>选择{{sideNames[picking]}}印花</b><button @click="picking=undefined">取消</button></div>
+  <div class="tiles print-tiles"><button v-for="p in choices" :key="p.version_id" @click="replace(p.face_mode==='front'?'front':'back',p.version_id)"><AssetPreview :id="p.faces[0].art_asset_id" alt="印花"/>{{p.print_code}}</button></div>
+  <small v-if="!choices.length">暂无可选的{{sideNames[picking]}}印花</small>
+ </template>
+ <div v-if="group&&group.source.face_mode!=='pair'" class="pairing">
+  <div class="section-heading"><b>当前组合</b>
+   <button v-if="group.back" @click="separate"><Unlink :size="14"/>取消配对</button>
+   <button v-else-if="quickPair" class="merge" @click="merge"><Link2 :size="15"/>合为双面款</button>
+  </div>
+  <div class="faces">
+   <div v-for="side in sides" :key="side" :class="{empty:!currentFaces[side]}">
+    <button :aria-pressed="picking===side" @click="picking=picking===side?undefined:side">
+     <AssetPreview v-if="currentFaces[side]" :id="currentFaces[side]!.faces[0].art_asset_id" :alt="sideNames[side]"/>
+     <Plus v-else :size="16"/>
+     <span v-if="currentFaces[side]">{{sideNames[side]}} · {{currentFaces[side]?.print_code}}<small>更换</small></span>
+     <span v-else>添加{{sideNames[side]}}印花</span>
+    </button>
+    <button v-if="currentFaces[side]" :title="'移除'+sideNames[side]+'印花'" :aria-label="'移除'+sideNames[side]+'印花'" @click="replace(side)"><X :size="14"/></button>
+   </div>
+  </div>
+ </div>
+ </section>
  <section class="selection-section"><div class="section-heading"><div><b>模板套系</b><small>选择承载印花的商品图片模板</small></div><button @click="sets=sets.length?[]:templates.map(t=>t.template_version_id)">{{sets.length?'清空':'全选'}}</button></div>
  <p v-if="!templates.length&&!busy">暂无匹配模板</p>
   <div class="tiles template-tiles"><label v-for="t in templates" :key="t.template_version_id"><AssetPreview v-if="t.slots[0]" :id="t.slots[0].base_asset_id" alt="光版"/><span><input type="checkbox" v-model="sets" :value="t.template_version_id"><b>{{t.name}}</b><small>{{templateSummary(t)}}</small></span></label></div></section>
  <section v-if="pairs.length>1||omit.length" class="selection-section combinations-section"><div class="section-heading"><div><b>发布组合</b><small>勾选需要生成的印花 × 模板组合</small></div><strong class="selection-count">{{included.length}} / {{pairs.length}}</strong><button @click="omit=omit.length?[]:pairs.map(p=>p.key)">{{omit.length?'全选':'清空'}}</button></div>
- <div class="list"><div class="combination-row" v-for="p in pairs" :key="p.key"><input type="checkbox" :checked="!omit.includes(p.key)" :aria-label="'选择 '+p.code+' '+p.name" @change="omit=omit.includes(p.key)?omit.filter(k=>k!==p.key):[...omit,p.key]"><button :aria-pressed="item?.key===p.key" @click="focus=p.key"><span>{{p.code}}</span><i>×</i><span>{{p.name}}</span></button></div></div>
+ <div class="list"><div class="combination-row" v-for="p in pairs" :key="p.key"><input type="checkbox" :checked="!omit.includes(p.key)" :aria-label="'选择 '+p.label+' '+p.name" @change="omit=omit.includes(p.key)?omit.filter(k=>k!==p.key):[...omit,p.key]"><button :aria-pressed="item?.key===p.key" @click="focus=p.key"><span>{{p.label}}</span><i>×</i><span>{{p.name}}</span></button></div></div>
  </section>
  </div>
- <PrintStudio v-if="item&&edit&&selectedDesign&&selectedTemplate" :key="item.key" :edit="edit" :design="selectedDesign" :template="selectedTemplate" :colors="colors" :labels="colorLabels"/>
+ <PrintStudio v-if="item&&selectedDesign&&selectedTemplate" :key="item.key" :edit="item" :design="selectedDesign" :template="selectedTemplate" :colors="colors" :labels="colorLabels"/>
  <div v-else class="empty-preview"><Image :size="38"/>{{!product?'请选择基础商品':!art.length?'请选择印花':'请选择模板套系'}}</div>
  </div>
  <div class="composition-actions">
-  <span>{{art.length}} 个印花 × {{sets.length}} 套模板 <b>已选 {{included.length}} 份</b></span>
+  <span>{{groups.length}} 组印花 × {{sets.length}} 套模板 <b>已选 {{included.length}} 份</b></span>
   <small v-if="included.length>100" class="blocked">单批最多 100 份</small>
   <small v-else-if="composeWarning" class="blocked">{{composeWarning}}</small>
   <a v-if="submitted.length&&finished" href="#/drafts">查看发布稿</a>
   <a v-else-if="batchJobs.length" href="#/inbox">已完成 {{batchJobs.filter(j=>j.state==='saved').length}} / {{submitted.length}}</a>
-  <button class="primary" :disabled="busy||!included.length||!variants.length||included.length>100||!!composeWarning" @click="submit"><Layers :size="16"/>生成 {{included.length}} 份发布稿</button>
+  <button class="primary" :disabled="busy||!!picking||!included.length||!variants.length||included.length>100||!!composeWarning" @click="submit"><Layers :size="16"/>{{included.some(p=>p.back)?'确认双面并':''}}生成 {{included.length}} 份发布稿</button>
  </div>
 </section>
 </template>
@@ -210,6 +296,18 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(116px,1fr));gap:12px;overflow:auto;max-height:310px}
 .tiles label,.tiles>div{align-content:start;display:grid;gap:6px;cursor:pointer}
 .tiles label:has(:checked){color:var(--accent)}
+.pairing{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.pairing button{display:flex;align-items:center;gap:6px}
+.pairing .merge{color:var(--accent);border-color:currentColor}
+.faces{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:8px}
+.faces>div{display:flex;align-items:center;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-bg)}
+.faces .empty{border-style:dashed;color:var(--accent)}
+.faces button{padding:6px;background:transparent;border:0;font-size:12px;text-align:left}
+.faces button:first-child{flex:1;min-width:0;min-height:52px}
+.faces small{display:block;margin-top:3px;color:var(--accent)}
+.faces .asset-preview{flex:none;width:38px;height:38px;border-radius:4px}
+.faces button:hover,.faces button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.print-tiles>button{display:grid;gap:4px;padding:5px;font-size:12px}
 .list{max-height:300px;overflow:auto;margin-bottom:12px}
  .blocked{color:#bd3f3f}
  @media(max-width:760px){.compose-head h1{font-size:25px}.selection-panel-head{align-items:flex-start;flex-direction:column;padding:14px}.selection-product{grid-template-columns:1fr;gap:8px;padding:12px 14px}.selection-product>strong{justify-self:start}.selection-section{padding:13px 14px}.section-heading{align-items:flex-start}}

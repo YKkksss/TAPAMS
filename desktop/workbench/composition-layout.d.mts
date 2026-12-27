@@ -4,3 +4,4 @@ export type Layer={region_index:number;side:'front'|'back';x:number;y:number;wid
 export type Frame={slot:TemplateSlot;kind:string;color:string;face:Design['faces'][number];back?:Design['faces'][number];transforms:Layer[];original?:boolean}
 export function plan(template:Template,design:Design,colors:string[],adjust:Edit['adjust'],adjustments?:RegionAdjustment[],preview?:boolean):Frame[]
 export function clamp(v:number,min:number,max:number):number
+export function pairDesign(front:Design,back:Design):Design & {pendingPair:true}

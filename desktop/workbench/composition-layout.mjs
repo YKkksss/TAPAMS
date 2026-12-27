@@ -19,18 +19,24 @@ export function layout(slot,face,adjust,adjustments=[],color=''){
     adjustment:override?{original:false,x:0,y:0,scale:100,placement:{...override.placement}}:{original:!!adjust.original,x:adjust.x,y:adjust.y,scale:adjust.scale}}
  }).filter(Boolean)
 }
+export function pairDesign(front,back){
+ const valid=(d,side)=>d?.face_mode===side&&d.state==='approved'&&d.review_decision==='approve'&&
+  ['uploaded','generated'].includes(d.origin)&&/^\d+$/.test(d.print_code)&&d.faces.length===1&&d.faces[0].side===side
+ if(!valid(front,'front')||!valid(back,'back')||front.version_id===back.version_id)throw Error('approval')
+ // 仅供本机排版，实际版本和编号在用户确认时由服务端返回。
+ return {...front,face_mode:'pair',version_id:front.version_id+'+'+back.version_id,print_code:undefined,
+  pendingPair:true,label:'正 '+front.print_code+' · 背 '+back.print_code,faces:[front.faces[0],back.faces[0]]}
+}
 export function plan(template,design,colors,adjust,adjustments=[],preview=false){
- if(!design.print_code||design.state!=='approved'||!/^\d+$/.test(design.print_code)||!design.faces.length)throw Error('approval')
+ if(design.state!=='approved'||(!design.pendingPair&&!/^\d+$/.test(design.print_code))||!design.faces.length)throw Error('approval')
  const images=[]
  for(const slot of template.slots){
  if(slot.color_code&&!colors.includes(slot.color_code))continue
   if(slot.processing==='original'){
-   const faces=slot.side==='pair'?design.faces:[design.faces.find(item=>slot.side==='front'||slot.side==='back'?item.side===slot.side:true)||design.faces[0]]
+   const face=design.faces.find(item=>item.side===slot.side)||design.faces.find(item=>item.side==='front')||design.faces[0]
    const keys=slot.color_code?[slot.color_code]:slot.kind==='sku'?colors:['']
-   for(const face of faces){
     const transform={x:.5,y:.5,width:1,height:1,angle:0,side:face?.side||'front',original:true,adjustment:{original:true,x:0,y:0,scale:100}}
     for(const color of keys)images.push({slot,face,transforms:[],transform,kind:slot.kind,color,original:true})
-   }
    continue
   }
  for(const face of design.faces){
@@ -43,19 +49,26 @@ export function plan(template,design,colors,adjust,adjustments=[],preview=false)
  }
  }
  if(!preview){
- for(const color of colors)for(const face of design.faces){
- if(images.some(i=>i.kind==='sku'&&i.color===color&&i.face.side===face.side))continue
- // 没有指定颜色的主图/通用模板图可以复用同面可印区，不能因为缺少某个颜色的 SKU 图就误报覆盖缺失。
- const match=images.find(i=>i.color===color&&i.face.side===face.side)||
-  images.find(i=>!i.color&&i.face.side===face.side)
-  if(!match){const error=Error('coverage');error.missing=[`${color} / ${face.side}`];throw error}
- images.push({...match,kind:'sku',color,transform:{...match.transform,fallback:true},transforms:match.transforms.map(transform=>({...transform,fallback:true}))})
+ if(design.faces.length>1){
+  const missing=['front','back'].filter(side=>!images.some(i=>!i.original&&i.face.side===side))
+  if(missing.length)throw Object.assign(Error('coverage'),{missing:missing.map(s=>s==='front'?'正面':'背面')})
+ }
+ // 每个颜色只需一个明确的选色图，不为另一面虚构同色 SKU。旧模板缺图时仍标记复用。
+ function reuse(source,kind,color){
+  for(const item of images.filter(i=>i.slot===source.slot&&i.kind===source.kind&&i.color===source.color)){
+   images.push({...item,kind,color,transform:{...item.transform,fallback:true},transforms:item.transforms.map(t=>({...t,fallback:true}))})
+  }
+ }
+ for(const color of colors){
+  if(images.some(i=>i.kind==='sku'&&i.color===color))continue
+  const match=images.find(i=>i.color===color&&!i.original)||images.find(i=>!i.color&&!i.original)
+  if(!match)throw Object.assign(Error('coverage'),{missing:[color+' 选色图']})
+  reuse(match,'sku',color)
  }
  for(const kind of ['main','detail'])if(!images.some(i=>i.kind===kind)){
- for(const face of design.faces){
- const source=images.find(i=>i.kind==='sku'&&i.face.side===face.side)
- images.push({...source,kind,transform:{...source.transform,fallback:true},transforms:source.transforms.map(transform=>({...transform,fallback:true}))})
- }
+  const source=images.find(i=>i.kind==='sku')
+  if(!source)throw Error('coverage')
+  reuse(source,kind,source.color)
  }
  }
  // 同一图位的正背印花一次合成，不能把两个半成品当成两张成品。

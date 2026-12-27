@@ -120,7 +120,8 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
 		}
 		colors[color] = true
 	}
-	sku := map[[2]string]bool{}
+	sku := map[string]bool{}
+	printed := map[string]bool{}
 	kinds := map[string]bool{}
 	for i, img := range d.Images {
 		if img.Kind != "main" && img.Kind != "sku" && img.Kind != "detail" || len(img.Transform) == 0 || (img.Color != "" && !colors[img.Color]) {
@@ -137,17 +138,18 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
 			placement.Width <= 0 || placement.Width > 1 || placement.Height <= 0 || placement.Height > 1 {
 			return pgx.ErrNoRows
 		}
+		// 选色图只需每色一张，双面款在整套实贴图中核对两面，不把原样详情图算作印面。
+		for _, region := range placement.Placements {
+			if (region.Side != "front" && region.Side != "back") || (mode != "pair" && mode != region.Side) {
+				return pgx.ErrNoRows
+			}
+			printed[region.Side] = true
+		}
 		if img.Kind == "sku" {
 			if !colors[img.Color] {
 				return pgx.ErrNoRows
 			}
-			sku[[2]string{img.Color, placement.Side}] = true
-			for _, region := range placement.Placements {
-				if region.Side != "front" && region.Side != "back" {
-					return pgx.ErrNoRows
-				}
-				sku[[2]string{img.Color, region.Side}] = true
-			}
+			sku[img.Color] = true
 		}
 		tag, e = q.db.Exec(ctx, `INSERT INTO app.product_images(id,org_id,product_id,slot_id,output_key,kind,color_code,sort_no,transform,asset_id,validation)
  SELECT gen_random_uuid(),$1,$2,t.id,$3::text,$4,NULLIF($5,''),$6,$7,a.id,jsonb_build_object('width',a.width_px,'height',a.height_px,'bytes',a.size_bytes,'dpi',a.dpi_x)
@@ -163,14 +165,12 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
 			return pgx.ErrNoRows
 		}
 	}
-	if !kinds["main"] || !kinds["detail"] {
+	if !kinds["main"] || !kinds["detail"] || (mode == "pair" && (!printed["front"] || !printed["back"])) {
 		return pgx.ErrNoRows
 	}
 	for color := range colors {
-		for _, side := range []string{"front", "back"} {
-			if (mode == "pair" || mode == side) && !sku[[2]string{color, side}] {
-				return pgx.ErrNoRows
-			}
+		if !sku[color] {
+			return pgx.ErrNoRows
 		}
 	}
 	// 多套模板共享相同生产 SKU，商品稿及图片按独立稿号保存。

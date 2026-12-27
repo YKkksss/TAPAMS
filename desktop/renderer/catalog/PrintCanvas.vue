@@ -130,7 +130,7 @@ function finish(e:PointerEvent,cancel=false){
   <button v-else-if="failed&&large" class="retry" @click="retry++"><RefreshCw :size="16"/>重新加载图片</button>
   <span v-else-if="failed">加载失败</span>
   <LoaderCircle v-else-if="visible" class="loader" :size="18"/>
-  <small v-if="large&&outside" role="status">已超出可印区域</small>
+  <small v-if="large&&outside" role="status">已超出建议可印区域，仍可正常生成</small>
  </div>
 </template>
 <style scoped>

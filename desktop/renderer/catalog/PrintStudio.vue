@@ -67,7 +67,7 @@ function copy(same:boolean){
 <template>
  <div class="studio" :class="{full}" @keydown.esc="full=false" tabindex="-1">
   <header>
-   <strong>贴图效果</strong><span>{{design.print_code}} · {{template.name}}</span>
+   <strong>贴图效果</strong><span>{{design.print_code||design.label}} · {{template.name}}</span>
    <div class="tools">
     <button title="撤销" aria-label="撤销" :disabled="!undo.length" @click="restore(undo,redo)"><Undo2/></button>
     <button title="重做" aria-label="重做" :disabled="!redo.length" @click="restore(redo,undo)"><Redo2/></button>

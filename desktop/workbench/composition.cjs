@@ -5,7 +5,7 @@ const path=require('node:path')
 const {createFiles}=require('./files.cjs')
 const {uuid}=require('./executor.cjs')
 
-const {clamp,layout,plan}=require('./composition-layout.mjs')
+const {clamp,layout,plan,pairDesign}=require('./composition-layout.mjs')
 const IMAGE_LIMIT=2_000_000
 const RETRY_TARGET=1_900_000
 const MAX_QUALITY=94
@@ -104,7 +104,8 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
   signal?.throwIfAborted()
  const file=item.kind+'-'+(i+1)+'.jpg'
  await fs.writeFile(path.join(destination,file),await read(item.asset_id),{flag:'wx'})
-  rows.push({文件:file,类型:item.kind,颜色:item.color_code,面别:item.transform.side,区域数:Array.isArray(item.transform.placements)?item.transform.placements.length:1})
+  const sides=new Set(item.transform.placements?.map(p=>p.side))
+  rows.push({文件:file,类型:item.kind,颜色:item.color_code,面别:sides.size===2?'正背同框':item.transform.side,区域数:item.transform.placements?.length??1})
   onProgress(5+Math.round(((i+1)/Math.max(draft.images.length,1))*70))
  }
  const detailAssets=Array.isArray(draft.product_detail?.asset_ids)?draft.product_detail.asset_ids.filter(id=>uuid.test(id)):[]
@@ -365,15 +366,21 @@ function createComposition(options,jobs,publish){
  publish();void drain();return
  }
  const {style,colors,pairs,adjust}=input
+ if(input.op==='create'&&(!allowed('confirmSources')||!allowed('assetUpload')||!allowed('assetComplete')))throw Error('denied')
  if(!uuid.test(style)||!colors?.length||!pairs?.length||pairs.length>100||![adjust.scale,adjust.x,adjust.y].every(Number.isFinite))throw Error('invalid')
  const templates=await api('/styles/'+style+'/templates')
  const designs=await api('/designs?state=approved')
- const batch=[]
+ const batch=[],planned=[],resolved=new Map(),seen=new Set()
  for(const pair of pairs){
- const design=designs.find(d=>d.version_id===pair.design)
+ let design=designs.find(d=>d.version_id===pair.design)
  let template=templates.find(t=>t.template_version_id===pair.template)
  if(!design||!template)throw Error('invalid')
  if(design.origin&&!['uploaded','generated'].includes(design.origin))throw Error('denied')
+ if(pair.back){
+  if(input.op==='create'&&input.confirmPair!==true)throw Error('invalid')
+  try{design=pairDesign(design,designs.find(d=>d.version_id===pair.back))}
+  catch{return {error:'pair'}}
+ }
  const materials=new Map((input.materials||[]).map(m=>[m.asset_id,m]))
  template={...template,slots:template.slots.map(slot=>{
    const material=materials.get(slot.base_asset_id)
@@ -387,6 +394,26 @@ function createComposition(options,jobs,publish){
  return {url:'data:image/jpeg;base64,'+data.toString('base64'),count:items.length,original:item.transform.original,fallback:items.some(i=>i.transform.fallback)}
  }
  if(input.op!=='create')throw Error('invalid')
+ planned.push({pair,template,design,items})
+ }
+ // 全部模板先通过排版检查，再为每组印花确认一次编号；预览不产生写入。
+ for(const {pair,template,design,items} of planned){
+ let identity=design
+ if(pair.back){
+  if(!resolved.has(design.version_id)){
+   try{
+    const result=await api('/designs/pair','POST',{front_version_id:pair.design,back_version_id:pair.back,confirm:true})
+    if(!uuid.test(result?.version_id)||!/^\d+$/.test(result.print_code))return {error:'pair'}
+    resolved.set(design.version_id,result)
+   }catch{return {error:'pair'}}
+  }
+  identity=resolved.get(design.version_id)
+ }
+ const key=identity.version_id+':'+pair.template
+ if(seen.has(key))return {error:'duplicate'}
+ seen.add(key)
+ const code=identity.print_code
+ const fill=text=>pair.back?text?.replaceAll('{print_code}',code):text
  const productDetail=input.product_detail&&typeof input.product_detail==='object'&&!Array.isArray(input.product_detail)?{
   title:typeof input.product_detail.title==='string'?input.product_detail.title.trim():'',
   description:typeof input.product_detail.description==='string'?input.product_detail.description.trim():'',
@@ -396,8 +423,8 @@ function createComposition(options,jobs,publish){
   asset_id:uuid.test(input.size_chart.asset_id)?input.size_chart.asset_id:undefined,
   rows:Array.isArray(input.size_chart.rows)?input.size_chart.rows.filter(row=>row&&typeof row==='object').map(row=>({size:String(row.size||''),chest:String(row.chest||''),length:String(row.length||'')})).filter(row=>row.size):[],
  }:undefined
- const draft={id:randomUUID(),style_version_id:input.version,template_version_id:pair.template,version_id:pair.design,print_code:design.print_code,title_th:pair.title,description_th:pair.description,product_detail:productDetail,size_chart:sizeChart,colors,images:[]}
- batch.push({key:draft.id,name:design.print_code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})
+ const draft={id:randomUUID(),style_version_id:input.version,template_version_id:pair.template,version_id:identity.version_id,print_code:code,title_th:fill(pair.title),description_th:fill(pair.description),product_detail:productDetail,size_chart:sizeChart,colors,images:[]}
+ batch.push({key:draft.id,name:code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})
  }
  for(const task of batch)checkpoint(task)
  jobs.push(...batch);publish();void drain()

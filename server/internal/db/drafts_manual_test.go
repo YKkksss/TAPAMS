@@ -90,7 +90,7 @@ func TestPublicationDraft(t *testing.T) {
 		t.Fatal("稿件或 SKU 不匹配", err)
 	}
 	zero := 0
-	edit := DraftRevision{ID: d.ID, Previous: 1, Request: uuid.New(), Title: "เสื้อใหม่", Description: strings.Repeat("ก", 9000), Weight: 200, Cover: d.Images[0].Asset,
+	edit := DraftRevision{ID: d.ID, Previous: 1, Request: uuid.New(), Title: "เสื้อใหม่ เสื้อแขนสั้นลายพิมพ์สำหรับเด็ก", Description: strings.Repeat("ก", 9000), Weight: 200, Cover: d.Images[0].Asset,
 		Settings:  &DraftSettings{Category: "3456", Package: map[string]float64{"packageLength": 30}},
 		Overrides: map[string]DraftOverride{"DS01+black+100+@123": {Price: "19.99", Stock: &zero}}}
 	for i := 0; i < 2; i++ {
@@ -128,5 +128,23 @@ func TestPublicationDraft(t *testing.T) {
 	list, err = q.Drafts(ctx, id)
 	if err != nil || len(list) != 1 {
 		t.Fatal("已移除稿件不应继续出现在列表", err, len(list))
+	}
+	d.Design, d.Code, d.ID = uuid.New(), "124", uuid.New()
+	for _, stmt := range []string{
+		`INSERT INTO app.design_versions(id,org_id,design_id,version_no,face_mode,state) VALUES($1,$2,$2,2,'pair','approved')`,
+		`INSERT INTO app.reviews(id,org_id,design_version_id,reviewer_id,decision,evidence_snapshot,request_key) VALUES($1,$2,$1,$2,'approve','{}','pair')`,
+		`INSERT INTO app.print_codes(id,org_id,code,design_version_id,review_id,issued_at) VALUES($1,$2,'124',$1,$1,now())`,
+	} {
+		if _, err = tx.Exec(ctx, stmt, d.Design, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.Images[0].Transform = json.RawMessage(`{"side":"front","x":0.25,"y":0.5,"width":0.3,"height":0.3,"placements":[{"side":"front"},{"side":"back"}]}`)
+	if err = q.SaveDraft(ctx, id, id, d); err != nil {
+		t.Fatal("双面同框主图允许单面选色图", err)
+	}
+	d.ID, d.Images[0].Transform = uuid.New(), d.Images[1].Transform
+	if err = q.SaveDraft(ctx, id, id, d); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("双面稿缺少实贴图应拦截", err)
 	}
 }

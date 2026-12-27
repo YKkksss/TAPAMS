@@ -30,7 +30,9 @@ try{
     const region={side:'front',x:.35,y:.31,width:.30,height:.30}
     const slot=(slot_key,kind,color_code)=>({slot_key,kind,color_code,base_asset_id:slot_key,regions:[region]})
     const template={name:'经典短袖',template_version_id:'template',slots:[slot('main','main'),...variants.map(v=>slot(v.color_code,'sku',v.color_code)),slot('detail','detail')]}
-    const design={print_code:'100024',version_id:'flower',state:'approved',origin:'generated',review_decision:'approve',faces:[{side:'front',art_asset_id:'art'}]}
+    template.slots[0].regions.push({...region,side:'back',x:.8,width:.15})
+    const design={print_code:'100024',version_id:'flower',face_mode:'front',state:'approved',origin:'generated',review_decision:'approve',faces:[{side:'front',art_asset_id:'art'}]}
+    const back={...design,version_id:'reverse',face_mode:'back',print_code:'100030',faces:[{side:'back',art_asset_id:'reverse'}]}
     const ok=value=>({ok:true,value})
     const photo=id=>{
       const c=document.createElement('canvas')
@@ -53,7 +55,7 @@ try{
         return ok(photo(id))
       },
       source:async(k,input)=>{
-        if(k==='designs')return ok([design])
+        if(k==='designs')return ok([design,back])
         window.testData.calls.push(input)
         return ok({count:1,ids:['mock']})
       }}
@@ -67,7 +69,7 @@ try{
  await page.getByRole('heading',{name:'组合贴图',exact:true}).waitFor()
  assert.equal(await page.locator('.compose-tabs').count(),0)
  const button=name=>page.getByRole('button',{name,exact:true})
- await page.locator('.print-tiles input').check()
+ await page.locator('.print-tiles input').first().check()
  const layer=page.locator('.large .layer').first()
  await layer.waitFor()
  assert.equal(await page.locator('.strip button').count(),12)
@@ -118,12 +120,21 @@ try{
  await button('放大编辑').click()
  await page.locator('.studio.full').waitFor()
  await button('退出放大').click()
+ await button('添加背面印花').click()
+ await page.locator('.print-tiles button').click()
+ await page.locator('.large .layer').nth(1).waitFor()
+ await button('取消配对').click()
+ await button('生成 2 份发布稿').waitFor()
+ await button('合为双面款').click()
+ await page.locator('.large .layer').nth(1).waitFor()
+ assert.ok(Math.abs((await pixels()).x-after.x)<.001)
+ assert.equal(await page.evaluate(()=>window.testData.calls.length),0)
  await page.setViewportSize({width:390,height:800})
  await page.evaluate(()=>document.documentElement.dataset.cockpitTheme='dark')
  await canvas.scrollIntoViewIfNeeded()
  await screenshot(2)
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1))
- await button('生成 1 份发布稿').click()
+ await button('确认双面并生成 1 份发布稿').click()
  await page.evaluate(()=>window.complete())
  const link=page.getByRole('link',{name:'查看发布稿'})
  await link.waitFor()
@@ -133,6 +144,9 @@ try{
  assert.equal(calls.length,1)
  const job=calls[0],pair=job.pairs[0]
  assert.equal(job.op,'create')
+ assert.equal(job.confirmPair,true)
+ assert.equal(pair.back,'reverse')
+ assert.equal(job.pairs.length,1)
  assert.equal(pair.adjust.original,false)
  assert.equal(pair.adjustments.length,1)
  assert.ok(Math.abs(pair.adjustments[0].placement.rotation_deg)>5)

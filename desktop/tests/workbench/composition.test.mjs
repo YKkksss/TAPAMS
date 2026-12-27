@@ -113,11 +113,46 @@ test('原样保留素材不读取印花并直接输出底图', {timeout:10000}, 
  assert.ok(pixel[1]>120)
 })
 
-test('正背同框原样素材为双面款生成两面覆盖记录', ()=>{
+test('原样素材不能替代双面款的实际印面', ()=>{
  const pairDesign={...designs[0],faces:[face,{...face,side:'back'}]}
  const originalSlot={...slot,side:'pair',processing:'original',regions:[]}
- const items=plan({...templates[0],slots:[originalSlot]},pairDesign,['black'],adjust)
- assert.deepEqual(items.filter(item=>item.kind==='sku').map(item=>item.transform.side),['front','back'])
+ assert.throws(()=>plan({...templates[0],slots:[slot,originalSlot]},pairDesign,['black'],adjust),e=>e.missing[0]==='背面')
+})
+
+test('双面同框只出一张，保留超出建议区的微调，单面选色图不补背面',async()=>{
+ const back={...face,side:'back',art_asset_id:randomUUID()}
+ const sources=[face,back].map((f,i)=>({...designs[i],origin:'uploaded',review_decision:'approve',face_mode:f.side,faces:[f]}))
+ const main={...slot,slot_key:'both',kind:'main',regions:[{...front,x:.15,width:.2},{...front,side:'back',x:.65,width:.2}]}
+ const detail={...slot,kind:'detail',processing:'original',side:'pair'}
+ const sets=templates.slice(0,2).map(t=>({...t,slots:[main,slot,detail]}))
+ const jobs=[],calls=[],issued={version_id:randomUUID(),print_code:'100099'}
+ const stop=new AbortController()
+ // 只检查排版、发号和入队快照，不触发上传。
+ stop.abort()
+ const api=async(route,method,body)=>{
+  if(route.startsWith('/styles/'))return sets
+  if(route.startsWith('/designs?'))return sources
+  if(route==='/designs/pair'){calls.push(body);return issued}
+  throw Error(route)
+ }
+ const run=createComposition({api,allowed:()=>true,signal:stop.signal},jobs,()=>{})
+ const pairs=sets.map(t=>({template:t.template_version_id,design:sources[0].version_id,back:sources[1].version_id,
+  title:'รุ่น {print_code}',adjustments:[{slot_key:'both',side:'front',placement:{...front,x:.05}}]}))
+ const input={op:'create',style:randomUUID(),pairs,colors:['black'],adjust:{...adjust,original:false}}
+ await assert.rejects(run(input),/invalid/)
+ assert.equal(calls.length,0)
+ assert.deepEqual(await run({...input,confirmPair:true}),{count:2})
+ assert.deepEqual(calls,[{front_version_id:pairs[0].design,back_version_id:pairs[0].back,confirm:true}])
+ assert.ok(jobs.every(j=>j.draft.version_id===issued.version_id&&j.draft.print_code===issued.print_code&&j.draft.title_th==='รุ่น 100099'))
+ const items=jobs[0].items
+ assert.deepEqual(items.map(i=>i.kind),['main','sku','detail'])
+ assert.deepEqual(items[0].transforms.map(t=>[t.side,t.width]),[['front',.4],['back',.2]])
+ assert.ok(!items.some(i=>i.transform.fallback))
+ const solid=background=>sharp({create:{width:50,height:50,channels:3,background}}).png().toBuffer()
+ const result=await render(await solid('white'),{front:await solid('red'),back:await solid('blue')},items[0].transforms)
+ const pixels=await sharp(result).raw().toBuffer()
+ assert.ok(pixels[(500*1000+250)*3]>240&&pixels[(500*1000+250)*3+2]<15)
+ assert.ok(pixels[(500*1000+750)*3+2]>240&&pixels[(500*1000+750)*3]<15)
 })
 
 test('两印花三套模板减一组，按原位置合成、独立上传保存并导出', {timeout:20000},async t=>{

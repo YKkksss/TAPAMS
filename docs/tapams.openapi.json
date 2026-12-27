@@ -2540,6 +2540,20 @@
         "responses": {"200":{"description":"印花已保存","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LocalDesign"}}}},"400":{"$ref":"#/components/responses/Error400"},"409":{"$ref":"#/components/responses/Error409"},"503":{"$ref":"#/components/responses/Error503"}}
       }
     },
+    "/designs/pair": {
+      "post": {
+        "tags": ["印花与二创"],
+        "summary": "确认双面配对并取得生产编号",
+        "operationId": "confirmDesignPair",
+        "x-actor": "运营",
+        "description": "同组织、已审核发号的上传或 AI 创作单面版本可配对。相同组合复用编号，新组合检查与发号同事务。",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["front_version_id","back_version_id","confirm"],"properties":{"front_version_id":{"type":"string","format":"uuid"},"back_version_id":{"type":"string","format":"uuid"},"confirm":{"type":"boolean","enum":[true]}}}}}},
+        "responses": {
+          "200":{"description":"双面版本与生产编号","content":{"application/json":{"schema":{"type":"object","required":["version_id","print_code"],"properties":{"version_id":{"type":"string","format":"uuid"},"print_code":{"type":"string","pattern":"^[0-9]+$"}}}}}},
+          "400":{"$ref":"#/components/responses/Error400"},"401":{"$ref":"#/components/responses/Error401"},"403":{"$ref":"#/components/responses/Error403"},"409":{"$ref":"#/components/responses/Error409"},"503":{"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
     "/designs/{version_id}/review": {
       "post": {
         "tags": ["印花与二创"],

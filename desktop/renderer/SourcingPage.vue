@@ -49,6 +49,12 @@ const temuBusy=ref(false)
 const temuFeedback=ref('')
 const temuRun=ref<{id:string;state:string}>()
 const temuAutomationJob=ref<{id:string;state:string;message?:string;submitted?:number;skipped?:number;failed?:number}>()
+const temuLoading=ref(false)
+const pageSize=ref(20)
+const echotikPage=ref(1)
+const temuPage=ref(1)
+const echotikTotal=ref(0)
+const temuTotal=ref(0)
 const sourceTab=ref<'echotik'|'temu'>('echotik')
 const canSaveStrategy=computed(()=>props.profile.permissions.includes('saveEchoTikStrategy'))
 const boardOptions=[['hot_sale','热销榜'],['hot_push','热推榜'],['new_candidate','新品榜']] as const
@@ -73,6 +79,9 @@ let temuAutomationTimer:ReturnType<typeof setInterval>|undefined
 let disposed=false
 
 const selectedCount=computed(()=>selectedImages.value.length)
+const pageSizeOptions=[20,50,100,200]
+const echotikTotalPages=computed(()=>Math.max(1,Math.ceil(echotikTotal.value/pageSize.value)))
+const temuTotalPages=computed(()=>Math.max(1,Math.ceil(temuTotal.value/pageSize.value)))
 function temuRunState(state:string){
   if(state==='completed')return 'succeeded'
   if(state==='failed')return 'failed'
@@ -155,12 +164,12 @@ async function loadCollection(){
     const current=strategies.value.find(item=>item.enabled)||strategies.value[0]
     if(current){applyStrategy(current);resetEchoTikSchedule()}
   }
-  const result=await window.pod.echotik('items',{limit:100,offset:0})
+  const result=await window.pod.echotik('items',{limit:pageSize.value,offset:(echotikPage.value-1)*pageSize.value})
   if(result.ok){
-    const next=(result.value as {items:EchoTikItem[]}).items
+    const value=result.value as {items:EchoTikItem[];total?:number}
+    const next=value.items||[]
     items.value=next
-    const available=new Set(next.flatMap(item=>imageList(item).map((_,index)=>imageKey(item,index))))
-    selectedImages.value=selectedImages.value.filter(image=>available.has(image.key))
+    echotikTotal.value=Number.isFinite(Number(value.total))?Number(value.total):next.length
   }else error.value='选品数据暂时无法读取，请稍后刷新。'
   loading.value=false
 }
@@ -248,14 +257,36 @@ async function extractSelected(images:ReadonlyArray<SelectedImage>=selectedImage
   }finally{extracting.value=false}
 }
 async function loadTemu(){
+  temuLoading.value=true
   const browsers=await window.pod.miaoshouBrowser('list')
   if(browsers.ok){temuBrowsers.value=(browsers.value as {browsers:MiaoshouBrowser[]}).browsers||[];temuBrowserKey.value ||= temuBrowsers.value[0]?.key||''}
-  const result=await window.pod.temu('items',{limit:100,offset:0})
+  const result=await window.pod.temu('items',{limit:pageSize.value,offset:(temuPage.value-1)*pageSize.value})
   if(result.ok){
-    const raw=(result.value as {items?:unknown}|undefined)?.items
+    const value=result.value as {items?:unknown;total?:number}|undefined
+    const raw=value?.items
     temuItems.value=(Array.isArray(raw)?raw:[]).map(item=>normalizeTemuItem(item) as TemuItem)
+    temuTotal.value=Number.isFinite(Number(value?.total))?Number(value?.total):temuItems.value.length
   }else error.value=result.detail||result.error||'Temu 商品列表暂时无法读取，请稍后刷新。'
+  temuLoading.value=false
 }
+async function changePage(source:SourceKind,page:number){
+  if(source==='echotik'){
+    echotikPage.value=Math.min(Math.max(page,1),echotikTotalPages.value)
+    await loadCollection()
+  }else{
+    temuPage.value=Math.min(Math.max(page,1),temuTotalPages.value)
+    await loadTemu()
+  }
+}
+function setPageSize(value:number){
+  if(!pageSizeOptions.includes(value)||value===pageSize.value)return
+  pageSize.value=value
+  echotikPage.value=1
+  temuPage.value=1
+  if(sourceTab.value==='echotik')void loadCollection()
+  else void loadTemu()
+}
+function switchSource(source:SourceKind){sourceTab.value=source}
 async function openTemuSearch(){
   if(!temuBrowserKey.value){temuFeedback.value='请先在设置中绑定妙手浏览器。';return}
   const result=await window.pod.miaoshouBrowser('openTemu',{key:temuBrowserKey.value,keyword:temuKeyword.value})
@@ -331,28 +362,30 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer);if(temuAutomationTimer)clearI
       <div v-if="sourceTab==='echotik'" class="head-actions"><div class="link-form"><input v-model="linkURL" type="url" inputmode="url" placeholder="粘贴 TikTok 商品分享链接" aria-label="TikTok 商品分享链接" @keyup.enter="collectLink"><button class="primary" :disabled="linkBusy||busy" @click="collectLink"><RefreshCw/> {{linkBusy?'采集中…':'采集同行商品'}}</button></div><button class="primary" :disabled="busy" @click="startCollection"><RefreshCw/> {{busy?'采集中…':'开始采集'}}</button></div>
     </header>
     <div class="source-switcher" role="tablist" aria-label="采集来源">
-      <button type="button" role="tab" :aria-selected="sourceTab==='echotik'" :class="{active:sourceTab==='echotik'}" @click="sourceTab='echotik'">EchoTik 趋势采集</button>
-      <button type="button" role="tab" :aria-selected="sourceTab==='temu'" :class="{active:sourceTab==='temu'}" @click="sourceTab='temu'">Temu 妙手采集</button>
+      <button type="button" role="tab" :aria-selected="sourceTab==='echotik'" :class="{active:sourceTab==='echotik'}" @click="switchSource('echotik')">EchoTik 趋势采集</button>
+      <button type="button" role="tab" :aria-selected="sourceTab==='temu'" :class="{active:sourceTab==='temu'}" @click="switchSource('temu')">Temu 妙手采集</button>
     </div>
     <section v-if="sourceTab==='temu'" class="temu-panel" aria-labelledby="temu-title">
-      <div class="temu-panel-head"><div><h2 id="temu-title">Temu 妙手采集</h2><p>在绑定的独立 Chrome 中自动搜索商品、点击妙手插件并等待回执；完成后由服务器只读回收公共采集箱。</p></div><span class="temu-count">{{temuItems.length}} 条已入库</span></div>
+      <div class="temu-panel-head"><div><h2 id="temu-title">Temu 妙手采集</h2><p>在绑定的独立 Chrome 中自动搜索商品、点击妙手插件并等待回执；完成后由服务器只读回收公共采集箱。</p></div><span class="temu-count">{{temuTotal}} 条已入库</span></div>
       <div class="temu-controls"><label class="temu-keyword-field">关键词<input v-model="temuKeyword" placeholder="短袖、卫衣" /></label><label class="temu-browser-field">浏览器<select v-model="temuBrowserKey"><option value="">选择妙手浏览器</option><option v-for="browser in temuBrowsers" :key="browser.key" :value="browser.key">{{browser.name}}</option></select></label><div class="temu-actions"><button class="primary" :disabled="temuBusy||['starting','running'].includes(temuAutomationJob?.state||'')" @click="startTemuRun"><RefreshCw/>{{temuBusy?'启动中…':'自动采集 Temu'}}</button><button v-if="['starting','running'].includes(temuAutomationJob?.state||'')" class="temu-secondary" @click="stopTemuRun">停止自动采集</button><button class="temu-secondary" :disabled="temuBusy" @click="openTemuSearch"><RefreshCw/>打开 Temu</button><button class="primary" :disabled="temuBusy||['starting','running'].includes(temuAutomationJob?.state||'')" @click="syncTemuCollection"><RefreshCw/>{{temuBusy?'核对中…':'回收公共采集箱'}}</button></div></div>
       <p v-if="temuFeedback" class="temu-feedback" role="status">{{temuFeedback}}</p>
       <section class="selection-panel temu-selection-panel" aria-labelledby="temu-selection-title">
         <div class="section-head">
-          <div><h2 id="temu-selection-title">Temu 选品数据 <small>{{temuItems.length}} 条商品</small></h2><p>卡片查看商品，平铺查看全部商品图片。勾选图片后可批量提交 AI 抠图。</p></div>
+          <div><h2 id="temu-selection-title">Temu 选品数据 <small>{{temuTotal}} 条商品</small></h2><p>卡片查看商品，平铺查看全部商品图片。勾选图片后可批量提交 AI 抠图。</p></div>
           <div class="selection-actions">
             <div class="view-switch" aria-label="Temu 展示方式"><span>展示方式</span><button :aria-pressed="viewMode==='cards'" @click="viewMode='cards'">卡片展示</button><button :aria-pressed="viewMode==='flat'" @click="viewMode='flat'">平铺展示</button></div>
             <button class="extract-action" :disabled="!selectedCount||extracting" @click="()=>extractSelected()"><Sparkles/>{{extracting?'提交中…':'提取所选图片印花'}}<span v-if="selectedCount&&!extracting">（{{selectedCount}}）</span></button>
           </div>
         </div>
-        <div v-if="!temuItems.length" class="empty">暂无 Temu 采集数据，请先从公共采集箱回收商品。</div>
+        <div v-if="temuLoading" class="empty">正在加载 Temu 选品数据…</div>
+        <div v-else-if="!temuItems.length" class="empty">暂无 Temu 采集数据，请先从公共采集箱回收商品。</div>
         <div v-else-if="viewMode==='cards'" class="product-grid">
           <article v-for="item in temuItems" :key="item.id" class="product-card"><button class="product-open" @click="openTemuDetail(item)"><div class="product-cover"><RemoteImagePreview v-if="temuImageList(item).length" source="temu" :item-id="item.id" :index="0" :alt="item.title||'Temu 商品图片'"/><span v-else>暂无图片</span></div><div class="card-caption"><strong :title="item.title">{{item.title||'未命名 Temu 商品'}}</strong><div class="meta"><span>Temu</span><span>妙手插件</span><span>{{item.region||'全球'}}</span></div><small>ID：{{item.source_item_id}}</small><small>图片 {{temuImageList(item).length}} 张 · {{item.status==='completed'?'已完成':item.status}}</small></div></button></article>
         </div>
         <div v-else class="image-grid">
           <article v-for="item in temuItems" :key="item.id" class="image-group"><div v-for="(url,index) in temuImageList(item)" :key="imageKey(item,index)" class="image-card" :class="{selected:isSelected(item,index)}"><input type="checkbox" :checked="isSelected(item,index)" :aria-label="`选择 ${item.title||item.source_item_id} 第 ${index+1} 张图片`" @change="toggleImage(item,index,url,($event.target as HTMLInputElement).checked)"><button class="image-open" @click="openTemuDetail(item)"><div class="image-frame"><RemoteImagePreview source="temu" :item-id="item.id" :index="index" alt="Temu 商品图片"/></div><div class="image-caption"><strong :title="item.title">{{item.title||item.source_item_id}}</strong><small>{{dimensions[imageKey(item,index)]||'缩略图'}} · 图片 {{index+1}}</small></div></button></div></article>
         </div>
+        <div v-if="temuTotal" class="source-pagination" aria-label="Temu 选品分页"><span>共 {{temuTotal}} 条 · 第 {{temuPage}} / {{temuTotalPages}} 页</span><div class="pagination-buttons"><button type="button" :disabled="temuPage<=1||temuLoading" @click="changePage('temu',temuPage-1)">上一页</button><button type="button" :disabled="temuPage>=temuTotalPages||temuLoading" @click="changePage('temu',temuPage+1)">下一页</button></div><label>每页<select :value="pageSize" @change="setPageSize(Number(($event.target as HTMLSelectElement).value))"><option v-for="size in pageSizeOptions" :key="size" :value="size">{{size}}</option></select>条</label></div>
       </section>
     </section>
 
@@ -419,7 +452,7 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer);if(temuAutomationTimer)clearI
 
     <section v-if="sourceTab==='echotik'" class="selection-panel">
       <div class="section-head">
-        <div><h2>选品数据 <small>{{items.length}} 条商品</small></h2><p>卡片查看商品，平铺查看商品中的全部图片。勾选图片后可批量提交 AI 抠图。</p></div>
+        <div><h2>选品数据 <small>{{echotikTotal}} 条商品</small></h2><p>卡片查看商品，平铺查看商品中的全部图片。勾选图片后可批量提交 AI 抠图。</p></div>
         <div class="selection-actions">
           <div class="view-switch" aria-label="展示方式"><span>展示方式</span><button :aria-pressed="viewMode==='cards'" @click="viewMode='cards'">卡片展示</button><button :aria-pressed="viewMode==='flat'" @click="viewMode='flat'">平铺展示</button></div>
           <button class="extract-action" :disabled="!selectedCount||extracting" @click="()=>extractSelected()"><Sparkles/>{{extracting?'提交中…':'提取所选图片印花'}}<span v-if="selectedCount&&!extracting">（{{selectedCount}}）</span></button>
@@ -436,6 +469,7 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer);if(temuAutomationTimer)clearI
       <div v-else class="image-grid">
         <article v-for="item in items" :key="item.id" class="image-group"><div v-for="(url,index) in imageList(item)" :key="imageKey(item,index)" class="image-card" :class="{selected:isSelected(item,index)}"><input type="checkbox" :checked="isSelected(item,index)" :aria-label="`选择 ${item.product_name||item.product_id} 第 ${index+1} 张图片`" @change="toggleImage(item,index,url,($event.target as HTMLInputElement).checked)"><button class="image-open" @click="openDetail(item)"><div class="image-frame"><RemoteImagePreview source="echotik" :item-id="item.id" :index="index" alt="商品图片"/></div><div class="image-caption"><strong :title="item.product_name||item.product_id">{{item.product_name||item.product_id}}</strong><small>{{dimensions[imageKey(item,index)]||'缩略图'}} · 图片 {{index+1}}</small></div></button></div></article>
       </div>
+      <div v-if="echotikTotal" class="source-pagination" aria-label="EchoTik 选品分页"><span>共 {{echotikTotal}} 条 · 第 {{echotikPage}} / {{echotikTotalPages}} 页</span><div class="pagination-buttons"><button type="button" :disabled="echotikPage<=1||loading" @click="changePage('echotik',echotikPage-1)">上一页</button><button type="button" :disabled="echotikPage>=echotikTotalPages||loading" @click="changePage('echotik',echotikPage+1)">下一页</button></div><label>每页<select :value="pageSize" @change="setPageSize(Number(($event.target as HTMLSelectElement).value))"><option v-for="size in pageSizeOptions" :key="size" :value="size">{{size}}</option></select>条</label></div>
     </section>
 
     <dialog ref="detailDialog" class="detail-dialog"><div class="dialog-head"><h2>商品详情</h2><button aria-label="关闭" @click="closeDetail"><X/></button></div><template v-if="detail"><div class="detail-summary"><strong>{{detail.product_name||detail.product_id}}</strong><span>EchoTik · {{detail.region||'全球'}} · {{detail.keyword||'未标注关键词'}} · {{boardName(detail.board)}}</span></div><div class="detail-images"><label v-for="(url,index) in imageList(detail)" :key="imageKey(detail,index)" class="image-choice" :class="{selected:isSelected(detail,index)}"><input type="checkbox" :checked="isSelected(detail,index)" :aria-label="`选择商品图片 ${index+1}`" @change="toggleImage(detail,index,url,($event.target as HTMLInputElement).checked)"><RemoteImagePreview source="echotik" :item-id="detail.id" :index="index" alt="商品图片"/><small>{{dimensions[imageKey(detail,index)]||'尺寸读取中'}} · 图片 {{index+1}}</small></label><p v-if="!imageList(detail).length" class="empty">该商品暂无可用图片。</p></div><dl class="facts"><dt>商品 ID</dt><dd>{{detail.product_id}}</dd><dt>来源平台</dt><dd>EchoTik</dd><dt>采集地区</dt><dd>{{detail.region||'全球'}}</dd><dt>关键词</dt><dd>{{detail.keyword||'未标注关键词'}}</dd><dt>榜单排名</dt><dd>{{boardName(detail.board)}} · {{detail.rank_no||'--'}}</dd><dt>采集状态</dt><dd>{{itemStatus(detail)}}</dd><template v-if="detail.last_error"><dt>失败原因</dt><dd class="danger-text">{{detail.last_error}}</dd></template></dl><details class="raw-detail"><summary>完整采集字段</summary><pre>{{displayDetail(detail.detail)}}</pre></details><p v-if="error" class="notice danger dialog-notice" role="alert"><AlertCircle/> {{error}}</p><div class="dialog-actions"><span>已选 {{selectedForDetail.length}} 张图片</span><button class="primary" :disabled="!selectedForDetail.length||extracting" @click="extractSelected(selectedForDetail,'echotik')"><Sparkles/>{{extracting?'提交中…':'提取印花'}}</button></div></template><template v-else-if="temuDetail"><div class="detail-summary"><strong>{{temuDetail.title||'未命名 Temu 商品'}}</strong><span>Temu · 妙手插件 · {{temuDetail.region||'全球'}} · {{temuDetail.keyword||'未标注关键词'}}</span></div><div class="detail-images"><label v-for="(url,index) in temuImageList(temuDetail)" :key="`${temuDetail.id}:${index}`" class="image-choice" :class="{selected:isSelected(temuDetail,index)}"><input type="checkbox" :checked="isSelected(temuDetail,index)" :aria-label="`选择 Temu 商品图片 ${index+1}`" @change="toggleImage(temuDetail,index,url,($event.target as HTMLInputElement).checked)"><RemoteImagePreview source="temu" :item-id="temuDetail.id" :index="index" alt="Temu 商品图片"/><small>{{dimensions[imageKey(temuDetail,index)]||'尺寸读取中'}} · 图片 {{index+1}}</small></label><p v-if="!temuImageList(temuDetail).length" class="empty">该商品暂无可用图片。</p></div><dl class="facts"><dt>商品 ID</dt><dd>{{temuDetail.source_item_id}}</dd><dt>来源平台</dt><dd>Temu</dd><dt>采集渠道</dt><dd>妙手插件</dd><dt>采集地区</dt><dd>{{temuDetail.region||'全球'}}</dd><dt>关键词</dt><dd>{{temuDetail.keyword||'未标注关键词'}}</dd><dt>采集状态</dt><dd>{{temuDetail.status==='completed'?'详情和图片已采集':temuDetail.status}}</dd><template v-if="temuDetail.source_url"><dt>来源链接</dt><dd><a :href="temuDetail.source_url" target="_blank" rel="noreferrer">打开 Temu 商品页</a></dd></template><template v-if="temuDetail.last_error"><dt>失败原因</dt><dd class="danger-text">{{temuDetail.last_error}}</dd></template></dl><details class="raw-detail"><summary>完整采集字段</summary><pre>{{displayDetail(temuDetail.detail)}}</pre></details><p v-if="error" class="notice danger dialog-notice" role="alert"><AlertCircle/> {{error}}</p><div class="dialog-actions"><span>已选 {{selectedForTemuDetail.length}} 张图片</span><button class="primary" :disabled="!selectedForTemuDetail.length||extracting" @click="extractSelected(selectedForTemuDetail,'temu')"><Sparkles/>{{extracting?'提交中…':'提取印花'}}</button></div></template></dialog>
@@ -448,6 +482,7 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer);if(temuAutomationTimer)clearI
 .source-switcher{display:inline-flex;gap:4px;padding:4px;margin:0 0 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}.source-switcher button{border:1px solid transparent;border-radius:6px;padding:9px 14px;background:transparent;color:var(--muted);font:inherit;cursor:pointer}.source-switcher button:hover{color:var(--accent);border-color:var(--line)}.source-switcher button.active{background:color-mix(in srgb,var(--accent) 16%,transparent);border-color:var(--accent);color:var(--accent)}.strategy-panel{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:14px 16px;margin:0 0 14px}.strategy-summary{display:flex;align-items:center;gap:16px;flex-wrap:wrap}.strategy-heading{display:flex;align-items:center;gap:11px;min-width:220px}.strategy-heading h2{font-size:16px;margin:0}.strategy-heading p{color:var(--muted);font-size:12px;margin:4px 0 0}.strategy-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:7px;color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}.strategy-chips{display:flex;align-items:center;gap:7px;flex:1;flex-wrap:wrap}.strategy-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:999px;padding:5px 9px;color:var(--muted);font-size:12px;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.strategy-chip strong{color:inherit;font-weight:600}.strategy-toggle{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:7px;padding:8px 11px;background:var(--cockpit-input);color:inherit;white-space:nowrap;cursor:pointer}.strategy-toggle:hover{border-color:var(--accent);color:var(--accent)}.strategy-editor{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}.strategy-fields{display:grid;grid-template-columns:minmax(180px,1fr) minmax(140px,180px);gap:12px}.strategy-field{display:grid;gap:6px;color:var(--muted);font-size:12px}.strategy-field-wide{grid-column:1 / -1}.strategy-field input{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:7px;padding:9px 11px;background:var(--cockpit-input);color:inherit;font:inherit}.strategy-field input:focus{outline:2px solid color-mix(in srgb,var(--accent) 35%,transparent);outline-offset:1px}.strategy-field input:disabled{opacity:.55;cursor:not-allowed}.strategy-board-field{display:grid;gap:7px;margin-top:13px;color:var(--muted);font-size:12px}.strategy-board-options{display:flex;gap:8px;flex-wrap:wrap}.strategy-board-options button{border:1px solid var(--line);border-radius:7px;padding:7px 11px;background:var(--cockpit-input);color:inherit;cursor:pointer}.strategy-board-options button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}.strategy-board-options button:disabled{opacity:.55;cursor:not-allowed}.region-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:7px}.region-option{display:flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:6px;padding:7px 9px;background:var(--cockpit-input);color:var(--muted);cursor:pointer}.region-option:has(input:checked){border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}.region-option input{accent-color:var(--accent);margin:0}.schedule-field{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:14px;color:var(--muted);font-size:12px}.schedule-control{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.schedule-control>input{width:110px;box-sizing:border-box;border:1px solid var(--line);border-radius:7px;padding:8px 10px;background:var(--cockpit-input);color:inherit;font:inherit}.schedule-control>input:focus{outline:2px solid color-mix(in srgb,var(--accent) 35%,transparent);outline-offset:1px}.schedule-toggle{display:flex;align-items:center;gap:7px;border-left:1px solid var(--line);padding-left:14px;color:inherit;cursor:pointer}.schedule-toggle input{accent-color:var(--accent);margin:0}.strategy-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;flex-wrap:wrap}.strategy-help{color:var(--muted);font-size:12px}.strategy-save{margin-left:auto}.strategy-feedback{margin:11px 0 0;color:var(--accent);font-size:12px}.strategy-feedback.error{color:var(--cockpit-danger)}@media(max-width:760px){.source-switcher{width:100%}.source-switcher button{flex:1}.strategy-summary{align-items:flex-start}.strategy-chips{order:3;flex-basis:100%}.strategy-toggle{margin-left:auto}.strategy-fields{grid-template-columns:1fr}.strategy-field-wide{grid-column:auto}.schedule-toggle{border-left:0;padding-left:0}.region-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .temu-panel{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:16px;margin:0 0 14px}.temu-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.temu-panel h2{font-size:16px;margin:0}.temu-panel p{margin:5px 0 0;color:var(--muted);font-size:12px}.temu-count{color:var(--accent);font-size:12px;white-space:nowrap}.temu-controls{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-top:14px}.temu-controls label{display:grid;gap:5px;color:var(--muted);font-size:12px;min-width:0}.temu-keyword-field{flex:0 0 300px;width:300px}.temu-browser-field{flex:0 0 260px;width:260px}.temu-controls input,.temu-controls select{height:38px;box-sizing:border-box;border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input);color:inherit;padding:0 10px;font:inherit}.temu-controls input:focus,.temu-controls select:focus{outline:2px solid color-mix(in srgb,var(--accent) 35%,transparent);outline-offset:1px}.temu-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:wrap}.temu-actions button{min-height:38px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px;width:auto;min-width:0}.temu-actions .temu-secondary{height:38px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input);color:var(--muted)}.temu-actions .temu-secondary:hover{border-color:var(--accent);color:var(--accent)}.temu-feedback{color:var(--accent)!important;margin-top:10px!important}.temu-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin-top:14px}.temu-card{border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input);overflow:hidden;min-width:0}.temu-cover{aspect-ratio:1;background:#fff;display:grid;place-items:center;color:var(--muted);overflow:hidden}.temu-cover img{width:100%;height:100%;object-fit:contain}.temu-card-body{display:grid;gap:5px;padding:10px}.temu-card-body strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.temu-card-body small{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}@media(max-width:900px){.temu-keyword-field,.temu-browser-field{flex:1 1 220px;width:auto}.temu-actions{flex-basis:100%}}@media(max-width:760px){.temu-keyword-field,.temu-browser-field{flex:1 1 100%;width:auto}.temu-actions{flex-basis:100%}.temu-actions button{flex:1;justify-content:center}.temu-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
 .temu-open{display:block;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:0;cursor:pointer}.temu-open:hover .temu-cover{outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent);outline-offset:-2px}.temu-detail-figure{margin:0}
+.source-pagination{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin:20px 0 4px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}.source-pagination label{display:inline-flex;align-items:center;gap:6px}.source-pagination select{height:32px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);color:inherit;padding:0 8px;font:inherit}.pagination-buttons{display:flex;gap:8px}.pagination-buttons button{height:32px;padding:0 12px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);color:inherit;cursor:pointer;font:inherit}.pagination-buttons button:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}.pagination-buttons button:disabled{opacity:.45;cursor:not-allowed}
 .dialog-head button{border:1px solid var(--line);background:var(--cockpit-input);border-radius:7px}
 .detail-images :deep(.source-image-preview){cursor:zoom-in}
 .dialog-notice{margin:14px 0 0}

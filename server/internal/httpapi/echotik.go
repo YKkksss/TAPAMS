@@ -770,8 +770,12 @@ func getEchoTikRun(ctx context.Context, sc *identity.Scope, raw string) (echoTik
 func listEchoTikItems(ctx context.Context, sc *identity.Scope, c *gin.Context) (gin.H, error) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "40"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
-	if limit < 1 || limit > 100 || offset < 0 {
+	if limit < 1 || limit > 200 || offset < 0 {
 		return nil, identity.ErrInput
+	}
+	total, err := sc.Queries().CountEchoTikItems(ctx, pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true})
+	if err != nil {
+		return nil, err
 	}
 	rows, err := sc.Queries().ListEchoTikItems(ctx, pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}, int32(limit), int32(offset))
 	if err != nil {
@@ -781,7 +785,7 @@ func listEchoTikItems(ctx context.Context, sc *identity.Scope, c *gin.Context) (
 	for _, row := range rows {
 		items = append(items, echoTikItemViewFromRow(row))
 	}
-	return gin.H{"items": items, "limit": limit, "offset": offset}, nil
+	return gin.H{"items": items, "limit": limit, "offset": offset, "total": total}, nil
 }
 
 func getEchoTikItem(ctx context.Context, sc *identity.Scope, raw string) (echoTikItemView, error) {

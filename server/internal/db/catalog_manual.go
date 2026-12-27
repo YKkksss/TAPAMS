@@ -88,14 +88,28 @@ func (q *Queries) CatalogUpdateStyle(ctx context.Context, org, id pgtype.UUID, n
 	return err
 }
 
-// CatalogUpdateStyleMaterials 只更新款式最新版本中的商品素材登记，不触碰其他商品字段。
-// 素材登记属于已上传资产的引用关系，不能因为历史商品字段不完整而无法保存。
-func (q *Queries) CatalogUpdateStyleMaterials(ctx context.Context, org, styleID, versionID pgtype.UUID, materials []byte) (bool, error) {
+// CatalogUpdateStyleMaterials 只更新款式最新版本中的商品素材登记与可选的可印区域方案，不触碰其他商品字段。
+// 当 schemes 为 nil 时保持原有 print_region_schemes 不变，兼容仅更新素材列表的旧请求。
+func (q *Queries) CatalogUpdateStyleMaterials(ctx context.Context, org, styleID, versionID pgtype.UUID, materials, schemes []byte) (bool, error) {
+	if schemes == nil {
+		result, err := q.db.Exec(ctx, `
+			UPDATE app.style_versions
+			SET attributes=jsonb_set(coalesce(attributes, '{}'::jsonb), '{product_materials}', $4::jsonb, true),
+				updated_at=clock_timestamp(), row_version=row_version+1
+			WHERE org_id=$1 AND style_id=$2 AND id=$3 AND frozen_at IS NULL`, org, styleID, versionID, materials)
+		if err != nil {
+			return false, err
+		}
+		return result.RowsAffected() == 1, nil
+	}
 	result, err := q.db.Exec(ctx, `
 		UPDATE app.style_versions
-		SET attributes=jsonb_set(coalesce(attributes, '{}'::jsonb), '{product_materials}', $4::jsonb, true),
+		SET attributes=jsonb_set(
+				jsonb_set(coalesce(attributes, '{}'::jsonb), '{product_materials}', $4::jsonb, true),
+				'{print_region_schemes}', $5::jsonb, true
+			),
 			updated_at=clock_timestamp(), row_version=row_version+1
-		WHERE org_id=$1 AND style_id=$2 AND id=$3 AND frozen_at IS NULL`, org, styleID, versionID, materials)
+		WHERE org_id=$1 AND style_id=$2 AND id=$3 AND frozen_at IS NULL`, org, styleID, versionID, materials, schemes)
 	if err != nil {
 		return false, err
 	}

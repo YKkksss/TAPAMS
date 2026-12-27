@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"math/big"
 	"regexp"
 	"strings"
@@ -55,17 +56,43 @@ type StyleWrite struct {
 // ProductMaterialWrite 是商品素材登记的最小写入模型。
 // 素材文件本身已经由资产接口上传，这里只保存资产引用和展示元数据。
 type ProductMaterialWrite struct {
-	AssetID    string  `json:"asset_id"`
-	FileName   string  `json:"file_name"`
-	Kind       string  `json:"kind"`
-	ColorCode  *string `json:"color_code,omitempty"`
-	Side       string  `json:"side,omitempty"`
-	Processing string  `json:"processing,omitempty"`
-	SortNo     int32   `json:"sort_no"`
+	AssetID        string  `json:"asset_id"`
+	FileName       string  `json:"file_name"`
+	Kind           string  `json:"kind"`
+	ColorCode      *string `json:"color_code,omitempty"`
+	Side           string  `json:"side,omitempty"`
+	Processing     string  `json:"processing,omitempty"`
+	RegionSchemeID *string `json:"region_scheme_id,omitempty"`
+	SortNo         int32   `json:"sort_no"`
+}
+
+// PrintRegionPlacement 使用相对整张底图的归一化 [0, 1] 坐标系描述单个印花框。
+type PrintRegionPlacement struct {
+	X            float64  `json:"x"`
+	Y            float64  `json:"y"`
+	Width        float64  `json:"width"`
+	Height       float64  `json:"height"`
+	RotationDeg  float64  `json:"rotation_deg"`
+	PrintWidthMM *float64 `json:"print_width_mm,omitempty"`
+}
+
+// PrintRegion 是可印区域方案中的单个区域，显式标明正面或背面以支持双面/拼图底图。
+type PrintRegion struct {
+	Side      string               `json:"side"`
+	Placement PrintRegionPlacement `json:"placement"`
+}
+
+// PrintRegionSchemeWrite 是款式级可复用的可印区域方案。
+type PrintRegionSchemeWrite struct {
+	ID            string        `json:"id"`
+	Name          string        `json:"name"`
+	SampleAssetID string        `json:"sample_asset_id"`
+	Regions       []PrintRegion `json:"regions"`
 }
 
 type ProductMaterialsWrite struct {
-	ProductMaterials []ProductMaterialWrite `json:"product_materials"`
+	ProductMaterials   []ProductMaterialWrite    `json:"product_materials"`
+	PrintRegionSchemes *[]PrintRegionSchemeWrite `json:"print_region_schemes,omitempty"`
 }
 type Variant struct {
 	ID          uuid.UUID `json:"id"`
@@ -333,14 +360,16 @@ func (s *Service) UpdateStyle(ctx context.Context, sc *identity.Scope, id uuid.U
 		if in.ExpectedVersion != uuid.UUID(latest.ID.Bytes) {
 			return Style{}, ErrConflict
 		}
-		// 素材只通过专用登记接口维护，普通编辑不能回写旧列表。
+		// 素材与可印区域方案只通过专用登记接口维护，普通编辑不能回写旧列表。
 		var incoming, stored map[string]json.RawMessage
 		if json.Unmarshal(attrs, &incoming) != nil || incoming == nil || json.Unmarshal(latest.Attributes, &stored) != nil {
 			return Style{}, ErrInvalid
 		}
-		delete(incoming, "product_materials")
-		if current, ok := stored["product_materials"]; ok {
-			incoming["product_materials"] = current
+		for _, protectedKey := range []string{"product_materials", "print_region_schemes"} {
+			delete(incoming, protectedKey)
+			if current, ok := stored[protectedKey]; ok {
+				incoming[protectedKey] = current
+			}
 		}
 		attrs, e = json.Marshal(incoming)
 		if e != nil {
@@ -370,24 +399,84 @@ func (s *Service) UpdateStyle(ctx context.Context, sc *identity.Scope, id uuid.U
 	return styleOutput(ctx, sc.Queries(), row)
 }
 
-// UpdateMaterials 只更新商品素材登记，避免旧商品的无关字段阻塞图片保存。
-func (s *Service) UpdateMaterials(ctx context.Context, sc *identity.Scope, id uuid.UUID, in ProductMaterialsWrite) (Style, error) {
-	if id == uuid.Nil || in.ProductMaterials == nil || len(in.ProductMaterials) > 1000 {
-		return Style{}, ErrInvalid
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func validateProductMaterialsWrite(in ProductMaterialsWrite) error {
+	if in.ProductMaterials == nil || len(in.ProductMaterials) > 1000 {
+		return ErrInvalid
 	}
 	for _, material := range in.ProductMaterials {
 		if strings.TrimSpace(material.AssetID) == "" || len(material.AssetID) > 128 || len(material.FileName) > 512 || material.SortNo < 0 {
-			return Style{}, ErrInvalid
+			return ErrInvalid
 		}
 		if material.Kind != "model" && material.Kind != "blank" && material.Kind != "size" && material.Kind != "detail" {
-			return Style{}, ErrInvalid
+			return ErrInvalid
 		}
 		if material.Side != "" && material.Side != "front" && material.Side != "back" && material.Side != "pair" && material.Side != "unknown" {
-			return Style{}, ErrInvalid
+			return ErrInvalid
 		}
 		if material.Processing != "" && material.Processing != "print" && material.Processing != "original" && material.Processing != "pending" {
-			return Style{}, ErrInvalid
+			return ErrInvalid
 		}
+		if material.RegionSchemeID != nil && len(strings.TrimSpace(*material.RegionSchemeID)) > 128 {
+			return ErrInvalid
+		}
+	}
+	if in.PrintRegionSchemes == nil {
+		return nil
+	}
+	if len(*in.PrintRegionSchemes) > 200 {
+		return ErrInvalid
+	}
+	seenIDs := make(map[string]struct{}, len(*in.PrintRegionSchemes))
+	for _, scheme := range *in.PrintRegionSchemes {
+		schemeID := strings.TrimSpace(scheme.ID)
+		name := strings.TrimSpace(scheme.Name)
+		sampleID := strings.TrimSpace(scheme.SampleAssetID)
+		if schemeID == "" || len(schemeID) > 128 || name == "" || len(name) > 128 || sampleID == "" || len(sampleID) > 128 {
+			return ErrInvalid
+		}
+		if _, dup := seenIDs[schemeID]; dup {
+			return ErrInvalid
+		}
+		seenIDs[schemeID] = struct{}{}
+		if len(scheme.Regions) == 0 || len(scheme.Regions) > 20 {
+			return ErrInvalid
+		}
+		for _, region := range scheme.Regions {
+			if region.Side != "front" && region.Side != "back" {
+				return ErrInvalid
+			}
+			p := region.Placement
+			if !isFinite(p.X) || !isFinite(p.Y) || !isFinite(p.Width) || !isFinite(p.Height) || !isFinite(p.RotationDeg) {
+				return ErrInvalid
+			}
+			if p.X < 0 || p.X > 1 || p.Y < 0 || p.Y > 1 || p.Width <= 0 || p.Width > 1 || p.Height <= 0 || p.Height > 1 {
+				return ErrInvalid
+			}
+			if p.X+p.Width > 1.001 || p.Y+p.Height > 1.001 {
+				return ErrInvalid
+			}
+			if p.RotationDeg < -180 || p.RotationDeg > 180 {
+				return ErrInvalid
+			}
+			if p.PrintWidthMM != nil && (!isFinite(*p.PrintWidthMM) || *p.PrintWidthMM <= 0 || *p.PrintWidthMM > 2000) {
+				return ErrInvalid
+			}
+		}
+	}
+	return nil
+}
+
+// UpdateMaterials 只更新商品素材登记及可选的可印区域方案，避免旧商品的无关字段阻塞图片保存。
+func (s *Service) UpdateMaterials(ctx context.Context, sc *identity.Scope, id uuid.UUID, in ProductMaterialsWrite) (Style, error) {
+	if id == uuid.Nil {
+		return Style{}, ErrInvalid
+	}
+	if err := validateProductMaterialsWrite(in); err != nil {
+		return Style{}, err
 	}
 	org := pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}
 	row, err := sc.Queries().CatalogLockStyle(ctx, org, pgtype.UUID{Bytes: id, Valid: true})
@@ -414,7 +503,14 @@ func (s *Service) UpdateMaterials(ctx context.Context, sc *identity.Scope, id uu
 	if err != nil {
 		return Style{}, ErrInvalid
 	}
-	updated, err := sc.Queries().CatalogUpdateStyleMaterials(ctx, org, row.ID, latest.ID, materials)
+	var schemes []byte
+	if in.PrintRegionSchemes != nil {
+		schemes, err = json.Marshal(*in.PrintRegionSchemes)
+		if err != nil {
+			return Style{}, ErrInvalid
+		}
+	}
+	updated, err := sc.Queries().CatalogUpdateStyleMaterials(ctx, org, row.ID, latest.ID, materials, schemes)
 	if err != nil {
 		return Style{}, err
 	}

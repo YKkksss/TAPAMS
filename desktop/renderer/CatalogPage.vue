@@ -6,14 +6,29 @@ import {record} from './catalog/tk'
 import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
 import type {MiaoshouCategoryNode, Profile, Result} from './model'
 import AssetPreview from './AssetPreview.vue'
+import RegionSchemeDialog from './catalog/RegionSchemeDialog.vue'
+import type {SchemeSavePayload} from './catalog/RegionSchemeDialog.vue'
 import {validateStyleBase, switchStyleContext} from './catalog/style'
 import {garmentCodeFor, resolveSelectedVariants} from './catalog/variants'
 import {precheckFields} from './catalog/fields'
 import {validateTemplateWrite} from './catalog/templates'
-import type {ImageKind} from './catalog/templates'
+import type {ImageKind, Placement, TemplateRegionIn} from './catalog/templates'
 import {captureTemplateEditBase, decideTemplateEdit, pickLatestTemplateVersion} from './catalog/versions'
 import {createProductInfoSeed, importedProductsToRecords, parseProductInfoWorkbook} from './catalog/product-info'
-import type {CatalogFieldError, CatalogRules, ProductMaterial, ProductMaterialKind, ProductRecord, TemplateDraft} from './catalog/page'
+import type {CatalogFieldError, CatalogRules, PrintRegionScheme, ProductMaterial, ProductMaterialKind, ProductRecord, TemplateDraft} from './catalog/page'
+import {
+  applySchemeBindings,
+  cloneSchemeRegions,
+  createSchemeId,
+  deriveMaterialSideFromRegions,
+  deriveRequiredSidesFromSlots,
+  findSchemeById,
+  normalizeRegionSchemes,
+  removeSchemeFromMaterials,
+  resolveMaterialRegions,
+  summarizeRegionSides,
+  syncUnfrozenTemplateSlots,
+} from './catalog/region-schemes'
 import type {Template as CatalogTemplate} from './catalog/versions'
 import {
   LOCAL_BASE_ASSETS,
@@ -128,11 +143,20 @@ const productMaterials = computed<ProductMaterial[]>(() => {
       processing: item.processing === 'print' || item.processing === 'original' || item.processing === 'pending'
         ? item.processing
         : item.kind === 'size' || item.kind === 'detail' ? 'original' : 'pending',
+      ...(typeof item.region_scheme_id === 'string' && item.region_scheme_id.trim() ? {region_scheme_id: item.region_scheme_id.trim()} : {}),
       sort_no: Number.isInteger(item.sort_no) ? item.sort_no : index,
     })).sort((a, b) => a.sort_no - b.sort_no)
   }
   return legacyProductAssets.value
 })
+const printRegionSchemes = computed<PrintRegionScheme[]>(() =>
+  normalizeRegionSchemes(draft.value?.attributes?.print_region_schemes),
+)
+const knownColorTokens = computed<string[]>(() =>
+  Array.from(new Set(draft.value.variants.flatMap((variant) => [variant.color_code, variant.color_label]).filter(Boolean))),
+)
+const unfrozenTemplateSets = computed(() => templateSets.value.filter((set) => !set.frozen))
+const bindableMaterialCount = computed(() => productMaterials.value.filter((item) => item.kind !== 'size').length)
 const filteredProductMaterials = computed(() => {
   const keyword = materialSearch.value.trim().toLowerCase()
   const activeUploadAssetIDs = new Set(materialUploads.value.map(item => item.asset?.asset_id).filter(Boolean))
@@ -240,8 +264,16 @@ type MaterialEditDraft = {
   side: 'front' | 'back' | 'pair' | 'unknown'
   color_code: string
   processing: 'print' | 'original' | 'pending'
+  region_scheme_id: string
 }
 const materialEdit = ref<MaterialEditDraft | null>(null)
+const regionDialogOpen = ref(false)
+const regionDialogMode = ref<'scheme' | 'slot'>('scheme')
+const editingScheme = ref<PrintRegionScheme | null>(null)
+const editingSchemeBoundIds = ref<string[]>([])
+const editingSlotIndex = ref<number | null>(null)
+const regionDialogSaving = ref(false)
+const regionDialogError = ref('')
 const staleTree = ref(false)
 let treeRevision=0
 const miaoshouCategoryTree = ref<Record<string, MiaoshouCategoryNode> | null>(null)
@@ -636,6 +668,198 @@ function closeTemplateAssetPicker(): void {
   templateAssetPickerReplaceIndex.value = null
 }
 
+function schemeForMaterial(material: ProductMaterial | undefined): PrintRegionScheme | null {
+  return findSchemeById(printRegionSchemes.value, material?.region_scheme_id)
+}
+
+function schemeBoundCount(schemeId: string): number {
+  return productMaterials.value.filter((item) => item.region_scheme_id === schemeId).length
+}
+
+function miniRegionStyle(placement: Placement): Record<string, string> {
+  const x = Math.min(1, Math.max(0, Number.isFinite(placement.x) ? placement.x : 0))
+  const y = Math.min(1, Math.max(0, Number.isFinite(placement.y) ? placement.y : 0))
+  const width = Math.min(1, Math.max(0.01, Number.isFinite(placement.width) ? placement.width : 0.1))
+  const height = Math.min(1, Math.max(0.01, Number.isFinite(placement.height) ? placement.height : 0.1))
+  const rotation = Number.isFinite(placement.rotation_deg) ? placement.rotation_deg : 0
+  return {
+    left: `${x * 100}%`,
+    top: `${y * 100}%`,
+    width: `${width * 100}%`,
+    height: `${height * 100}%`,
+    transform: `rotate(${rotation}deg)`,
+  }
+}
+
+function slotRegionSummary(regions: readonly TemplateRegionIn[]): string {
+  return summarizeRegionSides(regions).label
+}
+
+function openRegionSchemeDialog(scheme: PrintRegionScheme | null, preferredSampleAssetId = ''): void {
+  if (!productRecord.value) return
+  regionDialogError.value = ''
+  regionDialogMode.value = 'scheme'
+  editingSlotIndex.value = null
+  if (scheme) {
+    editingScheme.value = {
+      id: scheme.id,
+      name: scheme.name,
+      sample_asset_id: scheme.sample_asset_id,
+      regions: cloneSchemeRegions(scheme.regions),
+    }
+    editingSchemeBoundIds.value = productMaterials.value
+      .filter((item) => item.region_scheme_id === scheme.id)
+      .map((item) => item.asset_id)
+  } else {
+    const sampleId =
+      preferredSampleAssetId ||
+      productMaterials.value.find((item) => item.kind === 'model' || item.kind === 'blank')?.asset_id ||
+      productMaterials.value.find((item) => item.kind !== 'size')?.asset_id ||
+      ''
+    editingScheme.value = {
+      id: createSchemeId(printRegionSchemes.value.map((item) => item.id)),
+      name: '',
+      sample_asset_id: sampleId,
+      regions: [],
+    }
+    editingSchemeBoundIds.value = []
+  }
+  regionDialogOpen.value = true
+}
+
+function openSlotRegionDialog(slotIndex: number): void {
+  const editor = activeDraft.value
+  if (!editor || !editor.slots[slotIndex] || activeFrozen.value) return
+  regionDialogError.value = ''
+  regionDialogMode.value = 'slot'
+  editingScheme.value = null
+  editingSchemeBoundIds.value = []
+  editingSlotIndex.value = slotIndex
+  regionDialogOpen.value = true
+}
+
+function closeRegionDialog(): void {
+  if (regionDialogSaving.value) return
+  regionDialogOpen.value = false
+  regionDialogError.value = ''
+}
+
+const editingSlotEntry = computed(() => {
+  const index = editingSlotIndex.value
+  const editor = activeDraft.value
+  if (index === null || !editor || !editor.slots[index]) return null
+  const slot = editor.slots[index]
+  const asset = materialForAsset(slot.base_asset_id)
+  const scheme = schemeForMaterial(asset)
+  return {
+    index,
+    slot,
+    title: `${templateKindLabel(slot.kind)} · ${materialDisplayName(slot.base_asset_id, slot.slot_key)}`,
+    schemeRegions: scheme ? scheme.regions : [],
+    schemeName: scheme?.name || '',
+  }
+})
+
+async function handleSaveScheme(payload: SchemeSavePayload): Promise<void> {
+  if (!productRecord.value || regionDialogSaving.value) return
+  regionDialogSaving.value = true
+  regionDialogError.value = ''
+  try {
+    const existing = printRegionSchemes.value.slice()
+    const schemeIndex = existing.findIndex((item) => item.id === payload.scheme.id)
+    const nextSchemes =
+      schemeIndex >= 0
+        ? existing.map((item, idx) => (idx === schemeIndex ? payload.scheme : item))
+        : [...existing, payload.scheme]
+    const nextMaterials = applySchemeBindings(materialListForEdit(), payload.scheme, payload.boundAssetIds)
+    const saved = await saveMaterialList(nextMaterials, nextSchemes)
+    if (!saved) {
+      regionDialogError.value = materialSaveError.value || '保存可印区域方案失败，请重试。'
+      return
+    }
+    const boundSet = new Set(payload.boundAssetIds)
+    let syncedCount = 0
+    let failedSyncCount = 0
+    if (payload.syncUnfrozenTemplates && boundSet.size > 0) {
+      const editor = activeDraft.value
+      if (editor && !activeFrozen.value) {
+        const syncedDraft = syncUnfrozenTemplateSlots(editor.slots, boundSet, payload.scheme.regions)
+        if (syncedDraft.changed) {
+          editor.slots = syncedDraft.slots
+          editor.required_sides = deriveRequiredSidesFromSlots(editor.slots)
+        }
+      }
+      const product = productRecord.value
+      for (const set of unfrozenTemplateSets.value) {
+        const synced = syncUnfrozenTemplateSlots(set.latest.slots, boundSet, payload.scheme.regions)
+        if (!synced.changed) continue
+        try {
+          const reply = await window.pod.catalog('saveTemplate', {
+            id: set.latest.id,
+            ...templatePayload({...set.latest, slots: synced.slots}),
+          })
+          if (reply.ok) syncedCount += 1
+          else failedSyncCount += 1
+        } catch (_error) {
+          failedSyncCount += 1
+        }
+      }
+      if (syncedCount > 0 && product) {
+        await loadRemoteTemplates(product)
+      }
+    }
+    regionDialogOpen.value = false
+    const syncNote =
+      syncedCount > 0
+        ? `，已同步更新 ${syncedCount} 套未冻结模板`
+        : failedSyncCount > 0
+          ? `，但有 ${failedSyncCount} 套未冻结模板同步失败`
+          : ''
+    templateMessage.value = `已保存可印区域方案「${payload.scheme.name}」，绑定 ${payload.boundAssetIds.length} 张素材${syncNote}。`
+  } finally {
+    regionDialogSaving.value = false
+  }
+}
+
+async function deleteRegionScheme(scheme: PrintRegionScheme): Promise<void> {
+  if (!productRecord.value) return
+  const count = schemeBoundCount(scheme.id)
+  const confirmText = count > 0
+    ? `确定删除可印区域方案「${scheme.name}」吗？已绑定的 ${count} 张素材将解除关联，已有模板槽位不受影响。`
+    : `确定删除可印区域方案「${scheme.name}」吗？`
+  if (!window.confirm(confirmText)) return
+  const nextSchemes = printRegionSchemes.value.filter((item) => item.id !== scheme.id)
+  const nextMaterials = removeSchemeFromMaterials(materialListForEdit(), scheme.id)
+  if (await saveMaterialList(nextMaterials, nextSchemes)) {
+    templateMessage.value = `已删除可印区域方案「${scheme.name}」。`
+  }
+}
+
+function handleSaveSlotRegions(regions: TemplateRegionIn[]): void {
+  const index = editingSlotIndex.value
+  const editor = activeDraft.value
+  if (index === null || !editor || !editor.slots[index]) {
+    regionDialogOpen.value = false
+    return
+  }
+  editor.slots[index].regions = cloneSchemeRegions(regions)
+  editor.required_sides = deriveRequiredSidesFromSlots(editor.slots)
+  regionDialogOpen.value = false
+  templateMessage.value = '已更新该槽位的可印区域（仅影响当前模板图，不改动共享方案）。'
+}
+
+function onTemplateSlotAssetChange(slotIndex: number): void {
+  const editor = activeDraft.value
+  const slot = editor?.slots[slotIndex]
+  if (!editor || !slot) return
+  const asset = materialForAsset(slot.base_asset_id)
+  const schemeRegions = resolveMaterialRegions(asset, printRegionSchemes.value)
+  if (schemeRegions.length > 0) {
+    slot.regions = schemeRegions
+    editor.required_sides = deriveRequiredSidesFromSlots(editor.slots)
+  }
+}
+
 function appendTemplateSlot(kind: ImageKind, asset: ProductMaterial | null, assetID = ''): boolean {
   const editor = activeDraft.value
   if (!editor) return false
@@ -644,7 +868,9 @@ function appendTemplateSlot(kind: ImageKind, asset: ProductMaterial | null, asse
     return false
   }
   const resolvedID = assetID || asset?.asset_id || ''
-  const colorCode = kind === 'sku' ? asset?.color_code : undefined
+  const resolvedAsset = asset || materialForAsset(resolvedID)
+  const schemeRegions = resolveMaterialRegions(resolvedAsset, printRegionSchemes.value)
+  const colorCode = kind === 'sku' ? resolvedAsset?.color_code : undefined
   const slotIndex = editor.slots.length
   editor.slots.push({
     slot_key: `${kind}-${Date.now().toString(36)}-${slotIndex + 1}`,
@@ -652,8 +878,15 @@ function appendTemplateSlot(kind: ImageKind, asset: ProductMaterial | null, asse
     ...(colorCode ? {color_code: colorCode} : {}),
     base_asset_id: resolvedID,
     sort_no: slotIndex,
-    regions: kind === 'detail' ? [] : [{side: 'front', placement: {x: 0.1, y: 0.1, width: 0.8, height: 0.8, rotation_deg: 0}}],
+    regions: schemeRegions.length
+      ? schemeRegions
+      : kind === 'detail'
+        ? []
+        : [{side: 'front', placement: {...DEFAULT_REGION_PLACEMENT}}],
   })
+  if (schemeRegions.length) {
+    editor.required_sides = deriveRequiredSidesFromSlots(editor.slots)
+  }
   return true
 }
 
@@ -668,7 +901,11 @@ function confirmTemplateAssetPicker(): void {
     const targetSlot = editor.slots[replaceIndex]
     targetSlot.base_asset_id = assetID
     if (kind === 'sku' && asset?.color_code) targetSlot.color_code = asset.color_code
-    if (targetSlot.kind !== 'detail' && targetSlot.regions.length === 0) {
+    const schemeRegions = resolveMaterialRegions(asset, printRegionSchemes.value)
+    if (schemeRegions.length > 0) {
+      targetSlot.regions = schemeRegions
+      editor.required_sides = deriveRequiredSidesFromSlots(editor.slots)
+    } else if (targetSlot.kind !== 'detail' && targetSlot.regions.length === 0) {
       targetSlot.regions = [{side: 'front', placement: {...DEFAULT_REGION_PLACEMENT}}]
     }
     closeTemplateAssetPicker()
@@ -714,9 +951,14 @@ function plainIpcValue<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
-async function saveMaterialList(materials: ProductMaterial[]): Promise<boolean> {
+async function saveMaterialList(materials: ProductMaterial[], schemes?: PrintRegionScheme[]): Promise<boolean> {
   if (!productRecord.value) return false
+  const prevMaterials = draft.value.attributes.product_materials
+  const prevSchemes = draft.value.attributes.print_region_schemes
   draft.value.attributes.product_materials = materials.map((item, index) => ({...item, sort_no: index}))
+  if (schemes !== undefined) {
+    draft.value.attributes.print_region_schemes = schemes
+  }
   materialSaveState.value = 'saving'
   materialSaveError.value = ''
   const product = productRecord.value
@@ -729,14 +971,19 @@ async function saveMaterialList(materials: ProductMaterial[]): Promise<boolean> 
       const reply = await window.pod.catalog('saveMaterials', {
         id: product.id,
         product_materials: plainIpcValue(draft.value.attributes.product_materials),
+        ...(schemes !== undefined ? {print_region_schemes: plainIpcValue(schemes)} : {}),
       })
       if (reply.ok) {
         const remote = remoteStyleToProduct(reply.value)
         if (remote) {
-          product.attributes = {...product.attributes, product_materials: draft.value.attributes.product_materials}
+          product.attributes = {
+            ...product.attributes,
+            product_materials: draft.value.attributes.product_materials,
+            ...(schemes !== undefined ? {print_region_schemes: draft.value.attributes.print_region_schemes} : {}),
+          }
           product.updated_at = remote.updated_at
         }
-        productMessage.value = '已自动保存商品素材。'
+        productMessage.value = schemes !== undefined ? '已自动保存商品素材与可印区域方案。' : '已自动保存商品素材。'
         saved = true
       } else {
         const failure = reply as unknown as {error?: string; detail?: string; code?: string}
@@ -748,6 +995,10 @@ async function saveMaterialList(materials: ProductMaterial[]): Promise<boolean> 
     const failure = error as {detail?: string; error?: string; code?: string; message?: string}
     const reason = failure.detail || failure.error || failure.code || failure.message || '服务器请求未完成'
     materialSaveError.value = `商品素材自动保存失败：${reason}`
+  }
+  if (!saved && schemes !== undefined) {
+    draft.value.attributes.product_materials = prevMaterials
+    draft.value.attributes.print_region_schemes = prevSchemes
   }
   if (!saved && !materialSaveError.value) {
     const reason = productErrors.value.map(error => error.message).filter(Boolean).join('；')
@@ -885,6 +1136,7 @@ function openMaterialEditor(index: number): void {
     side: item.side || 'unknown',
     color_code: item.color_code || '',
     processing: item.processing || 'pending',
+    region_scheme_id: item.region_scheme_id || '',
   }
 }
 
@@ -913,6 +1165,15 @@ async function saveMaterialEdit(): Promise<void> {
   item.processing = edit.processing
   if (edit.color_code.trim()) item.color_code = edit.color_code.trim()
   else delete item.color_code
+  const nextScheme = findSchemeById(printRegionSchemes.value, edit.region_scheme_id)
+  if (nextScheme) {
+    item.region_scheme_id = nextScheme.id
+    const derivedSide = deriveMaterialSideFromRegions(nextScheme.regions)
+    if (derivedSide !== 'unknown') item.side = derivedSide
+    if (item.kind !== 'size') item.processing = 'print'
+  } else {
+    delete item.region_scheme_id
+  }
   if (await saveMaterialList(materials)) {
     const pending = materialUploads.value.find(upload => upload.asset?.asset_id === item.asset_id)
     if (pending) pending.asset = {...item}
@@ -1415,6 +1676,7 @@ async function saveProduct(): Promise<boolean> {
   if(state.selected_key!==remote.id)return true
   const current=state.product_drafts[remote.id]
   if(current&&Array.isArray(remote.attributes.product_materials))current.attributes.product_materials=remote.attributes.product_materials
+  if(current&&Array.isArray(remote.attributes.print_region_schemes))current.attributes.print_region_schemes=remote.attributes.print_region_schemes
   const target = state.products.find(p => p.id === remote.id)
   if (submittedTab === 'publish' && target) await loadRemoteTemplates(target)
   if (disposed || state.selected_key !== remote.id || activeTab.value !== submittedTab) return true
@@ -1482,9 +1744,10 @@ function prepareTemplateDraftForSave(product: ProductRecord | null | undefined, 
   const precheckErrors: CatalogFieldError[] = []
   editor.slots.forEach((slot, index) => {
     slot.sort_no = index
-    // 兼容新增模板套系时默认槽位仅替换了真实素材、但未展开高级可印区编辑器的场景。
+    // 兼容新增模板套系时默认槽位仅替换了真实素材、但未展开高级可印区编辑器的场景；优先继承素材绑定的可印区域方案。
     if (slot.kind !== 'detail' && slot.regions.length === 0 && slot.base_asset_id && !isLocalBaseAsset(slot.base_asset_id)) {
-      slot.regions = [{side: 'front', placement: {...DEFAULT_REGION_PLACEMENT}}]
+      const schemeRegions = resolveMaterialRegions(materialForAsset(slot.base_asset_id), printRegionSchemes.value)
+      slot.regions = schemeRegions.length ? schemeRegions : [{side: 'front', placement: {...DEFAULT_REGION_PLACEMENT}}]
     }
     if (product && !product.id.startsWith('local-') && isLocalBaseAsset(slot.base_asset_id)) {
       precheckErrors.push({
@@ -2135,6 +2398,62 @@ function variantDraftSummary(): string {
             <span>请先保存商品，再维护模板与版本</span>
           </div>
           <template v-else>
+            <section class="scheme-library" aria-labelledby="region-schemes-title">
+              <div class="scheme-library-head">
+                <div>
+                  <h3 id="region-schemes-title">可印区域方案</h3>
+                  <small>在 1 张代表底图上框定正面/背面印花区域，批量绑定同款不同颜色素材；加入模板时自动继承。</small>
+                </div>
+                <button
+                  type="button"
+                  class="primary"
+                  :disabled="bindableMaterialCount === 0"
+                  :title="bindableMaterialCount === 0 ? '请先上传模特图、光板图或详情图素材' : '创建可复用的可印区域方案'"
+                  @click="openRegionSchemeDialog(null)"
+                >
+                  <Plus :size="15" />新建可印区域方案
+                </button>
+              </div>
+              <div v-if="!printRegionSchemes.length" class="scheme-library-empty">
+                尚未创建可印区域方案。可先选 1 张模特图或光板图划定正面/背面印花区，再一键批量绑定其他颜色同姿势底图。
+              </div>
+              <div v-else class="scheme-strip">
+                <article
+                  v-for="scheme in printRegionSchemes"
+                  :key="scheme.id"
+                  class="scheme-card"
+                >
+                  <div class="scheme-card-thumb">
+                    <AssetPreview :id="scheme.sample_asset_id" :alt="scheme.name" />
+                    <span
+                      v-for="(region, rIdx) in scheme.regions"
+                      :key="`${scheme.id}-r-${rIdx}`"
+                      class="card-region-overlay"
+                      :class="region.side"
+                      :style="miniRegionStyle(region.placement)"
+                    />
+                  </div>
+                  <div class="scheme-card-info">
+                    <strong :title="scheme.name">{{ scheme.name }}</strong>
+                    <small>{{ slotRegionSummary(scheme.regions) }} · 已绑定 {{ schemeBoundCount(scheme.id) }} 张</small>
+                    <div class="scheme-card-actions">
+                      <button type="button" class="material-card-action" @click="openRegionSchemeDialog(scheme)">
+                        <Pencil :size="13" />编辑与批量绑定
+                      </button>
+                      <button
+                        type="button"
+                        class="icon-button danger-button"
+                        title="删除方案"
+                        :aria-label="`删除方案 ${scheme.name}`"
+                        @click="deleteRegionScheme(scheme)"
+                      >
+                        <Trash2 :size="14" />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              </div>
+            </section>
             <section class="asset-library" aria-labelledby="product-assets-title">
               <div class="asset-library-head">
                 <div><h3 id="product-assets-title">本商品素材</h3><small>这款商品可复用的模特图、光板图、尺码图和详情图统一放在这里；模板只负责选图和排序。</small></div>
@@ -2184,8 +2503,29 @@ function variantDraftSummary(): string {
                    </div>
                  </article>
                 <article v-for="asset in visibleProductMaterials" :key="asset.asset_id" class="asset-library-card">
-                  <AssetPreview :id="asset.asset_id" :alt="`${materialKindLabel(asset.kind)} ${asset.file_name}`" />
-                  <div><strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong><small>{{ displayFileName(asset.file_name) }} · {{ asset.side === 'front' ? '正面' : asset.side === 'back' ? '背面' : asset.side === 'pair' ? '正背同框' : '未指定面别' }} · {{ asset.processing === 'original' ? '原样保留' : asset.processing === 'print' ? '需要贴图' : '待确认' }}</small></div>
+                  <div class="material-preview-box">
+                    <AssetPreview :id="asset.asset_id" :alt="`${materialKindLabel(asset.kind)} ${asset.file_name}`" />
+                    <span
+                      v-for="(region, rIdx) in schemeForMaterial(asset)?.regions || []"
+                      :key="`card-ov-${asset.asset_id}-${rIdx}`"
+                      class="card-region-overlay"
+                      :class="region.side"
+                      :style="miniRegionStyle(region.placement)"
+                    />
+                  </div>
+                  <div>
+                    <strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong>
+                    <small>{{ displayFileName(asset.file_name) }} · {{ asset.side === 'front' ? '正面' : asset.side === 'back' ? '背面' : asset.side === 'pair' ? '正背同框' : '未指定面别' }} · {{ asset.processing === 'original' ? '原样保留' : asset.processing === 'print' ? '需要贴图' : '待确认' }}</small>
+                    <button
+                      v-if="schemeForMaterial(asset)"
+                      type="button"
+                      class="scheme-pill bound"
+                      :title="`点击编辑方案「${schemeForMaterial(asset)?.name}」或批量绑定`"
+                      @click="openRegionSchemeDialog(schemeForMaterial(asset))"
+                    >
+                      方案：{{ schemeForMaterial(asset)?.name }} · {{ slotRegionSummary(schemeForMaterial(asset)?.regions || []) }}
+                    </button>
+                  </div>
                   <div class="asset-library-card-actions">
                     <button type="button" class="material-card-action" @click="openMaterialEditor(productMaterials.findIndex(item => item.asset_id===asset.asset_id))"><Pencil :size="15"/>编辑</button>
                     <button type="button" class="material-card-action danger" @click="removeMaterial(productMaterials.findIndex(item => item.asset_id===asset.asset_id))"><Trash2 :size="15"/>删除</button>
@@ -2276,8 +2616,31 @@ function variantDraftSummary(): string {
                  </header>
                  <div v-if="slotsForKind('main').length" class="template-image-grid">
                    <article v-for="entry in slotsForKind('main')" :key="entry.slot.slot_key" class="template-image-card">
-                     <div class="template-image-preview" :style="{backgroundColor: shadowItem(entry.slot.base_asset_id)?.color || '#25384a'}"><AssetPreview v-if="entry.slot.base_asset_id && !isLocalBaseAsset(entry.slot.base_asset_id)" :id="entry.slot.base_asset_id" :alt="`展示图 ${slotPosition('main', entry.index)}`" /><span v-else>{{ shadowItem(entry.slot.base_asset_id)?.label || '请选择图片' }}</span><b>{{ slotPosition('main', entry.index) === 1 ? '主图' : `轮播 ${slotPosition('main', entry.index)}` }}</b></div>
-                     <div class="template-image-card-body"><strong>展示图 {{ slotPosition('main', entry.index) }}</strong><small>{{ materialDisplayName(entry.slot.base_asset_id, entry.slot.base_asset_id ? '当前模板图片' : '尚未选择素材') }}</small><select v-model="entry.slot.base_asset_id" :aria-label="`展示图 ${slotPosition('main', entry.index)} 素材`"><option value="">请选择素材</option><option v-if="entry.slot.base_asset_id && !materialForAsset(entry.slot.base_asset_id)" :value="entry.slot.base_asset_id">当前模板图片</option><option v-for="asset in productMaterials" :key="asset.asset_id" :value="asset.asset_id">{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }} · {{ displayFileName(asset.file_name) }}</option></select></div>
+                     <div class="template-image-preview" :style="{backgroundColor: shadowItem(entry.slot.base_asset_id)?.color || '#25384a'}">
+                       <AssetPreview v-if="entry.slot.base_asset_id && !isLocalBaseAsset(entry.slot.base_asset_id)" :id="entry.slot.base_asset_id" :alt="`展示图 ${slotPosition('main', entry.index)}`" />
+                       <span v-else>{{ shadowItem(entry.slot.base_asset_id)?.label || '请选择图片' }}</span>
+                       <span
+                         v-for="(region, rIdx) in entry.slot.regions"
+                         :key="`main-ov-${entry.slot.slot_key}-${rIdx}`"
+                         class="card-region-overlay"
+                         :class="region.side"
+                         :style="miniRegionStyle(region.placement)"
+                       />
+                       <b>{{ slotPosition('main', entry.index) === 1 ? '主图' : `轮播 ${slotPosition('main', entry.index)}` }}</b>
+                     </div>
+                     <div class="template-image-card-body">
+                       <strong>展示图 {{ slotPosition('main', entry.index) }}</strong>
+                       <small>{{ materialDisplayName(entry.slot.base_asset_id, entry.slot.base_asset_id ? '当前模板图片' : '尚未选择素材') }}</small>
+                       <div class="slot-region-bar">
+                         <span class="slot-region-badge">{{ slotRegionSummary(entry.slot.regions) }}</span>
+                         <button type="button" class="slot-region-edit-btn" :disabled="activeFrozen" @click="openSlotRegionDialog(entry.index)">调整区域</button>
+                       </div>
+                       <select v-model="entry.slot.base_asset_id" :aria-label="`展示图 ${slotPosition('main', entry.index)} 素材`" @change="onTemplateSlotAssetChange(entry.index)">
+                         <option value="">请选择素材</option>
+                         <option v-if="entry.slot.base_asset_id && !materialForAsset(entry.slot.base_asset_id)" :value="entry.slot.base_asset_id">当前模板图片</option>
+                         <option v-for="asset in productMaterials" :key="asset.asset_id" :value="asset.asset_id">{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }} · {{ displayFileName(asset.file_name) }}</option>
+                       </select>
+                     </div>
                      <div class="template-image-card-actions"><button type="button" v-if="slotPosition('main',entry.index)>1" @click="promote(entry.index)">设主图</button><button type="button" @click="openTemplateAssetPicker('main', entry.index)"><Pencil :size="14"/>更换</button><button type="button" class="icon-button" title="上移" :aria-label="`上移展示图 ${slotPosition('main', entry.index)}`" :disabled="slotPosition('main', entry.index)===1" @click="moveSlotWithinKind(entry.index,-1)">↑</button><button type="button" class="icon-button" title="下移" :aria-label="`下移展示图 ${slotPosition('main', entry.index)}`" :disabled="slotPosition('main', entry.index)===slotsForKind('main').length" @click="moveSlotWithinKind(entry.index,1)">↓</button><button type="button" class="icon-button danger-button" title="移除" :aria-label="`移除展示图 ${slotPosition('main', entry.index)}`" @click="removeSlot(entry.index)"><Trash2 :size="14"/></button></div>
                    </article>
                  </div>
@@ -2290,7 +2653,33 @@ function variantDraftSummary(): string {
                    <div class="template-section-actions"><button type="button" @click="openTemplateAssetPicker('sku')"><Layers :size="15"/>从素材库添加</button><button type="button" @click="openTemplateImagePicker('sku')"><Upload :size="15"/>上传 SKU 图</button></div>
                  </header>
                  <div v-if="slotsForKind('sku').length" class="sku-image-grid">
-                   <article v-for="entry in slotsForKind('sku')" :key="entry.slot.slot_key" class="sku-image-card"><div class="sku-image-preview" :style="{backgroundColor: shadowItem(entry.slot.base_asset_id)?.color || '#25384a'}"><AssetPreview v-if="entry.slot.base_asset_id && !isLocalBaseAsset(entry.slot.base_asset_id)" :id="entry.slot.base_asset_id" :alt="colorLabel(entry.slot.color_code)" /><span v-else>{{ shadowItem(entry.slot.base_asset_id)?.label || '选择图片' }}</span></div><div class="sku-image-content"><strong>{{ colorLabel(entry.slot.color_code) }}</strong><small>{{ materialDisplayName(entry.slot.base_asset_id, '尚未绑定选色图') }}</small><select :value="entry.slot.color_code || ''" :aria-label="`SKU 图 ${entry.index + 1} 颜色`" @change="setSlotColor(entry.index, $event)"><option value="">请选择颜色</option><option v-for="color in allowedColors" :key="color" :value="color">{{ colorLabel(color) }}</option></select><button type="button" class="text-button" @click="openTemplateAssetPicker('sku', entry.index)"><Pencil :size="14"/>更换图片</button></div><button type="button" class="icon-button danger-button" title="移除 SKU 图" aria-label="移除 SKU 图" @click="removeSlot(entry.index)"><Trash2 :size="14"/></button></article>
+                   <article v-for="entry in slotsForKind('sku')" :key="entry.slot.slot_key" class="sku-image-card">
+                     <div class="sku-image-preview" :style="{backgroundColor: shadowItem(entry.slot.base_asset_id)?.color || '#25384a'}">
+                       <AssetPreview v-if="entry.slot.base_asset_id && !isLocalBaseAsset(entry.slot.base_asset_id)" :id="entry.slot.base_asset_id" :alt="colorLabel(entry.slot.color_code)" />
+                       <span v-else>{{ shadowItem(entry.slot.base_asset_id)?.label || '选择图片' }}</span>
+                       <span
+                         v-for="(region, rIdx) in entry.slot.regions"
+                         :key="`sku-ov-${entry.slot.slot_key}-${rIdx}`"
+                         class="card-region-overlay"
+                         :class="region.side"
+                         :style="miniRegionStyle(region.placement)"
+                       />
+                     </div>
+                     <div class="sku-image-content">
+                       <strong>{{ colorLabel(entry.slot.color_code) }}</strong>
+                       <small>{{ materialDisplayName(entry.slot.base_asset_id, '尚未绑定选色图') }}</small>
+                       <div class="slot-region-bar">
+                         <span class="slot-region-badge">{{ slotRegionSummary(entry.slot.regions) }}</span>
+                         <button type="button" class="slot-region-edit-btn" :disabled="activeFrozen" @click="openSlotRegionDialog(entry.index)">调整区域</button>
+                       </div>
+                       <select :value="entry.slot.color_code || ''" :aria-label="`SKU 图 ${entry.index + 1} 颜色`" @change="setSlotColor(entry.index, $event)">
+                         <option value="">请选择颜色</option>
+                         <option v-for="color in allowedColors" :key="color" :value="color">{{ colorLabel(color) }}</option>
+                       </select>
+                       <button type="button" class="text-button" @click="openTemplateAssetPicker('sku', entry.index)"><Pencil :size="14"/>更换图片</button>
+                     </div>
+                     <button type="button" class="icon-button danger-button" title="移除 SKU 图" aria-label="移除 SKU 图" @click="removeSlot(entry.index)"><Trash2 :size="14"/></button>
+                   </article>
                  </div>
                  <div v-else class="template-section-empty"><Layers :size="20"/><span>还没有 SKU 图</span><small>可以先配置部分颜色，剩余颜色稍后补齐。</small></div>
                </section>
@@ -2465,7 +2854,7 @@ function variantDraftSummary(): string {
   <div v-if="templateAssetPickerOpen" class="material-dialog-backdrop" role="presentation" @click.self="closeTemplateAssetPicker">
     <section class="template-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="template-picker-title">
       <header class="material-dialog-head"><div><span class="section-kicker">选择已有素材</span><h2 id="template-picker-title">添加{{ templateKindLabel(templateAssetPickerKind) }}</h2></div><button type="button" class="icon-button" title="关闭" aria-label="关闭素材选择" @click="closeTemplateAssetPicker"><X :size="18"/></button></header>
-      <div class="template-picker-body"><p class="template-picker-help">默认展示本商品素材库中的全部图片。可以多选，选中的图片会按当前顺序加入模板。</p><div class="template-picker-controls"><input type="search" v-model="assetSearch" placeholder="搜索文件名或颜色"><label><span>素材类型</span><select v-model="templateAssetPickerFilter" aria-label="筛选模板素材类型"><option value="all">全部图片</option><option value="model">模特图</option><option value="blank">光板图 / SKU 图</option><option value="detail">详情图</option><option value="size">尺码图</option></select></label></div><div v-if="!templateAssetPickerMaterials.length" class="template-section-empty"><Layers :size="20"/><span>暂无可用素材</span><small>请先上传到本商品素材图库，或修改素材类型筛选。</small></div><div v-else class="template-picker-grid"><button v-for="asset in templateAssetPickerMaterials" :key="asset.asset_id" type="button" class="template-picker-card" :class="{selected:templateAssetPickerSelected.includes(asset.asset_id)}" @click="toggleTemplateAssetSelection(asset.asset_id)"><span class="template-picker-check"><Check v-if="templateAssetPickerSelected.includes(asset.asset_id)" :size="14"/></span><span class="template-picker-preview"><AssetPreview :id="asset.asset_id" :alt="displayFileName(asset.file_name)" /></span><strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong><small>{{ displayFileName(asset.file_name) }}</small></button></div></div>
+      <div class="template-picker-body"><p class="template-picker-help">默认展示本商品素材库中的全部图片。可以多选，选中的图片会按当前顺序加入模板。</p><div class="template-picker-controls"><input type="search" v-model="assetSearch" placeholder="搜索文件名或颜色"><label><span>素材类型</span><select v-model="templateAssetPickerFilter" aria-label="筛选模板素材类型"><option value="all">全部图片</option><option value="model">模特图</option><option value="blank">光板图 / SKU 图</option><option value="detail">详情图</option><option value="size">尺码图</option></select></label></div><div v-if="!templateAssetPickerMaterials.length" class="template-section-empty"><Layers :size="20"/><span>暂无可用素材</span><small>请先上传到本商品素材图库，或修改素材类型筛选。</small></div><div v-else class="template-picker-grid"><button v-for="asset in templateAssetPickerMaterials" :key="asset.asset_id" type="button" class="template-picker-card" :class="{selected:templateAssetPickerSelected.includes(asset.asset_id)}" @click="toggleTemplateAssetSelection(asset.asset_id)"><span class="template-picker-check"><Check v-if="templateAssetPickerSelected.includes(asset.asset_id)" :size="14"/></span><span class="template-picker-preview"><AssetPreview :id="asset.asset_id" :alt="displayFileName(asset.file_name)" /><span v-for="(region, rIdx) in schemeForMaterial(asset)?.regions || []" :key="`pick-ov-${asset.asset_id}-${rIdx}`" class="card-region-overlay" :class="region.side" :style="miniRegionStyle(region.placement)" /></span><strong>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</strong><small>{{ displayFileName(asset.file_name) }}</small></button></div></div>
       <footer class="material-dialog-actions"><span class="template-picker-selected">已选 {{ templateAssetPickerSelected.length }} 张</span><div><button type="button" @click="closeTemplateAssetPicker">取消</button><button type="button" class="primary" :disabled="!templateAssetPickerSelected.length" @click="confirmTemplateAssetPicker"><Check :size="15"/>添加到模板</button></div></footer>
     </section>
   </div>
@@ -2512,6 +2901,13 @@ function variantDraftSummary(): string {
           <label><span>面别</span><select v-model="materialEdit.side"><option value="unknown">未指定面别</option><option value="front">正面</option><option value="back">背面</option><option value="pair">正背同框</option></select></label>
           <label><span>颜色编码</span><input v-model="materialEdit.color_code" placeholder="通用素材可留空" autocomplete="off" /></label>
           <label><span>处理方式</span><select v-model="materialEdit.processing"><option value="pending">待确认</option><option value="print">需要贴图</option><option value="original">原样保留</option></select></label>
+          <label>
+            <span>可印区域方案</span>
+            <select v-model="materialEdit.region_scheme_id" aria-label="素材绑定可印区域方案">
+              <option value="">不绑定方案</option>
+              <option v-for="scheme in printRegionSchemes" :key="scheme.id" :value="scheme.id">{{ scheme.name }}（{{ slotRegionSummary(scheme.regions) }}）</option>
+            </select>
+          </label>
         </div>
         <p class="material-dialog-help">这些信息只用于模板选择和贴图判断；不确定时可以保持默认值，后续仍可修改。</p>
       </div>
@@ -2521,6 +2917,26 @@ function variantDraftSummary(): string {
       </footer>
     </section>
   </div>
+  <RegionSchemeDialog
+    :open="regionDialogOpen"
+    :mode="regionDialogMode"
+    :scheme="editingScheme"
+    :slot-title="editingSlotEntry?.title || ''"
+    :slot-asset-id="editingSlotEntry?.slot.base_asset_id || ''"
+    :slot-regions="editingSlotEntry?.slot.regions || []"
+    :slot-scheme-regions="editingSlotEntry?.schemeRegions || []"
+    :slot-scheme-name="editingSlotEntry?.schemeName || ''"
+    :materials="productMaterials"
+    :schemes="printRegionSchemes"
+    :known-colors="knownColorTokens"
+    :initial-bound-asset-ids="editingSchemeBoundIds"
+    :unfrozen-template-count="unfrozenTemplateSets.length"
+    :saving="regionDialogSaving"
+    :error="regionDialogError"
+    @close="closeRegionDialog"
+    @save-scheme="handleSaveScheme"
+    @save-slot="handleSaveSlotRegions"
+  />
   </section>
 </template>
 
@@ -2569,7 +2985,7 @@ function variantDraftSummary(): string {
 .asset-upload-status {display:grid;place-items:center;gap:8px;padding:20px;text-align:center}
 .asset-upload-status strong {font-size:13px;color:var(--cockpit-text)}
 .asset-upload-status small {min-height:0;color:var(--muted);font-size:11px}
-.asset-library-card>div:not(.asset-library-card-actions) {padding:11px 12px;min-width:0}
+.asset-library-card>div:not(.asset-library-card-actions):not(.material-preview-box) {padding:11px 12px;min-width:0}
 .asset-library-card strong {display:block;font-size:13px;line-height:1.4;min-height:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .asset-library-card small {display:block;margin-top:5px;color:var(--muted);font-size:11px;line-height:1.45;min-height:32px;overflow:hidden;white-space:normal;overflow-wrap:anywhere}
 .asset-library-empty {padding:18px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:7px}
@@ -2703,4 +3119,28 @@ function variantDraftSummary(): string {
 .detail-image-list{display:grid;gap:9px}.detail-image-row{display:grid;grid-template-columns:76px minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}.detail-image-preview{position:relative;display:grid;place-items:center;aspect-ratio:1;overflow:hidden;border-radius:6px;color:var(--muted);font-size:11px}.detail-image-content{display:grid;gap:5px;min-width:0}.detail-image-content strong{font-size:13px}.detail-image-row>button:not(.icon-button){display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:transparent;color:var(--cockpit-text);font-size:12px}.detail-image-row>button:not(.icon-button):hover{border-color:var(--accent);color:var(--accent)}.advanced-template-settings{margin-top:14px;border:1px dashed var(--line);border-radius:8px;background:color-mix(in srgb,var(--cockpit-input) 55%,transparent)}.advanced-template-settings summary{cursor:pointer;padding:11px 13px;color:var(--muted);font-size:12px}.advanced-template-body{padding:0 13px 13px}.advanced-slot-row{padding:12px 0;border-top:1px solid var(--line)}.advanced-slot-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.advanced-slot-head>div{display:flex;align-items:center;gap:6px}.advanced-slot-fields{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:10px;margin:10px 0}.advanced-slot-fields label{display:grid;gap:5px}.advanced-slot-fields span{color:var(--muted);font-size:11px}.advanced-region-list{display:grid;gap:8px}
 .material-dialog-backdrop{z-index:20}.template-picker-dialog{width:min(760px,calc(100vw - 32px));max-height:min(760px,calc(100vh - 40px));display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:0 22px 70px rgba(0,0,0,.35)}.template-picker-body{overflow:auto;padding:16px}.template-picker-help{margin:0 0 14px;color:var(--muted);font-size:13px}.template-picker-controls{display:flex;align-items:center;gap:10px;margin-bottom:14px}.template-picker-controls label{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}.template-picker-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.template-picker-card{position:relative;display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input);color:var(--cockpit-text);text-align:left}.template-picker-card:hover,.template-picker-card.selected{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--cockpit-input))}.template-picker-card strong,.template-picker-card small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.template-picker-card small{color:var(--muted);font-size:11px}.template-picker-preview{position:relative;display:block;aspect-ratio:1;overflow:hidden;border-radius:6px;background:#25384a}.template-picker-preview>.asset-preview{position:absolute;inset:0}.template-picker-check{position:absolute;z-index:1;right:10px;top:10px;display:grid;place-items:center;width:22px;height:22px;border:1px solid var(--line);border-radius:50%;background:var(--panel);color:var(--accent)}.template-picker-selected{color:var(--muted);font-size:12px}.template-upload-dropzone{display:grid;place-items:center;gap:8px;width:100%;min-height:170px;border:1px dashed color-mix(in srgb,var(--accent) 55%,var(--line));border-radius:8px;background:color-mix(in srgb,var(--accent) 5%,var(--cockpit-input));color:var(--cockpit-text);cursor:pointer}.template-upload-dropzone:hover:not(:disabled){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-input))}.template-upload-dropzone small{color:var(--muted)}.template-upload-file-list{display:grid;gap:6px;margin-top:12px}.template-upload-file{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);font-size:12px}.template-upload-file span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.template-upload-file small{margin-left:auto;color:var(--muted)}.template-upload-toggle{display:flex;align-items:flex-start;gap:8px;margin-top:14px;padding:11px 12px;border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input);font-size:13px}.template-upload-toggle>input{flex:0 0 auto;margin-top:2px}.template-upload-toggle>span{display:grid;gap:3px;min-width:0}.template-upload-toggle>span strong{font-weight:600;color:var(--cockpit-text)}.template-upload-toggle>span small{color:var(--muted);font-size:11px}
 @media(max-width:720px){.template-builder-section-head{align-items:stretch;flex-direction:column}.template-section-actions{justify-content:flex-start}.template-builder-intro{align-items:flex-start;flex-direction:column}.sku-image-card{grid-template-columns:68px minmax(0,1fr) auto}.detail-image-row{grid-template-columns:64px minmax(0,1fr) auto}.detail-image-row>.icon-button{grid-column:3;grid-row:1}.detail-image-row>button:not(.icon-button){grid-column:2;justify-self:start}.advanced-slot-fields{grid-template-columns:1fr}}
+.scheme-library{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:14px;margin-bottom:14px}
+.scheme-library-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.scheme-library-head h3{margin:0 0 4px;font-size:15px}
+.scheme-library-head small{display:block;color:var(--muted);font-size:12px}
+.scheme-library-head button{display:inline-flex;align-items:center;gap:6px}
+.scheme-library-empty{padding:12px 14px;border:1px dashed var(--line);border-radius:7px;color:var(--muted);font-size:12px}
+.scheme-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+.scheme-card{display:grid;grid-template-columns:76px minmax(0,1fr);gap:11px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}
+.scheme-card-thumb{position:relative;width:76px;aspect-ratio:1;border-radius:6px;overflow:hidden;background:#fff;border:1px solid var(--line)}
+.scheme-card-thumb .asset-preview{width:100%;height:100%}
+.scheme-card-info{display:flex;flex-direction:column;gap:4px;min-width:0}
+.scheme-card-info strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scheme-card-info small{font-size:11px;color:var(--muted)}
+.scheme-card-actions{display:flex;align-items:center;gap:6px;margin-top:4px}
+.material-preview-box{position:relative;aspect-ratio:1;min-height:200px;background:#fff;overflow:hidden}
+.material-preview-box .asset-preview{width:100%;height:100%;min-height:200px}
+.card-region-overlay{position:absolute;box-sizing:border-box;border:1.5px dashed var(--accent);background:rgba(56,217,192,.18);pointer-events:none;z-index:2}
+.card-region-overlay.back{border-color:#f0a44c;background:rgba(240,164,76,.22)}
+.scheme-pill{display:block;width:100%;margin-top:6px;padding:4px 7px;border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:6px;background:var(--soft);color:var(--accent);font-size:11px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.scheme-pill:hover{filter:brightness(1.08)}
+.slot-region-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:2px 0}
+.slot-region-badge{font-size:11px;color:var(--accent);background:var(--soft);border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));border-radius:999px;padding:2px 7px;white-space:nowrap}
+.slot-region-edit-btn{padding:3px 7px!important;font-size:11px!important;border-radius:5px;border:1px solid var(--line);background:transparent;color:var(--cockpit-text);white-space:nowrap}
+.slot-region-edit-btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
 </style>

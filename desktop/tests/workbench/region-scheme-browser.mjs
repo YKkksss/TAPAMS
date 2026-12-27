@@ -1,0 +1,299 @@
+import {chromium} from 'playwright'
+import {createServer} from 'vite'
+import vue from '@vitejs/plugin-vue'
+import assert from 'node:assert/strict'
+import {existsSync} from 'node:fs'
+
+const vite = await createServer({
+  root: 'renderer',
+  configFile: false,
+  plugins: [
+    vue(),
+    {
+      name: 'vue-test',
+      resolveId(id) {
+        if (id === '/vue-lib.js') return id
+      },
+      load(id) {
+        if (id === '/vue-lib.js') return `export * from 'vue'`
+      },
+    },
+  ],
+  server: {host: '127.0.0.1', port: 0, hmr: false},
+  logLevel: 'error',
+})
+
+let browser
+try {
+  await vite.listen()
+  const origin = vite.resolvedUrls.local[0]
+  browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : {channel: 'chrome'})
+  const page = await browser.newPage({viewport: {width: 1400, height: 900}})
+  page.setDefaultTimeout(6000)
+  const errors = []
+  page.on('pageerror', error => {
+    console.error(error.message)
+    errors.push(error.message)
+  })
+  page.on('response', response => {
+    if (response.status() >= 400) console.error(response.url(), response.status())
+  })
+
+  await page.route('**/*', route => {
+    const url = route.request().url()
+    if (url === origin) {
+      return route.fulfill({
+        contentType: 'text/html',
+        body: '<style>*{box-sizing:border-box}</style><div id="app"></div><script type="module" src="/test.js"></script>',
+      })
+    }
+    if (url === origin + 'test.js') {
+      return route.fulfill({
+        contentType: 'text/javascript',
+        body: `
+          import {createApp} from '/vue-lib.js'
+          import Catalog from '/CatalogPage.vue'
+          const styleId = '99574dd1-f27a-48a1-bfef-becd66ec9fcb'
+          const whiteModelId = '11111111-1111-4111-8111-111111111101'
+          const pinkModelId = '11111111-1111-4111-8111-111111111102'
+          const blackModelId = '11111111-1111-4111-8111-111111111103'
+          const otherPoseId = '11111111-1111-4111-8111-111111111104'
+          window.stateMock = {
+            failSaveMaterials: false,
+            syncDoneCount: 0,
+            savedMaterialsCalls: [],
+            savedTemplateCalls: [],
+            createdTemplateCalls: [],
+            style: {
+              id: styleId,
+              style_version_id: '33333333-3333-4333-8333-333333333333',
+              style_code: 'DS01',
+              name: '短袖',
+              platform: 'Tiktok shop',
+              site: 'TH',
+              category_id: 'children-clothing',
+              schema_version: 'catalog-v1',
+              price: '199.00',
+              currency: 'THB',
+              weight_g: 180,
+              logistics: {},
+              attributes: {
+                fabric: '纯棉',
+                product_materials: [
+                  {asset_id: whiteModelId, file_name: '女童短袖模板-2高清版-白色.jpg', kind: 'model', color_code: 'white', side: 'unknown', processing: 'pending', sort_no: 0},
+                  {asset_id: pinkModelId, file_name: '女童短袖模板-2高清版-粉色.jpg', kind: 'model', color_code: 'pink', side: 'unknown', processing: 'pending', sort_no: 1},
+                  {asset_id: blackModelId, file_name: '女童短袖模板-2高清版-黑色.jpg', kind: 'model', color_code: 'black', side: 'unknown', processing: 'pending', sort_no: 2},
+                  {asset_id: otherPoseId, file_name: '光板平铺-白色.jpg', kind: 'blank', color_code: 'white', side: 'unknown', processing: 'pending', sort_no: 3},
+                ],
+              },
+              variants: [
+                {color_code: 'white', color_label: '白色', size_code: '100', size_label: '100 码'},
+                {color_code: 'pink', color_label: '粉色', size_code: '100', size_label: '100 码'},
+                {color_code: 'black', color_label: '黑色', size_code: '100', size_label: '100 码'},
+              ],
+            },
+            templates: [
+              {
+                id: '44444444-4444-4444-8444-444444444401',
+                style_id: styleId,
+                set_key: 'set-open',
+                name: '未冻结模板',
+                template_version_id: '55555555-5555-4555-8555-555555555501',
+                version_no: 1,
+                row_version: 1,
+                frozen: false,
+                slots: [
+                  {
+                    slot_key: 'main-1',
+                    kind: 'main',
+                    base_asset_id: whiteModelId,
+                    sort_no: 0,
+                    regions: [{side: 'front', placement: {x: 0.1, y: 0.1, width: 0.8, height: 0.8, rotation_deg: 0}}],
+                  },
+                ],
+              },
+              {
+                id: '44444444-4444-4444-8444-444444444402',
+                style_id: styleId,
+                set_key: 'set-frozen',
+                name: '已冻结模板',
+                template_version_id: '55555555-5555-4555-8555-555555555502',
+                version_no: 1,
+                row_version: 1,
+                frozen: true,
+                slots: [
+                  {
+                    slot_key: 'main-1',
+                    kind: 'main',
+                    base_asset_id: whiteModelId,
+                    sort_no: 0,
+                    regions: [{side: 'front', placement: {x: 0.1, y: 0.1, width: 0.8, height: 0.8, rotation_deg: 0}}],
+                  },
+                ],
+              },
+            ],
+          }
+          window.pod = {
+            assetPreview: async () => ({ok: true, value: 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='}),
+            catalog: async (action, payload) => {
+              if (action === 'listStyles') return {ok: true, value: [structuredClone(window.stateMock.style)]}
+              if (action === 'listTemplates') {
+                window.stateMock.syncDoneCount += 1
+                return {ok: true, value: structuredClone(window.stateMock.templates)}
+              }
+              if (action === 'saveMaterials') {
+                window.stateMock.savedMaterialsCalls.push(structuredClone(payload))
+                if (window.stateMock.failSaveMaterials) {
+                  return {ok: false, detail: 'mock saveMaterials failed'}
+                }
+                window.stateMock.style.attributes = {
+                  ...window.stateMock.style.attributes,
+                  product_materials: structuredClone(payload.product_materials),
+                  ...(payload.print_region_schemes !== undefined
+                    ? {print_region_schemes: structuredClone(payload.print_region_schemes)}
+                    : {}),
+                }
+                window.stateMock.style.updated_at = new Date().toISOString()
+                return {ok: true, value: structuredClone(window.stateMock.style)}
+              }
+              if (action === 'saveTemplate') {
+                window.stateMock.savedTemplateCalls.push(structuredClone(payload))
+                const target = window.stateMock.templates.find(t => t.id === payload.id)
+                if (target) {
+                  target.slots = structuredClone(payload.slots)
+                  target.row_version += 1
+                }
+                return {ok: true, value: structuredClone(target || payload)}
+              }
+              if (action === 'createTemplate') {
+                window.stateMock.createdTemplateCalls.push(structuredClone(payload))
+                const created = {
+                  id: crypto.randomUUID(),
+                  style_id: payload.style_id,
+                  set_key: payload.set_key,
+                  name: payload.name,
+                  template_version_id: crypto.randomUUID(),
+                  version_no: 1,
+                  row_version: 1,
+                  frozen: false,
+                  slots: structuredClone(payload.slots),
+                }
+                window.stateMock.templates.push(created)
+                return {ok: true, value: structuredClone(created)}
+              }
+              return {ok: false}
+            },
+          }
+          window.mountCatalog = (clearStorage = false) => {
+            window.vueApp?.unmount()
+            if (clearStorage) window.localStorage.clear()
+            window.vueApp = createApp(Catalog, {
+              profile: {username: 'tester', permissions: ['listCatalog', 'manageCatalog'], runtime: {}},
+            })
+            window.vueApp.mount('#app')
+          }
+          window.mountCatalog(true)
+        `,
+      })
+    }
+    return url.startsWith(origin) ? route.continue() : route.abort()
+  })
+
+  await page.goto(origin)
+  await page.waitForFunction(() => window.stateMock.syncDoneCount >= 1)
+  await page.getByRole('button', {name: '图片与模板'}).click()
+
+  // 1. 失败边界：未填方案名点击保存应拦截提示
+  await page.getByRole('button', {name: '新建可印区域方案'}).click()
+  await page.getByRole('button', {name: '保存方案并应用'}).click()
+  await page.getByText('请填写可印区域方案名称').waitFor()
+
+  // 2. 正常流程：创建「正面+背面」多区域方案，智能匹配默认已勾选白/粉/黑 3 张同姿势图，并同步未冻结模板（不动已冻结模板）
+  await page.getByLabel('方案名称').fill('女童模特2-正背同框')
+  await page.getByLabel('区域 1 X').fill('0.12')
+  await page.getByLabel('区域 1 Y').fill('0.24')
+  await page.getByLabel('区域 1 宽').fill('0.3')
+  await page.getByLabel('区域 1 高').fill('0.36')
+  await page.getByRole('button', {name: '新增背面区'}).click()
+  await page.getByLabel('区域 2 X').fill('0.56')
+  await page.getByLabel('区域 2 Y').fill('0.22')
+  await page.getByLabel('区域 2 宽').fill('0.3')
+  await page.getByLabel('区域 2 高').fill('0.38')
+
+  // 验证智能匹配默认选中了 3 张同姿势不同颜色图（不含光板平铺）
+  await page.getByText('已选 3 张').waitFor()
+  await page.getByRole('button', {name: '保存方案并应用'}).click()
+  await page.getByText('已保存可印区域方案「女童模特2-正背同框」，绑定 3 张素材，已同步更新 1 套未冻结模板。').waitFor()
+
+  const stateAfterSave = await page.evaluate(() => ({
+    materialsCalls: window.stateMock.savedMaterialsCalls,
+    savedTemplateCalls: window.stateMock.savedTemplateCalls,
+    templates: window.stateMock.templates,
+  }))
+  assert.equal(stateAfterSave.materialsCalls.length, 1)
+  assert.equal(stateAfterSave.materialsCalls[0].print_region_schemes.length, 1)
+  assert.equal(stateAfterSave.materialsCalls[0].print_region_schemes[0].regions.length, 2)
+  // 只有未冻结的 set-open 被更新，已冻结的 set-frozen 绝对没有被触碰
+  assert.equal(stateAfterSave.savedTemplateCalls.length, 1)
+  assert.equal(stateAfterSave.savedTemplateCalls[0].set_key, 'set-open')
+  assert.equal(stateAfterSave.savedTemplateCalls[0].slots[0].regions.length, 2)
+  assert.equal(stateAfterSave.savedTemplateCalls[0].slots[0].regions[1].side, 'back')
+  const frozenTpl = stateAfterSave.templates.find(t => t.set_key === 'set-frozen')
+  assert.equal(frozenTpl.slots[0].regions.length, 1)
+  assert.equal(frozenTpl.slots[0].regions[0].placement.x, 0.1)
+
+  // 验证本商品素材卡片直接叠加了虚线预览框（3 张绑定素材 × 2 区域 = 6 个预览框）
+  const materialCardOverlays = await page.locator('.asset-library-card .card-region-overlay').count()
+  assert.equal(materialCardOverlays, 6)
+
+  // 3. 切页重挂后验证方案和绑定关系完整保留
+  await page.evaluate(() => window.mountCatalog(true))
+  await page.waitForFunction(() => window.stateMock.syncDoneCount >= 2)
+  await page.getByRole('button', {name: '图片与模板'}).click()
+  await page.getByText('女童模特2-正背同框').first().waitFor()
+  await page.getByText('正面 1 · 背面 1 · 已绑定 3 张').waitFor()
+
+  // 4. 新建模板套系并从素材库加入粉色模特图 -> 自动继承正背双区域，且允许单槽位微调不污染共享方案
+  await page.getByRole('button', {name: '新增模板套系'}).click()
+  // 移除默认占位槽位，再从素材库选粉色模特图
+  await page.getByRole('button', {name: '移除展示图 1'}).click()
+  await page.locator('.template-builder-section').first().getByRole('button', {name: '从素材库添加'}).click()
+  await page.locator('.template-picker-card', {hasText: '女童短袖模板-2高清版-粉色'}).click()
+  await page.getByRole('button', {name: '添加到模板'}).click()
+  await page.locator('.template-image-card .slot-region-badge', {hasText: '正面 1 · 背面 1'}).waitFor()
+
+  // 单槽位微调：仅改第 1 个区域的 X 为 0.15
+  await page.locator('.template-image-card').getByRole('button', {name: '调整区域'}).click()
+  const slotDialog = page.getByRole('dialog')
+  await slotDialog.getByLabel('区域 1 X', {exact: true}).fill('0.15')
+  await slotDialog.getByRole('button', {name: '确认调整'}).click()
+  await page.getByText('已更新该槽位的可印区域（仅影响当前模板图，不改动共享方案）。').first().waitFor()
+
+  await page.getByRole('button', {name: '保存模板'}).click()
+  await page.getByText('已保存模板套系').first().waitFor()
+
+  const finalCheck = await page.evaluate(() => ({
+    created: window.stateMock.createdTemplateCalls[0],
+    scheme: window.stateMock.style.attributes.print_region_schemes[0],
+  }))
+  assert.equal(finalCheck.created.slots[0].regions.length, 2)
+  assert.equal(finalCheck.created.slots[0].regions[0].placement.x, 0.15)
+  assert.equal(finalCheck.created.slots[0].regions[1].side, 'back')
+  // 共享方案原始坐标未被污染
+  assert.equal(finalCheck.scheme.regions[0].placement.x, 0.12)
+
+  // 5. 失败边界：服务端 saveMaterials 失败时弹窗内提示错误并保留原有方案
+  await page.evaluate(() => { window.stateMock.failSaveMaterials = true })
+  await page.locator('.scheme-card').getByRole('button', {name: '编辑与批量绑定'}).click()
+  await page.getByLabel('方案名称').fill('修改失败测试')
+  await page.getByRole('button', {name: '保存方案并应用'}).click()
+  await page.getByText('mock saveMaterials failed').first().waitFor()
+  await page.getByRole('button', {name: '取消', exact: true}).click()
+  await page.getByText('女童模特2-正背同框').first().waitFor()
+
+  assert.equal(errors.length, 0)
+  console.log('region scheme browser test ok')
+} finally {
+  await browser?.close()
+  await vite.close()
+}

@@ -1501,6 +1501,100 @@ function chooseProduct(key: string): void {
   templateMessage.value = ''
   canReloadTemplate.value = false
 }
+
+function nextCopyStyleCode(source: ProductRecord): string {
+  const base = (source.style_code.trim() || 'STYLE').replace(/[+@\s]+/g, '-')
+  let index = 1
+  let candidate = `${base}-COPY-${String(index).padStart(3, '0')}`
+  const existing = new Set(state.products.map(item => item.style_code.trim().toLowerCase()))
+  while (existing.has(candidate.toLowerCase())) {
+    index += 1
+    candidate = `${base}-COPY-${String(index).padStart(3, '0')}`
+  }
+  return candidate
+}
+
+function openCopyDialog(): void {
+  const source = productRecord.value
+  if (!source || isNew.value || remoteSyncing.value) return
+  copySource.value = source
+  copyForm.style_code = nextCopyStyleCode(source)
+  copyForm.name = `${source.name}（复制）`
+  copyForm.copy_templates = true
+  copyError.value = ''
+  copyDialogOpen.value = true
+}
+
+function closeCopyDialog(): void {
+  if (copying.value) return
+  copyDialogOpen.value = false
+  copyError.value = ''
+  copySource.value = null
+}
+
+function copyStyleError(code: string, detail?: string): string {
+  switch (code) {
+    case 'CATALOG_CONFLICT': case 'conflict': return '新款号已存在，请换一个款号后重试。'
+    case 'INVALID_ARGUMENT': case 'input': return '款号或商品名称不符合要求，请检查后重试。'
+    case 'FORBIDDEN': case 'denied': return '当前账号没有复制商品的权限。'
+    case 'NOT_FOUND': return '服务器上找不到原商品，可能已被停用或删除。'
+    case 'SESSION_EXPIRED': case 'expired': return '登录已过期，请重新登录后再复制。'
+    case 'offline': return '未收到服务器复制确认，请检查网络连接后重试。'
+    default: return detail || '商品复制失败，请稍后重试。'
+  }
+}
+
+async function submitCopy(): Promise<void> {
+  if (copying.value) return
+  const source = copySource.value
+  const styleCode = copyForm.style_code.trim()
+  const name = copyForm.name.trim()
+  if (!source || !styleCode || !name) {
+    copyError.value = '请填写新款号和商品名称。'
+    return
+  }
+  if (/[+@\s]/.test(styleCode)) {
+    copyError.value = '款号不能包含 +、@ 或空白字符。'
+    return
+  }
+  if (state.products.some(item => item.id !== source.id && item.style_code.trim().toLowerCase() === styleCode.toLowerCase())) {
+    copyError.value = '新款号已存在，请换一个款号后重试。'
+    return
+  }
+  copying.value = true
+  copyError.value = ''
+  try {
+    const reply = await window.pod.catalog('copyStyle', {
+      id: source.id,
+      style_code: styleCode,
+      name,
+      copy_templates: copyForm.copy_templates,
+    }).catch(() => ({ok: false, error: 'offline'} as const))
+    if (!reply.ok) {
+      copyError.value = copyStyleError(('code' in reply && reply.code) || reply.error, 'detail' in reply ? reply.detail : undefined)
+      return
+    }
+    const remote = remoteStyleToProduct(reply.value)
+    if (!remote) {
+      copyError.value = '服务器返回的新商品数据不完整，复制未完成。'
+      return
+    }
+    state.products.push(remote)
+    state.product_drafts[remote.id] = draftFromProduct(remote)
+    await loadRemoteTemplates(remote)
+    state.selected_key = remote.id
+    state.selected_tab = 'product'
+    productErrors.value = []
+    productWarnings.value = []
+    productMessage.value = `已复制商品：${remote.style_code} · ${remote.name}`
+    copyDialogOpen.value = false
+    copyError.value = ''
+    copySource.value = null
+  } finally {
+    copying.value = false
+  }
+}
+
 function newProduct(): void {
   if(remoteSyncing.value)return
   if (materialUploading.value) {
@@ -2145,8 +2239,11 @@ function variantDraftSummary(): string {
         <template v-if="activeTab==='product'">
           <div class="editor-head">
             <h2>{{ isNew ? '新建商品' : `编辑商品 · ${draft.style_code || '未命名'}` }}</h2>
-            <small v-if="productRecord">草稿已自动保存在当前会话；上次保存 {{ productRecord.updated_at.slice(0,19).replace('T',' ') }}</small>
-            <small v-else>新草稿会先本地校验，再尝试写入服务器商品库</small>
+            <div class="editor-head-meta">
+              <button v-if="productRecord" type="button" class="secondary" :disabled="remoteSyncing" @click="openCopyDialog"><Copy :size="15"/>复制为新商品</button>
+              <small v-if="productRecord">草稿已自动保存在当前会话；上次保存 {{ productRecord.updated_at.slice(0,19).replace('T',' ') }}</small>
+              <small v-else>新草稿会先本地校验，再尝试写入服务器商品库</small>
+            </div>
           </div>
 
           <form class="product-form" novalidate @submit.prevent="saveProduct">
@@ -2252,7 +2349,7 @@ function variantDraftSummary(): string {
                 <small>履约码待确认，仅保存选项，不混入印花 SKU。</small>
               </section>
               <div v-if="invalidDetailColors.length" class="error-summary" role="status">生产色码包含空格：{{invalidDetailColors.join('、')}}。<button type="button" @click="openColorEditor(invalidDetailColors[0])">修改颜色编码</button></div>
-              <details open><summary>维护生产编码与组合</summary>
+              <details><summary>维护生产编码与组合</summary>
               <div v-for="(row, index) in draft.variants" :key="index" class="variant-row">
                 <label>
                   <span>颜色编码</span>
@@ -2860,6 +2957,28 @@ function variantDraftSummary(): string {
       </footer>
     </section>
   </div>
+  <div v-if="copyDialogOpen" class="material-dialog-backdrop" role="presentation" @click.self="closeCopyDialog">
+    <section class="material-dialog copy-dialog" role="dialog" aria-modal="true" aria-labelledby="copy-dialog-title">
+      <header class="material-dialog-head">
+        <div><span class="section-kicker">商品复制</span><h2 id="copy-dialog-title">复制为新商品</h2></div>
+        <button type="button" class="icon-button" title="关闭" aria-label="关闭商品复制" :disabled="copying" @click="closeCopyDialog"><X :size="18"/></button>
+      </header>
+      <div class="material-dialog-body copy-dialog-body">
+        <div class="copy-source"><span>复制来源</span><strong>{{ copySource?.style_code }} · {{ copySource?.name }}</strong></div>
+        <div class="form-grid material-edit-grid">
+          <label><span>新款号 <b>*</b></span><input v-model="copyForm.style_code" autocomplete="off" autofocus /></label>
+          <label><span>商品名称 <b>*</b></span><input v-model="copyForm.name" autocomplete="off" /></label>
+          <label class="check copy-template-check"><input v-model="copyForm.copy_templates" type="checkbox" />复制当前图片与模板套系</label>
+        </div>
+        <p class="material-dialog-help">会复制基础资料、规格、商品素材登记、可印区域和模板布局，并生成新的商品、版本、模板及方案编号。发布记录、店铺状态和任务记录不会复制。</p>
+        <p v-if="copyError" class="field-error" role="alert">{{ copyError }}</p>
+      </div>
+      <footer class="material-dialog-actions">
+        <span>新商品创建后会自动打开编辑页</span>
+        <div><button type="button" :disabled="copying" @click="closeCopyDialog">取消</button><button type="button" class="primary" :disabled="copying" @click="submitCopy"><Copy :size="15"/>{{ copying ? '复制中…' : '复制并打开新商品' }}</button></div>
+      </footer>
+    </section>
+  </div>
   <RegionSchemeDialog
     :open="regionDialogOpen"
     :mode="regionDialogMode"
@@ -2992,6 +3111,16 @@ function variantDraftSummary(): string {
 .catalog-main {min-width:0}
 .editor-head {justify-content:space-between;align-items:baseline;margin-bottom:12px}
 .editor-head h2 {margin:0;font-size:18px}
+.editor-head-meta {display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.editor-head-meta .secondary {display:inline-flex;align-items:center;gap:6px;color:var(--cockpit-text);background:var(--cockpit-input)}
+.editor-head-meta .secondary:hover:not(:disabled) {border-color:var(--accent);color:var(--accent)}
+.copy-dialog {width:min(620px,100%)}
+.copy-dialog-body {display:block}
+.copy-source {display:grid;gap:4px;margin-bottom:16px;padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input);font-size:12px}
+.copy-source span {color:var(--muted)}
+.copy-template-check {display:flex!important;flex-direction:row!important;align-items:center;gap:7px!important;grid-column:1/-1}
+.copy-template-check input {width:16px!important;height:16px!important;accent-color:var(--accent)}
+.copy-dialog-body .material-dialog-help {margin-bottom:0}
 .notice,.error-summary,.warning-summary,.success {display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;border-radius:8px;padding:10px 12px;margin:10px 0;font-size:13px}
 .notice,.error-summary {border:1px solid var(--cockpit-danger);color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 8%,transparent)}
 .warning-summary {border:1px solid var(--line);color:var(--muted);background:var(--cockpit-input)}

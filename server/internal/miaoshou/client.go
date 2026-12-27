@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -30,6 +32,11 @@ const manufacturerListPath = "/open/v1/product/collect_box/tiktok/collect_box/ge
 const responsiblePersonListPath = "/open/v1/product/collect_box/tiktok/collect_box/get_responsible_person_list"
 const priceTemplateListPath = "/open/v1/product/collect_box/tiktok/price_template/get_price_template_list"
 const siteDefaultSettingPath = "/open/v1/product/collect_box/tiktok/price_template/get_site_default_setting"
+
+const (
+	defaultMiaoshouTimeout    = 30 * time.Second
+	commonCollectBoxTimeout   = 90 * time.Second
+)
 
 var ErrUnavailable = errors.New("妙手店铺接口暂不可用")
 
@@ -479,15 +486,18 @@ func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, o
 		c.BaseURL = DefaultBaseURL
 	}
 	if c.HTTP == nil {
-		c.HTTP = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		// 超时由请求上下文按接口类型控制，避免 http.Client.Timeout 把公共采集箱提前截断。
+		c.HTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
+	requestCtx, cancel := context.WithTimeout(ctx, signedJSONTimeout(apiPath))
+	defer cancel()
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("%w: 请求参数编码失败", ErrUnavailable)
 	}
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	signature := sign(c.AppSecret, apiPath, timestamp, c.AppKey, body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+apiPath, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+apiPath, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("%w: 创建请求失败", ErrUnavailable)
 	}
@@ -497,10 +507,7 @@ func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, o
 	req.Header.Set("x-sign", signature)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("%w: 请求超时", ErrUnavailable)
-		}
-		return fmt.Errorf("%w: 网络连接失败", ErrUnavailable)
+		return fmt.Errorf("%w: %s", ErrUnavailable, transportFailureDetail(err, requestCtx, ctx, apiPath))
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -531,6 +538,53 @@ func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, o
 		return fmt.Errorf("%w: 妙手接口返回业务错误（%s）", ErrUnavailable, safeCode(first(envelope.Code, envelope.Reason)))
 	}
 	return nil
+}
+
+func signedJSONTimeout(apiPath string) time.Duration {
+	if apiPath == commonCollectBoxListPath || apiPath == commonCollectBoxDetailPath {
+		return commonCollectBoxTimeout
+	}
+	return defaultMiaoshouTimeout
+}
+
+func transportFailureDetail(err error, requestCtx, parentCtx context.Context, apiPath string) string {
+	if errors.Is(err, context.DeadlineExceeded) || requestCtx.Err() == context.DeadlineExceeded {
+		if parentCtx.Err() != nil {
+			return "请求被调用方取消"
+		}
+		return fmt.Sprintf("妙手接口响应超时（等待超过 %d 秒）", int(signedJSONTimeout(apiPath)/time.Second))
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		if dnsErr.IsTimeout {
+			return "DNS 解析超时，无法找到妙手接口地址"
+		}
+		return "DNS 解析失败，无法找到妙手接口地址"
+	}
+	var certErr *tls.CertificateVerificationError
+	if errors.As(err, &certErr) {
+		return "TLS 证书校验失败"
+	}
+	var recordErr *tls.RecordHeaderError
+	if errors.As(err, &recordErr) {
+		return "TLS 握手失败"
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "tls") || strings.Contains(lower, "certificate") || strings.Contains(lower, "handshake") {
+		return "TLS 握手或证书校验失败"
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		switch opErr.Op {
+		case "dial":
+			return "网络连接失败，无法连接妙手接口"
+		case "read":
+			return "网络读取失败，妙手接口连接中断"
+		case "write":
+			return "网络发送失败，无法向妙手接口提交请求"
+		}
+	}
+	return "网络请求失败，无法取得妙手接口响应"
 }
 
 // UnavailableDetail 返回妙手接口不可用错误中不包含凭据的具体原因。

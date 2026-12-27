@@ -21,7 +21,7 @@ const station = ref<Profile|null>(null)
 const initialized = ref(false)
 const leaving = ref(false)
 const reconnecting = ref(false)
-const titles = {home:'首页',sources:'选品中心',prints:'印花中心',studio:'AI 创作中心',catalog:'商品库',compose:'商品组合与发布稿',drafts:'商品发布稿',inbox:'任务中心',shops:'店铺库',settings:'设置'}
+const titles = {home:'首页',sources:'选品中心',prints:'印花中心',studio:'AI 创作中心',catalog:'商品库',compose:'组合贴图',drafts:'商品发布稿',inbox:'任务中心',shops:'店铺库',settings:'设置'}
 const studioSelection=ref<string[]>([])
 const studioBatchMode=ref(false)
 const compositionSelection=ref<string[]>([])
@@ -179,7 +179,7 @@ onUnmounted(() => {
           <a href="#/prints" :aria-current="page==='prints'?'page':undefined"><Palette/>印花中心<i v-if="page==='prints'" class="ws-shell-active-dot"/></a>
           <a href="#/studio" :aria-current="page==='studio'?'page':undefined"><Sparkles/>AI 创作中心<i v-if="page==='studio'" class="ws-shell-active-dot"/></a>
           <a href="#/catalog" :aria-current="page==='catalog'?'page':undefined"><PackageOpen/>商品库<i v-if="page==='catalog'" class="ws-shell-active-dot"/></a>
-          <a href="#/compose" :aria-current="page==='compose'?'page':undefined"><Layers/>组合与发布稿<i v-if="page==='compose'" class="ws-shell-active-dot"/></a>
+          <a href="#/compose" :aria-current="page==='compose'?'page':undefined"><Layers/>组合贴图<i v-if="page==='compose'" class="ws-shell-active-dot"/></a>
           <a href="#/drafts" :aria-current="page==='drafts'?'page':undefined"><FileCheck2/>商品发布稿<i v-if="page==='drafts'" class="ws-shell-active-dot"/></a>
           <a href="#/inbox" :aria-current="page==='inbox'?'page':undefined"><Inbox/>任务中心<i v-if="page==='inbox'" class="ws-shell-active-dot"/></a>
           <a href="#/shops" :aria-current="page==='shops'?'page':undefined"><Store/>店铺库<i v-if="page==='shops'" class="ws-shell-active-dot"/></a>

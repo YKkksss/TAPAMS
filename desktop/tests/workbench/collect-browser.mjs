@@ -20,7 +20,7 @@ try{
    if(url===origin)return route.fulfill({contentType:'text/html',body:'<style>*{box-sizing:border-box}</style><div id="app"></div><script type="module" src="/test.js"></script>'})
    if(url===origin+'test.js')return route.fulfill({contentType:'text/javascript',body:`
     import {createApp} from '/vue-lib.js'
-    import Page from '/CompositionPage.vue'
+    import Page from '/ProductDraftPage.vue'
     const shop={id:crypto.randomUUID(),name:'END.Kids',enabled:true,external_shop_id:'20027987',site:'TH',provider:'miaoshou',platform:'tiktok',auth_state:'active'}
     const cid='1201296',key=shop.external_shop_id
     const miaoshou={cid,editModel:'shop',deliveryOptionSetType:'default',packageLength:36,packageWidth:28,packageHeight:2,
@@ -42,12 +42,12 @@ try{
         if(v.op==='collectOne'){window.sends.push(v);return ok({message:'已创建',detail_id:'1'})}
         return ok([])
       }}
-    createApp(Page,{initial:[],profile:{username:'test',permissions:['authorizeSubmission','confirmSources'],runtime:{}}}).mount('#app')
+    createApp(Page,{profile:{username:'test',permissions:['authorizeSubmission','confirmSources'],runtime:{}}}).mount('#app')
    `})
    return url.startsWith(origin)?route.continue():route.abort()
  })
  await page.goto(origin)
- await page.getByText('独立发布稿',{exact:true}).click()
+ await page.getByRole('heading',{name:'商品发布稿',exact:true}).waitFor()
  await page.locator('details.draft>summary').click()
  await page.getByText('选店预检',{exact:true}).click()
  await page.locator('.matrix-cell input').check()
@@ -55,8 +55,11 @@ try{
  assert.ok(await create.isDisabled())
  await page.locator('.target-review>summary').click()
  await page.getByLabel('本店库存').fill('0')
+ await page.getByLabel('本店库存').blur()
  await page.setViewportSize({width:1360,height:850})
- await page.getByText('重新核对',{exact:true}).click()
+ const check=page.getByRole('button',{name:'重新核对',exact:true})
+ await check.scrollIntoViewIfNeeded()
+ await check.click()
  await page.getByText(/服务器已核对通过/).first().waitFor()
  assert.ok(await create.isEnabled(),await page.locator('.target-review').innerText())
  page.once('dialog',d=>d.dismiss())

@@ -20,7 +20,7 @@ try{
    if(url===origin)return route.fulfill({contentType:'text/html',body:'<!doctype html><html class="workspace-shell-enabled" data-cockpit-theme="light"><style>'+readFileSync("public/local/workspace-shell.css","utf8")+'</style><body><div id="app"></div><script type="module" src="/test.js"></script></body></html>'})
    if(url===origin+'test.js')return route.fulfill({contentType:'text/javascript',body:`
     import {createApp} from '/vue-lib.js'
-    import Composition from '/CompositionPage.vue'
+    import ProductDraftPage from '/ProductDraftPage.vue'
     import '/style.css'
     const colors=['black','white','grey','red','brown','blue','cream','pink','orange','green']
     const skus=colors.flatMap(color_code=>['100','110','120','130','140','150','160'].map(size_code=>({color_code,size_code,sku:'T-'+color_code+'-'+size_code})))
@@ -49,13 +49,13 @@ try{
       miaoshouTkWarehouses:async()=>data({shopWarehouseList:[{shopId:1,warehouseList:[{warehouseId:'2',warehouseName:'测试仓',isDefault:true}]}]}),
       miaoshouTkBrands:async()=>data({brandList:[]})
     }
-    createApp(Composition,{profile:{username:'test',runtime:{},permissions:[]},initial:[]}).mount('#app')
+    createApp(ProductDraftPage,{profile:{username:'test',runtime:{},permissions:[]}}).mount('#app')
    `})
    return route.continue()
  })
  await page.goto(origin)
  const button=name=>page.getByRole('button',{name,exact:true})
- await button('独立发布稿').click()
+ await page.getByRole('heading',{name:'商品发布稿',exact:true}).waitFor()
  await page.locator('.draft summary').first().click()
  await button('编辑本稿').first().click()
  const editor=page.getByRole('dialog',{name:'编辑发布稿'})

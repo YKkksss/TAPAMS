@@ -21,7 +21,7 @@ try{
    if(!url.startsWith(origin))return route.abort()
    if(url===origin)return route.fulfill({contentType:'text/html',body:'<!doctype html><html class="workspace-shell-enabled" data-cockpit-theme="light"><style>'+readFileSync("public/local/workspace-shell.css","utf8")+'</style><body><div id="app"></div><script type="module" src="/test.js"></script></body></html>'})
    if(url===origin+'test.js')return route.fulfill({contentType:'text/javascript',body:`
-    import {createApp} from '/vue-lib.js'
+    import {createApp,reactive} from '/vue-lib.js'
     import Composition from '/CompositionPage.vue'
     import '/style.css'
     const colors=['杏色','黑色','宝蓝','咖啡色','绿色','浅灰','粉色','紫色','红色','白色']
@@ -57,11 +57,15 @@ try{
         window.testData.calls.push(input)
         return ok({count:1,ids:['mock']})
       }}
-    createApp(Composition,{profile:{username:'test',runtime:{},permissions:[]},initial:[]}).mount('#app')
+    const runtime=reactive({imports:[]})
+    window.complete=()=>runtime.imports.push({key:'mock',kind:'compose',state:'saved'})
+    createApp(Composition,{profile:{username:'test',runtime,permissions:[]},initial:[]}).mount('#app')
    `})
    return route.continue()
  })
  await page.goto(origin)
+ await page.getByRole('heading',{name:'组合贴图',exact:true}).waitFor()
+ assert.equal(await page.locator('.compose-tabs').count(),0)
  const button=name=>page.getByRole('button',{name,exact:true})
  await page.locator('.print-tiles input').check()
  const layer=page.locator('.large .layer').first()
@@ -120,6 +124,11 @@ try{
  await screenshot(2)
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1))
  await button('生成 1 份发布稿').click()
+ await page.evaluate(()=>window.complete())
+ const link=page.getByRole('link',{name:'查看发布稿'})
+ await link.waitFor()
+ assert.equal(await link.getAttribute('href'),'#/drafts')
+ assert.ok(await canvas.isVisible())
  const {calls,template,design,art,base}=await page.evaluate(()=>window.testData)
  assert.equal(calls.length,1)
  const job=calls[0],pair=job.pairs[0]

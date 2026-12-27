@@ -239,6 +239,14 @@ try{
  await page.evaluate(()=>window.openCatalog())
  const name=page.getByLabel('商品名称',{exact:true})
  await common.waitFor()
+ for(const width of [2560,1350]){
+  await page.setViewportSize({width,height:900})
+  const fields=await page.locator('.basic-fields label').evaluateAll(labels=>labels.slice(-5).map(el=>({
+    name:el.querySelector('span').textContent.trim().split(/[（ ]/)[0],top:el.getBoundingClientRect().top
+  })))
+  assert.deepEqual(fields.map(f=>f.name),['货源币种','包裹实重','包装长','包装宽','包装高'])
+  assert.ok(fields.slice(width===2560?0:1).every(f=>f.top===fields[1].top))
+ }
  assert.equal(await page.getByRole('button',{name:'发布配置',exact:true}).count(),0)
  assert.equal(await page.locator('.tk .axis, .product-form form').count(),0)
  assert.equal(await page.locator('.product-form button[type=submit]').count(),1)

@@ -2144,7 +2144,7 @@ function variantDraftSummary(): string {
           </div>
 
           <form class="product-form" @submit.prevent="saveProduct">
-            <fieldset class="form-block">
+            <fieldset class="form-block basic-fields">
               <legend>基础资料</legend>
               <div class="form-grid">
                 <label>
@@ -2167,13 +2167,15 @@ function variantDraftSummary(): string {
                   <select v-model="draft.currency" aria-label="币种"><option>THB</option><option>CNY</option><option v-if="!['THB','CNY'].includes(draft.currency)">{{draft.currency}}</option></select>
                   <small v-for="(error, index) in errorList('currency')" :key="`currency-${index}`" class="field-error">{{ error.message }}</small>
                 </label>
+                <label><span>货源价</span><input type="number" min="0" step="0.0001" v-model="draft.logistics.originPrice" /></label>
+                <label><span>货源币种</span><select v-model="draft.logistics.originCurrency"><option>CNY</option><option>THB</option></select></label>
+              </div>
+              <div class="form-grid package-fields">
                 <label>
                   <span>包裹实重（克） <b>*</b></span>
                   <input v-model.number="draft.weight_g" type="number" min="1" max="100000" step="1" aria-label="克重" />
                   <small v-for="(error, index) in errorList('weight_g')" :key="`weight-${index}`" class="field-error">{{ error.message }}</small>
                 </label>
-                <label><span>货源价</span><input type="number" min="0" step="0.0001" v-model="draft.logistics.originPrice" /></label>
-                <label><span>货源币种</span><select v-model="draft.logistics.originCurrency"><option>CNY</option><option>THB</option></select></label>
                 <label v-for="(title,k) in packageFields" :key="k"><span>包装{{title}}（cm）</span><input type="number" min="1" max="1000" step="0.1" v-model="draft.logistics[k]" /></label>
               </div>
             </fieldset>
@@ -3002,6 +3004,11 @@ function variantDraftSummary(): string {
 .form-block legend {padding:0 6px;font-weight:650;font-size:14px}
 .form-block legend small {font-weight:400}
 .form-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px 14px}
+.basic-fields {display:flex;flex-wrap:wrap;gap:12px 14px;container-type:inline-size}
+.basic-fields .form-grid {flex:6 1 970px;min-width:0;grid-template-columns:repeat(6,minmax(0,1fr))}
+.basic-fields .package-fields {flex:4 1 642px;grid-template-columns:repeat(4,minmax(0,1fr))}
+@container (560px < width <= 820px) {.basic-fields .form-grid:not(.package-fields){grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container (max-width:560px) {.basic-fields .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .json-field {display:grid;gap:8px}.json-field textarea {width:100%;font-family:Consolas,'Courier New',monospace;line-height:1.45;resize:vertical}
 .material-picker {display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.material-choice {display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);cursor:pointer}.material-choice .asset-preview {aspect-ratio:1;background:#fff}.material-choice span {font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .attributes-grid {grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}

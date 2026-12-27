@@ -37,7 +37,10 @@ test('成品就绪后只调用一次替身，未配置、预算、限流、未�
   const task={key,items:[{}],draft,kind:'compose',state:'failed'}
   let calls=0
   const saved=[]
-  const run=createComposition({signal:new AbortController().signal,allowed:()=>true,api:async(path,method,input)=>{assert.equal(path,'/publication-drafts');saved.push(input)},
+  const run=createComposition({signal:new AbortController().signal,allowed:()=>true,api:async(path,method,input)=>{
+    if(path.startsWith('/publication-drafts?'))return []
+    assert.equal(path,'/publication-drafts');saved.push(input)
+  },
     titleProvider:async req=>{
      calls++
      assert.equal(req.id,key)

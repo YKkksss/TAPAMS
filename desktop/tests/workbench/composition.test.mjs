@@ -119,7 +119,47 @@ test('原样素材不能替代双面款的实际印面', ()=>{
  assert.throws(()=>plan({...templates[0],slots:[slot,originalSlot]},pairDesign,['black'],adjust),e=>e.missing[0]==='背面')
 })
 
-test('双面同框只出一张，保留超出建议区的微调，单面选色图不补背面',async()=>{
+test('同商品同印花只用一套模板，跨页历史、待保存任务和其他商品分别处理',async()=>{
+ const style=randomUUID(),version=randomUUID(),jobs=[]
+ const history=Array.from({length:100},()=>({style_version_id:randomUUID()}))
+ const api=async route=>{
+  if(route.startsWith('/styles/'))return templates
+  if(route.startsWith('/designs?'))return designs
+  if(route.startsWith('/publication-drafts?')){
+   const offset=Number(new URL(route,'https://test.invalid').searchParams.get('offset'))
+   return history.slice(offset,offset+100)
+  }
+  throw Error(route)
+ }
+ const run=createComposition({api,allowed:()=>true,signal:AbortSignal.abort()},jobs,()=>{})
+ const [a,b]=templates.map(t=>({template:t.template_version_id,design:designs[0].version_id}))
+ const input={op:'create',style,version,pairs:[a,b],colors:['black'],adjust}
+ assert.equal((await run(input)).error,'templateConflict')
+ assert.equal((await run({...input,pairs:[a,a]})).error,'duplicate')
+ history.push({base:{style:{style_id:style},template_name:'模板 A'},template_version_id:a.template,print_code:'123'})
+ assert.match((await run({...input,pairs:[b]})).message,/123.*模板 A/)
+ assert.equal(jobs.length,0)
+ assert.deepEqual(await run({...input,pairs:[a]}),{count:1})
+ history.pop()
+ assert.equal((await run({...input,pairs:[b]})).error,'templateConflict')
+ assert.deepEqual(await run({...input,style:randomUUID(),version:randomUUID(),pairs:[b]}),{count:1})
+})
+
+test('重试中断任务时重新检查占用，避免换模板后旧任务继续保存',async()=>{
+ const style=randomUUID(),key=randomUUID()
+ const job={key,kind:'compose',state:'failed',style,items:[],draft:{id:key,images:[],print_code:'123',template_version_id:templates[1].template_version_id}}
+ const api=async path=>{
+  assert.match(path,/^\/publication-drafts\?limit=/)
+  return [{base:{style:{style_id:style},template_name:'原有模板'},print_code:'123',template_version_id:templates[0].template_version_id}]
+ }
+ const run=createComposition({api,allowed:()=>true,signal:new AbortController().signal},[job],()=>{})
+ await run({op:'retry',id:key})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(job.state,'failed')
+ assert.match(job.error,/123.*原有模板/)
+})
+
+test('双面组合跨模板在发号前拦截，同框只出一张，保留微调',async()=>{
  const back={...face,side:'back',art_asset_id:randomUUID()}
  const sources=[face,back].map((f,i)=>({...designs[i],origin:'uploaded',review_decision:'approve',face_mode:f.side,faces:[f]}))
  const main={...slot,slot_key:'both',kind:'main',regions:[{...front,x:.15,width:.2},{...front,side:'back',x:.65,width:.2}]}
@@ -132,6 +172,7 @@ test('双面同框只出一张，保留超出建议区的微调，单面选色�
  const api=async(route,method,body)=>{
   if(route.startsWith('/styles/'))return sets
   if(route.startsWith('/designs?'))return sources
+  if(route.startsWith('/publication-drafts?'))return []
   if(route==='/designs/pair'){calls.push(body);return issued}
   throw Error(route)
  }
@@ -141,7 +182,9 @@ test('双面同框只出一张，保留超出建议区的微调，单面选色�
  const input={op:'create',style:randomUUID(),pairs,colors:['black'],adjust:{...adjust,original:false}}
  await assert.rejects(run(input),/invalid/)
  assert.equal(calls.length,0)
- assert.deepEqual(await run({...input,confirmPair:true}),{count:2})
+ assert.equal((await run({...input,confirmPair:true})).error,'templateConflict')
+ assert.equal(calls.length,0)
+ assert.deepEqual(await run({...input,pairs:[pairs[0]],confirmPair:true}),{count:1})
  assert.deepEqual(calls,[{front_version_id:pairs[0].design,back_version_id:pairs[0].back,confirm:true}])
  assert.ok(jobs.every(j=>j.draft.version_id===issued.version_id&&j.draft.print_code===issued.print_code&&j.draft.title_th==='รุ่น 100099'))
  const items=jobs[0].items
@@ -155,7 +198,7 @@ test('双面同框只出一张，保留超出建议区的微调，单面选色�
  assert.ok(pixels[(500*1000+750)*3+2]>240&&pixels[(500*1000+750)*3]<15)
 })
 
-test('两印花三套模板减一组，按原位置合成、独立上传保存并导出', {timeout:20000},async t=>{
+test('不同印花分别使用不同模板，按原位置合成、独立上传保存并导出', {timeout:20000},async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-p12-'))
  t.after(()=>fs.rm(dir,{recursive:true,force:true}))
  const files=new Map(),assets=new Map(),jobs=[],drafts=[]
@@ -179,6 +222,7 @@ test('两印花三套模板减一组，按原位置合成、独立上传保存�
  async function api(route,method,data){
   if(route.startsWith('/styles/'))return templates
   if(route.startsWith('/designs?'))return designs
+  if(route.startsWith('/publication-drafts?'))return []
   if(route==='/publication-drafts'){drafts.push(data);return {id:data.id}}
   if(route==='/assets/uploads'){
    const id=randomUUID()
@@ -191,13 +235,13 @@ test('两印花三套模板减一组，按原位置合成、独立上传保存�
  const done=Promise.withResolvers()
  const run=createComposition({api,storageOrigin,transport,allowed:()=>true,signal:new AbortController().signal},jobs,()=>{
   if(jobs.some(j=>j.state==='failed'))done.reject(Error(jobs.find(j=>j.error).error))
-  if(jobs.length===5&&jobs.every(j=>j.state==='saved'))done.resolve()
+  if(jobs.length===2&&jobs.every(j=>j.state==='saved'))done.resolve()
  })
- const pairs=designs.flatMap(d=>templates.map(v=>({design:d.version_id,template:v.template_version_id,title:'เสื้อ',description:'สินค้า'}))).slice(1)
+ const pairs=designs.map((d,i)=>({design:d.version_id,template:templates[i].template_version_id,title:'เสื้อ',description:'สินค้า'}))
  assert.deepEqual(await run({op:'create',style:randomUUID(),version:randomUUID(),pairs,colors:['black'],adjust,
-  size_chart:{asset_id:chartID,rows:[]},product_detail:{asset_ids:[detailAssetID,chartID]}}),{count:5})
+  size_chart:{asset_id:chartID,rows:[]},product_detail:{asset_ids:[detailAssetID,chartID]}}),{count:2})
  await done.promise
- assert.equal(new Set(drafts.map(d=>d.id)).size,5)
+ assert.equal(new Set(drafts.map(d=>d.id)).size,2)
  const d=drafts[0]
  assert.equal(new Set(drafts.map(row=>row.publish_copies[chartID])).size,1)
  assert.equal(d.size_chart.asset_id,chartID)

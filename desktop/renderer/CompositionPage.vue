@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {record,type DraftSKU} from './catalog/tk'
 import {compositionIssue,description} from './catalog/listing'
+import {usePrintTemplates} from './catalog/usePrintTemplates'
 import {computed,onMounted,ref,watch} from 'vue'
 import {Layers,RefreshCw,Image,Link2,Unlink,Plus,X} from '@lucide/vue'
 import {pairDesign} from '../workbench/composition-layout.mjs'
@@ -26,7 +27,7 @@ const busy=ref(false),notice=ref(''),error=ref('')
 const products=ref<Style[]>([]),styleID=ref(''),templates=ref<Template[]>([]),prints=ref<Design[]>([])
 const printOriginLabels:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取',ai_extraction:'商品提取'}
 const composableDesign=(design:Design):boolean=>['uploaded','generated'].includes(design.origin)
-const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([]),omit=ref<string[]>([])
+const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([])
 const focus=ref(''),positions=ref<Record<string,RegionAdjustment[]>>({})
 const links=ref<Record<string,string>>({})
 const byId=computed(()=>new Map(prints.value.map(d=>[d.version_id,d])))
@@ -77,7 +78,8 @@ const pairs=computed<Pair[]>(()=>groups.value.flatMap(({source:d,back,preview})=
    if(back)positions.value[backKey]=rows.filter(row=>row.side==='back')
   }}
 })))
-const included=computed(()=>pairs.value.filter(p=>!omit.value.includes(p.key)))
+const {usage,hint,checked,included,conflicts,toggleTemplate,togglePair,toggleAll,remember}=usePrintTemplates(pairs,sets,
+ ()=>groups.value.map(({source,back})=>({code:source.print_code||'',design:source.version_id,back:back?.version_id})))
 const composeWarning=computed(()=>compositionIssue(variants.value,included.value,product.value?.price,record(product.value?.attributes?.template_prices)))
 const item=computed(()=>pairs.value.find(p=>p.key===focus.value)||pairs.value[0])
 const group=computed(()=>groups.value.find(g=>g.source.version_id===item.value?.design)||groups.value[0])
@@ -143,12 +145,17 @@ let chooseToken=0
 async function choose(){
  const token=++chooseToken
  const selectedStyleID=styleID.value
- templates.value=[];sets.value=[];omit.value=[];positions.value={};focus.value='';picking.value=undefined
+ templates.value=[];sets.value=[];usage.value=[];positions.value={};focus.value='';picking.value=undefined
  colors.value=shades.value.map(s=>s[0])
  if(!selectedStyleID)return
- const r=await window.pod.catalog('listTemplates',{id:selectedStyleID})
+ const [r,owners]=await Promise.all([
+  window.pod.catalog('listTemplates',{id:selectedStyleID}),
+  api<typeof usage.value>('templateUsage',{style:selectedStyleID,version:product.value?.style_version_id})
+ ])
  if(token!==chooseToken||styleID.value!==selectedStyleID)return
  if(!r.ok||!Array.isArray(r.value))throw Error('无法读取商品模板')
+ if(!Array.isArray(owners))throw Error('无法核对印花已用模板，请刷新重试。')
+ usage.value=owners
   const materials=Array.isArray(product.value?.attributes?.product_materials)?product.value?.attributes?.product_materials as Array<Record<string,unknown>>:[]
   const modes=new Map(materials.filter(item=>typeof item.asset_id==='string').map(item=>[String(item.asset_id),item.processing==='original'||item.processing==='print'?item.processing:'pending']))
   const sides=new Map(materials.filter(item=>typeof item.asset_id==='string').map(item=>[String(item.asset_id),typeof item.side==='string'?item.side:'unknown']))
@@ -178,15 +185,16 @@ function submit(){
   const rows=included.value
   if(!rows.length||composeWarning.value)throw Error(composeWarning.value||'请选择组合')
   if(rows.some(r=>!r.description.trim()))throw Error('请在商品库补充商品描述。')
-  const output=await api<{error?:string;missing?:string[];count:number;ids:string[]}>('create',{
+  const output=await api<{error?:string;message?:string;missing?:string[];count:number;ids:string[]}>('create',{
    style:styleID.value,version:product.value?.style_version_id,materials:product.value?.attributes?.product_materials,
    pairs:rows,confirmPair:rows.some(r=>r.back),colors:colors.value,includeIds:true,adjust:rows[0].adjust,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart})
   if(output.error==='pair')throw Error('双面印花未能确认，请检查印花审核状态或连接后重试。相同配对会复用编号。')
   if(output.error==='duplicate')throw Error('已选择相同的双面款和模板，请取消重复组合。')
+  if(output.error==='templateConflict')throw Error(output.message||'同一商品的每个印花只能选一套模板。')
   if(output.error)throw Error(output.missing?.length?'缺少可印区域：'+output.missing.join('、'):'选中颜色缺少对应面别的模板图位，请调整颜色或模板。')
   notice.value='已提交 '+output.count+' 份发布稿，进度见任务中心。'
   submitted.value=output.ids||[]
-  omit.value=pairs.value.map(p=>p.key)
+  remember(rows)
  })
 }
 </script>
@@ -231,18 +239,23 @@ function submit(){
   </div>
  </div>
  </section>
- <section class="selection-section"><div class="section-heading"><div><b>模板套系</b><small>选择承载印花的商品图片模板</small></div><button @click="sets=sets.length?[]:templates.map(t=>t.template_version_id)">{{sets.length?'清空':'全选'}}</button></div>
+ <section class="selection-section"><div class="section-heading"><div><b>模板套系</b><small>同一商品的每个印花只能选一套模板</small></div><button v-if="sets.length" @click="sets=[]">清空模板</button></div>
+ <p v-if="hint" role="alert" class="limit-note">{{hint}}</p>
  <p v-if="!templates.length&&!busy">暂无匹配模板</p>
-  <div class="tiles template-tiles"><label v-for="t in templates" :key="t.template_version_id"><AssetPreview v-if="t.slots[0]" :id="t.slots[0].base_asset_id" alt="光版"/><span><input type="checkbox" v-model="sets" :value="t.template_version_id"><b>{{t.name}}</b><small>{{templateSummary(t)}}</small></span></label></div></section>
- <section v-if="pairs.length>1||omit.length" class="selection-section combinations-section"><div class="section-heading"><div><b>发布组合</b><small>勾选需要生成的印花 × 模板组合</small></div><strong class="selection-count">{{included.length}} / {{pairs.length}}</strong><button @click="omit=omit.length?[]:pairs.map(p=>p.key)">{{omit.length?'全选':'清空'}}</button></div>
- <div class="list"><div class="combination-row" v-for="p in pairs" :key="p.key"><input type="checkbox" :checked="!omit.includes(p.key)" :aria-label="'选择 '+p.label+' '+p.name" @change="omit=omit.includes(p.key)?omit.filter(k=>k!==p.key):[...omit,p.key]"><button :aria-pressed="item?.key===p.key" @click="focus=p.key"><span>{{p.label}}</span><i>×</i><span>{{p.name}}</span></button></div></div>
+  <div class="tiles template-tiles"><label v-for="t in templates" :key="t.template_version_id"><AssetPreview v-if="t.slots[0]" :id="t.slots[0].base_asset_id" alt="光版"/><span><input type="checkbox" :checked="sets.includes(t.template_version_id)" :value="t.template_version_id" @change="toggleTemplate(t.template_version_id,t.name,$event)"><b>{{t.name}}</b><small>{{templateSummary(t)}}</small></span></label></div></section>
+ <section v-if="pairs.length" class="selection-section combinations-section"><div class="section-heading"><div><b>发布组合</b><small>换模板前请先取消对应的组合</small></div><strong class="selection-count">已选 {{included.length}} 份</strong><button @click="toggleAll">{{included.length?'清空':'全选可用'}}</button></div>
+ <div class="list"><div class="combination-row" v-for="p in pairs" :key="p.key">
+  <input type="checkbox" :checked="checked.includes(p.key)" :disabled="!!conflicts.get(p.key)" :aria-label="'选择 '+p.label+' '+p.name" @change="togglePair(p)">
+  <button :aria-pressed="item?.key===p.key" @click="focus=p.key"><span>{{p.label}}</span><i>×</i><span>{{p.name}}</span></button>
+  <small v-if="conflicts.get(p.key)" class="limit-note" style="grid-column:2">{{conflicts.get(p.key)}}</small>
+ </div></div>
  </section>
  </div>
  <PrintStudio v-if="item&&selectedDesign&&selectedTemplate" :key="item.key" :edit="item" :design="selectedDesign" :template="selectedTemplate" :colors="colors" :labels="colorLabels"/>
  <div v-else class="empty-preview"><Image :size="38"/>{{!product?'请选择基础商品':!art.length?'请选择印花':'请选择模板套系'}}</div>
  </div>
  <div class="composition-actions">
-  <span>{{groups.length}} 组印花 × {{sets.length}} 套模板 <b>已选 {{included.length}} 份</b></span>
+  <span>{{groups.length}} 组印花 · {{sets.length}} 套模板 <b>已选 {{included.length}} 份</b></span>
   <small v-if="included.length>100" class="blocked">单批最多 100 份</small>
   <small v-else-if="composeWarning" class="blocked">{{composeWarning}}</small>
   <a v-if="submitted.length&&finished" href="#/drafts">查看发布稿</a>

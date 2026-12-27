@@ -111,6 +111,7 @@ global.fetch = async (url, options) => {
     return Response.json({asset_id:assetID,download_url:'https://storage.invalid/'+assetID,expires_at});
   }
   if (path === '/api/v1/styles') return Response.json([{id:style,style_code:'TEST01',name:'预览测试'}]);
+  if (path === '/api/v1/publication-drafts' && (!options.method || options.method==='GET')) return Response.json([]);
   if (path === '/api/v1/styles/'+style+'/templates') return Response.json([{
     id:template,style_id:style,set_key:'test',name:'模板预览',template_version_id:randomUUID(),version_no:1,row_version:1,
     slots:[{slot_key:'main',kind:'main',base_asset_id:base,base_asset:process.env.CACHE_ONLY ? baseMetadata() : undefined,sort_no:0,regions:[

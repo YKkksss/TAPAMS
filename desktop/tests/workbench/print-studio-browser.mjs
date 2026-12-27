@@ -50,12 +50,14 @@ try{
     }
     window.testData={template,design,art:photo('art'),base:photo('main'),calls:[]}
     let unavailable=true
-    window.pod={catalog:async op=>ok(op==='listStyles'?[style]:[template]),assetPreview:async id=>ok(photo(id)),canvasPreview:async id=>{
+    const second={...template,name:'衣架展示',template_version_id:'other'}
+    window.pod={catalog:async op=>ok(op==='listStyles'?[style]:[template,second]),assetPreview:async id=>ok(photo(id)),canvasPreview:async id=>{
         if(id==='detail'&&unavailable){unavailable=false;return {ok:false}}
         return ok(photo(id))
       },
       source:async(k,input)=>{
         if(k==='designs')return ok([design,back])
+        if(input.op==='templateUsage')return ok(window.testData.history||[])
         window.testData.calls.push(input)
         return ok({count:1,ids:['mock']})
       }}
@@ -70,6 +72,23 @@ try{
  assert.equal(await page.locator('.compose-tabs').count(),0)
  const button=name=>page.getByRole('button',{name,exact:true})
  await page.locator('.print-tiles input').first().check()
+ const sets=page.locator('.template-tiles input')
+ await sets.nth(1).click()
+ assert.equal(await sets.nth(1).isChecked(),false)
+ assert.match(await page.locator('.limit-note').first().innerText(),/100024.*经典短袖/)
+ await page.locator('.print-tiles input').nth(1).check()
+ await page.getByLabel('选择 100030 经典短袖').uncheck()
+ await sets.nth(1).check()
+ assert.ok(await page.getByLabel('选择 100024 衣架展示').isDisabled())
+ assert.ok(await page.getByLabel('选择 100030 衣架展示').isChecked())
+ assert.ok(await page.getByLabel('选择 100024 经典短袖').isChecked())
+ await page.locator('.combinations-section button').first().click()
+ await button('全选可用').click()
+ assert.equal(await page.locator('.combination-row input:checked').count(),2)
+ assert.equal(await page.locator('.combination-row input:disabled').count(),2)
+ await button('清空模板').click()
+ await sets.nth(0).check()
+ await page.locator('.print-tiles input').nth(1).uncheck()
  const layer=page.locator('.large .layer').first()
  await layer.waitFor()
  assert.equal(await page.locator('.strip button').count(),12)
@@ -157,6 +176,18 @@ try{
  let x=0,y=0,n=0
  for(let i=0;i<1e6;i++)if(buf[i*3]>190&&buf[i*3+1]<70){x+=i%1000;y+=Math.floor(i/1000);n++}
  assert.ok(n>1000&&Math.abs(x/n/1000-after.x)<.003&&Math.abs(y/n/1000-after.y)<.003)
+ await button('取消配对').click()
+ await page.locator('.print-tiles input').nth(1).uncheck()
+ await page.evaluate(()=>window.testData.history=[{code:'100024',template:'other',name:'衣架展示'}])
+ await button('刷新商品与素材').click()
+ await page.getByText(/已用于「衣架展示」/).waitFor()
+ assert.ok(await page.getByLabel('选择 100024 经典短袖').isDisabled())
+ await sets.nth(1).check()
+ assert.ok(await page.getByLabel('选择 100024 衣架展示').isChecked())
+ await button('清空模板').click()
+ await sets.first().click()
+ assert.equal(await sets.first().isChecked(),false)
+ assert.match(await page.locator('.limit-note').first().innerText(),/100024.*衣架展示/)
  assert.deepEqual(errors,[])
  console.log('通过：选完即预览、12 张缩略图、拖动、撤回重做、缩放旋转、单图隔离、窄屏、仅生成一次、高清成品位置核对')
 }finally{

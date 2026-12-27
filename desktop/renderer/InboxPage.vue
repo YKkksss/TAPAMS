@@ -19,12 +19,12 @@ const keyword=ref('')
 const phases:Record<string,string>={queued:'排队中',waiting_device:'等待设备',waiting_external:'等待外部结果',uncertain:'待核实',waiting_human:'等待人工处理',blocked:'等待前置步骤'}
 const localTasks=computed(()=>((props.runtime.imports||[]) as LocalTask[]))
 const typeOptions:{value:'all'|TaskType;label:string}[]=[
-  {value:'all',label:'全部类型'},{value:'extract',label:'AI 抠取印花'},{value:'generate',label:'印花裂变'},
+  {value:'all',label:'全部类型'},{value:'extract',label:'AI 抠图'},{value:'generate',label:'印花裂变'},
   {value:'upload',label:'文件上传'},{value:'download',label:'印花下载'},{value:'compose',label:'组合贴图'},
   {value:'publish',label:'投店任务'},{value:'other',label:'其他任务'}
 ]
-const remoteKind=(row:Batch)=>row.kind==='generate'&&row.mode==='extract'?'AI 抠取印花':kinds[row.kind]||row.kind
-const remoteStepKind=(row:Batch,kind:string)=>row.kind==='generate'&&row.mode==='extract'?(kind==='extract'?'AI 抠图分析':kind==='generate'?'AI 抠取印花':kinds[kind]||kind):kinds[kind]||kind
+const remoteKind=(row:Batch)=>row.kind==='generate'&&row.mode==='extract'?'AI 抠图':kinds[row.kind]||row.kind
+const remoteStepKind=(row:Batch,kind:string)=>row.kind==='generate'&&row.mode==='extract'?(kind==='extract'?'AI 抠图分析':kind==='generate'?'AI 抠图':kinds[kind]||kind):kinds[kind]||kind
 const localType=(task:LocalTask):TaskType=>task.kind&&['extract','generate','upload','download','compose','export'].includes(task.kind)?task.kind as TaskType:'other'
 const typeLabel=(type:TaskType)=>typeOptions.find(option=>option.value===type)?.label||'其他任务'
 const localStatusLabel=(task:LocalTask)=>states[task.state]||task.state

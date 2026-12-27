@@ -3,10 +3,12 @@ import {computed,onMounted,ref,reactive,watch,onUnmounted} from 'vue'
 import {Store,RefreshCw,Save,Package,SlidersHorizontal,Search,ChevronDown} from '@lucide/vue'
 import type {Shop,Result,MiaoshouCategoryAttribute as Attribute} from '../model'
 import type {ProductDraft} from './page'
+import CategoryCascader from './CategoryCascader.vue'
+import type {MiaoshouCategoryOption} from './category'
 import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildSKUMap,sampleVariants,axes,variantOptions,suggest} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
 
-const props=defineProps<{revision?:boolean;draft:ProductDraft; busy:boolean; categories:{cid:string;path:string;disabled:boolean}[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
+const props=defineProps<{revision?:boolean;draft:ProductDraft; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
 const emit=defineEmits<{save:[];reload:[];basics:[]}>()
 const d=props.draft
 const old=record(d.attributes.miaoshou)
@@ -15,9 +17,7 @@ const saved= pending.choices ? pending : record(d.attributes.miaoshou_metadata)
 const shops=ref<Shop[]>([])
 const ids=ref<string[]>(Array.isArray(saved.shop_ids)?saved.shop_ids.map(String):[])
 const cid=ref(String(saved.cid||d.category_id))
-const search=ref('')
 const category=computed(()=>props.categories.find(c=>c.cid===cid.value&&!c.disabled))
-const filtered=computed(()=>props.categories.filter(o=>!o.disabled&&(o.cid===cid.value||o.path.toLowerCase().includes(search.value.trim().toLowerCase()))))
 const selected=computed(()=>shops.value.filter(s=>ids.value.includes(s.external_shop_id)))
 const form=reactive({
   stock:Number(saved.stock??0),cod:flag(saved.cod??old.isCodOpen)
@@ -162,9 +162,8 @@ function filteredValues(a:Attribute){
   const q=(keyword[a.attrId]||'').trim().toLowerCase()
   return (a.values||[]).filter(v=>choices.value.product[a.attrId]?.includes(v.id)||[v.name,v.valueNameAlias].some(t=>t?.toLowerCase().includes(q)))
 }
-function selectCategory(event:Event){
-  const target=event.target as HTMLSelectElement,next=target.value
-  target.value=cid.value
+function selectCategory(next:string){
+  if(next===cid.value||!props.categories.some(c=>c.cid===next&&!c.disabled))return
   if(category.value&&!window.confirm('更换类目将重新匹配颜色、尺码和 '+Object.values(choices.value.product).filter(x=>x.length).length+' 个已选属性。继续吗？'))return
   const previous={cid:cid.value,choices:choices.value,custom:custom.value,cod:form.cod}
   cid.value=next;choices.value=blank();custom.value={};form.cod=false
@@ -358,13 +357,7 @@ function save(){
       <p v-if="sample">类目 {{sample.cid}} · {{list(sample.productAttributes).length}} 项属性 · {{sample.weight}} kg · {{sample.packageLength}} × {{sample.packageWidth}} × {{sample.packageHeight}} cm · COD {{sample.isCodOpen}}
       <button type="button" @click="fillSample">{{sample.variants&&ids.length===1?'补空缺并匹配样板规格':'仅补空缺'}}</button><button type="button" @click="sample=undefined">取消</button></p>
     </details>
-    <div class="grid categories">
-      <label>搜索类目<input type="search" v-model="search" placeholder="输入类目关键词"/></label>
-      <label>商品类目<select  :value="cid" @change="selectCategory" :disabled="treeBusy" required>
-        <option v-if="!category" :value="cid" disabled>{{treeBusy?'读取中…':filtered.length?'请选择末级类目':'没有匹配的类目'}}</option>
-        <option v-for="o in filtered" :key="o.cid" :value="o.cid">{{o.path}}</option>
-      </select></label>
-    </div>
+    <CategoryCascader :options="categories" :selected="category" :loading="treeBusy" @select="selectCategory"/>
     <p v-if="treeError||error||warning||staleTree" role="alert">{{treeError||error||warning||'当前为历史类目，请刷新后再保存'}}</p>
     <small v-if="loading" role="status">正在核对店铺与类目资料…</small>
   </section>
@@ -484,11 +477,10 @@ section{border-top:1px solid var(--line);display:grid;gap:15px;padding:20px 0;gr
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:16px}
 .two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .three{grid-template-columns:repeat(3,minmax(0,1fr))}
-.categories{grid-template-columns:minmax(150px,1fr) minmax(0,2fr)}
 label,.tk-field,.axis{display:grid;align-content:start;gap:7px;min-width:0;overflow-wrap:anywhere}
 .axis{gap:10px}
 .pair{grid-template-columns:minmax(66px,1fr) 2fr;align-items:center}
-.tk :is(input:not([type=checkbox]),select,button,summary){border:1px solid var(--line);border-radius:6px;min-height:36px;background:var(--cockpit-input);font:inherit;color:var(--cockpit-text);padding:7px 10px;min-width:0;transition:border-color .14s,background-color .14s}
+.tk :is(input:not([type=checkbox]),select,button,summary):not(:where(.picker *)){border:1px solid var(--line);border-radius:6px;min-height:36px;background:var(--cockpit-input);font:inherit;color:var(--cockpit-text);padding:7px 10px;min-width:0;transition:border-color .14s,background-color .14s}
 .tk input:not([type=checkbox]),.tk select{width:100%;text-overflow:ellipsis}
 .tk :is(input,select,button,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .tk :is(button,summary):hover{border-color:var(--accent)}

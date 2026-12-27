@@ -21,11 +21,28 @@ try{
    if(url===origin+'test.js')return route.fulfill({contentType:'text/javascript',body:`
     import {createApp,reactive} from '/vue-lib.js'
     import TK from '/catalog/TkPublish.vue'
+    import {flattenMiaoshouCategoryTree} from '/catalog/category.ts'
+    const categories=flattenMiaoshouCategoryTree({
+      1:{cid:1,nameChinese:'儿童时尚',children:{
+        2:{cid:2,nameChinese:'男童服饰',children:{
+          3:{cid:3,nameChinese:'上装',children:{
+            20:{cid:20,nameChinese:'男童 T 恤',isLastLevel:'1'},
+            21:{cid:21,nameChinese:'男童衬衫',isLastLevel:true},
+            22:{cid:22,nameChinese:'已停用',isLastLevel:true,disabled:true}
+          }}
+        }},
+        4:{cid:4,nameChinese:'女童服饰',children:{5:{cid:5,nameChinese:'女童 T 恤',isLastLevel:true}}}
+      }},
+      6:{cid:6,nameChinese:'家居用品',children:{7:{cid:7,nameChinese:'收纳 / 储物',isLastLevel:true}}},
+      ...Object.fromEntries(Array.from({length:45},(_,i)=>[100+i,{cid:100+i,nameChinese:'其他类目'+i,isLastLevel:true}]))
+    })
+    window.requests=[]
     const success=data=>({ok:true,value:{source:'remote',data,fetched_at:new Date().toISOString()}})
     const shops=['1','2'].map(id=>({id,name:'店铺'+id,enabled:true,external_shop_id:id,site:'TH',provider:'miaoshou',platform:'tiktok',auth_state:'active'}))
     window.pod={
       shops:async()=>({ok:true,value:shops}),
-      miaoshouCategoryMetadata:async({shop_ids})=>{
+      miaoshouCategoryMetadata:async({shop_ids,cid})=>{
+        window.requests.push(cid)
         const status=window.mode
         if(status==='slow')await new Promise(r=>window.resume=r)
         if(status==='超时'||status==='限流')return {ok:false,detail:status}
@@ -53,15 +70,77 @@ try{
       window.vueApp=createApp(Catalog,{profile:{username:'test',permissions:['listCatalog','manageCatalog'],runtime:{}}})
       window.vueApp.mount('#app')
     }
-    window.vueApp=createApp(TK,{draft:reactive({category_id:'20',variants:[],attributes:{},logistics:{}}),categories:[{cid:'20',path:'短袖'}]})
+    window.vueApp=createApp(TK,{draft:reactive({category_id:'pending',variants:[],attributes:{},logistics:{}}),categories})
     window.vueApp.mount('#app')
    `})
    return url.startsWith(origin)?route.continue():route.abort()
  })
  await page.goto(origin)
+ await page.addStyleTag({path:'public/local/workspace-shell.css'})
+ await page.addStyleTag({path:'renderer/style.css'})
+ await page.evaluate(()=>document.documentElement.classList.add('workspace-shell-enabled'))
+ await page.setViewportSize({width:1350,height:850})
  await page.getByLabel('店铺1').check()
+ const trigger=page.getByRole('button',{name:'商品类目',exact:true})
+ const menu=page.getByRole('dialog',{name:'选择商品类目'})
+ const option=name=>menu.getByRole('button',{name,exact:true})
+ const search=menu.getByLabel('搜索类目')
+ await trigger.click()
+ assert.equal(await menu.getByRole('group').count(),1)
+ assert.equal(await option('男童 T 恤').count(),0)
+ await search.fill('其他类目')
+ await menu.getByText('更多结果').click()
+ await option('其他类目44').scrollIntoViewIfNeeded()
+ await search.clear()
+ await search.press('ArrowDown')
+ await page.keyboard.press('ArrowRight')
+ await option('男童服饰').waitFor()
+ await page.keyboard.press('ArrowLeft')
+ assert.ok(await option('儿童时尚').evaluate(b=>b===document.activeElement))
+ await option('儿童时尚').click()
+ assert.equal(await menu.getByRole('group').count(),2)
+ await option('男童服饰').click()
+ await option('上装').click()
+ assert.equal(await menu.getByRole('group').count(),4)
+ assert.equal(await option('已停用').count(),0)
+ assert.deepEqual(await page.evaluate(()=>window.requests),[])
+ const withinViewport=()=>menu.evaluate(el=>{
+   const {x,y,width,height}=el.getBoundingClientRect()
+   return x>=0 && y>=0 && width>200 && height>110 && x+width<=innerWidth && y+height<=innerHeight
+ })
+ assert.ok(await withinViewport())
+ await option('男童 T 恤').click()
+ assert.match(await trigger.innerText(),/儿童时尚 \/ 男童服饰 \/ 上装 \/ 男童 T 恤/)
  const select=page.getByLabel('属性1',{exact:true})
  await select.waitFor()
+ await trigger.click()
+ assert.equal(await menu.getByRole('group').count(),4)
+ await search.fill('男童T恤')
+ assert.equal(await menu.getByRole('button').count(),1)
+ await search.fill('不存在的类目')
+ await menu.getByText('没有匹配的类目').waitFor()
+ await search.fill('女童')
+ page.once('dialog',d=>d.dismiss())
+ await search.press('Enter')
+ assert.match(await trigger.innerText(),/男童 T 恤/)
+ assert.deepEqual(await page.evaluate(()=>window.requests),[20])
+ await page.setViewportSize({width:360,height:800})
+ await page.evaluate(()=>document.documentElement.dataset.cockpitTheme='light')
+ await trigger.click()
+ assert.ok(await withinViewport())
+ assert.equal(await menu.getByRole('group').count(),1)
+ await option('上装').click()
+ await option('男童服饰').click()
+ await option('女童服饰').click()
+ await page.keyboard.press('Escape')
+ await menu.waitFor({state:'hidden'})
+ assert.match(await trigger.innerText(),/男童 T 恤/)
+ await trigger.click()
+ await search.fill('女童')
+ page.once('dialog',d=>d.accept())
+ await search.press('Enter')
+ await trigger.getByText('儿童时尚 / 女童服饰 / 女童 T 恤',{exact:true}).waitFor()
+ assert.deepEqual(await page.evaluate(()=>window.requests),[20,5])
  assert.equal(await select.locator('option').count(),41)
  await page.getByText('更多选项').click()
  assert.equal(await select.locator('option').count(),81)
@@ -112,5 +191,5 @@ try{
  await save.click()
  await page.getByText(/版本冲突/).first().waitFor()
  assert.deepEqual(errors,[])
- console.log('通过：360px、键盘、长选项、清空撤回、品牌令牌、切店慢响应、超时及限流')
+ console.log('通过：四级类目、搜索、取消更换、窄屏返回、键盘、长选项、清空撤回、品牌令牌、切店慢响应、超时及限流')
 }finally{await browser?.close();await vite.close()}

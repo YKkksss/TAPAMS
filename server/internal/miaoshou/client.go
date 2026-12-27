@@ -23,6 +23,7 @@ const shopListPath = "/open/v1/product/shop/shop/get_shop_list"
 const commonCollectBoxListPath = "/open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_list"
 const commonCollectBoxDetailPath = "/open/v1/product/common_collect_box/common_collect_box/get_common_collect_box_detail"
 const createCollectBoxItemPath = "/open/v1/product/collect_box/tiktok/collect_box/create_collect_box_item"
+const publishCollectBoxPath = "/open/v1/product/collect_box/tiktok/collect_box/save_move_collect_task"
 const categoryMetadataPath = "/open/v1/product/collect_box/tiktok/collect_box/get_category_metadata"
 const categoryTreePath = "/open/v1/product/collect_box/tiktok/collect_box/get_category_tree_by_site"
 const shopCollectItemInfoPath = "/open/v1/product/collect_box/tiktok/collect_box/get_shop_collect_item_info"
@@ -34,8 +35,8 @@ const priceTemplateListPath = "/open/v1/product/collect_box/tiktok/price_templat
 const siteDefaultSettingPath = "/open/v1/product/collect_box/tiktok/price_template/get_site_default_setting"
 
 const (
-	defaultMiaoshouTimeout    = 30 * time.Second
-	commonCollectBoxTimeout   = 90 * time.Second
+	defaultMiaoshouTimeout  = 30 * time.Second
+	commonCollectBoxTimeout = 90 * time.Second
 )
 
 var ErrUnavailable = errors.New("妙手店铺接口暂不可用")
@@ -69,6 +70,13 @@ type CommonCollectBoxPage struct {
 type CollectBoxCreateRequest struct {
 	ShopIDs    []int64              `json:"shopIds"`
 	ItemDetail CollectBoxItemDetail `json:"itemDetail"`
+}
+
+// CollectBoxPublishRequest 将已创建的采集箱详情发布到目标店铺。
+// 创建采集箱和发布是妙手的两个独立动作，调用方必须先保存创建回执。
+type CollectBoxPublishRequest struct {
+	ShopIDs   []int64 `json:"shopIds"`
+	DetailIDs []int64 `json:"detailIds"`
 }
 
 type CollectBoxItemDetail struct {
@@ -479,6 +487,26 @@ func (c Client) CreateCollectBoxProduct(ctx context.Context, request CollectBoxC
 		return 0, errors.New("妙手采集箱 detailId 无效")
 	}
 	return parsed, nil
+}
+
+// PublishCollectBoxProducts 发布已存在的 TK 采集箱详情。
+func (c Client) PublishCollectBoxProducts(ctx context.Context, request CollectBoxPublishRequest) error {
+	if len(request.ShopIDs) == 0 || len(request.ShopIDs) > 200 || len(request.DetailIDs) == 0 || len(request.DetailIDs) > 200 || strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" {
+		return ErrUnavailable
+	}
+	var response struct {
+		Result string `json:"result"`
+		Code   string `json:"code"`
+		Reason string `json:"reason"`
+	}
+	if err := c.doSignedJSON(ctx, publishCollectBoxPath, request, &response); err != nil {
+		return err
+	}
+	if !writeAccepted(response.Result, response.Code) {
+		reason := safeCode(first(response.Code, response.Reason, response.Result))
+		return fmt.Errorf("妙手采集箱发布失败: %s", reason)
+	}
+	return nil
 }
 
 func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, output any) error {

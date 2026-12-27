@@ -2918,7 +2918,7 @@
     "/publication-drafts/collect-one": {
       "post": {
         "operationId": "createSingleDraftCollectBox",
-        "summary": "单稿单店试点：确认、转存并创建 TK 采集箱商品，不发布",
+        "summary": "单稿单店正式创建并发布 TK 商品",
         "x-actor": "authorizeSubmission",
         "requestBody": {
           "required": true,
@@ -2963,12 +2963,11 @@
                       "price": {
                         "type": "string"
                       },
-                      "stock": {
-                        "type": "integer",
-                        "enum": [
-                          0
-                        ]
-                      },
+                        "stock": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 99999999
+                        },
                       "expected_digest": {
                         "type": "string",
                         "pattern": "^[0-9a-f]{64}$"
@@ -2982,7 +2981,7 @@
         },
         "responses": {
           "200": {
-            "description": "必须同时检查 state 和 verified；不明状态禁止重发",
+            "description": "必须同时检查 state、verified 和 published；不明状态禁止重发",
             "content": {
               "application/json": {
                 "schema": {
@@ -3007,6 +3006,13 @@
                     },
                     "verified": {
                       "type": "boolean"
+                    },
+                    "published": {
+                      "type": "boolean",
+                      "description": "妙手正式发布接口是否已受理"
+                    },
+                    "publish_error": {
+                      "type": "string"
                     },
                     "message": {
                       "type": "string"
@@ -14448,6 +14454,17 @@
               "failed",
               "uncertain"
             ]
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "采集箱详情是否通过指定字段回读核验"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "妙手正式发布接口是否已受理"
+          },
+          "publish_error": {
+            "type": "string"
           },
           "detail_id": {
             "type": "string"

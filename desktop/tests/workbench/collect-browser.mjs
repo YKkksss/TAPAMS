@@ -21,7 +21,7 @@ try{
    if(url===origin+'test.js')return route.fulfill({contentType:'text/javascript',body:`
     import {createApp} from '/vue-lib.js'
     import Page from '/ProductDraftPage.vue'
-    const shop={id:crypto.randomUUID(),name:'END.Kids',enabled:true,external_shop_id:'20027987',site:'TH',provider:'miaoshou',platform:'tiktok',auth_state:'active'}
+    const shop={id:crypto.randomUUID(),name:'Demo.Shop',enabled:true,external_shop_id:'30000001',site:'TH',provider:'miaoshou',platform:'tiktok',auth_state:'active'}
     const cid='1201296',key=shop.external_shop_id
     const miaoshou={cid,editModel:'shop',deliveryOptionSetType:'default',packageLength:36,packageWidth:28,packageHeight:2,
      skuImageColorByValue:{abc:'BK'},skuPropertyList:[{attrId:'100000',attrValueList:[{attrValueId:'abc'}]},{attrId:'100007',attrValueList:[{attrValueId:'def'}]}],
@@ -35,11 +35,11 @@ try{
     const ok=value=>({ok:true,value})
     window.sends=[]
     window.pod={catalog:async()=>ok([]),shops:async()=>ok([shop]),assetPreview:async()=>({ok:false}),
-      publications:async op=>ok(op==='collectBoxList'?{items:window.sends.length?[{id:'1',state:'created',verified:true,shop_id:shop.id,draft_id:draft.id}]:[]}:[]),
+      publications:async op=>ok(op==='collectBoxList'?{items:window.sends.length?[{id:'1',state:'created',verified:true,published:true,shop_id:shop.id,draft_id:draft.id}]:[]}:[]),
       source:async(_,v)=>{
         if(v.op==='list')return ok([draft,{...draft,id:'second-draft',print_code:'2'}])
         if(v.op==='preflight')return ok(v.targets.map(t=>({...t,reasons:[],digest:'a'.repeat(64)})))
-        if(v.op==='collectOne'){window.sends.push(v);return ok({message:'已创建',detail_id:'1'})}
+        if(v.op==='collectOne'){window.sends.push(v);return ok({message:'采集箱已创建、核验并发布',detail_id:'1',published:true})}
         return ok([])
       }}
     createApp(Page,{profile:{username:'test',permissions:['authorizeSubmission','confirmSources'],runtime:{}}}).mount('#app')
@@ -68,10 +68,10 @@ try{
  await page.getByRole('button',{name:'选择店铺',exact:true}).click()
  assert.ok(await picks.first().isChecked())
  await page.locator('.matrix-cell input').check()
- const create=page.getByText('创建到妙手采集箱',{exact:true})
+ const create=page.getByText('创建并正式上架',{exact:true})
  assert.ok(await create.isDisabled())
  await page.locator('.target-review>summary').click()
- await page.getByLabel('本店库存').fill('0')
+ await page.getByLabel('本店库存').fill('12')
  await page.getByLabel('本店库存').blur()
  await page.setViewportSize({width:1360,height:850})
  const check=page.getByRole('button',{name:'重新核对',exact:true})
@@ -84,9 +84,9 @@ try{
  assert.equal(await page.evaluate(()=>window.sends.length),0)
  page.once('dialog',d=>d.accept())
  await create.click()
- await page.getByText('已创建采集箱',{exact:true}).filter({visible:true}).waitFor()
+ await page.getByText('已发布',{exact:true}).filter({visible:true}).waitFor()
  assert.ok(await create.isDisabled())
- assert.deepEqual(await page.evaluate(()=>window.sends.map(r=>r.target.stock)),[0])
+ assert.deepEqual(await page.evaluate(()=>window.sends.map(r=>r.target.stock)),[12])
  assert.deepEqual(errors,[])
- console.log('通过：折叠多选、批量选店、单稿选店、零库存覆盖、预检、取消、确认、回执与防重')
+ console.log('通过：折叠多选、批量选店、单稿选店、库存覆盖、预检、取消、确认、回执与防重')
 }finally{await browser?.close();await vite.close()}

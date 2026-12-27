@@ -74,9 +74,10 @@ type collectDraftSnapshot struct {
 }
 
 func registerCollectBoxRoutes(r *gin.Engine, auth *identity.Service, assetService *assets.Service) {
-	// 预检阶段对旧客户端也关闭真实写入。
+	// 旧的原始配置入口不接受客户端直接写入；发布稿必须经过逐店预检和二次确认，
+	// 统一由 /publication-drafts/collect-one 组装、创建并发布，避免绕过版本和资产校验。
 	r.POST("/api/v1/publications/collect-box", func(c *gin.Context) {
-		fail(c, http.StatusForbidden, "PREVIEW_ONLY", "当前仅支持采集箱请求预览", "correct")
+		fail(c, http.StatusForbidden, "PREVIEW_ONLY", "请从商品发布稿完成逐店预检后提交", "correct")
 	})
 	r.GET("/api/v1/collect-box-items", collectBoxListHandler(auth))
 }
@@ -419,10 +420,12 @@ func miaoshouClient(ctx context.Context, sc *identity.Scope) (miaoshou.Client, e
 
 func collectBoxItemMap(item db.CollectBoxItem) map[string]any {
 	var receipt struct {
-		Verified bool `json:"verified"`
+		Verified     bool   `json:"verified"`
+		Published    bool   `json:"published"`
+		PublishError string `json:"publish_error"`
 	}
 	verified := item.State == "created" && json.Unmarshal(item.ResponseSnapshot, &receipt) == nil && receipt.Verified
-	return map[string]any{"verified": verified, "id": item.ID, "draft_id": item.DraftID, "shop_id": item.ShopID, "state": item.State, "detail_id": item.DetailID, "last_error": item.LastError, "created_at": item.CreatedAt, "updated_at": item.UpdatedAt, "row_version": item.RowVersion}
+	return map[string]any{"verified": verified, "published": receipt.Published, "publish_error": receipt.PublishError, "id": item.ID, "draft_id": item.DraftID, "shop_id": item.ShopID, "state": item.State, "detail_id": item.DetailID, "last_error": item.LastError, "created_at": item.CreatedAt, "updated_at": item.UpdatedAt, "row_version": item.RowVersion}
 }
 
 func writeCollectBoxError(c *gin.Context, err error) {

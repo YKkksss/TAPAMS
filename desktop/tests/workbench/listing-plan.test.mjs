@@ -65,7 +65,7 @@ const samples={
 }
 test('S1-S5 受控样本及桌面外发边界',()=>{
  assert.deepEqual(Object.values(samples).map(x=>x.length),[68,77,5,5,400])
- assert.doesNotMatch(source('../../workbench/session.cjs'),/authorized\('\/publications\/collect-box'/)
+ assert.doesNotMatch(source('../../workbench/composition.cjs'),/t\.stock!==0/)
  assert.match(source('../../../server/internal/httpapi/collect_box.go'),/PREVIEW_ONLY/)
 })
 const ts=stripTypeScriptTypes(source('../../renderer/catalog/listing.ts')).replace("'./tk'","'"+new URL('../../renderer/catalog/tk.ts',import.meta.url).href+"'")
@@ -82,16 +82,20 @@ test('单店草稿预览保留 0 库存、消除跨店数据、转义图文与�
  const choices={color:{values:{BK:'31'}},size:{values:{M:'8'}}}
  const attrs={miaoshou_metadata:{version:2,choices,stock:1,warehouses:{1:'200',2:'300'},fetched_at:new Date().toISOString()},
  miaoshou:{cid:'10',skuImageColorByValue:{31:'BK'},deliveryOptionSetType:'default',
- skuPropertyList:['31','8'].map(id=>({attrValueList:[{attrValueId:id}]})),collectBoxDetailShopList:[{shopId:1,site:'TH'},{shopId:2,site:'TH'}]}}
+ skuPropertyList:['31','8'].map(id=>({attrValueList:[{attrValueId:id}]})),collectBoxDetailShopList:[{shopId:1,site:'TH'},{shopId:2,site:'TH'}],editModel:'shop',version:1}}
  const d={title_th:title,images,cover:images[2].asset_id,description_th:'<script>',base:{style:{attributes:attrs,price:88,weight_g:100,currency:'THB',logistics:{packageLength:1,packageWidth:2,packageHeight:3}}},skus:[{color_code:'BK',size_code:'M',sku:'DS01+BK+M+@1'}]}
  const issues=[]
  const {itemDetail:i}=previewListing(d,shop,{stock:'0',price:'89.2'},issues)
  assert.equal(issues.length,1)
+ assert.doesNotMatch(issues.join('；'),/试点|样板|零库存/)
  assert.equal(i.imgUrls[0],'asset:'+images[2].asset_id)
  assert.match(i.notes,/&lt;script&gt;/)
  assert.equal(i.skuMap[';8;31;'].price,89.2)
  assert.deepEqual(i.skuMap[';8;31;'].shopIdToWarehouseIdAndStockMap,{1:{200:'0'}})
  assert.equal(i.collectBoxDetailShopList.length,1)
+ assert.equal(i.editModel,'shop')
+ assert.equal(i.version,1)
+ assert.equal(i.shopIds[0],1)
  assert.equal(previewListing(d,{...shop,enabled:false},{},[]),undefined)
  assert.doesNotMatch(source('../../renderer/CompositionPage.vue'),/publications\('(collectBox|matrix)'/)
 })

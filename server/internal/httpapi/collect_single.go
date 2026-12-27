@@ -19,7 +19,7 @@ import (
 	m "tapams/server/internal/miaoshou"
 )
 
-// 仅支持当前已联验的泰国单店、THB 售价和 CNY 货源价。旧的任意配置入口仍不可用。
+// 单稿发布快照。目标店铺、类目和销售属性均来自发布稿已核对配置，服务端不猜测妙手编号。
 type singleDraft struct {
 	db.Draft
 	Cover     uuid.UUID                   `json:"cover"`
@@ -104,7 +104,8 @@ func (p singlePlan) pictures() []uuid.UUID {
 	return ids
 }
 
-var pilotMoney = regexp.MustCompile(`^[0-9]{1,9}(\.[0-9]{1,2}0*)?$`)
+var listingMoney = regexp.MustCompile(`^[0-9]{1,10}(\.[0-9]{1,4})?$`)
+var listingCurrency = regexp.MustCompile(`^[A-Z]{3}$`)
 
 func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, shop int64) (singlePlan, error) {
 	var p singlePlan
@@ -116,21 +117,21 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 	c := a.Config
 	key := strconv.FormatInt(shop, 10)
 	style := d.Base.Style
-	cost, err := style.Logistics.OriginPrice.Float64()
-	if shop != 20027987 || len(c.Attributes) > 100 || err != nil || !pilotMoney.MatchString(style.Logistics.OriginPrice.String()) || cost <= 0 || style.Currency != "THB" || style.Logistics.OriginCurrency != "CNY" || c.CID != "1201296" || len(c.Props) != 2 || len(c.Attributes) == 0 || a.Meta.Stock == nil {
+	rawCost := strings.TrimSpace(style.Logistics.OriginPrice.String())
+	cost, parseErr := style.Logistics.OriginPrice.Float64()
+	if parseErr != nil || cost <= 0 || !listingMoney.MatchString(rawCost) || !listingCurrency.MatchString(strings.ToUpper(strings.TrimSpace(style.Logistics.OriginCurrency))) {
+		return p, bad
+	}
+	if len(c.Attributes) > 100 || len(c.Props) != 2 || len(c.Attributes) == 0 || a.Meta.Stock == nil || strings.TrimSpace(c.CID) == "" || strings.TrimSpace(style.Currency) == "" || !listingMoney.MatchString(style.Price.String()) {
 		return p, bad
 	}
 	wh := a.Meta.Warehouses[key]
-	if wh == "" || len(a.Meta.Keys) == 0 || a.Meta.SampleCID != c.CID || a.Meta.SampleShop != key || len(c.Shops) != 1 || len(a.Meta.Warehouses) != 1 {
+	if wh == "" || len(c.Shops) != 1 || len(a.Meta.Warehouses) == 0 {
 		return p, bad
 	}
 	item := &p.item
 	for _, s := range c.Shops {
-		if s.ShopID == shop && s.Site == "TH" {
-			if s.BrandID != "" && s.BrandID != "0" || len(s.ManufacturerIDs)+len(s.ResponsiblePersonIDs) > 0 {
-				return p, bad
-			}
-			s.BrandID = "0"
+		if s.ShopID == shop && strings.EqualFold(s.Site, "TH") {
 			item.CollectBoxDetailShopList = append(item.CollectBoxDetailShopList, s)
 		}
 	}
@@ -174,7 +175,9 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 	item.ProductAttributes = c.Attributes
 	item.EditModel = "shop"
 	item.ShopID = shop
-	item.BrandID = "0"
+	if strings.TrimSpace(item.BrandID) == "" {
+		item.BrandID = "0"
+	}
 	p.description = d.Description
 	p.measurement = style.Attributes.Detail.Measurement
 	p.layout = style.Attributes.Detail.Layout
@@ -264,7 +267,7 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 		if color == "" || size == "" || color == size || p.sku[row.Color] == uuid.Nil || row.SKU == "" || len(row.SKU) > 50 || strings.ContainsAny(row.SKU, " \n\t") {
 			return p, bad
 		}
-		k, e := m.MatchSaleKey(known, color, size)
+		k, e := matchListingSaleKey(known, color, size)
 		if e != nil {
 			return p, bad
 		}
@@ -292,16 +295,13 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 			stock = *t.Stock
 		}
 		amount, e := strconv.ParseFloat(price, 64)
-		if e != nil || !pilotMoney.MatchString(price) || amount <= 0 || stock != 0 {
+		if e != nil || !listingMoney.MatchString(price) || amount <= 0 || stock < 0 {
 			return p, bad
 		}
 		item.SKUMap[k] = m.CollectBoxSKU{ItemNum: row.SKU, Price: amount, PriceIncludeVAT: amount, OriginPrice: cost, Stock: stock, Weight: item.Weight, IsDelete: "0", PreSale: &m.CollectBoxPreSale{Type: "NONE"}, ShopIDToWarehouseIDAndStockMap: map[string]map[string]string{key: {wh: strconv.Itoa(stock)}}}
 	}
 	p.sku = selected
 	for i, axis := range c.Props {
-		if i == 0 && axis.AttrID != "100000" || i == 1 && axis.AttrID != "100007" {
-			return p, bad
-		}
 		prop := m.CollectBoxSKUProperty{AttrID: axis.AttrID, AttrName: axis.AttrName}
 		for _, v := range axis.AttrValueList {
 			code, ok := used[i][v.AttrValueID]
@@ -321,6 +321,18 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 		item.SKUPropertyList = append(item.SKUPropertyList, prop)
 	}
 	return p, nil
+}
+
+func matchListingSaleKey(known map[string]m.CollectBoxSKU, colorID, sizeID string) (string, error) {
+	if len(known) > 0 {
+		return m.MatchSaleKey(known, colorID, sizeID)
+	}
+	// 新发布稿不再强制依赖旧采集箱样板。TK 服装采集箱的两个销售轴按
+	// 尺码、颜色组成键；正式属性编号仍来自当前类目字典，不在此处猜测。
+	if colorID == "" || sizeID == "" || colorID == sizeID || strings.ContainsAny(colorID+sizeID, "; \r\n\t") {
+		return "", identity.ErrInput
+	}
+	return ";" + sizeID + ";" + colorID + ";", nil
 }
 func (p *singlePlan) materialize(pictures map[uuid.UUID]m.PictureReceipt) error {
 	var details, sku []m.PictureReceipt
@@ -367,7 +379,7 @@ func (p *singlePlan) materialize(pictures map[uuid.UUID]m.PictureReceipt) error 
 	return nil
 }
 
-func loadSinglePlan(ctx context.Context, sc *identity.Scope, assessment db.DraftAssessment) (singlePlan, error) {
+func loadSinglePlan(ctx context.Context, sc *identity.Scope, assessment db.DraftAssessment, shopID int64) (singlePlan, error) {
 	target := assessment.DraftTarget
 	rows, err := sc.Queries().DraftPage(ctx, sc.OrganizationID(), target.Draft, target.Revision, 1, 0)
 	var d singleDraft
@@ -377,7 +389,7 @@ func loadSinglePlan(ctx context.Context, sc *identity.Scope, assessment db.Draft
 	if len(rows) != 1 || json.Unmarshal(rows[0], &d) != nil {
 		return singlePlan{}, identity.ErrInput
 	}
-	plan, err := buildSinglePlan(d, assessment.Config, target, 20027987)
+	plan, err := buildSinglePlan(d, assessment.Config, target, shopID)
 	if err != nil {
 		return singlePlan{}, err
 	}
@@ -426,7 +438,7 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 				}
 			}
 			shopID, e = strconv.ParseInt(shop.ExternalShopID, 10, 64)
-			if e != nil || shop.Name != "END.Kids" || shopID != 20027987 || !(tkQuery{site: "TH", shops: []int64{shopID}}).allowed([]db.ShopRow{shop}) {
+			if e != nil || shopID <= 0 || !(tkQuery{site: "TH", shops: []int64{shopID}}).allowed([]db.ShopRow{shop}) {
 				return identity.ErrDenied
 			}
 			check, e := sc.Queries().PreflightDraft(ctx, org, target, shop)
@@ -445,7 +457,7 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 			}
 			initialShop = shop
 			initialConfig = check.Config
-			plan, e = loadSinglePlan(ctx, sc, check)
+			plan, e = loadSinglePlan(ctx, sc, check, shopID)
 			if e != nil {
 				return e
 			}
@@ -494,6 +506,8 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 		var detailID int64
 		state, message := "uncertain", "图片转存结果待核实"
 		verified := false
+		published := false
+		publishError := ""
 		for id, link := range sources {
 			var picture m.PictureReceipt
 			picture, err = client.UploadProductPicture(ctx, link)
@@ -538,14 +552,26 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 					_, e := client.VerifyCollectReceipt(ctx, m.CollectReceipt{DetailID: detailID, ShopID: shopID, Title: plan.item.Title, CID: plan.item.CID, SKUCount: len(plan.item.SKUMap), Expected: &plan.item})
 					verified = e == nil
 					if verified {
-						message = "采集箱已创建，店铺、标题、类目及 SKU 数量已核对"
+						if publishErr := client.PublishCollectBoxProducts(ctx, m.CollectBoxPublishRequest{ShopIDs: []int64{shopID}, DetailIDs: []int64{detailID}}); publishErr != nil {
+							publishError = m.UnavailableDetail(publishErr)
+							if publishError == "" {
+								publishError = "妙手发布接口返回失败"
+							}
+							message = "采集箱已创建并核验，但正式发布失败：" + publishError
+						} else {
+							published = true
+							message = "采集箱已创建、核验并发布"
+						}
 					}
 				}
 			}
 		}
-		reply := gin.H{"id": task.ID, "state": state, "verified": verified, "message": message, "picture_ids": ids}
+		reply := gin.H{"id": task.ID, "state": state, "verified": verified, "published": published, "message": message, "picture_ids": ids}
 		if detailID > 0 {
 			reply["detail_id"] = strconv.FormatInt(detailID, 10)
+		}
+		if publishError != "" {
+			reply["publish_error"] = publishError
 		}
 		receipt, _ := json.Marshal(reply)
 		delete(reply, "picture_ids")

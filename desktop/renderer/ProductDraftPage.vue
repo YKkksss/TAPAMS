@@ -299,7 +299,7 @@ function changeException(key:string,field:'price'|'stock',event:Event){
  exceptions.value[key]={...exceptions.value[key],[field]:(event.target as HTMLInputElement).value}
  delete assessments.value[key]
 }
-const reasons:Record<string,string>={SINGLE_CONFIG:'检查同店样板、售价、零库存和图片用途',STALE_DIGEST:'预检条件已变化',RULES_STALE:'类目规则需刷新',SHOP_CONFIG:'本店配置不完整',PRICE_INVALID:'本店售价无效',STOCK_INVALID:'本店库存无效',SHOP_UNAVAILABLE:'店铺授权或启用状态已变',INVALID_TARGET:'预检目标无效',LOCAL_INVALID:'本地校验未通过',INVALID_ASSETS:'图片或 SKU 不可用',DUPLICATE:'已提交或结果待核实',DESIGN_OR_DRAFT_LOCKED:'印花或发布稿不可用',DRAFT_MISSING:'未找到稿件',STALE_REVISION:'稿件版本已变化，请刷新',TITLE_INVALID:'泰语标题不符合长度要求',DESCRIPTION_INVALID:'商品描述为空或超过长度限制',NO_SKU:'没有可售 SKU',MAIN_IMAGE_COUNT:'主图数量不符合要求',NO_DETAIL_IMAGE:'缺少详情图'}
+const reasons:Record<string,string>={SINGLE_CONFIG:'本店发布配置不完整',STALE_DIGEST:'预检条件已变化',RULES_STALE:'类目规则需刷新',SHOP_CONFIG:'本店配置不完整',PRICE_INVALID:'本店售价无效',STOCK_INVALID:'本店库存无效',SHOP_UNAVAILABLE:'店铺授权或启用状态已变',INVALID_TARGET:'预检目标无效',LOCAL_INVALID:'本地校验未通过',INVALID_ASSETS:'图片或 SKU 不可用',DUPLICATE:'已提交或结果待核实',DESIGN_OR_DRAFT_LOCKED:'印花或发布稿不可用',DRAFT_MISSING:'未找到稿件',STALE_REVISION:'稿件版本已变化，请刷新',TITLE_INVALID:'泰语标题不符合长度要求',DESCRIPTION_INVALID:'商品描述为空或超过长度限制',NO_SKU:'没有可售 SKU',MAIN_IMAGE_COUNT:'主图数量不符合要求',NO_DETAIL_IMAGE:'缺少详情图'}
 const issueGroups=computed(()=>{
  const groups=new Map<string,string[]>()
  for(const t of targets.value){
@@ -323,19 +323,24 @@ function targetPayload(t:Cell,digest?:string){
 const submitting=ref(false)
 const singleTarget=computed(()=>{
  const t=targets.value[0]
- if(targets.value.length!==1||!t||t.shop?.name!=='END.Kids'||t.shop.external_shop_id!=='20027987'||t.issues.length||!props.profile.permissions.includes('authorizeSubmission'))return
+   // 真实创建接口按单个目标提交，目标店铺由逐店预检结果决定。
+  // 店铺授权、发布配置、重复提交等通用条件仍由本地预检和服务端二次预检共同校验。
+  if(targets.value.length!==1||!t||!t.shop||!validShop(t.shop)||t.issues.length||!props.profile.permissions.includes('authorizeSubmission'))return
  const result=assessments.value[t.key]
  if(result?.digest&&result.reasons.length===0)return t
 })
 async function collectOne(){
  const t=singleTarget.value
- if(!t||!window.confirm('确认上传图片并在 END.Kids 创建 1 条真实采集箱商品？\n印花 '+t.draft.print_code+' · '+t.draft.skus.length+' 个规格 · 零库存\n本操作会占用妙手图片空间，不会正式发布。'))return
+  const shop=t?.shop
+  if(!t||!shop||!window.confirm('确认上传图片并在 '+shop.name+' 创建并发布 1 条真实商品？\n印花 '+t.draft.print_code+' · '+t.draft.skus.length+' 个规格\n将先创建妙手采集箱详情，核验通过后再正式发布到该店铺。'))return
  const target=targetPayload(t,assessments.value[t.key].digest)
  submitting.value=true
  delete assessments.value[t.key]
  try{
-  const r=await api<{message:string;detail_id?:string}>('collectOne',{target,confirm:true})
-  notice.value=r.message+(r.detail_id?' · 详情编号 '+r.detail_id:'')
+    const r=await api<{message:string;detail_id?:string;published?:boolean;publish_error?:string}>('collectOne',{target,confirm:true})
+    const receipt=r.detail_id?' · 详情编号 '+r.detail_id:''
+    const publishStatus=r.publish_error?' · 正式上架失败，请勿重复创建：'+r.publish_error:(r.published?' · 已正式上架':'')
+    notice.value=r.message+receipt+publishStatus
  }catch{error.value='未取得创建回执。请刷新记录并核对采集箱，勿重复提交。'}
  finally{
   submitting.value=false
@@ -590,6 +595,7 @@ watch(bulkGroups,groups=>{if(!groups.includes(bulkGroup.value))bulkGroup.value=g
 function lockReason(d:Draft){
  const receipt=collectBoxItems.value.find(r=>r.draft_id===d.id&&r.state!=='failed')
  if(!receipt)return '已有发布记录'
+ if(receipt.publish_error)return '正式发布失败，请核对妙手状态'
  if(receipt.state==='created'&&receipt.verified)return '已入箱'
  return receipt.state==='submitting'?'正在提交':'结果待核实'
 }
@@ -787,8 +793,8 @@ async function revise(d:Draft){
     </details>
    </div>
    <div class="publish-footer"><b>{{selectedPublishShopIDs.length}} 家店铺 · {{matrixTaskCount}} 个目标 · {{selectedPublishShopIDs.filter(id=>!availableShops.some(s=>s.id===id)).length}} 家已隐藏</b>
-    <div class="publish-actions"><button :disabled="busy||!matrixTaskCount" @click="run(checkTargets)">重新核对</button><button :disabled="busy||!singleTarget" @click="run(collectOne)">{{submitting?'正在转存并创建…':'创建到妙手采集箱'}}</button></div></div>
-  <p class="muted">{{submitting?'正在核对创建结果，请勿重复提交。':singleTarget?'确认后创建 1 条采集箱商品，不会正式上架。':'仅开放 END.Kids 单稿零库存试点，须先通过预检。'}}</p>
+    <div class="publish-actions"><button :disabled="busy||!matrixTaskCount" @click="run(checkTargets)">重新核对</button><button :disabled="busy||!singleTarget" @click="run(collectOne)">{{submitting?'正在创建并正式上架…':'创建并正式上架'}}</button></div></div>
+   <p class="muted">{{submitting?'正在创建、核验并正式上架，请勿重复提交。':singleTarget?'确认后会创建妙手采集箱详情，核验通过后正式发布到目标店铺。':'请选择一个已授权店铺并先通过逐店预检。'}}</p>
  </div>
  </template>
 </section>

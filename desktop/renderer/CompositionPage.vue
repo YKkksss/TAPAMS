@@ -815,6 +815,9 @@ async function revise(d:Draft){
 .target-review{padding:12px 0;border-bottom:1px solid var(--line);min-width:0}
 .target-review summary{cursor:pointer;overflow-wrap:anywhere}
 .target-review pre{max-height:380px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.draft>summary{display:flex;align-items:center;gap:10px;min-height:68px;padding:10px 14px;overflow:hidden}
+.draft>summary :deep(.asset-preview){display:grid;width:58px;height:58px;min-width:58px;aspect-ratio:1;flex:none;overflow:hidden;border:1px solid var(--line);border-radius:7px;background:#fff}
+.draft>summary :deep(.asset-preview img){display:block;width:100%;height:100%;margin:0;object-fit:contain}
 .revision fieldset{border:0;margin:0;padding:0;min-width:0;display:grid;gap:14px}
 .revision label{display:grid;gap:6px;min-width:0}
 .revision .sku-lines{max-height:38vh;overflow:auto}
@@ -849,6 +852,8 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
  .color-option{display:flex;align-items:center;gap:7px;min-width:0;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-bg);cursor:pointer;font-size:12px;transition:border-color .15s,background .15s}
  .color-option:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-bg));color:var(--accent)}.color-option input{margin:0}.color-swatch{width:13px;height:13px;flex:none;border:1px solid #8a969d;border-radius:50%;background:#85919a}.color-swatch[data-color*=black]{background:#17191c;border-color:#17191c}.color-swatch[data-color*=white]{background:#fff}.color-swatch[data-color*=red]{background:#d85858;border-color:#d85858}.color-swatch[data-color*=pink]{background:#e7a7b9;border-color:#e7a7b9}.color-swatch[data-color*=blue]{background:#718fb9;border-color:#718fb9}.color-swatch[data-color*=green]{background:#77a38d;border-color:#77a38d}.color-swatch[data-color*=yellow]{background:#e1bf67;border-color:#e1bf67}
  .selection-section .tiles{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:10px;max-height:236px;padding:1px;scrollbar-width:thin}
+ .selection-section .template-tiles{grid-template-columns:repeat(auto-fill,minmax(180px,220px));justify-content:start;max-height:280px}
+ .selection-section .template-tiles>label{min-width:0}
  .selection-section .tiles label,.selection-section .tiles>div{gap:5px;padding:5px;border:1px solid transparent;border-radius:7px;background:var(--cockpit-bg);transition:border-color .15s,background .15s}
  .selection-section .tiles label:hover,.selection-section .tiles>div:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}.selection-section .tiles label:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-bg))}
  .selection-section .tiles .asset-preview{border-radius:4px;background:#fff}.selection-section .tiles label>span:last-child,.selection-section .tiles>div{font-size:11px}.selection-section .tiles label>span:last-child{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selection-section .tiles label>span:last-child em{font-style:normal;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selection-section .tiles input{flex:none;margin:0}.template-tiles label>span:last-child{display:grid;gap:3px;white-space:normal}.template-tiles label>span:last-child small{font-size:10px;line-height:1.35;white-space:normal}

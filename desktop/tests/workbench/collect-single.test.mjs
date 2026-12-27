@@ -2,7 +2,31 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {createComposition} from '../../workbench/composition.cjs'
-import {buildSKUMap,sampleVariants,configForDraft} from '../../renderer/catalog/tk.ts'
+import {buildSKUMap,sampleVariants,configForDraft,suggest} from '../../renderer/catalog/tk.ts'
+
+import {readFileSync} from 'node:fs'
+import {stripTypeScriptTypes} from 'node:module'
+
+test('只匹配同义泰语颜色，不替用户选近似值、歧义值或覆盖手选',()=>{
+ const draft={variants:['红色','black','杏色','粉色','绿色'].map((color_label,i)=>({color_code:String(i),color_label}))}
+ const values=['สีแดง','สีดำ','สีเบจ','สีชมพู','Pink','สีเขียว'].map((name,i)=>({id:'x'+i,name}))
+ const mapping={attr:'',values:{4:'manual'}}
+ suggest(draft,'color',[{attrId:'100000',name:'สี',values}],mapping)
+ assert.deepEqual(mapping.values,{0:'x0',1:'x1',4:'manual'})
+})
+
+test('生产编码与模板售价在渲染前检查，不截断或改写生产码',async()=>{
+ const source=stripTypeScriptTypes(readFileSync(new URL('../../renderer/catalog/listing.ts',import.meta.url),'utf8')).replace("'./tk'","'"+new URL('../../renderer/catalog/tk.ts',import.meta.url).href+"'")
+ const {compositionIssue}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
+ const pairs=[{code:'123456',name:'春款',template:'one'}]
+ const check=(garment_code,price,rules={})=>compositionIssue([{garment_code,color_label:'深蓝'}],pairs,price,rules)
+ assert.match(check('DS+dark blue+100',88),/深蓝/)
+ assert.match(check('x'.repeat(43),88),/50/)
+ assert.equal(check('x'.repeat(42),88),'')
+ assert.match(check('DS+blue+100',0),/春款/)
+ assert.match(check('DS+blue+100',88,{one:{mode:'delta',amount:'-88'}}),/春款/)
+ assert.equal(check('DS+blue+100',0,{one:{mode:'fixed',amount:'88'}}),'')
+})
 
 const attrs=[{attrId:'100000',attrName:'Color',attrValueList:[{attrValueId:'bba45cffeb',attrValue:'black',imgUrl:'private'}]},
  {attrId:'100007',attrName:'Size',attrValueList:[{attrValueId:'112',attrValue:'100'}]}]

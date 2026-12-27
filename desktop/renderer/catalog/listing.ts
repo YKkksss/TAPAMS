@@ -38,6 +38,19 @@ export function resolvePrice(base:string,option:string|undefined,draft:string|un
  if(!['CNY','THB'].includes(currency)||!/^\d{1,10}(\.\d{1,4})?$/.test(amount)||Number(amount)<=0)throw Error('请检查售价与币种')
  return {amount,source:shop?'目标店':draft?'发布稿':option?'销售选项':'商品及套系',currency}
 }
+export function compositionIssue(variants:{garment_code:string;color_code:string;color_label:string}[],pairs:{code:string;template:string;name:string}[],price:string|number|undefined,rules:Data){
+ const longest=pairs.reduce((n,p)=>Math.max(n,p.code.length),0)
+ const invalid=new Set(variants.filter(v=>!v.garment_code||/\s/.test(v.garment_code)||Array.from(v.garment_code).length+2+longest>50).map(v=>v.color_label||v.color_code))
+ if(invalid.size)return '请取消选择或在商品库修正服装编码：'+[...invalid].join('、')+'。编码不能为空、含空格，拼入印花号后不能超过 50 个字符。'
+ if(price==null)return ''
+ const missing=pairs.find(p=>{
+  const rule=record(rules[p.template])
+  const value=rule.mode==='fixed'?Number(rule.amount):Number(price)+(rule.mode==='delta'?Number(rule.amount):0)
+  return !Number.isFinite(value)||value<=0
+ })
+ return missing?'「'+missing.name+'」售价须大于 0，请在商品库设置基础售价或模板价格。':''
+}
+
 export function plainRows(attrs:Data,materials:Data[]){
  const options=record(attrs.plain_options)
  const colors=Array.isArray(attrs.plain_colors)?attrs.plain_colors:[]

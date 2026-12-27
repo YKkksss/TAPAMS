@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {record,validShop,type DraftSKU} from './catalog/tk'
-import {previewListing,titleCandidates,description} from './catalog/listing'
+import {compositionIssue,previewListing,titleCandidates,description} from './catalog/listing'
 import {computed,nextTick,onMounted,ref,watch} from 'vue'
 import {Layers,Download,RefreshCw,Image,RotateCcw,Send,Search,Store,CheckSquare} from '@lucide/vue'
 import AssetPreview from './AssetPreview.vue'
@@ -9,7 +9,7 @@ import type {ProductDraft} from './catalog/page'
 import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
 import type {CollectBoxItem,Design,Profile,Publication,Shop} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
-type Style={id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
+type Style={price?:number|string;id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
 type TemplateRegion={side?:string;placement?:Partial<Placement>;x?:number;y?:number;width?:number;height?:number;rotation_deg?:number}
 type TemplateSlot={slot_key:string;base_asset_id:string;color_code?:string;kind?:string;processing?:'print'|'original'|'pending';side?:string;regions?:TemplateRegion[]|{placements?:TemplateRegion[]}}
 type Template={name:string;template_version_id:string;version_no:number;slots:TemplateSlot[]}
@@ -116,6 +116,7 @@ const pairs=computed<Pair[]>(()=>prints.value.filter(d=>art.value.includes(d.ver
   adjust:{original:true,scale:100,x:0,y:0},adjustments:defaultRegionAdjustments(t.template_version_id)})}
 })))
 const included=computed(()=>pairs.value.filter(p=>!omit.value.includes(p.key)))
+const composeWarning=computed(()=>compositionIssue(variants.value,included.value,product.value?.price,record(product.value?.attributes?.template_prices)))
 const item=computed(()=>pairs.value.find(p=>p.key===focus.value)||pairs.value[0])
 const edit=computed(()=>item.value?edits.value[item.value.key]:undefined)
 const sides=computed(()=>prints.value.find(d=>d.version_id===item.value?.design)?.faces.map(f=>f.side)||[])
@@ -416,6 +417,7 @@ async function suggestTitle(){
 function submit(check:boolean){
  void run(async()=>{
  const id=seq,rows=check?[item.value]:included.value
+ if(!check&&composeWarning.value)throw Error(composeWarning.value)
  if(!check&&rows.some(r=>!r.description.trim()))throw Error('请填写泰语描述。')
    const output=await api<{error?:string;missing?:string[];url:string;count:number;original:boolean;fallback:boolean}>(check?'preview':'create',{style:styleID.value,version:product.value?.style_version_id,materials:product.value?.attributes?.product_materials,pairs:rows,colors:colors.value,adjust:rows[0].adjust,adjustments:rows[0].adjustments,color:color.value,side:side.value,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart})
   if(output.error)throw Error(output.missing?.length?`缺少可印区域：${output.missing.join('、')}`:'选中颜色缺少对应面别的模板图位，请调整颜色或模板。')
@@ -673,7 +675,8 @@ async function revise(d:Draft){
  <section class="selection-section combinations-section"><div class="section-heading"><div><b>发布组合</b><small>勾选需要生成的印花 × 模板组合</small></div><strong class="selection-count">{{included.length}} / {{pairs.length}}</strong><button @click="omit=omit.length?[]:pairs.map(p=>p.key)">{{omit.length?'全选':'清空'}}</button></div>
  <div class="list"><div class="combination-row" v-for="p in pairs" :key="p.key"><input type="checkbox" :checked="!omit.includes(p.key)" :aria-label="'选择 '+p.code+' '+p.name" @change="omit=omit.includes(p.key)?omit.filter(k=>k!==p.key):[...omit,p.key]"><button :aria-pressed="item?.key===p.key" @click="focus=p.key"><span>{{p.code}}</span><i>×</i><span>{{p.name}}</span></button></div></div>
  <p v-if="included.length>100" class="limit-note">单批最多 100 份</p>
- <button class="primary generate-button" :disabled="busy||!included.length||!variants.length||included.length>100" @click="submit(false)">生成 {{included.length}} 份发布稿</button></section>
+ <p v-if="composeWarning" role="status" class="blocked">{{composeWarning}}</p>
+ <button class="primary generate-button" :disabled="busy||!included.length||!variants.length||included.length>100||!!composeWarning" @click="submit(false)">生成 {{included.length}} 份发布稿</button></section>
  </div>
  <div v-if="item&&edit" class="editor">
  <div class="bar"><b>{{item.code}} · {{item.name}}</b><select v-model="color"><option v-for="c in colors" :key="c">{{c}}</option></select><select v-model="side"><option v-for="s in sides" :key="s" :value="s">{{s==='front'?'正面':'背面'}}</option></select></div>

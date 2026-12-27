@@ -36,12 +36,23 @@ export function variantOptions(d:ProductDraft,axis:Axis){
     ([code,name])=>({code,name:name||code}))
 }
 
+// 只匹配语义确定的同色名称，不把相近色或光板款合并成同一规格。
+const basicColors=new Map([
+  ['黑','black'],['สีดำ','black'],['白','white'],['สีขาว','white'],
+  ['红','red'],['สีแดง','red'],['紫','purple'],['สีม่วง','purple'],
+  ['粉','pink'],['粉红','pink'],['สีชมพู','pink'],['绿','green'],['สีเขียว','green']
+])
 export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mapping){
   const re=axis==='color'?/^(颜色|颜色分类|colou?r|สี)$/i:/^(尺码|尺寸|size|ขนาด)$/i
   const matches=attrs.filter(a=>re.test(a.name)||re.test(a.attributeNameAlias||''))
   if(!mapping.attr &&  matches.length===1) mapping.attr=matches[0].attrId
   const attr=attrs.find(a=>a.attrId===mapping.attr)
-  const norm=(s:string)=>s.trim().toLowerCase().replace(/色$/,'')
+  const norm=(s:string)=>{
+    const key=s.trim().toLowerCase()
+    if(axis==='size')return key
+    const color=key.replace(/色$/,'')
+    return basicColors.get(color)??color
+  }
   for(const {code,name} of variantOptions(d,axis)){
     if(Object.hasOwn(mapping.values,code)) continue
     const candidates=attr?.values?.filter(v=>[v.name,v.valueNameAlias].some(s=>s&&norm(s)===norm(name)))

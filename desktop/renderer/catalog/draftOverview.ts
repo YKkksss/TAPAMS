@@ -2,6 +2,7 @@ import type {Draft} from '../ProductDraftPage.vue'
 import type {CollectBoxItem,Publication,Shop} from '../model'
 import {record, type DraftSKU} from './tk'
 import {resolvePrice} from './listing'
+import {draftPair} from '../../workbench/composition-layout.mjs'
 
 export type Receipt=CollectBoxItem & {verified?:boolean}
 export type DraftEvent={id:string;shop:string;kind:string;label:string;state:string;date:string;detail?:string;error:string}
@@ -72,6 +73,6 @@ export function overview(d:Draft,events:DraftEvent[],failed:Set<string>,historyM
    states.includes('publish_failed')||states.includes('failed')?'投店失败':states.some(s=>!['published','verified','cancelled'].includes(s))?'进行中':
   states.includes('published')?'已发布':states.includes('verified')?'已创建采集箱':
   issues.length?'待完善':warnings.length?'待核对':'可选店'
- return {draft:d,events,status,price,colors:colors.size,issues:[...issues,...warnings]}
+ return {draft:d,pair:draftPair(d),events,status,price,colors:colors.size,issues:[...issues,...warnings]}
 }
 export type DraftOverview=ReturnType<typeof overview>

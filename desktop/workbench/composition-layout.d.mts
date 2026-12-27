@@ -5,3 +5,6 @@ export type Frame={slot:TemplateSlot;kind:string;color:string;face:Design['faces
 export function plan(template:Template,design:Design,colors:string[],adjust:Edit['adjust'],adjustments?:RegionAdjustment[],preview?:boolean):Frame[]
 export function clamp(v:number,min:number,max:number):number
 export function pairDesign(front:Design,back:Design):Design & {pendingPair:true}
+type PrintCodes={front:string;back:string}
+export function productionPair(design:Design):PrintCodes|undefined
+export function draftPair(draft:{images:{transform:object}[]}):PrintCodes|undefined

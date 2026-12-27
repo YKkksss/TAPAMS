@@ -35,6 +35,7 @@ async function fixture(t){
     async api(url){
       requests.push(url)
       if(url==='/designs')return designs
+      if(url==='/designs?state=approved')return designs.filter(d=>d.state==='approved')
       if(url==='/sources/'+source)return {...product,id:source,asset_id:product.id}
       const id=url.split('/')[2]
       if(url==='/assets/'+id+'/download'&&assets.has(id))return {asset_id:id,download_url:'https://store.invalid/'+id,expires_at:new Date(Date.now()+60000)}
@@ -106,4 +107,16 @@ test('缺少抠图商品来源时不生成错图表格，原图下载仍拒绝�
   assert.deepEqual(await fs.readdir(dir),[])
   await assert.rejects(run({action:'downloadPrints',items}),/input/)
   await assert.rejects(run({action:'downloadPrints',format:'xlsx',items:[items[1],items[1]]}),/input/)
+})
+
+test('旧选择中的生产配对不能作为素材导出或下载',async t=>{
+  const {run,designs,dir,options}=await fixture(t)
+  const d=designs[1]
+  Object.assign(d,{state:'approved',review_decision:'approve',print_code:'000007'})
+  d.faces.forEach((f,i)=>{f.quality={paired_from_version_id:randomUUID(),paired_from_print_code:String(i+1)}})
+  options.dialogs.printDirectory=async()=>dir
+  const input={action:'downloadPrints',items:[{id:d.version_id,code:d.print_code}]}
+  assert.match((await run({...input,format:'xlsx'})).error,/审核状态/)
+  assert.match((await run(input)).error,/编号或原图异常/)
+  assert.deepEqual(await fs.readdir(dir),[])
 })

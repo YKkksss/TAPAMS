@@ -19,13 +19,29 @@ export function layout(slot,face,adjust,adjustments=[],color=''){
     adjustment:override?{original:false,x:0,y:0,scale:100,placement:{...override.placement}}:{original:!!adjust.original,x:adjust.x,y:adjust.y,scale:adjust.scale}}
  }).filter(Boolean)
 }
+// 只有组合贴图确认的生产配对才带有两面的原版本和原编号。原生双面印花仍是素材。
+const validPair=codes=>[codes?.front,codes?.back].every(code=>typeof code==='string'&&/^\d{1,64}$/.test(code))
+export function productionPair(design){
+ if(design?.face_mode!=='pair')return
+ const source=side=>design.faces.find(face=>face.side===side)?.quality
+ const front=source('front'),back=source('back')
+ if(!front?.paired_from_version_id||!back?.paired_from_version_id||front.paired_from_version_id===back.paired_from_version_id)return
+ const codes={front:front.paired_from_print_code,back:back.paired_from_print_code}
+ if(validPair(codes))return codes
+}
+export function draftPair(draft){
+ const codes=draft.images.find(image=>image.transform?.paired_print_codes)?.transform.paired_print_codes
+ if(validPair(codes))return codes
+}
 export function pairDesign(front,back){
  const valid=(d,side)=>d?.face_mode===side&&d.state==='approved'&&d.review_decision==='approve'&&
   ['uploaded','generated'].includes(d.origin)&&/^\d+$/.test(d.print_code)&&d.faces.length===1&&d.faces[0].side===side
  if(!valid(front,'front')||!valid(back,'back')||front.version_id===back.version_id)throw Error('approval')
  // 仅供本机排版，实际版本和编号在用户确认时由服务端返回。
  return {...front,face_mode:'pair',version_id:front.version_id+'+'+back.version_id,print_code:undefined,
-  pendingPair:true,label:'正 '+front.print_code+' · 背 '+back.print_code,faces:[front.faces[0],back.faces[0]]}
+  pendingPair:true,label:'正 '+front.print_code+' · 背 '+back.print_code,faces:[front,back].map(d=>({
+   ...d.faces[0],quality:{...d.faces[0].quality,paired_from_version_id:d.version_id,paired_from_print_code:d.print_code}
+  }))}
 }
 export function plan(template,design,colors,adjust,adjustments=[],preview=false){
  if(design.state!=='approved'||(!design.pendingPair&&!/^\d+$/.test(design.print_code))||!design.faces.length)throw Error('approval')
@@ -82,5 +98,7 @@ export function plan(template,design,colors,adjust,adjustments=[],preview=false)
   images.splice(images.indexOf(back),1)
  }
  if(!preview&&images.length>300)throw Error('limit')
+ const codes=productionPair(design)
+ if(codes)for(const image of images)if(!image.original)image.transform.paired_print_codes=codes
  return images
 }

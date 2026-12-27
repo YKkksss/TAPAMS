@@ -34,7 +34,7 @@ try{
     window.payloads=[]
     window.pod={
       source:async(_,{op,revision})=>{
-        if(op==='list')return ok([draft,{...draft,id:'next',print_code:'222',title_th:'ใหม่'}])
+        if(op==='list')return ok([{...draft,images:draft.images.map((img,i)=>i?img:{...img,transform:{...img.transform,paired_print_codes:{front:'000055',back:'000038'}}})},{...draft,id:'next',print_code:'222',title_th:'ใหม่'}])
         if(op==='revision'){
           window.payloads.push(revision)
           if(window.payloads.length===1)return {ok:false}
@@ -71,6 +71,13 @@ try{
  await page.goto(origin)
  const button=name=>page.getByRole('button',{name,exact:true})
  await page.getByRole('heading',{name:'商品发布稿',exact:true}).waitFor()
+ await page.locator('.draft-name').getByText('正面 000055 · 背面 000038').waitFor()
+ for(const code of ['000055','000038']){
+  await page.getByLabel('查找发布稿').fill(code)
+  assert.equal(await page.locator('.draft-name').count(),1)
+  assert.match(await page.locator('.draft-name').innerText(),/组合 123/)
+ }
+ await page.getByLabel('查找发布稿').fill('')
  const shot=async name=>{if(process.env.TAPAMS_UI_DIR)await page.screenshot({path:process.env.TAPAMS_UI_DIR+'/'+name+'.png'})}
  await page.locator('.draft .cover img').first().waitFor()
  await shot('list')
@@ -79,6 +86,7 @@ try{
  await page.keyboard.press('Escape')
  await page.locator('.draft .cover').first().click()
  const preview=page.getByRole('dialog',{name:'发布稿预览'})
+ await preview.getByText('正面 000055 · 背面 000038').waitFor()
  await preview.locator('.hero-image img').waitFor()
  await button('下一张').click()
  await button('放大图片').click()

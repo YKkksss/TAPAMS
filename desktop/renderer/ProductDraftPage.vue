@@ -2,6 +2,7 @@
 import {record,validShop,type DraftSKU} from './catalog/tk'
 import {compositionIssue,previewListing,titleCandidates,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
+import {productionPair} from '../workbench/composition-layout.mjs'
 import {computed,nextTick,onMounted,ref,watch} from 'vue'
 import {Layers,Download,RefreshCw,Image,RotateCcw,Search,Store,CheckSquare,Trash2,Ellipsis,Eye,Pencil,SlidersHorizontal,X} from '@lucide/vue'
 import DraftPreview from './catalog/DraftPreview.vue'
@@ -48,10 +49,10 @@ const summaries=computed(()=>drafts.value.map(d=>{
  const events=draftEvents(collectBoxItems.value.filter(r=>r.draft_id===d.id),draftPublications(d),shops.value)
  return overview(effectiveDraft(d),events,failedImages.value,historyMissing.value)
 }))
-const filtered=computed(()=>summaries.value.filter(({draft:d,events,status})=>{
+const filtered=computed(()=>summaries.value.filter(({draft:d,pair:codes,events,status})=>{
  const term=search.value.trim().toLowerCase()
  if(draftFilter.value==='未投店'?events.length:draftFilter.value!=='全部状态'&&draftFilter.value!==status)return false
- return !term||[d.base.style_code,d.id,d.print_code,d.base.name,d.title_th,d.description_th,d.base.template_name].some(v=>v?.toLowerCase().includes(term))||
+ return !term||[d.base.style_code,d.id,d.print_code,codes?.front,codes?.back,d.base.name,d.title_th,d.description_th,d.base.template_name].some(v=>v?.toLowerCase().includes(term))||
   d.skus.some(s=>s.sku.toLowerCase().includes(term))||events.some(e=>e.shop.toLowerCase().includes(term))
 }))
 const originalDrafts=computed(()=>new Map(drafts.value.map(d=>[d.id,d])))
@@ -657,7 +658,7 @@ async function deleteDraft(d:Draft){
 }
 async function revise(d:Draft){
  const style=products.value.find(p=>p.style_version_id===d.style_version_id)
- const result=await window.pod.source<Design[]>('designs',{state:'approved'})
+ const result=await window.pod.source<Design[]>('designs',{state:'approved',draftVersion:d.version_id})
  if(!result.ok)throw Error('无法读取印花，请重试。')
  prints.value=result.value.filter(p=>composableDesign(p)&&p.review_decision==='approve'&&p.print_code)
  if(!style||!prints.value.some(p=>p.version_id===d.version_id))throw Error('商品版本或印花已不可用，原稿仍可导出。')
@@ -694,7 +695,7 @@ async function revise(d:Draft){
  <section class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div><div class="color-options"><label v-for="[code,label] in shades" :key="code" class="color-option"><input type="checkbox" v-model="colors" :value="code"><span class="color-swatch" :data-color="code"></span><span>{{label||code}}</span></label></div></section>
  <section class="selection-section"><div class="section-heading"><div><b>已审核印花</b><small>只显示可用于组合的已编号版本</small></div><button @click="art=art.length?[]:prints.map(p=>p.version_id)">{{art.length?'清空':'全选'}}</button></div>
  <p v-if="!prints.length&&!busy">暂无已通过且已编号的印花 · <a href="#/prints">印花中心</a></p>
- <div class="tiles print-tiles"><label v-for="p in prints" :key="p.version_id"><AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/><span><input type="checkbox" :value="p.version_id" v-model="art"><b>{{p.print_code}}</b><em>{{printOriginLabels[p.origin]||'其他来源'}}</em></span></label></div></section>
+ <div class="tiles print-tiles"><label v-for="p in prints" :key="p.version_id"><AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/><span><input type="checkbox" :value="p.version_id" v-model="art"><b>{{p.print_code}}</b><em>{{productionPair(p)?'原稿双面组合':printOriginLabels[p.origin]||'其他来源'}}</em></span></label></div></section>
  <section class="selection-section"><div class="section-heading"><div><b>模板套系</b><small>同一商品的每个印花只能选一套模板</small></div><button v-if="sets.length" @click="sets=[]">清空模板</button></div>
  <p v-if="hint" role="alert" class="limit-note">{{hint}}</p>
  <p v-if="!templates.length&&!busy">暂无匹配模板</p>
@@ -753,12 +754,14 @@ async function revise(d:Draft){
   <span>商品信息</span><span>规格</span><span>售价</span><span>发布状态</span><span>操作</span>
  </div>
  <p v-if="!filtered.length" class="empty">{{busy?'正在读取发布稿…':search||draftFilter!=='全部状态'?'没有匹配的发布稿':'暂无发布稿'}}</p>
- <article v-for="{draft:d,status,price,colors:count,issues} in filtered" :key="d.id" class="draft draft-grid">
+ <article v-for="{draft:d,pair,status,price,colors:count,issues} in filtered" :key="d.id" class="draft draft-grid">
   <input class="draft-pick" type="checkbox" :aria-label="'选择发布稿 '+d.base.name+' '+d.print_code+' '+d.id.slice(0,8)" :checked="selectedDraftIDs.includes(d.id)" :disabled="busy" @change="toggleDraftSelection(d.id)"/>
   <div class="draft-product">
    <div class="cover" @click="showPreview(d)"><AssetPreview v-if="main(d)" :id="main(d)!.asset_id" alt="主图" @availability="imageAvailability"/><Image v-else :size="18"/></div>
    <button class="draft-name" :title="'查看 '+d.base.name+' · '+d.print_code" @click="showPreview(d)">
-    <b>{{d.base.name}} · {{d.print_code}}</b><small>{{d.base.template_name}} · v{{d.base.template_version}}</small>
+    <b>{{d.base.name}} · {{pair?'组合 ':''}}{{d.print_code}}</b>
+    <small v-if="pair" class="source-codes">正面 {{pair.front}} · 背面 {{pair.back}}</small>
+    <small>{{d.base.template_name}} · v{{d.base.template_version}}</small>
    </button>
   </div>
   <span class="spec">{{count}} 色 <small>/</small> {{d.skus.length}} SKU</span>
@@ -856,6 +859,7 @@ button.batch-shop:not(:disabled):hover{filter:brightness(.95)}
 .draft-name b,.draft-name small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .draft-name b{font-size:14px}
 .draft-name small{font-size:12px;color:var(--muted)}
+.draft-name .source-codes{color:var(--accent);white-space:normal}
 .draft-name:hover,.row-actions>button:hover{color:var(--accent)}
 .spec small{margin:0 2px;color:var(--muted)}
 .amount{font-weight:600}

@@ -5,6 +5,7 @@ const {uuid}=require('./executor.cjs');
 const {analyze,preview}=require('./classify.cjs');
 const {runAIExtraction}=require('./ai-extraction.cjs');
 const {createPrintDownload,validCode}=require('./print-download.cjs');
+const {productionPair}=require('./composition-layout.mjs');
 
 function createSourcing(options) {
   const {api,signal,dialogs,update,allowed,storageOrigin,transport,disk,registerAsset}=options;
@@ -215,7 +216,9 @@ function createSourcing(options) {
     }
     if (action==='detail' && uuid.test(id)) return api('/sources/'+id);
     if (action==='designs') {
-      const designs=await api('/designs'+(input.state?'?state='+encodeURIComponent(input.state):''));
+      const all=await api('/designs'+(input.state?'?state='+encodeURIComponent(input.state):''));
+      // 素材库、裂变和新建组合共用此入口。微调另存只补回原稿引用的生产版本。
+      const designs=all.filter(d=>!productionPair(d)||d.version_id===input.draftVersion);
       for (const design of designs) for (const face of design.faces) {
         registerAsset?.(face.art_asset_id,face.art_asset);
         delete face.download_url;

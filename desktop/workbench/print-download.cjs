@@ -4,12 +4,13 @@ const {randomUUID}=require('node:crypto');
 const {uuid}=require('./executor.cjs');
 const {createFiles}=require('./files.cjs');
 const {savePrintWorkbook}=require('./print-workbook.cjs');
+const {productionPair}=require('./composition-layout.mjs');
 
 const validCode=code=>typeof code==='string' && /^\d{1,64}$/.test(code);
 
 // 只采用服务端审核后的版本和面别。渲染进程不提供文件路径、资产地址或文件名。
 async function saveDesign(options,folder,design,code,signal) {
-  if (design?.state!=='approved' || design.print_code!==code || design.review_decision!=='approve') throw Error('changed');
+  if (design?.state!=='approved' || design.print_code!==code || design.review_decision!=='approve' || productionPair(design)) throw Error('changed');
   const sides=design.face_mode==='pair'?['front','back']:[design.face_mode];
   if (design.faces?.length!==sides.length) throw Error('changed');
   const written=[];

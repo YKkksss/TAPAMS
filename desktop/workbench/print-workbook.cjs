@@ -3,6 +3,7 @@ const path = require('node:path');
 const sharp = require('sharp');
 const {uuid} = require('./executor.cjs');
 const {createFiles} = require('./files.cjs');
+const {productionPair} = require('./composition-layout.mjs');
 
 const headers = ['商品图', '印花', '编号', '位置宽度', '全球商品ID'];
 const relations = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -98,7 +99,7 @@ async function savePrintWorkbook(options,target,items,signal,progress) {
   for (const item of items) {
     signal.throwIfAborted();
     const d = versions.get(item.id);
-    if (!d || d.state==='rejected') throw Error('changed');
+    if (!d || d.state==='rejected' || productionPair(d)) throw Error('changed');
     const code = d.state==='approved' && d.review_decision==='approve' && /^\d+$/.test(d.print_code||'') ? d.print_code : '';
     if (code!==item.code) throw Error('changed');
     const sides = d.face_mode==='pair' ? ['front','back'] : [d.face_mode];

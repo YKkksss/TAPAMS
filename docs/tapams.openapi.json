@@ -10501,6 +10501,15 @@
                     "height"
                   ],
                   "properties": {
+                    "paired_print_codes": {
+                      "type": "object",
+                      "description": "组合贴图的双面生产配对快照。原生双面和单面印花省略，生产仍使用发布稿的 print_code。",
+                      "required": ["front", "back"],
+                      "properties": {
+                        "front": {"type": "string", "pattern": "^[0-9]{1,64}$"},
+                        "back": {"type": "string", "pattern": "^[0-9]{1,64}$"}
+                      }
+                    },
                     "side": {
                       "type": "string",
                       "enum": [

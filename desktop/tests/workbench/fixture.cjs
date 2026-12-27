@@ -21,6 +21,14 @@ const prints=['100000','00009'].map((print_code,index)=>({
   }))
 }));
 const art=new Map(prints.flatMap(item=>item.faces.map(face=>[face.art_asset_id,face.side])));
+if (process.env.TEST_PRODUCTION_PAIR) {
+  const [native,front]=prints;
+  Object.assign(native,{label:'正面 00009 · 背面 00010',origin:'generated'});
+  Object.assign(front,{label:'单面',origin:'uploaded'});
+  const back={...front,version_id:randomUUID(),face_mode:'back',print_code:'00010',faces:[native.faces[0]]};
+  prints.push(back,{...native,version_id:randomUUID(),label:'生产用组合',print_code:'00011',
+    faces:[front,back].map(d=>({...d.faces[0],quality:{paired_from_version_id:d.version_id,paired_from_print_code:d.print_code}}))});
+}
 const artBytes=side=>require('node:fs').readFileSync(pathOf.join(process.env.P04_TEST_ROOT,side+'.png'));
 const uploadedSource={id:randomUUID(),revision:1,category:'print'}
 if (process.env.TEST_PRINT_UPLOAD) prints.length=0

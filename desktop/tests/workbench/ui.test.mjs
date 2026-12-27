@@ -60,6 +60,40 @@ test('印花中心上传：拒绝损坏图片并显示错误，合法素材确�
   await page.getByText('驳回理由：图案边缘不完整').waitFor()
 })
 
+test('生产配对不进入印花中心、AI 参考和新建组合，保留原生双面及两个单面',async t=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'tapams-pair-library-'))
+  let app
+  t.after(async()=>{
+    try{await app?.close()}finally{rmSync(dir,{recursive:true,force:true,maxRetries:6})}
+  })
+  const [front,back]=await samples()
+  writeFileSync(path.join(dir,'front.png'),front)
+  writeFileSync(path.join(dir,'back.png'),back)
+  app=await _electron.launch({
+    args:[fileURLToPath(new URL('./fixture.cjs',import.meta.url)),'--user-data-dir='+dir],
+    env:{...process.env,P04_TEST_ROOT:dir,TEST_PRODUCTION_PAIR:'1',TAPAMS_API_ORIGIN:'https://example.invalid',TAPAMS_STORAGE_ORIGIN:'https://storage.invalid'}
+  })
+  const page=await app.firstWindow()
+  page.setDefaultTimeout(6000)
+  await login(page)
+  const go=name=>page.getByRole('link',{name,exact:true}).click()
+  await go('印花中心')
+  await page.locator('.design-card').nth(2).waitFor()
+  assert.equal(await page.locator('.design-card').count(),3)
+  await page.getByRole('button',{name:'全选已编号'}).click()
+  await page.getByText('已选 3 套',{exact:true}).waitFor()
+  await page.getByLabel('搜索印花编号').fill('00011')
+  await page.getByText('没有匹配的印花').waitFor()
+  await go('AI 创作中心')
+  await page.getByRole('button',{name:'印花中心',exact:true}).click()
+  await page.locator('.gallery article').nth(2).waitFor()
+  assert.deepEqual(await page.locator('.gallery article button').allTextContents(),['100000','00009','00010'])
+  await page.keyboard.press('Escape')
+  await go('组合贴图')
+  await page.locator('.print-tiles input').nth(2).waitFor()
+  assert.deepEqual(await page.locator('.print-tiles b').allTextContents(),['100000','00009','00010'])
+})
+
 test('印花中心视图：双面、原图、筛选、批选与组合贴图', async t => {
   const dir=mkdtempSync(path.join(tmpdir(),'tapams-print-layout-'))
   let app

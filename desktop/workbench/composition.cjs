@@ -5,7 +5,7 @@ const path=require('node:path')
 const {createFiles}=require('./files.cjs')
 const {uuid}=require('./executor.cjs')
 
-const {clamp,layout,plan,pairDesign}=require('./composition-layout.mjs')
+const {clamp,layout,plan,pairDesign,productionPair,draftPair}=require('./composition-layout.mjs')
 const IMAGE_LIMIT=2_000_000
 const RETRY_TARGET=1_900_000
 const MAX_QUALITY=94
@@ -123,6 +123,10 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
  const book=xlsx.utils.book_new()
  xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(draft.skus.map(v=>({稿号:draft.id,修订:draft.revision||1,重量克:draft.weight_g??draft.base.style.weight_g,类目:draft.settings?.category_id??draft.base.style.category_id,商品:draft.base.name,泰语标题:draft.title_th,描述:draft.description_th,颜色:v.color_code,尺码:v.size_code,SKU:v.sku,价格:draft.overrides?.[v.sku]?.price||draft.base.style.price,库存:draft.overrides?.[v.sku]?.stock??draft.settings?.attributes?.miaoshou_metadata?.stock??draft.base.style.attributes?.miaoshou_metadata?.stock,币种:draft.base.style.currency}))),'SKU')
  xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet([...rows,...detailRows]),'图片')
+ const codes=draftPair(draft)
+ if(codes)xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet([
+  {组合编号:draft.print_code,正面印花编号:codes.front,背面印花编号:codes.back}
+ ]),'双面配对')
  xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet([
   {项目:'详情标题',内容:draft.product_detail?.title||''},
   {项目:'详情描述',内容:draft.product_detail?.description||''},
@@ -349,7 +353,8 @@ function createComposition(options,jobs,publish){
   for(const face of design.faces)if(transforms.some(t=>t.side===face.side))art[face.side]=await read(face.art_asset_id,signal)
   const data=await render(await read(slot.base_asset_id,signal),art,transforms,old.kind,signal)
   const asset_id=await save(data,old.kind,signal)
-  return {...old,asset_id,transform:{...transforms[0],placements:transforms}}
+  const codes=productionPair(design)
+  return {...old,asset_id,transform:{...transforms[0],placements:transforms,...(codes?{paired_print_codes:codes}:{})}}
  }
  if(input.op==='completeTitle'){
    const task=jobs.find(j=>j.kind==='compose'&&j.key===input.id&&j.state==='needsTitle')

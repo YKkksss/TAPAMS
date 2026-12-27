@@ -30,6 +30,8 @@ const composableDesign=(design:Design):boolean=>['uploaded','generated'].include
 const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([])
 const focus=ref(''),positions=ref<Record<string,RegionAdjustment[]>>({})
 const links=ref<Record<string,string>>({})
+// 配对只属于当前商品，不带入另一款商品。
+watch(styleID,()=>{links.value={}})
 const byId=computed(()=>new Map(prints.value.map(d=>[d.version_id,d])))
 const sides=['front','back'] as const
 type Side=typeof sides[number]
@@ -222,6 +224,7 @@ function submit(){
   <small v-if="!choices.length">暂无可选的{{sideNames[picking]}}印花</small>
  </template>
  <div v-if="group&&group.source.face_mode!=='pair'" class="pairing">
+  <small v-if="group.back" class="pair-note">正面 {{group.source.print_code}} · 背面 {{group.back.print_code}}　仅用于商品生产，原印花保持独立。生成发布稿时使用组合编号。</small>
   <div class="section-heading"><b>当前组合</b>
    <button v-if="group.back" @click="separate"><Unlink :size="14"/>取消配对</button>
    <button v-else-if="quickPair" class="merge" @click="merge"><Link2 :size="15"/>合为双面款</button>
@@ -310,6 +313,7 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
 .tiles label,.tiles>div{align-content:start;display:grid;gap:6px;cursor:pointer}
 .tiles label:has(:checked){color:var(--accent)}
 .pairing{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.pair-note{display:block;color:var(--accent);margin-bottom:10px;line-height:1.6}
 .pairing button{display:flex;align-items:center;gap:6px}
 .pairing .merge{color:var(--accent);border-color:currentColor}
 .faces{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:8px}

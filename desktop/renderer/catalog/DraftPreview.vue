@@ -69,7 +69,10 @@ onMounted(()=>drawer.value?.showModal())
     <button title="关闭" aria-label="关闭预览" @click="emit('close')"><X/></button>
    </header>
    <div class="identity">
-    <div><h2>{{d.base.name}} · {{d.print_code}}</h2><small>{{d.base.template_name}} · v{{d.base.template_version}}　{{row.colors}} 色 / {{d.skus.length}} SKU</small></div>
+    <div><h2>{{d.base.name}} · {{row.pair?'组合 ':''}}{{d.print_code}}</h2>
+     <small v-if="row.pair">正面 {{row.pair.front}} · 背面 {{row.pair.back}}</small>
+     <small>{{d.base.template_name}} · v{{d.base.template_version}}　{{row.colors}} 色 / {{d.skus.length}} SKU</small>
+    </div>
     <div><b>{{row.price}}</b><small>{{row.status}}</small></div>
    </div>
    <nav aria-label="发布稿内容">

@@ -145,6 +145,7 @@ try{
  await button('取消配对').click()
  await button('生成 2 份发布稿').waitFor()
  await button('合为双面款').click()
+ await page.getByText('正面 100024 · 背面 100030',{exact:false}).waitFor()
  await page.locator('.large .layer').nth(1).waitFor()
  assert.ok(Math.abs((await pixels()).x-after.x)<.001)
  assert.equal(await page.evaluate(()=>window.testData.calls.length),0)

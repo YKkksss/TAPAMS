@@ -7,6 +7,8 @@ import os from 'node:os'
 import sharp from 'sharp'
 import xlsx from 'xlsx'
 import {plan,render,createComposition,exportDraft} from '../../workbench/composition.cjs'
+import {createSourcing} from '../../workbench/sourcing.cjs'
+import {productionPair,draftPair,pairDesign} from '../../workbench/composition-layout.mjs'
 
 const adjust={original:true,x:0,y:0,scale:100}
 const front={side:'front',x:0.3,y:0.3,width:0.4,height:0.4}
@@ -159,6 +161,27 @@ test('重试中断任务时重新检查占用，避免换模板后旧任务继�
  assert.match(job.error,/123.*原有模板/)
 })
 
+test('配对不回流素材库，保留同名原生双面，微调只补回指定生产版本',async()=>{
+ const singles=designs.map((d,i)=>({...d,origin:'generated',review_decision:'approve',face_mode:i?'back':'front',
+  faces:[{...face,side:i?'back':'front',quality:{pair_group_id:'同一套'}}]}))
+ const native={...singles[0],version_id:randomUUID(),print_code:'125',face_mode:'pair',
+  label:'正面 123 · 背面 124',faces:singles.map(d=>d.faces[0])}
+ const pair=pairDesign(...singles)
+ const production={...native,version_id:randomUUID(),print_code:'126',label:'改过的名称',faces:[...pair.faces].reverse()}
+ const other={...production,version_id:randomUUID(),print_code:'127'}
+ const library=[...singles,native]
+ const source=createSourcing({allowed:()=>true,api:async()=>[...library,production,other]})
+ assert.deepEqual(await source({action:'designs'}),library)
+ assert.deepEqual(await source({action:'designs',state:'approved'}),library)
+ assert.deepEqual(await source({action:'designs',state:'approved',draftVersion:production.version_id}),[...library,production])
+ assert.deepEqual(productionPair(production),{front:'123',back:'124'})
+ assert.equal(productionPair(native),undefined)
+ assert.equal(singles[0].faces[0].quality.paired_from_version_id,undefined)
+ const template={slots:[slot,{...slot,kind:'main',regions:[{...front,side:'back'}]}]}
+ assert.equal(draftPair({images:plan(template,native,['black'],adjust)}),undefined)
+ assert.deepEqual(draftPair({images:plan(template,production,['black'],adjust)}),{front:'123',back:'124'})
+})
+
 test('双面组合跨模板在发号前拦截，同框只出一张，保留微调',async()=>{
  const back={...face,side:'back',art_asset_id:randomUUID()}
  const sources=[face,back].map((f,i)=>({...designs[i],origin:'uploaded',review_decision:'approve',face_mode:f.side,faces:[f]}))
@@ -188,6 +211,8 @@ test('双面组合跨模板在发号前拦截，同框只出一张，保留微�
  assert.deepEqual(calls,[{front_version_id:pairs[0].design,back_version_id:pairs[0].back,confirm:true}])
  assert.ok(jobs.every(j=>j.draft.version_id===issued.version_id&&j.draft.print_code===issued.print_code&&j.draft.title_th==='รุ่น 100099'))
  const items=jobs[0].items
+ assert.deepEqual(draftPair({images:items}),{front:'123',back:'124'})
+ assert.equal(items.find(item=>item.original).transform.paired_print_codes,undefined)
  assert.deepEqual(items.map(i=>i.kind),['main','sku','detail'])
  assert.deepEqual(items[0].transforms.map(t=>[t.side,t.width]),[['front',.4],['back',.2]])
  assert.ok(!items.some(i=>i.transform.fallback))
@@ -266,6 +291,20 @@ test('不同印花分别使用不同模板，按原位置合成、独立上传�
  assert.equal(xlsx.utils.sheet_to_json(book.Sheets['详情尺码']).length,3)
  assert.deepEqual(await fs.readFile(path.join(folder,'detail-1.png')),files.get(detailAssetID))
  assert.deepEqual(await fs.readFile(path.join(folder,'sku-1.jpg')),img)
+ assert.equal(book.Sheets['双面配对'],undefined)
+})
+
+test('双面资料包同时保留生产编号和两面各自的原编号',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-draft-pair-'))
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}))
+ const codes={front:'000123',back:'000124'}
+ const draft={id:randomUUID(),base:{name:'双面款',style:{}},print_code:'000125',skus:[{sku:'sku'}],
+  images:[{kind:'main',transform:{side:'front',paired_print_codes:codes}}]}
+ await exportDraft(dir,draft,async()=>Buffer.from('test'))
+ const folder=path.join(dir,(await fs.readdir(dir))[0])
+ const book=xlsx.read(await fs.readFile(path.join(folder,'product.xlsx')),{type:'buffer'})
+ assert.deepEqual(xlsx.utils.sheet_to_json(book.Sheets['双面配对']),[{组合编号:'000125',正面印花编号:'000123',背面印花编号:'000124'}])
+ assert.deepEqual(draftPair(JSON.parse(await fs.readFile(path.join(folder,'draft.json'),'utf8'))),codes)
 })
 
 test('资料包导出作为任务进入共享任务列表并完成', {timeout:10000}, async t=>{

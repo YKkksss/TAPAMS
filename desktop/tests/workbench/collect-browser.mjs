@@ -37,7 +37,7 @@ try{
     window.pod={catalog:async()=>ok([]),shops:async()=>ok([shop]),assetPreview:async()=>({ok:false}),
       publications:async op=>ok(op==='collectBoxList'?{items:window.sends.length?[{id:'1',state:'created',verified:true,shop_id:shop.id,draft_id:draft.id}]:[]}:[]),
       source:async(_,v)=>{
-        if(v.op==='list')return ok([draft])
+        if(v.op==='list')return ok([draft,{...draft,id:'second-draft',print_code:'2'}])
         if(v.op==='preflight')return ok(v.targets.map(t=>({...t,reasons:[],digest:'a'.repeat(64)})))
         if(v.op==='collectOne'){window.sends.push(v);return ok({message:'已创建',detail_id:'1'})}
         return ok([])
@@ -48,8 +48,21 @@ try{
  })
  await page.goto(origin)
  await page.getByRole('heading',{name:'商品发布稿',exact:true}).waitFor()
- await page.locator('details.draft>summary').click()
- await page.getByText('选店预检',{exact:true}).click()
+ const picks=page.getByRole('checkbox',{name:/选择发布稿/})
+ const batch=page.getByRole('button',{name:'批量选择店铺'})
+ await picks.first().waitFor()
+ assert.ok(await batch.isDisabled())
+ await picks.first().check()
+ await picks.last().check()
+ assert.equal(await page.locator('details.draft[open]').count(),0)
+ await batch.click()
+ assert.equal(await page.locator('.matrix-cell input').count(),2)
+ await page.getByLabel('关闭投店面板').click()
+ await picks.last().uncheck()
+ await page.locator('details.draft>summary').first().click()
+ assert.ok(await picks.first().isChecked())
+ assert.equal(await page.locator('details.draft[open]').count(),1)
+ await page.locator('details.draft[open]').getByRole('button',{name:'选店预检'}).click()
  await page.locator('.matrix-cell input').check()
  const create=page.getByText('创建到妙手采集箱',{exact:true})
  assert.ok(await create.isDisabled())
@@ -71,5 +84,5 @@ try{
  assert.ok(await create.isDisabled())
  assert.deepEqual(await page.evaluate(()=>window.sends.map(r=>r.target.stock)),[0])
  assert.deepEqual(errors,[])
- console.log('通过：单稿选店、零库存覆盖、预检、取消、确认、回执与防重')
+ console.log('通过：折叠多选、批量选店、单稿选店、零库存覆盖、预检、取消、确认、回执与防重')
 }finally{await browser?.close();await vite.close()}

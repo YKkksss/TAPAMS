@@ -282,10 +282,11 @@ const miaoshouCategoryTreeBusy = ref(false)
 const miaoshouCategoryTreeError = ref('')
 const DetailEditor=defineAsyncComponent(()=>import('./catalog/DetailEditor.vue'))
 const detailEditor=ref<InstanceType<typeof DetailEditor> | null>(null)
-const detailOpen=ref(false)
-const chartOpen=ref(false)
+// 商品编辑页的主要内容默认展开，用户仍可通过标题手动收起。
+const detailOpen=ref(true)
+const chartOpen=ref(true)
 const detailText=computed(()=>String(record(draft.value.attributes.product_detail).description||'').trim())
-watch(()=>state.selected_key,()=>{chartOpen.value=false;detailOpen.value=false})
+watch(()=>state.selected_key,()=>{chartOpen.value=true;detailOpen.value=true})
 const invalidDetailColors=computed(()=>[...new Set(draft.value.variants.map(v=>v.color_code).filter(code=>/\s/.test(code)))])
 function isProductSuccessMessage(message: string): boolean {
   return /^已(保存|自动保存|导入|清空|恢复)/.test(message)
@@ -2246,7 +2247,7 @@ function variantDraftSummary(): string {
                 <small>履约码待确认，仅保存选项，不混入印花 SKU。</small>
               </section>
               <div v-if="invalidDetailColors.length" class="error-summary" role="status">生产色码包含空格：{{invalidDetailColors.join('、')}}。<button type="button" @click="openColorEditor(invalidDetailColors[0])">修改颜色编码</button></div>
-              <details :open="!salesOptions.length || !!productErrors.length"><summary>维护生产编码与组合</summary>
+              <details open><summary>维护生产编码与组合</summary>
               <div v-for="(row, index) in draft.variants" :key="index" class="variant-row">
                 <label>
                   <span>颜色编码</span>
@@ -2632,7 +2633,7 @@ function variantDraftSummary(): string {
                  <div v-else class="template-section-empty"><FileText :size="20"/><span>还没有详情图或尺码图</span><small>可以从素材图库选择，也可以直接上传。</small></div>
                </section>
 
-               <details class="advanced-template-settings">
+               <details class="advanced-template-settings" open>
                  <summary>高级设置：可印面别、可印区和内部字段</summary>
                  <div class="advanced-template-body">
                    <div class="required-sides"><span>所需可印面别：</span><label class="check"><input type="checkbox" :checked="activeDraft.required_sides.includes('front')" @change="toggleRequiredSide('front', eventChecked($event))"/>正面</label><label class="check"><input type="checkbox" :checked="activeDraft.required_sides.includes('back')" @change="toggleRequiredSide('back', eventChecked($event))"/>背面</label></div>
@@ -2891,11 +2892,11 @@ function variantDraftSummary(): string {
 .catalog dialog.color-dialog{padding:0;margin:auto;width:min(410px,calc(100% - 32px));color:var(--cockpit-text);border-radius:8px}
 .color-dialog::backdrop{background:rgba(5,12,18,.64)}
 .catalog .color-dialog .material-edit-grid{padding:18px 20px;grid-template-columns:minmax(0,1fr) auto;align-items:end}
-.color-dialog .compact-code{height:42px;color:var(--accent)}
-.color-dialog .material-dialog-actions{flex-wrap:wrap}
 .color-dialog .material-edit-grid :is(label,small,.field-error){grid-column:1/-1}
 .color-dialog .material-edit-grid label:first-child:has(+.compact-code){grid-column:1}
-.product-section{min-width:0;border-top:1px solid var(--line);margin-bottom:8px}
+.color-dialog .compact-code{height:42px;color:var(--accent)}
+.color-dialog .material-dialog-actions{flex-wrap:wrap}
+.product-section{min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:0 16px;margin-bottom:14px}
 .product-section>summary{display:flex;align-items:center;gap:9px;min-height:52px;list-style:none;font-size:14px;font-weight:650;cursor:pointer}
 .product-section>summary small{flex:1;min-width:0;font-size:12px;font-weight:400;line-height:1.5;text-align:right;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .product-section>summary svg{width:16px;height:16px;color:var(--accent)}

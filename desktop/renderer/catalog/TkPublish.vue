@@ -424,7 +424,7 @@ function save(){
       <small v-if="!shops.length&&!reloading&&!error">暂无可用的泰国 TikTok 店铺，请先在店铺库核对授权和启用状态。</small>
       <button v-if="missingShops.length&&!reloading&&shops.length" type="button" @click="markChanged();ids=selected.map(s=>s.external_shop_id)">移除 {{missingShops.length}} 家不可用店铺</button>
     </div>
-    <details v-if="selected.length===1" class="fees"><summary>参考已有采集箱商品</summary>
+    <details v-if="selected.length===1" class="fees" open><summary>参考已有采集箱商品</summary>
       <div class="grid"><label>详情编号<input inputmode="numeric" v-model.trim="sampleID" @change.stop></label><button type="button" :disabled="reading||!sampleID" @click="readSample">{{reading?'正在核对':'读取样板'}}</button></div>
       <p v-if="variants">已关联本店样板的 {{variants.sample_keys.length}} 个规格组合</p>
       <button v-if="undoSample" type="button" @click="undoSample()">撤回样板预填</button>
@@ -448,7 +448,7 @@ function save(){
     <section v-if="revision || certificates.length || sizesRequired || unmatched.length">
       <p v-if="certificates.length" role="alert">所选属性需要 {{certificates.length}} 项认证，暂不能确认配置。</p>
       <small v-if="!revision && unmatched.length">{{unmatched.length}} 项规格待在发布稿中按店铺核对</small>
-      <details v-if="revision" :open="!inDraft">
+      <details v-if="revision" open>
       <summary>销售规格匹配 <small>{{d.variants.length}} 个 SKU · 待匹配 {{unmatched.length}} 项</small><ChevronDown/></summary>
       <div class="mapping-toolbar">
         <button type="button" @click="autoMatch" :disabled="loading||busy||!sales.length">沿用商品库规格</button>
@@ -486,7 +486,7 @@ function save(){
             <option v-if="values[key].brand&&!entries[key].brands.some(b=>b.id===values[key].brand)" :value="values[key].brand" disabled>原品牌待核对，请搜索</option>
             <option v-for="b in entries[key].brands" :key="b.id" :value="b.id">{{b.name}}</option>
           </select></label>
-          <details><summary>查找更多品牌 <Search/></summary>
+          <details open><summary>查找更多品牌 <Search/></summary>
             <div class="line"><input type="search" placeholder="品牌名称" v-model="entries[key].keyword" @change.stop @input="entries[key].next=''" @keydown.enter.prevent="searchBrands(key)"/>
             <button type="button" @click="searchBrands(key)" :disabled="loading">搜索</button>
             <button v-if="entries[key].next" type="button" :disabled="loading" @click="searchBrands(key,true)">更多</button></div>
@@ -514,7 +514,7 @@ function save(){
       </div>
       <small id="delivery-method-note">当前妙手接口仅支持平台默认，两个选项由系统固定。</small>
     </fieldset>
-    <details class="fees" @toggle="($event.target as HTMLDetailsElement).open&&!pricePage&&!priceBusy&&pricing()">
+    <details class="fees" open @toggle="($event.target as HTMLDetailsElement).open&&!pricePage&&!priceBusy&&pricing()">
       <summary>妙手定价模板与费用参考 <ChevronDown/></summary>
       <p v-if="priceError" role="alert">{{priceError}}</p>
       <div class="line"><small v-for="fee in fees" :key="fee.name">{{fee.name}} {{fee.value}} THB</small>
@@ -550,14 +550,19 @@ header,footer{justify-content:space-between;padding:12px 0}
 .tk svg{width:16px;height:16px;color:currentColor}
 h3,strong{font-size:14px;margin:0}
 h3 svg,strong svg{color:var(--accent)}
-section{border-top:1px solid var(--line);display:grid;gap:15px;padding:20px 0;grid-template-columns:minmax(0,1fr)}
+section{display:grid;gap:15px;padding:18px;border:1px solid var(--line);border-radius:8px;background:var(--panel);grid-template-columns:minmax(0,1fr);margin-bottom:14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:16px}
 .two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .three{grid-template-columns:repeat(3,minmax(0,1fr))}
 .delivery-method{display:grid;gap:9px;margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
 .delivery-method legend{padding:0 4px;font-weight:600}
 .delivery-options{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+.delivery-options .check{display:inline-flex;align-items:center;gap:8px;min-height:28px;color:var(--cockpit-text)}
+.delivery-options .check input[type=radio]{width:14px;height:14px;min-height:14px;margin:0;accent-color:var(--accent);opacity:1;cursor:not-allowed}
 .delivery-method small{color:var(--muted)}
+.fees{border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input);padding:0 14px}
+.fees>summary{min-height:44px;list-style:none}
+.fees>summary::-webkit-details-marker{display:none}
 label,.tk-field,.axis{display:grid;align-content:start;gap:7px;min-width:0;overflow-wrap:anywhere}
 .axis{gap:10px}
 .pair{grid-template-columns:minmax(66px,1fr) 2fr;align-items:center}

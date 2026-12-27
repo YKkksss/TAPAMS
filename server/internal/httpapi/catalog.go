@@ -15,6 +15,13 @@ import (
 	"tapams/server/internal/identity"
 )
 
+// 整款提交同时包含全部规格、素材索引和多语言图文，单独限制请求体。
+const styleWriteMaxBytes = 5 << 20
+
+func decodeStyleWrite(c *gin.Context, in *catalog.StyleWrite) error {
+	return decodeLimitedJSON(c, in, styleWriteMaxBytes)
+}
+
 func registerCatalog(r *gin.Engine, auth *identity.Service, service *catalog.Service) {
 	r.GET("/api/v1/styles", catalogHandler(auth, service, "listStyles"))
 	r.POST("/api/v1/styles", catalogHandler(auth, service, "createStyle"))
@@ -59,7 +66,7 @@ func catalogHandler(auth *identity.Service, service *catalog.Service, op string)
 				return e
 			case "createStyle":
 				var in catalog.StyleWrite
-				if decodeAssetJSON(c, &in) != nil {
+				if decodeStyleWrite(c, &in) != nil {
 					return identity.ErrInput
 				}
 				var e error
@@ -71,7 +78,7 @@ func catalogHandler(auth *identity.Service, service *catalog.Service, op string)
 					return identity.ErrInput
 				}
 				var in catalog.StyleWrite
-				if decodeAssetJSON(c, &in) != nil {
+				if decodeStyleWrite(c, &in) != nil {
 					return identity.ErrInput
 				}
 				output, e = service.UpdateStyle(ctx, sc, id, in)

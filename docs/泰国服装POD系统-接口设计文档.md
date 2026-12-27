@@ -262,9 +262,9 @@ sequenceDiagram
 | --- | --- | --- | --- | --- | --- |
 | 获取妙手上架字段规范<br>`getFields` | `GET /catalog/fields` | 登录成员 | `shop_id`、`category_id` | 200 `FieldSpec` | 结合可访问店铺与服装类目，返回规范化必填、选项、单位及条件。 |
 | 列出可选款式<br>`listStyles` | `GET /styles` | 登录成员 · 分页 | `keyword?`、`include_archived?` | 200 `StylePage` | 默认不含归档款式。 |
-| 新增商品库款式<br>`createStyle` | `POST /styles` | 运营 · K | Body `StyleWrite` | 201 `Style` | 保存首个资料版本，校验编码和有效规格对。 |
+| 新增商品库款式<br>`createStyle` | `POST /styles` | 运营 · K | Body `StyleWrite`，最多 5 MiB | 201 `Style` | 保存首个资料版本，校验编码和有效规格对。 |
 | 查款式和有效规格<br>`getStyle` | `GET /styles/{id}` | 登录成员 | `style_version_id?` | 200 `Style` | 默认当前资料；指定版本时返回该版快照。 |
-| 修订款式与规格<br>`updateStyle` | `PUT /styles/{id}` | 运营 · K · V | Body `StyleWrite` | 200 `Style` | 全量新版本，不改已投产款号。移除的规格只停用，不丢历史。 |
+| 修订款式与规格<br>`updateStyle` | `PUT /styles/{id}` | 运营 · K · V | Body `StyleWrite`，最多 5 MiB | 200 `Style` | 全量新版本，不改已投产款号。移除的规格只停用，不丢历史。 |
 | 归档款式<br>`archiveStyle` | `DELETE /styles/{id}` | 运营 · K · V | 无 | 204 | 停用新选择，不改已发布商品和工厂编码。 |
 | 查款式所属模板套系<br>`listTemplates` | `GET /styles/{id}/templates` | 登录成员 · 分页 | 无 | 200 `TemplatePage` | 列出当前可用版本，区分主图、颜色 SKU 图和详情图。 |
 | 新增模板套系<br>`createTemplate` | `POST /styles/{id}/templates` | 运营 · K | Body `TemplateWrite` | 201 `Template` | 按正背面和颜色声明区域，slot_key 在本版内唯一。 |

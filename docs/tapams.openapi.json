@@ -11750,6 +11750,8 @@
       },
       "StyleWrite": {
         "type": "object",
+        "description": "新增或更新商品时，整个 JSON 请求体（含商品属性、详情、素材索引和规格）最大 5 MiB，即 5,242,880 字节。",
+        "x-max-body-bytes": 5242880,
         "additionalProperties": false,
         "required": [
           "style_code",

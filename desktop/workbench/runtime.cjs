@@ -92,15 +92,21 @@ function startRuntime({api,user,version,handlers,dialogs,storageOrigin,notify,tr
     },epoch);
     return thumbnail.toString();
   }
-  async function assetPreview(id,original=false) {
+  async function assetPreview(id,original=false,canvas=false) {
     const epoch=disk.revision;
     const meta=metadata.get(id) || await api('/assets/'+id);
     if (meta?.id!==id || meta.state!=='ready' || epoch!==disk.revision) throw Error('invalid');
     if (original) {
-      if (!['print_art','source'].includes(meta.kind) || !validPreviewMime(meta.mime_type)
+      if (!(canvas?['template','print_art','source','main','detail','sku']:['print_art','source']).includes(meta.kind) || !validPreviewMime(meta.mime_type)
         || !(meta.width_px>0 && meta.height_px>0 && meta.width_px*meta.height_px<=32000000)) throw Error('invalid');
       const receive=createFiles({api,signal,storageOrigin,transport,source:{preview:true,job:{id,meta}}});
       const bytes=await disk.get(meta,'raw',()=>receive(signal),epoch);
+      if(canvas){
+        const layer=sharp(bytes,{animated:false,limitInputPixels:32000000})
+        if(meta.kind!=='print_art')layer.rotate()
+        const scaled=await layer.resize(1200,1600,{fit:'inside',withoutEnlargement:true}).png().toBuffer()
+        return 'data:image/png;base64,'+scaled.toString('base64')
+      }
       const normalized=await normalizeDesktopImage(bytes,meta.mime_type);
       return 'data:'+normalized.mime+';base64,'+normalized.data.toString('base64');
     }

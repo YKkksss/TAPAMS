@@ -274,10 +274,10 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       }
     }
     if (action === 'assetPreview' && current.user.permissions.includes('assetDownload') && current.user.permissions.includes('assetRead')) {
-      const id=typeof input==='string'?input:input?.original;
+      const id=typeof input==='string'?input:input?.canvas??input?.original;
       check(typeof id === 'string' && uuid.test(id));
       const session = current;
-      const image = await session.runtime.assetPreview(id,typeof input!=='string');
+      const image = await session.runtime.assetPreview(id,typeof input!=='string',!!input?.canvas);
       if (session !== current || session.runtime.signal.aborted) throw new Failure('expired');
       return image;
     }

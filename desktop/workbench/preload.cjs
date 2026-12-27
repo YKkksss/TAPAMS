@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('pod', {
   drop: files => ipcRenderer.invoke('pod:source',{action:'drop',files:files.map(file=>webUtils.getPathForFile(file))}),
   steps: id => ipcRenderer.invoke('pod:steps',id),
   assetPreview: id => ipcRenderer.invoke('pod:assetPreview',id),
+  canvasPreview: id => ipcRenderer.invoke('pod:assetPreview',{canvas:id}),
   assetOriginal: id => ipcRenderer.invoke('pod:assetPreview',{original:id}),
   sourceImageAsset: (source,itemId,index) => ipcRenderer.invoke('pod:sourceImageAsset',{source,itemId,index}),
   imageCache: (action,limit) => ipcRenderer.invoke('pod:imageCache',{action,limit}),

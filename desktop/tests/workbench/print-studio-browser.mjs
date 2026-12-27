@@ -1,0 +1,142 @@
+import {chromium} from 'playwright'
+import {createServer} from 'vite'
+import vue from '@vitejs/plugin-vue'
+import assert from 'node:assert/strict'
+import {existsSync,readFileSync} from 'node:fs'
+
+import {plan,render} from '../../workbench/composition.cjs'
+import sharp from 'sharp'
+const vite=await createServer({root:'renderer',configFile:false,plugins:[vue(),{name:'vue-test',resolveId(id){if(id==='/vue-lib.js')return id},load(id){if(id==='/vue-lib.js')return "export * from 'vue'"}}],server:{host:'127.0.0.1',port:0,hmr:false},logLevel:'error'})
+let browser
+try{
+ await vite.listen()
+ const origin=vite.resolvedUrls.local[0]
+ browser=await chromium.launch(existsSync(chromium.executablePath())?{}:{channel:'chrome'})
+ const page=await browser.newPage({viewport:{width:1366,height:820}})
+ page.setDefaultTimeout(7000)
+ const errors=[]
+ page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)})
+ await page.route('**/*',route=>{
+   const url=route.request().url()
+   if(!url.startsWith(origin))return route.abort()
+   if(url===origin)return route.fulfill({contentType:'text/html',body:'<!doctype html><html class="workspace-shell-enabled" data-cockpit-theme="light"><style>'+readFileSync("public/local/workspace-shell.css","utf8")+'</style><body><div id="app"></div><script type="module" src="/test.js"></script></body></html>'})
+   if(url===origin+'test.js')return route.fulfill({contentType:'text/javascript',body:`
+    import {createApp} from '/vue-lib.js'
+    import Composition from '/CompositionPage.vue'
+    import '/style.css'
+    const colors=['杏色','黑色','宝蓝','咖啡色','绿色','浅灰','粉色','紫色','红色','白色']
+    const variants=colors.map((color_label,i)=>({color_code:'c'+i,color_label,size_code:'100',garment_code:'D'+i}))
+    const style={name:'短袖',id:'style',style_code:'DS01',style_version_id:'style1',price:80,variants}
+    const region={side:'front',x:.35,y:.31,width:.30,height:.30}
+    const slot=(slot_key,kind,color_code)=>({slot_key,kind,color_code,base_asset_id:slot_key,regions:[region]})
+    const template={name:'经典短袖',template_version_id:'template',slots:[slot('main','main'),...variants.map(v=>slot(v.color_code,'sku',v.color_code)),slot('detail','detail')]}
+    const design={print_code:'100024',version_id:'flower',state:'approved',origin:'generated',review_decision:'approve',faces:[{side:'front',art_asset_id:'art'}]}
+    const ok=value=>({ok:true,value})
+    const photo=id=>{
+      const c=document.createElement('canvas')
+      c.width=500;c.height=id==='art'?250:500
+      const ctx=c.getContext('2d')
+      if(id==='art'){
+        ctx.fillStyle='#ef131b';ctx.fillRect(0,0,500,250)
+        ctx.font='bold 90px sans-serif';ctx.fillStyle='white';ctx.fillText('POD',140,155)
+      }else{
+        ctx.fillStyle='#edf1f2';ctx.fillRect(0,0,500,500)
+        ctx.fillStyle=['#ffc698','#373b43','#77a7ed','#bb9180','#a9c391','#adb8c4','#eca6bc','#9f86ce','#c84141','#fff'][Number(id.slice(1))]||'#fff'
+        ctx.fill(new Path2D('M 120 66 L 197 41 Q 250 115 303 41 L 380 66 L 465 175 L 391 215 L 379 190 L 379 455 L 120 455 L 120 190 L 109 215 L 35 175 Z'))
+      }
+      return c.toDataURL()
+    }
+    window.testData={template,design,art:photo('art'),base:photo('main'),calls:[]}
+    let unavailable=true
+    window.pod={catalog:async op=>ok(op==='listStyles'?[style]:[template]),assetPreview:async id=>ok(photo(id)),canvasPreview:async id=>{
+        if(id==='detail'&&unavailable){unavailable=false;return {ok:false}}
+        return ok(photo(id))
+      },
+      source:async(k,input)=>{
+        if(k==='designs')return ok([design])
+        window.testData.calls.push(input)
+        return ok({count:1,ids:['mock']})
+      }}
+    createApp(Composition,{profile:{username:'test',runtime:{},permissions:[]},initial:[]}).mount('#app')
+   `})
+   return route.continue()
+ })
+ await page.goto(origin)
+ const button=name=>page.getByRole('button',{name,exact:true})
+ await page.locator('.print-tiles input').check()
+ const layer=page.locator('.large .layer').first()
+ await layer.waitFor()
+ assert.equal(await page.locator('.strip button').count(),12)
+ const canvas=page.locator('.large canvas')
+ const pixels=async()=>canvas.evaluate(el=>{
+  const {width:w,height:h}=el,buf=el.getContext('2d').getImageData(0,0,w,h).data
+  let x=0,y=0,n=0
+  for(let i=0;i<w*h;i++)if(buf[4*i]>190&&buf[4*i+1]<70){x+=i%w;y+=Math.floor(i/w);n++}
+  return {x:x/n/w,y:y/n/h,n}
+ })
+ assert.ok((await pixels()).n>200)
+ const screenshot=async n=>{if(process.env.TAPAMS_UI_DIR)await page.screenshot({path:process.env.TAPAMS_UI_DIR+'/preview'+n+'.png'})}
+ await screenshot(1)
+ async function drag(target,dx,dy){
+  const b=await target.boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2
+  await page.mouse.move(x,y);await page.mouse.down()
+  await page.mouse.move(x+dx,y+dy,{steps:8})
+  await page.mouse.up()
+ }
+ const start=await pixels()
+ await drag(layer,22,15)
+ assert.ok((await pixels()).x>start.x+.025)
+ await button('撤销').click()
+ assert.ok(Math.abs((await pixels()).x-start.x)<.001)
+ await button('重做').click()
+ await drag(page.locator('.large .br'),12,10)
+ assert.ok((await pixels()).n>start.n*1.1)
+ await drag(page.locator('.large .rotate'),30,5)
+ const after=await pixels()
+ await button('下一张').click()
+ await layer.waitFor()
+ assert.ok(Math.abs((await pixels()).x-start.x)<.001)
+ await button('上一张').click()
+ await layer.waitFor()
+ assert.ok(Math.abs((await pixels()).x-after.x)<.001)
+ await page.getByLabel('批量调整').click()
+ await button('应用到全部同面区域').click()
+ assert.equal(await page.locator('.strip [title="已调整"]').count(),11)
+ await button('撤销').click()
+ assert.equal(await page.locator('.strip [title="已调整"]').count(),1)
+ await page.locator('.strip button').last().click()
+ await button('重新加载图片').click()
+ await canvas.waitFor()
+ assert.equal(await layer.count(),0)
+ await page.locator('.strip button').first().click()
+ await layer.waitFor()
+ assert.equal(await page.evaluate(()=>window.testData.calls.length),0)
+ await button('放大编辑').click()
+ await page.locator('.studio.full').waitFor()
+ await button('退出放大').click()
+ await page.setViewportSize({width:390,height:800})
+ await page.evaluate(()=>document.documentElement.dataset.cockpitTheme='dark')
+ await canvas.scrollIntoViewIfNeeded()
+ await screenshot(2)
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1))
+ await button('生成 1 份发布稿').click()
+ const {calls,template,design,art,base}=await page.evaluate(()=>window.testData)
+ assert.equal(calls.length,1)
+ const job=calls[0],pair=job.pairs[0]
+ assert.equal(job.op,'create')
+ assert.equal(pair.adjust.original,false)
+ assert.equal(pair.adjustments.length,1)
+ assert.ok(Math.abs(pair.adjustments[0].placement.rotation_deg)>5)
+ const first=plan(template,design,job.colors,pair.adjust,pair.adjustments)[0]
+ const png=url=>Buffer.from(url.split(',')[1],'base64')
+ const jpg=await render(png(base),png(art),first.transforms,'main')
+ const buf=await sharp(jpg).removeAlpha().raw().toBuffer()
+ let x=0,y=0,n=0
+ for(let i=0;i<1e6;i++)if(buf[i*3]>190&&buf[i*3+1]<70){x+=i%1000;y+=Math.floor(i/1000);n++}
+ assert.ok(n>1000&&Math.abs(x/n/1000-after.x)<.003&&Math.abs(y/n/1000-after.y)<.003)
+ assert.deepEqual(errors,[])
+ console.log('通过：选完即预览、12 张缩略图、拖动、撤回重做、缩放旋转、单图隔离、窄屏、仅生成一次、高清成品位置核对')
+}finally{
+ await browser?.close()
+ await vite.close()
+}

@@ -1,0 +1,6 @@
+import type {Design} from '../renderer/model'
+import type {Template,TemplateSlot,RegionAdjustment,Edit} from '../renderer/CompositionPage.vue'
+export type Layer={region_index:number;side:'front'|'back';x:number;y:number;width:number;height:number;angle:number}
+export type Frame={slot:TemplateSlot;kind:string;color:string;face:Design['faces'][number];back?:Design['faces'][number];transforms:Layer[];original?:boolean}
+export function plan(template:Template,design:Design,colors:string[],adjust:Edit['adjust'],adjustments?:RegionAdjustment[],preview?:boolean):Frame[]
+export function clamp(v:number,min:number,max:number):number

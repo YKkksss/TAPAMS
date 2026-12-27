@@ -101,6 +101,7 @@ declare global {
       drop(files:File[]):Promise<Result<string|null>>
       steps(id:string):Promise<Result<Steps>>
       assetPreview(id:string):Promise<Result<string>>
+      canvasPreview(id:string):Promise<Result<string>>
       assetOriginal(id:string):Promise<Result<string>>
       sourceImageAsset(source:'echotik'|'temu',itemId:string,index:number):Promise<Result<{asset_id:string;mime_type?:string;width_px?:number;height_px?:number}>>
       imageCache(action:ImageCacheAction,limit?:number):Promise<Result<ImageCacheStats>>

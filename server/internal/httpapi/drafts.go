@@ -105,6 +105,21 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 				return nil
 			}
 
+			if strings.HasSuffix(c.Request.URL.Path, "/delete") {
+				var input struct {
+					ID uuid.UUID `json:"id"`
+				}
+				if decodeLimitedJSON(c, &input, 16<<10) != nil || input.ID == uuid.Nil {
+					return identity.ErrInput
+				}
+				hasPublications, e := sc.Queries().RetireDraft(ctx, sc.OrganizationID(), input.ID)
+				if e != nil {
+					return e
+				}
+				result = gin.H{"id": input.ID, "retired": true, "has_publications": hasPublications}
+				return sc.Audit(ctx, "draft.retire", "product", input.ID, []byte(`{"mode":"local"}`))
+			}
+
 			if strings.HasSuffix(c.Request.URL.Path, "/revisions") {
 				var edit db.DraftRevision
 				if decodeLimitedJSON(c, &edit, 256<<10) != nil {
@@ -145,6 +160,7 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 	r.POST("/api/v1/publication-drafts", handle)
 	r.POST("/api/v1/publication-drafts/revisions", handle)
 	r.POST("/api/v1/publication-drafts/preflight", handle)
+	r.POST("/api/v1/publication-drafts/delete", handle)
 }
 
 // 只查本组织当前账号的缓存，不在预检中触发外部读取或续期。

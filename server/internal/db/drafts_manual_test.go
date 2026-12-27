@@ -121,4 +121,12 @@ func TestPublicationDraft(t *testing.T) {
 	if err != nil || len(list) != 2 || strings.Count(string(list[0])+string(list[1]), "เสื้อใหม่") != 1 {
 		t.Fatal("修订污染其他稿件", err)
 	}
+	hasPublications, err := q.RetireDraft(ctx, id, d.ID)
+	if err != nil || hasPublications {
+		t.Fatal("无发布记录的稿件应可本地移除", err, hasPublications)
+	}
+	list, err = q.Drafts(ctx, id)
+	if err != nil || len(list) != 1 {
+		t.Fatal("已移除稿件不应继续出现在列表", err, len(list))
+	}
 }

@@ -2,7 +2,7 @@
 import {record,validShop,type DraftSKU} from './catalog/tk'
 import {compositionIssue,previewListing,titleCandidates,description} from './catalog/listing'
 import {computed,nextTick,onMounted,ref,watch} from 'vue'
-import {Layers,Download,RefreshCw,Image,RotateCcw,Send,Search,Store,CheckSquare} from '@lucide/vue'
+import {Layers,Download,RefreshCw,Image,RotateCcw,Send,Search,Store,CheckSquare,Trash2} from '@lucide/vue'
 import AssetPreview from './AssetPreview.vue'
 import DraftEditor from './catalog/DraftEditor.vue'
 import PrintStudio from './catalog/PrintStudio.vue'
@@ -26,6 +26,7 @@ const props=defineProps<{profile:Profile}>()
 const emit=defineEmits<{consumed:[]}>()
 // 发布稿页面只负责管理已经生成的稿件，不进入印花和模板组合流程。
 const history=ref(true),busy=ref(false),notice=ref(''),error=ref('')
+const deleting=ref(false)
 const products=ref<Style[]>([]),styleID=ref(''),templates=ref<Template[]>([]),prints=ref<Design[]>([]),drafts=ref<Draft[]>([])
 const shops=ref<Shop[]>([]),publicationRows=ref<Publication[]>([]),collectBoxItems=ref<(CollectBoxItem&{verified?:boolean})[]>([]),publishDrafts=ref<Draft[]>([]),selectedDraftIDs=ref<string[]>([]),shopSearch=ref('')
 const draftShopSelections=ref<Record<string,string[]>>({})
@@ -566,6 +567,23 @@ async function bulkEdit(){
  notice.value='已保存 '+count+' 份，其余保留选中，请核对版本与锁定状态'
 }
 async function download(id:string){if(await api('export',{id}))notice.value='已导出图片、Excel 和商品资料。'}
+async function deleteDraft(d:Draft){
+ const records=draftPublications(d)
+ const message=records.length
+  ? `当前发布稿包含 ${records.length} 条上架记录，删除后只会从工作台隐藏，妙手中的商品和历史记录不会被删除。是否继续删除？`
+  : '当前发布稿没有上架记录，删除后将从工作台隐藏。是否继续删除？'
+ if(!window.confirm(message))return
+ deleting.value=true;error.value=''
+ try{
+  const result=await api<{retired:boolean;has_publications:boolean}>('delete',{id:d.id})
+  drafts.value=drafts.value.filter(row=>row.id!==d.id)
+  selectedDraftIDs.value=selectedDraftIDs.value.filter(id=>id!==d.id)
+  publishDrafts.value=publishDrafts.value.filter(row=>row.id!==d.id)
+  delete draftShopSelections.value[d.id]
+  notice.value=result.has_publications?'发布稿已隐藏，历史上架记录已保留':'发布稿已隐藏'
+ }catch(e){error.value=e instanceof Error?e.message:'发布稿删除失败'}
+ finally{deleting.value=false}
+}
 async function revise(d:Draft){
  const style=products.value.find(p=>p.style_version_id===d.style_version_id)
  if(!style||!prints.value.some(p=>p.version_id===d.version_id))throw Error('商品版本或印花已不可用，原稿仍可导出。')
@@ -646,7 +664,7 @@ async function revise(d:Draft){
  <section v-if="collectBoxItems.length" class="collect-box-status" aria-label="妙手采集箱记录"><div class="bar"><b>妙手采集箱记录</b><small>最近 {{collectBoxItems.length}} 条</small></div><div class="collect-box-grid"><div v-for="item in collectBoxItems.slice(0,20)" :key="item.id" class="collect-box-row"><span>{{item.draft_id.slice(0,8)}} · 店铺 {{item.shop_id.slice(0,8)}}</span><strong :class="{ready:item.state==='created',blocked:['failed','uncertain'].includes(item.state)}">{{item.state==='created'?(item.verified?'已创建 · 已核实':'已创建 · 待核实'):collectBoxStateLabels[item.state]||item.state}}</strong><small v-if="item.detail_id">详情 {{item.detail_id}}</small><small v-if="item.last_error" class="blocked">{{item.last_error}}</small></div></div></section>
  <details v-for="d in matches" :key="d.id" class="draft">
  <summary><AssetPreview v-if="main(d)" :id="main(d)!.asset_id" alt="主图"/>{{d.base.name}} · {{d.print_code}} · {{d.base.template_name}} v{{d.base.template_version}} · 修订 {{d.revision||1}} · 稿号 {{d.id.slice(0,8)}} · {{d.skus.length}} SKU · {{range(d)}}</summary>
- <div class="bar"><label class="draft-pick"><input type="checkbox" :checked="selectedDraftIDs.includes(d.id)" @change="toggleDraftSelection(d.id)"/>批量选择</label><button :disabled="busy||locked(d)" @click="startEdit(d)">编辑本稿</button><b>{{d.title_th}}</b><button :disabled="busy" @click="run(()=>revise(d))"><Layers :size="16"/>微调另存</button><button :disabled="busy" @click="run(()=>download(d.id))"><Download :size="16"/>导出资料包</button><button class="primary" :disabled="busy" @click="openPublish(d)"><Send :size="16"/>选店预检</button></div>
+  <div class="bar"><label class="draft-pick"><input type="checkbox" :checked="selectedDraftIDs.includes(d.id)" @change="toggleDraftSelection(d.id)"/>批量选择</label><button :disabled="busy||locked(d)" @click="startEdit(d)">编辑本稿</button><b>{{d.title_th}}</b><button :disabled="busy" @click="run(()=>revise(d))"><Layers :size="16"/>微调另存</button><button :disabled="busy" @click="run(()=>download(d.id))"><Download :size="16"/>导出资料包</button><button class="primary" :disabled="busy" @click="openPublish(d)"><Send :size="16"/>选店预检</button><button class="danger-button" :disabled="busy||deleting" @click="deleteDraft(d)"><Trash2 :size="16"/>删除发布稿</button></div>
  <p>{{d.description_th}}</p><small>{{range(d)}} · {{d.weight_g??d.base.style.weight_g}} g</small>
  <div class="draft-meta"><span>详情：{{d.product_detail?.title||(d.product_detail?.description?.trim()||d.product_detail?.asset_ids?.length?'已维护':'未维护')}}</span><span>尺码：{{d.size_chart?.rows?.length||0}} 行</span><span>历史投店：{{draftPublications(d).length?`${draftPublications(d).filter(row=>row.state==='published').length}/${draftPublications(d).length} 已完成`:'未投店'}}</span></div>
  <div class="tiles"><div v-for="img in d.images" :key="img.asset_id"><AssetPreview :id="img.asset_id" alt="发布图片"/>{{img.kind==='main'?'主图':img.kind==='detail'?'详情':'SKU'}} {{img.color_code}} {{img.transform.side==='front'?'正面':'背面'}}{{img.transform.fallback?' · 复用':''}}</div></div>
@@ -690,6 +708,8 @@ async function revise(d:Draft){
 </template>
 <style scoped>
 .target-review{padding:12px 0;border-bottom:1px solid var(--line);min-width:0}
+.danger-button{border:1px solid color-mix(in srgb,var(--cockpit-danger) 42%,var(--line));color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 7%,transparent)}
+.danger-button:not(:disabled):hover{border-color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 13%,transparent)}
 .target-review summary{cursor:pointer;overflow-wrap:anywhere}
 .target-review pre{max-height:380px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
  .draft>summary{display:flex;align-items:center;gap:10px;min-height:68px;padding:10px 14px;overflow:hidden}

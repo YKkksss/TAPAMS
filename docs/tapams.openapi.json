@@ -3126,6 +3126,49 @@
         }
       }
     },
+    "/publication-drafts/delete": {
+      "post": {
+        "operationId": "retirePublicationDraft",
+        "summary": "仅从工作台隐藏发布稿并保留历史记录",
+        "description": "软删除工作台发布稿，不删除对象存储、妙手数据或历史发布记录；若存在发布记录，响应会返回 has_publications=true。",
+        "x-actor": "登录成员",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                  "id": {"type": "string", "format": "uuid"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "发布稿已从工作台隐藏",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["id", "retired", "has_publications"],
+                  "properties": {
+                    "id": {"type": "string", "format": "uuid"},
+                    "retired": {"type": "boolean", "const": true},
+                    "has_publications": {"type": "boolean"}
+                  }
+                }
+              }
+            }
+          },
+          "400": {"description": "参数错误"},
+          "403": {"description": "无权限"},
+          "409": {"description": "发布稿不存在或已被移除"}
+        }
+      }
+    },
     "/publication-drafts": {
       "get": {
         "operationId": "listPublicationDrafts",

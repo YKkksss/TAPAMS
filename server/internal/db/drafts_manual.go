@@ -204,6 +204,32 @@ func (q *Queries) Drafts(ctx context.Context, org uuid.UUID) ([]json.RawMessage,
 	return q.DraftPage(ctx, org, uuid.Nil, 0, 0, 0)
 }
 
+// RetireDraft 只在工作台隐藏发布稿，保留图片、SKU 以及历史发布记录。
+func (q *Queries) RetireDraft(ctx context.Context, org, id uuid.UUID) (bool, error) {
+	var hasPublications, retired bool
+	err := q.db.QueryRow(ctx, `
+WITH target AS (
+ SELECT EXISTS(
+   SELECT 1 FROM app.publications
+   WHERE org_id=$1 AND product_id=$2
+ ) AS has_publications
+), changed AS (
+ UPDATE app.products
+ SET state='retired', updated_at=clock_timestamp(), row_version=row_version+1
+ WHERE org_id=$1 AND id=$2 AND state <> 'retired'
+ RETURNING id
+)
+SELECT target.has_publications, EXISTS(SELECT 1 FROM changed)
+FROM target`, org, id).Scan(&hasPublications, &retired)
+	if err != nil {
+		return false, err
+	}
+	if !retired {
+		return false, pgx.ErrNoRows
+	}
+	return hasPublications, nil
+}
+
 func (q *Queries) DraftPage(ctx context.Context, org, id uuid.UUID, revision, limit, offset int) ([]json.RawMessage, error) {
 	rows, err := q.db.Query(ctx, `SELECT b.selection||coalesce(rev.selection,'{}'::jsonb)||jsonb_build_object('revision',coalesce(rev.version,1))||jsonb_build_object('base',s.input,'skus',s.result,'created_at',b.created_at)
  FROM app.batches b JOIN app.steps s ON s.org_id=b.org_id AND s.batch_id=b.id AND s.step_key='draft'
@@ -218,7 +244,8 @@ func (q *Queries) DraftPage(ctx context.Context, org, id uuid.UUID, revision, li
     ORDER BY version DESC LIMIT 1
   ) rev ON true
   WHERE b.org_id=$1 AND b.kind='compose' AND b.request_key LIKE 'draft:%' AND d.origin IN ('uploaded','generated','extracted','ai_extraction') AND ($2::uuid='00000000-0000-0000-0000-000000000000' OR b.id=$2)
- AND ($3::int<=1 OR rev.version=$3)
+  AND p.state <> 'retired'
+  AND ($3::int<=1 OR rev.version=$3)
  ORDER BY b.created_at DESC,b.id DESC LIMIT nullif($4::int,0) OFFSET $5`, org, id, revision, limit, offset)
 	if err != nil {
 		return nil, err

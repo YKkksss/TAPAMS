@@ -40,6 +40,7 @@ try{
     const success=data=>({ok:true,value:{source:'remote',data,fetched_at:new Date().toISOString()}})
     const shops=['1','2'].map(id=>({id,name:'店铺'+id,enabled:true,external_shop_id:id,site:'TH',provider:'miaoshou',platform:'tiktok',auth_state:'active'}))
     window.pod={
+      miaoshouCategoryTree:async()=>success({cateTree:{20:{cid:20,nameChinese:'男童 T 恤',isLastLevel:true}}}),
       shops:async()=>{window.shopReads++;return {ok:true,value:shops}},
       miaoshouCategoryMetadata:async({shop_ids,cid})=>{
         window.requests.push(cid)
@@ -47,7 +48,10 @@ try{
         if(status==='slow')await new Promise(r=>window.resume=r)
         if(status==='超时'||status==='限流')return {ok:false,detail:status}
         const name='属性'+shop_ids.join('')
-        return success({categoryMetadata:{categorySaleAttrList:[],categoryProductAttrList:[
+        return success({categoryMetadata:{categorySaleAttrList:window.original?[
+          {attrId:'100000',name:'颜色',values:[{id:'111',name:'white'}]},
+          {attrId:'100007',name:'尺码',values:[{id:'222',name:'M'}]}
+        ]:[],categoryProductAttrList:[
           {attrId:'1',name,valueIdAndRequiredCertificationIdsMap:{1:['C']},values:Array.from({length:88},(_,i)=>({id:String(i+1),name:'长选项'.repeat(35)+i}))},
           {attrId:'2',name:'วัสดุ',attributeNameAlias:'材质',isCustomized:true,isMultipleSelected:true,values:[{id:'7',name:'ฝ้าย',valueNameAlias:'棉'}]},
           {attrId:'3',name:'วัสดุ',attributeNameAlias:'材质',isCustomized:true,values:[{id:'8',name:'丝绒'}]},
@@ -231,8 +235,26 @@ try{
   assert.ok(await page.getByText('应用到本稿').isDisabled())
  }
  await page.setViewportSize({width:1350,height:850})
+ await page.evaluate(()=>window.mode='')
  await page.evaluate(()=>window.openCatalog())
  const name=page.getByLabel('商品名称',{exact:true})
+ await common.waitFor()
+ assert.equal(await page.getByRole('button',{name:'发布配置',exact:true}).count(),0)
+ assert.equal(await page.locator('.tk .axis, .product-form form').count(),0)
+ assert.equal(await page.locator('.product-form button[type=submit]').count(),1)
+ const stock=page.getByLabel('每个 SKU 库存')
+ await stock.fill('55')
+ await page.getByRole('button',{name:'取消编辑',exact:true}).click()
+ await common.waitFor()
+ assert.equal(await stock.inputValue(),'0')
+ await stock.fill('125')
+ await common.click()
+ await options.nth(1).click()
+ await page.getByRole('button',{name:'图片与模板',exact:true}).click()
+ await page.getByRole('button',{name:'基础资料',exact:true}).click()
+ await common.waitFor()
+ assert.equal(await stock.inputValue(),'125')
+ assert.equal(await common.getAttribute('title'),'长选项'.repeat(35)+'1')
  await name.fill('保存失败稿')
  await page.evaluate(()=>window.mode='失败')
  const save=page.getByText('保存商品',{exact:true})
@@ -246,6 +268,11 @@ try{
  await name.fill('提交之后的新内容')
  await page.evaluate(()=>window.respond())
  await page.getByText(/后续修改尚未保存/).first().waitFor()
+ const attrs=await page.evaluate(()=>window.original.attributes)
+ assert.equal(attrs.miaoshou_metadata.stock,125)
+ assert.equal(attrs.miaoshou.productAttributes[0].attributeValues[0].valueId,'2')
+ assert.deepEqual(attrs.miaoshou.skuPropertyList.map(a=>a.attrValueList[0].attrValueId),['111','222'])
+ assert.equal(attrs.pending_tk,undefined)
  await page.evaluate(()=>window.openCatalog())
  assert.equal(await name.inputValue(),'提交之后的新内容')
  await page.evaluate(()=>{window.original.style_version_id=crypto.randomUUID();return window.openCatalog()})

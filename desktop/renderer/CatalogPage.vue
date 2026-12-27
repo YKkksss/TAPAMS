@@ -40,7 +40,6 @@ import {
   addVariantRow,
   colorEditError,
   editDraftColor,
-  applyProductContext,
   closeTemplateEditor,
   displayFileName,
   draftFromProduct,
@@ -64,7 +63,6 @@ import {
   selectedProduct,
   sortCatalogProducts,
   startNewProduct,
-  validateProductDraft,
 } from './catalog/page'
 
 const props = defineProps<{profile: Profile}>()
@@ -95,6 +93,8 @@ onUnmounted(() => {
 
 const products = computed(() => sortCatalogProducts(state.products))
 const draft = computed(() => activeProductDraft(state))
+const tkEditor = ref<InstanceType<typeof TkPublish> | null>(null)
+const draftGeneration = ref(0)
 const productRecord = computed(() => selectedProduct(state))
 const isNew = computed(() => state.selected_key === 'new')
 const activeTab = computed(() => state.selected_tab)
@@ -363,6 +363,7 @@ function addPlain(color:string){
  }}
 }
 watch(draft, () => {
+  draftGeneration.value++
   initBasics()
   syncDetailAndSizeText()
 }, {immediate: true})
@@ -1482,10 +1483,6 @@ function chooseProduct(key: string): void {
   templateErrors.value = []
   templateMessage.value = ''
   canReloadTemplate.value = false
-  miaoshouCategoryTree.value = null
-  miaoshouCategoryTreeError.value = ''
-  treeRevision++
-  miaoshouCategoryTreeBusy.value=false
   syncDetailAndSizeText()
 }
 function newProduct(): void {
@@ -1502,13 +1499,15 @@ function newProduct(): void {
   templateErrors.value = []
   templateMessage.value = ''
   canReloadTemplate.value = false
-  miaoshouCategoryTree.value = null
-  miaoshouCategoryTreeError.value = ''
-  treeRevision++
-  miaoshouCategoryTreeBusy.value=false
   syncDetailAndSizeText()
 }
 
+// 泰国站类目树按站点复用，商品切换只需加载新的末级类目属性。
+watch(activeTab, tab => {
+  if (tab === 'product' && !miaoshouCategoryTree.value && !miaoshouCategoryTreeBusy.value) {
+    void loadMiaoshouCategoryTree()
+  }
+}, {immediate: true})
 
 async function loadMiaoshouCategoryTree(refresh=false): Promise<void> {
   const rev=++treeRevision
@@ -1529,13 +1528,6 @@ async function loadMiaoshouCategoryTree(refresh=false): Promise<void> {
   }
 }
 
-function selectMiaoshouCategory(cid:string):void {
-  if(staleTree.value||!miaoshouCategoryOptions.value.some(o=>o.cid===cid&&!o.disabled)||draft.value.category_id===cid)return
-  draft.value.category_id=cid
-  delete draft.value.attributes.miaoshou
-  delete draft.value.attributes.miaoshou_metadata
-  productErrors.value=[]
-}
 
 function syncDetailAndSizeText(): void {
   const chart = draft.value?.attributes?.size_chart
@@ -1591,7 +1583,7 @@ async function importProductWorkbook(event: Event): Promise<void> {
     importing.value = false
   }
 }
-function switchTab(tab: 'product' | 'template' | 'detail' | 'size' | 'publish'): void {
+function switchTab(tab: 'product' | 'template' | 'detail' | 'size'): void {
   applyDetailAndSizeText()
   if (!selectCatalogTab(state, tab)) {
     productMessage.value = '请先保存商品，再维护模板。'
@@ -1599,18 +1591,7 @@ function switchTab(tab: 'product' | 'template' | 'detail' | 'size' | 'publish'):
   }
   normalizeTemplateDraft(activeDraft.value)
   productMessage.value = ''
-  if (tab === 'publish') void loadMiaoshouCategoryTree()
   if (tab === 'detail' || tab === 'size') syncDetailAndSizeText()
-}
-function changeContext(field: 'platform' | 'site' | 'category_id' | 'schema_version', event: Event): void {
-  applyProductContext(state, rules, state.selected_key, {[field]: inputValue(event)})
-  productErrors.value = []
-  if (field === 'site' || field === 'category_id') {
-    if (field === 'site') miaoshouCategoryTree.value = null
-    miaoshouCategoryTreeError.value = ''
-    treeRevision++
-    miaoshouCategoryTreeBusy.value=false
-  }
 }
 async function saveProduct(): Promise<boolean> {
   if(remoteSyncing.value)return false
@@ -1635,6 +1616,7 @@ async function saveProduct(): Promise<boolean> {
       productMessage.value='请核对 '+code+' 光板的尺码、价格、独立库存与原样选色图';return false
     }
   }
+  const configNote = submittedTab === 'product' ? tkEditor.value?.prepareProduct() : ''
   const originalKey=state.selected_key
   const submitted=JSON.stringify(draft.value)
   const result = saveProductDraft(plainIpcValue(state), rules)
@@ -1672,10 +1654,8 @@ async function saveProduct(): Promise<boolean> {
   const current=state.product_drafts[remote.id]
   if(current&&Array.isArray(remote.attributes.product_materials))current.attributes.product_materials=remote.attributes.product_materials
   if(current&&Array.isArray(remote.attributes.print_region_schemes))current.attributes.print_region_schemes=remote.attributes.print_region_schemes
-  const target = state.products.find(p => p.id === remote.id)
-  if (submittedTab === 'publish' && target) await loadRemoteTemplates(target)
   if (disposed || state.selected_key !== remote.id || activeTab.value !== submittedTab) return true
-  productMessage.value = changed?'已保存提交版本，后续修改尚未保存':`已保存到服务器：${remote.style_code} · ${remote.name}`
+  productMessage.value = changed?'已保存提交版本，后续修改尚未保存':`已保存到服务器：${remote.style_code} · ${remote.name}${configNote ? '。' + configNote : ''}`
   return true
 }
 function cancelProduct(): void {
@@ -1688,10 +1668,6 @@ function cancelProduct(): void {
   productErrors.value = []
   productWarnings.value = []
   productMessage.value = wasNew ? '已清空新建商品草稿。' : '已恢复为上次保存的商品内容。'
-}
-function previewInvalid(): boolean {
-  if (!draft.value.variants.length) return false
-  return !validateProductDraft(draft.value, rules).ok
 }
 
 function slotErrors(slotIndex: number): CatalogFieldError[] {
@@ -2158,13 +2134,6 @@ function variantDraftSummary(): string {
           ><Layers/>图片与模板</button>
           <button type="button" :aria-pressed="activeTab==='detail'" :disabled="!productRecord" :title="!productRecord ? '请先保存商品' : '维护商品描述和详情素材'" @click="switchTab('detail')"><FileText/>详情</button>
           <button type="button" :aria-pressed="activeTab==='size'" :disabled="!productRecord" :title="!productRecord ? '请先保存商品' : '维护可复用尺码表'" @click="switchTab('size')"><Ruler/>尺码</button>
-          <button
-            type="button"
-            :aria-pressed="activeTab==='publish'"
-            :disabled="!productRecord"
-            :title="!productRecord ? '请先保存商品' : '维护平台、站点、类目和发布规则'"
-            @click="switchTab('publish')"
-          ><PackageOpen/>发布配置</button>
         </div>
 
         <template v-if="activeTab==='product'">
@@ -2172,15 +2141,6 @@ function variantDraftSummary(): string {
             <h2>{{ isNew ? '新建商品' : `编辑商品 · ${draft.style_code || '未命名'}` }}</h2>
             <small v-if="productRecord">草稿已自动保存在当前会话；上次保存 {{ productRecord.updated_at.slice(0,19).replace('T',' ') }}</small>
             <small v-else>新草稿会先本地校验，再尝试写入服务器商品库</small>
-          </div>
-
-          <p v-if="productMessage" role="status" :class="isProductSuccessMessage(productMessage) ? 'success' : 'error-summary'"><Check v-if="isProductSuccessMessage(productMessage)"/>{{ productMessage }}</p>
-          <div v-if="productErrors.length" class="error-summary" role="alert">
-            <strong>保存未完成，请修正以下问题：</strong>
-            <span v-for="(error, index) in productErrors" :key="`e-${index}-${error.field}-${error.code}`">{{ error.message }}</span>
-          </div>
-          <div v-if="productWarnings.length" class="warning-summary">
-            <span v-for="(warning, index) in productWarnings" :key="`w-${index}-${warning.field}`">{{ warning.message }}</span>
           </div>
 
           <form class="product-form" @submit.prevent="saveProduct">
@@ -2196,10 +2156,6 @@ function variantDraftSummary(): string {
                   <span>商品名称 <b>*</b></span>
                   <input v-model="draft.name" placeholder="例如 儿童短袖" aria-label="商品名称" />
                   <small v-for="(error, index) in errorList('name')" :key="`name-${index}`" class="field-error">{{ error.message }}</small>
-                </label>
-                <label>
-                  <span>平台类目与类目属性</span>
-                  <button type="button" class="inline-tool" @click="switchTab('publish')">{{record(draft.attributes.miaoshou_metadata).path||'去发布配置选择'}}</button>
                 </label>
                 <label>
                   <span>基准售价 <b>*</b></span>
@@ -2324,10 +2280,20 @@ function variantDraftSummary(): string {
               </details>
             </fieldset>
 
-               <div class="form-actions">
-              <button type="submit" class="primary"><Save/>保存商品</button>
-              <button type="button" @click="cancelProduct"><RotateCcw/>取消编辑</button>
-              <small v-if="draft.variants.length" :class="{danger:previewInvalid()}">保存前将同时校验款式基础资料、组合规则和字段字典</small>
+            <TkPublish ref="tkEditor" :key="draftGeneration" embedded :draft="draft" :busy="remoteSyncing" :categories="miaoshouCategoryOptions"
+              :stale-tree="staleTree" :tree-busy="miaoshouCategoryTreeBusy" :tree-error="miaoshouCategoryTreeError"
+              @reload="loadMiaoshouCategoryTree(true)"/>
+            <p v-if="productMessage" role="status" :class="isProductSuccessMessage(productMessage) ? 'success' : 'error-summary'"><Check v-if="isProductSuccessMessage(productMessage)"/>{{ productMessage }}</p>
+            <div v-if="productErrors.length" class="error-summary" role="alert">
+              <strong>保存未完成，请修正以下问题：</strong>
+              <span v-for="(error, index) in productErrors" :key="`e-${index}-${error.field}-${error.code}`">{{ error.message }}</span>
+            </div>
+            <div v-if="productWarnings.length" class="warning-summary">
+              <span v-for="(warning, index) in productWarnings" :key="`w-${index}-${warning.field}`">{{ warning.message }}</span>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="primary" :disabled="remoteSyncing"><Save/>{{remoteSyncing ? '保存中…' : '保存商品'}}</button>
+              <button type="button" :disabled="remoteSyncing" @click="cancelProduct"><RotateCcw/>取消编辑</button>
             </div>
           </form>
         </template>
@@ -2362,18 +2328,6 @@ function variantDraftSummary(): string {
             <fieldset class="form-block"><legend>尺码图素材</legend><button v-if="chartAsset" type="button" @click="chartAsset=''">取消选择</button><div class="material-picker"><label v-for="asset in productMaterials.filter(item=>item.kind==='size')" :key="asset.asset_id" class="material-choice"><input type="radio" v-model="chartAsset" :value="asset.asset_id"><AssetPreview :id="asset.asset_id" :alt="asset.file_name" /><span>{{asset.file_name}}</span></label><small v-if="!productMaterials.some(item=>item.kind==='size')">暂无尺码图，请先到“图片与模板”上传。</small></div></fieldset>
             <div class="form-actions"><button type="submit" class="primary" :disabled="remoteSyncing"><Save/>{{ remoteSyncing ? '保存中…' : '保存尺码表' }}</button><button type="button" @click="switchTab('template')"><RotateCcw/>返回图片与模板</button></div>
           </form>
-        </template>
-
-        <template v-else-if="activeTab==='publish'">
-          <div class="editor-head">
-            <h2><PackageOpen/>发布配置</h2>
-            <small>{{ productRecord?.style_code }} · {{ draft.name }}</small>
-          </div>
-          <p v-if="productMessage" role="status" :class="isProductSuccessMessage(productMessage) ? 'success' : 'error-summary'"><Check v-if="isProductSuccessMessage(productMessage)"/>{{ productMessage }}</p>
-          <p v-if="productErrors.length" class="error-summary" role="alert">{{productErrors.map(e=>e.message).join('；')}}</p>
-          <TkPublish :key="state.selected_key" :draft="draft" :busy="remoteSyncing" :categories="miaoshouCategoryOptions"
-            :stale-tree="staleTree" :tree-busy="miaoshouCategoryTreeBusy" :tree-error="miaoshouCategoryTreeError"
-            @basics="switchTab('product')" @reload="loadMiaoshouCategoryTree(true)" @save="saveProduct"/>
         </template>
 
         <template v-else>

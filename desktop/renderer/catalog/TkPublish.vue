@@ -9,8 +9,8 @@ import type {MiaoshouCategoryOption} from './category'
 import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,suggest} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
 
-const props=defineProps<{revision?:boolean;draft:ProductDraft; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
-const emit=defineEmits<{save:[];reload:[];basics:[]}>()
+const props=defineProps<{embedded?:boolean;revision?:boolean;draft:ProductDraft; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
+const emit=defineEmits<{save:[];reload:[]}>()
 const d=props.draft
 const old=record(d.attributes.miaoshou)
 const pending=record(d.attributes.pending_tk)
@@ -213,8 +213,11 @@ function fillSample(){
   }
   sample.value=undefined;message.value='已预填空缺，尚未保存'
 }
+function stageConfig(){
+  d.attributes.pending_tk=JSON.parse(JSON.stringify({...variants.value,version:2,cid:cid.value,choices:choices.value,custom:custom.value,shop_ids:ids.value,stock:form.stock,cod:form.cod,values,warehouses:warehouseIds,price_template_id:priceId.value,pricing_reference:appliedPrice.value}))
+}
 function stash(){
-  d.attributes.pending_tk=JSON.parse(JSON.stringify({...variants.value,version:2,cid:cid.value,choices:choices.value,custom:custom.value,shop_ids:ids.value,stock:form.stock,cod:form.cod,values,warehouses:warehouseIds,price_template_id:priceId.value}))
+  stageConfig()
   undoSample.value=undefined
   emit('save')
 }
@@ -283,6 +286,27 @@ const fees=computed(()=>[
   ['买家默认运费','siteAndBuyerLogisticDefaultChargeMap'],['基础设施费','siteAndDefaultPlatformInfrastructureChargeMap'],['平台支持费','siteAndDefaultPlatformSupportChargeMap']
 ].map(([name,key])=>({name,value:record(priceInfo.value[key]).TH})).filter(f=>f.value!=null))
 const template=computed(()=>templates.value.find(t=>String(t.priceTemplateId)===priceId.value))
+if(props.embedded){
+  // 只有运营编辑才暂存；读取类目字典时补入的空选项不算修改。
+  watch(()=>JSON.stringify([cid.value,form,priceId.value,appliedPrice.value,custom.value,
+    Object.entries(choices.value.product).filter(([,ids])=>ids.length)]),stageConfig)
+  watch(()=>[d.variants,d.attributes.excluded_variants],()=>{
+    if(ready.value)for(const axis of axes)suggest(d,axis,sales.value,choices.value[axis])
+  },{deep:true})
+}
+function prepareProduct():string{
+  // 老商品没有可还原的选项快照，单改基础信息时不能用空表单覆盖原配置。
+  if(!d.attributes.pending_tk && !saved.choices && Object.keys(old).length)return ''
+  if(!category.value||!ready.value||warning.value||props.staleTree||props.treeError||loading.value){
+    return d.attributes.pending_tk?'平台资料已暂存，待核对类目。':''
+  }
+  if(!save()){
+    stageConfig()
+    return '平台资料已暂存：'+message.value
+  }
+  return ''
+}
+defineExpose({prepareProduct})
 function save(){
   message.value=''
   if(!category.value||!ready.value||warning.value||props.staleTree||props.treeError||loading.value||props.busy)return
@@ -331,13 +355,14 @@ function save(){
       optional_attributes:products.value.filter(a=>!needed.value.has(a.attrId)).map(a=>a.attrId),
       size_chart_required:sizesRequired.value}
     d.platform='Tiktok shop';d.site='TH';d.category_id=cid.value
-    emit('save')
+    if(!props.embedded)emit('save')
+    return true
   }catch(e){message.value=e instanceof Error?e.message:'请核对发布配置'}
 }
 </script>
 
 <template>
-<form class="tk" @submit.prevent="save">
+<component :is="embedded?'div':'form'" class="tk" @submit.prevent="save">
   <header>
     <strong><Store/> TikTok Shop · 泰国</strong>
     <small v-if="checked">资料同步于 {{new Date(checked).toLocaleString('zh-CN')}}</small>
@@ -371,10 +396,11 @@ function save(){
       </div>
       <small v-if="hasCustom" role="status">自定义属性仅可暂存，提交采集箱前需改用官方选项。</small>
     </section>
-    <section v-if="revision || sales.length">
+    <section v-if="revision || certificates.length || sizesRequired || unmatched.length">
       <p v-if="certificates.length" role="alert">所选属性需要 {{certificates.length}} 项认证，暂不能确认配置。</p>
-      <h3>颜色与尺码 <small>{{d.variants.length}} 个基础 SKU · 待匹配 {{unmatched.length}} 项</small></h3>
-      <div class="grid two">
+      <small v-if="!revision && unmatched.length">{{unmatched.length}} 项规格待在发布稿中按店铺核对</small>
+      <h3 v-if="revision">颜色与尺码 <small>{{d.variants.length}} 个基础 SKU · 待匹配 {{unmatched.length}} 项</small></h3>
+      <div v-if="revision" class="grid two">
         <div v-for="axis in axes" :key="axis" class="axis">
           <label>{{axis==='color'?'颜色':'尺码'}}对应的销售属性
             <select v-model="choices[axis].attr" @change="changeAxis(axis)" :required="revision">
@@ -421,8 +447,8 @@ function save(){
     <h3><Package/>定价与配送 <small>妙手默认配送</small></h3>
     <div class="grid three">
       <label>基准售价<strong>{{d.price}} {{d.currency}}</strong>货源价 {{d.logistics.originPrice??'未填'}} {{d.logistics.originCurrency}}</label>
-      <label>每个 SKU 库存<input type="number" min="0" required v-model.number="form.stock"/></label>
-      <label>包装 · {{d.weight_g}} g<strong>{{d.logistics.packageLength||'–'}} × {{d.logistics.packageWidth||'–'}} × {{d.logistics.packageHeight||'–'}} cm</strong><button v-if="!revision" type="button" @click="emit('basics')">修改基础资料</button></label>
+      <label>每个 SKU 库存<input type="number" min="0" max="99999999" required v-model.number="form.stock"/></label>
+      <label>包装 · {{d.weight_g}} g<strong>{{d.logistics.packageLength||'–'}} × {{d.logistics.packageWidth||'–'}} × {{d.logistics.packageHeight||'–'}} cm</strong></label>
       <label v-if="codAllowed" class="check"><input type="checkbox" v-model="form.cod"/>支持货到付款</label>
     </div>
     <details class="fees" @toggle="($event.target as HTMLDetailsElement).open&&!pricePage&&!priceBusy&&pricing()">
@@ -444,13 +470,14 @@ function save(){
       </div>
     </details>
   </section>
-  <footer>
+  <p v-if="embedded && message" role="status">{{message}}</p>
+  <footer v-if="!embedded">
     <span v-if="message" role="alert">{{message}}</span>
     <small v-else-if="!ready||warning||treeError">{{error||warning||treeError||(revision&&!selected.length?'请选择店铺':!category?'请选择末级类目':'等待妙手资料核对')}}</small>
     <button type="button" :class="{primary:hasCustom}" :disabled="busy||loading" @click="stash">暂存配置</button>
     <button v-if="!hasCustom" class="primary" type="submit" :disabled="busy||reloading||treeBusy||!ready||loading||!!warning||!!treeError||staleTree"><Save/>{{busy?'保存中…':props.revision?'应用到本稿':'保存发布配置'}}</button>
   </footer>
-</form>
+</component>
 </template>
 
 <style scoped>

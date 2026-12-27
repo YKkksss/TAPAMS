@@ -39,6 +39,20 @@ func TestListingCheck(t *testing.T) {
 		t.Fatal(next)
 	}
 }
+func TestRevisionOriginPrice(t *testing.T) {
+	r := DraftRevision{ID: uuid.New(), Request: uuid.New(), Previous: 2, Weight: 180, Title: "短袖", Description: "童装"}
+	stock := 100
+	for _, tc := range []struct {
+		cost string
+		ok   bool
+	}{{"17.28", true}, {"", true}, {"0.00", false}, {"-1", false}, {"17.28001", false}} {
+		r.Overrides = map[string]DraftOverride{"sample": {OriginPrice: tc.cost, Price: "17.28", Stock: &stock}}
+		if r.valid() != tc.ok {
+			t.Fatalf("货源价 %q 校验结果不符", tc.cost)
+		}
+	}
+}
+
 func TestRevisionPictures(t *testing.T) {
 	m, s, c := uuid.New(), uuid.New(), uuid.New()
 	image := func(id uuid.UUID, kind, color string) DraftImage {

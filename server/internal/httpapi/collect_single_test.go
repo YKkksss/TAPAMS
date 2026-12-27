@@ -2,12 +2,48 @@ package httpapi
 
 import (
 	"encoding/json"
-	"github.com/google/uuid"
+	"fmt"
+	"net/http/httptest"
 	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"tapams/server/internal/db"
 	m "tapams/server/internal/miaoshou"
-	"testing"
 )
+
+func TestRevisionSKUPrices(t *testing.T) {
+	rows := make(map[string]json.RawMessage)
+	for i := 0; i < 70; i++ {
+		rows[fmt.Sprintf("SKU-%d", i)] = json.RawMessage(`{"origin_price":"17.28","price":"17.28","stock":100}`)
+	}
+	decode := func() (db.DraftRevision, error) {
+		body, err := json.Marshal(map[string]map[string]json.RawMessage{"overrides": rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", "/api/v1/publication-drafts/revisions", strings.NewReader(string(body)))
+		c.Request.Header.Set("Content-Type", "application/json")
+		var edit db.DraftRevision
+		err = decodeLimitedJSON(c, &edit, 256<<10)
+		return edit, err
+	}
+	edit, err := decode()
+	if err != nil || len(edit.Overrides) != 70 {
+		t.Fatal("批量修订解析失败", err)
+	}
+	for sku, row := range edit.Overrides {
+		if row.OriginPrice != "17.28" || row.Price != "17.28" || row.Stock == nil || *row.Stock != 100 {
+			t.Fatal("价格或库存丢失", sku)
+		}
+	}
+	rows["SKU-0"] = json.RawMessage(`{"originPrice":"17.28"}`)
+	if _, err := decode(); err == nil {
+		t.Fatal("不应接受未知字段")
+	}
+}
 
 func TestBuildSinglePlan(t *testing.T) {
 	const draft = `{
@@ -37,6 +73,12 @@ func TestBuildSinglePlan(t *testing.T) {
 	row := p.item.SKUMap[";def;abc;"]
 	if row.Price != 88 || row.OriginPrice != 17.28 || row.PriceIncludeVAT != 88 || row.Weight != 0.3 || row.ShopIDToWarehouseIDAndStockMap["20027987"]["9876543210123456789"] != "0" {
 		t.Fatal(row)
+	}
+	override := d
+	override.Overrides = map[string]db.DraftOverride{row.ItemNum: {OriginPrice: "19.50"}}
+	custom, err := buildSinglePlan(override, cfg, target, 20027987)
+	if err != nil || custom.item.SKUMap[";def;abc;"].OriginPrice != 19.50 || custom.item.SKUMap[";def;abc;"].Price != 88 {
+		t.Fatal("SKU 货源价应独立于税前售价", err)
 	}
 	imgs := map[uuid.UUID]m.PictureReceipt{}
 	for i, id := range p.pictures() {

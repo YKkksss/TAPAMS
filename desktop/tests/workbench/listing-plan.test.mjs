@@ -25,10 +25,10 @@ test('两个白色销售选项不能共用同一编号，主动清空不会被�
  const choices={color:{attr:'11',values:{WH:'',PL:'31'}},size:{attr:'12',values:{M:'8'}},product:{}}
  suggest(product,'color',sales,choices.color)
  assert.equal(choices.color.values.WH,'')
- assert.throws(()=>buildAttributes(product,sales,[],choices),/缺少/)
+  assert.throws(()=>buildAttributes(product,sales,[],choices),/未匹配妙手官方销售规格/)
  choices.color.values.WH='31'
  assert.throws(()=>buildAttributes(product,sales,[],choices),/重复/)
- assert.throws(()=>buildSKUMap([{sku:'demo',color_code:'WH',size_code:'M'}],{...choices,size:{values:{M:'31'}}},{},0,1,1),/请核对/)
+  assert.throws(()=>buildSKUMap([{sku:'demo',color_code:'WH',size_code:'M'}],{...choices,size:{values:{M:'31'}}},{},0,1,1),/官方颜色和尺码 ID/)
 })
 test('贴图中断恢复：隔离成员，仅继续原稿未完成步骤，保存完成后清账',async t=>{
  const {recovery}=require('../../workbench/compose-recovery.cjs')
@@ -85,7 +85,7 @@ test('单店草稿预览保留 0 库存、消除跨店数据、转义图文与�
  const shop={external_shop_id:'1',site:'TH',platform:'tiktok',enabled:true,provider:'miaoshou',auth_state:'active'}
  const images=['main','sku','main','detail'].map(kind=>({kind,asset_id:randomUUID(),color_code:'BK',transform:{}}))
  const choices={color:{values:{BK:'31'}},size:{values:{M:'8'}}}
- const attrs={miaoshou_metadata:{version:2,choices,stock:1,warehouses:{1:'200',2:'300'},fetched_at:new Date().toISOString()},
+ const attrs={miaoshou_metadata:{version:2,sales_mapping_source:'miaoshou_category',choices,stock:1,warehouses:{1:'200',2:'300'},fetched_at:new Date().toISOString()},
  miaoshou:{cid:'10',skuImageColorByValue:{31:'BK'},deliveryOptionSetType:'default',
  skuPropertyList:['31','8'].map(id=>({attrValueList:[{attrValueId:id}]})),collectBoxDetailShopList:[{shopId:1,site:'TH'},{shopId:2,site:'TH'}],editModel:'shop',version:1}}
  const d={title_th:title,images,cover:images[2].asset_id,description_th:'<script>',base:{style:{attributes:attrs,price:88,weight_g:100,currency:'THB',logistics:{packageLength:1,packageWidth:2,packageHeight:3}}},skus:[{color_code:'BK',size_code:'M',sku:'DS01+BK+M+@1'}]}

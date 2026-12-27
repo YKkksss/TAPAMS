@@ -71,9 +71,10 @@ type storedListing struct {
 		COD        string                         `json:"isCodOpen"`
 	} `json:"miaoshou"`
 	Meta struct {
-		Stock         *int
-		Warehouses    map[string]string
-		ChartRequired bool `json:"size_chart_required"`
+		Stock               *int
+		Warehouses          map[string]string
+		ChartRequired       bool   `json:"size_chart_required"`
+		SalesMappingSource string `json:"sales_mapping_source"`
 		Choices       struct {
 			Color, Size struct{ Values map[string]string }
 		}
@@ -112,6 +113,9 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 	bad := identity.ErrInput
 	var a storedListing
 	if json.Unmarshal(config, &a) != nil || d.ID != t.Draft || d.Revision != t.Revision || len(d.Rows) == 0 || len(d.Base.Style.Attributes.Plain) > 0 {
+		return p, bad
+	}
+	if a.Meta.SalesMappingSource != "miaoshou_category" {
 		return p, bad
 	}
 	c := a.Config

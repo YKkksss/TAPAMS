@@ -392,7 +392,7 @@ function save(){
     d.attributes.miaoshou=config
     undoSample.value=undefined
     delete d.attributes.pending_tk
-    d.attributes.miaoshou_metadata={...variants.value,version:2,source:'miaoshou',site:'TH',cid:cid.value,path:category.value.path,shop_ids:Object.keys(wh),deliveryOptionSetType,
+    d.attributes.miaoshou_metadata={...variants.value,version:2,source:'miaoshou',sales_mapping_source:'miaoshou_category',site:'TH',cid:cid.value,path:category.value.path,shop_ids:Object.keys(wh),deliveryOptionSetType,
       dictionary_times:dictionaryTimes.value,choices:JSON.parse(JSON.stringify(choices.value)),stock:form.stock,warehouses:wh,fetched_at:checked.value,price_template_id:priceId.value,
       values:JSON.parse(JSON.stringify(values)),
       pricing_reference:priceId.value?appliedPrice.value:undefined,
@@ -453,7 +453,7 @@ function save(){
       <div class="mapping-toolbar">
         <button type="button" @click="autoMatch" :disabled="loading||busy||!sales.length">沿用商品库规格</button>
         <small v-if="!sales.length" role="alert">没有读取到妙手销售属性，请点击顶部刷新按钮并确认店铺授权。</small>
-        <small v-else-if="sales.some(a=>!(a.values||[]).length)" role="status">妙手未返回标准值，将直接沿用商品库已有颜色和尺码。</small>
+        <small v-else-if="sales.some(a=>!(a.values||[]).length)" role="alert">妙手未返回官方颜色或尺码值，无法提交。请刷新妙手资料后重新匹配。</small>
         <small v-else>颜色、尺码和 SKU 组合均沿用商品库，不需要逐项重新填写。</small>
       </div>
       <div class="grid two">

@@ -33,16 +33,16 @@ const attrs=[{attrId:'100000',attrName:'Color',attrValueList:[{attrValueId:'bba4
 const choices={color:{attr:'100000',values:{BK:'bba45cffeb'}},size:{attr:'100007',values:{100:'112'}}}
 const rows=[{color_code:'BK',size_code:'100',sku:'DS+BK+100+@1'}]
 const key=';112;bba45cffeb;'
-test('同店样板可沿用销售值，切店时回退商品库规格，重复或缺键仍阻断',()=>{
+ test('同店样板可沿用官方销售值，切店时映射失效必须阻断',()=>{
  const sample=sampleVariants({cid:'1201296',shopId:12,skuMap:{[key]:{price:99}},skuPropertyList:attrs})
  assert.ok(sample)
  assert.doesNotMatch(JSON.stringify(sample),/private|price/)
- const meta={version:2,stock:0,choices,warehouses:{12:'9876543210987654321'},...sample}
+ const meta={version:2,sales_mapping_source:'miaoshou_category',stock:0,choices,warehouses:{12:'9876543210987654321'},...sample}
  const config={miaoshou:{cid:'1201296',skuPropertyList:attrs},miaoshou_metadata:meta}
  assert.deepEqual(Object.keys(configForDraft(config,rows,88,0.3).skuMap),[key])
  meta.sample_shop='13'
- assert.doesNotThrow(()=>configForDraft(config,rows,88,0.3))
- assert.doesNotThrow(()=>buildSKUMap(rows,choices,meta.warehouses,0,88,0.3,[]))
+  assert.throws(()=>configForDraft(config,rows,88,0.3),/官方颜色和尺码 ID/)
+  assert.throws(()=>buildSKUMap(rows,choices,meta.warehouses,0,88,0.3,[]),/官方颜色和尺码 ID/)
  for(const keys of [[';100;200;'],[key,';bba45cffeb;112;']]){
    assert.throws(()=>buildSKUMap(rows,choices,meta.warehouses,0,88,0.3,keys))
  }

@@ -62,18 +62,6 @@ export function variantOptions(d:ProductDraft,axis:Axis){
     ([code,name])=>({code,name:name||code}))
 }
 
-// 没有妙手样板时，销售属性值来自商品库而不是类目枚举。为每个草稿生成稳定的数字编号，
-// 只用于妙手 skuPropertyList / skuMap 的内部关联，不改变用户看到的颜色、尺码名称。
-export function localValueId(axis:Axis,code:string){
-  const seed=`tapams:${axis}:${code.normalize('NFC').trim().toLowerCase()}`
-  let hash=2166136261
-  for(const char of seed){
-    hash^=char.codePointAt(0)??0
-    hash=Math.imul(hash,16777619)
-  }
-  return String(100000000000000000+(hash>>>0))
-}
-
 // 只匹配语义确定的同色名称，不把相近色或光板款合并成同一规格。
 const basicColors=new Map([
   ['black','black'],['黑','black'],['สีดำ','black'],
@@ -116,11 +104,12 @@ function sampleValue(d:ProductDraft,axis:Axis,name:string,attr:Attribute|undefin
   return attr?.values?.find(v=>optionKey(axis,v.valueNameAlias||v.name)===key)?.id
 }
 
-// 自动补齐商品库已有的颜色/尺码值。旧稿中的样板快照优先按名称迁移；
-// 样板无法覆盖当前商品时，调用方会清除样板并回退到商品库稳定编号。
+// 只从妙手类目字典补齐颜色/尺码值。商品库编码不是妙手销售属性 ID，
+// 没有官方值时必须保持未匹配，交给保存/发布校验阻断，不能生成本地伪 ID。
 export function ensureSalesMappings(d:ProductDraft,sales:Attribute[],choices:Choices,sampleKeys:string[]=[],sampleAxes:Attribute[]=[]){
   for(const axis of axes){
     const mapping=choices[axis]
+    if(mapping.attr && !sales.some(a=>a.attrId===mapping.attr))mapping.attr=''
     suggest(d,axis,sales,mapping)
     const sample=sampleAxes[axes.indexOf(axis)]
     if(sample){
@@ -130,8 +119,12 @@ export function ensureSalesMappings(d:ProductDraft,sales:Attribute[],choices:Cho
         if(value)mapping.values[code]??=value
       }
     }
-    if(sampleKeys.length)continue
-    for(const {code} of variantOptions(d,axis))mapping.values[code]??=localValueId(axis,code)
+    const attr=sales.find(a=>a.attrId===mapping.attr)
+    for(const {code} of variantOptions(d,axis)){
+      const id=mapping.values[code]
+      if(id && !attr?.values?.some(value=>value.id===id))delete mapping.values[code]
+    }
+    suggest(d,axis,sales,mapping)
   }
 }
 
@@ -219,11 +212,11 @@ export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attrib
     const attrValueList=variantOptions(d,axis).map(({code,name})=>{
       const id=m.values[code]
       const v=a.values?.find(value=>value.id===id)
-      if(!id || !(sampleKeys.length?/^[a-zA-Z0-9]{1,32}$/:/^\d{1,20}$/).test(id))throw Error('缺少销售规格：'+name)
+      if(!id || !v || !(sampleKeys.length?/^[a-zA-Z0-9]{1,32}$/:/^\d{1,20}$/).test(id))throw Error('未匹配妙手官方销售规格：'+name+'，请刷新类目资料后重新匹配')
       if(taken.has(id))throw Error('重复映射了'+label(a)+'：'+name)
       taken.add(id)
       if(axis==='color')skuImageColorByValue[id]=code
-      return {attrValueId:id,attrValue:v?.name||v?.valueNameAlias||name}
+      return {attrValueId:id,attrValue:v.name||v.valueNameAlias||name}
     })
     return {attrId:a.attrId,attrName:a.name||a.attributeNameAlias,attrValueList}
   })
@@ -238,12 +231,8 @@ export function buildSKUMap(rows:DraftSKU[],choices:Choices,warehouses:Record<st
   if(!rows.length||!Number.isSafeInteger(stock)||stock<0||!(price>0)||!(weight>0))throw Error('请核对售价、重量与库存')
   const skuMap:Data={}
   for(const row of rows){
-    if(!known.size){
-      choices.color.values[row.color_code]??=localValueId('color',row.color_code)
-      choices.size.values[row.size_code]??=localValueId('size',row.size_code)
-    }
     const ids=[choices.color.values[row.color_code],choices.size.values[row.size_code]]
-    if(!row.sku||row.sku.length>50||ids[0]===ids[1]||ids.some(id=>!id||!(known.size?/^[a-zA-Z0-9]{1,32}$/:/^[1-9]\d{0,19}$/).test(id)))throw Error('请核对 SKU 与颜色尺码映射')
+    if(!row.sku||row.sku.length>50||ids[0]===ids[1]||ids.some(id=>!id||!(known.size?/^[a-zA-Z0-9]{1,32}$/:/^[1-9]\d{0,19}$/).test(id)))throw Error('请先匹配妙手官方颜色和尺码 ID')
     // 妙手要求值 ID 按数值排序，不能将长 ID 转成浮点数。
     const match=[';'+ids[0]+';'+ids[1]+';',';'+ids[1]+';'+ids[0]+';'].filter(k=>known.has(k))
     if(known.size&&match.length!==1)throw Error('样板缺少对应的颜色尺码组合或组合不唯一：'+row.color_code+' / '+row.size_code)
@@ -259,6 +248,7 @@ export function configForDraft(attributes:Data,rows:DraftSKU[],price:number,weig
   const raw=record(attributes.miaoshou)
   const saved=record(attributes.miaoshou_metadata)
   if(saved.version!==2)return raw
+  if(saved.sales_mapping_source!=='miaoshou_category')throw Error('销售规格不是妙手官方 ID，请刷新类目资料并重新保存发布配置')
   const rawChoices=record(saved.choices)
   const choices={
     color:record(rawChoices.color) as Mapping,
@@ -276,15 +266,6 @@ export function configForDraft(attributes:Data,rows:DraftSKU[],price:number,weig
       const color=choices.color?.values?.[row.color_code],size=choices.size?.values?.[row.size_code]
       return color&&size&&(keys.includes(';'+color+';'+size+';')||keys.includes(';'+size+';'+color+';'))
     }) ? keys : []
-  for(const row of rows){
-    if(keys.length&&!usableKeys.length){
-      choices.color.values[row.color_code]=localValueId('color',row.color_code)
-      choices.size.values[row.size_code]=localValueId('size',row.size_code)
-    }else{
-      choices.color.values[row.color_code]??=localValueId('color',row.color_code)
-      choices.size.values[row.size_code]??=localValueId('size',row.size_code)
-    }
-  }
   const skuMap=buildSKUMap(rows,choices,warehouses,Number(saved.stock),price,weight,usableKeys)
   const skuPropertyList=list(raw.skuPropertyList).map((attr,i)=>{
     const ids=new Set(rows.map(r=>i===0?choices.color.values[r.color_code]:choices.size.values[r.size_code]))

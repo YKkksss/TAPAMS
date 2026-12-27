@@ -16,7 +16,7 @@ function fixture(){
 test('只用稿件实际规格生成 SKU，保留长编号和分店库存',()=>{
   const choices=fixture()
   const raw=buildAttributes(d,sales,products,choices)
-  const config=configForDraft({miaoshou:raw,miaoshou_metadata:{version:2,stock:5,choices,warehouses:{1:'9876543210123456789',2:'30'}}},[{...d.variants[0],sku:'test+@1'}],99,0.25)
+  const config=configForDraft({miaoshou:raw,miaoshou_metadata:{version:2,sales_mapping_source:'miaoshou_category',stock:5,choices,warehouses:{1:'9876543210123456789',2:'30'}}},[{...d.variants[0],sku:'test+@1'}],99,0.25)
   assert.deepEqual(Object.keys(config.skuMap),[';12;9012345678901234567;'])
   const sku=Object.values(config.skuMap)[0]
   assert.deepEqual(sku.shopIdToWarehouseIdAndStockMap,{1:{'9876543210123456789':'5'},2:{30:'5'}})
@@ -33,7 +33,7 @@ test('缺失、重复及多选非法不允许保存',()=>{
   c.product[23]=['3']
   c.color.values.WH=c.color.values.BK
   assert.throws(()=>buildAttributes(d,sales,products,c),/重复/)
-  assert.doesNotThrow(()=>buildSKUMap([{sku:'a',color_code:'X',size_code:'M'}],c,{},1,2,3))
+  assert.throws(()=>buildSKUMap([{sku:'a',color_code:'X',size_code:'M'}],c,{},1,2,3),/官方颜色和尺码 ID/)
 })
 test('兼容妙手销售属性值字段并自动匹配常见颜色',()=>{
   const normalized=normalizeAttribute({attrId:'10',name:'Color',attrValueList:[
@@ -56,21 +56,15 @@ test('兼容妙手销售属性值字段并自动匹配常见颜色',()=>{
   assert.equal(choices.size.attr,'11')
   assert.equal(choices.size.values['100'],'3')
 })
-test('妙手没有销售值字典时沿用商品库规格并生成稳定编号',()=>{
+test('妙手没有销售值字典时必须阻断，不能生成本地伪编号',()=>{
   const product={variants:[
     {color_code:'black',color_label:'black',size_code:'100',size_label:'100'},
     {color_code:'white',color_label:'white',size_code:'110',size_label:'110'}
   ]}
   const sales=[{attrId:'10',name:'Color',values:[]},{attrId:'11',name:'Size',values:[]}]
   const choices={color:{attr:'',values:{}},size:{attr:'',values:{}},product:{}}
-  const result=buildAttributes(product,sales,[],choices)
-  assert.equal(result.skuPropertyList[0].attrValueList[0].attrValue,'black')
-  assert.equal(result.skuPropertyList[1].attrValueList[0].attrValue,'100')
-  assert.match(result.skuPropertyList[0].attrValueList[0].attrValueId,/^\d{18}$/)
-  assert.equal(result.skuPropertyList[0].attrValueList[0].attrValueId,
-    buildAttributes(product,sales,[],{color:{attr:'',values:{}},size:{attr:'',values:{}},product:{}}).skuPropertyList[0].attrValueList[0].attrValueId)
-  const skuMap=buildSKUMap(product.variants.map(v=>({...v,sku:v.color_code+'+'+v.size_code})),choices,{},1,88,0.3)
-  assert.equal(Object.keys(skuMap).length,2)
+  assert.throws(()=>buildAttributes(product,sales,[],choices),/未匹配妙手官方销售规格/)
+  assert.throws(()=>buildSKUMap(product.variants.map(v=>({...v,sku:v.color_code+'+'+v.size_code})),choices,{},1,88,0.3),/官方颜色和尺码 ID/)
 })
 test('店铺和仓库必须属于本店且授权有效',()=>{
   const s={platform:'tiktok',site:'TH',provider:'miaoshou',enabled:true,auth_state:'active',external_shop_id:'10'}
@@ -96,14 +90,12 @@ test('旧样板按商品库名称迁移颜色尺码，完整后继续沿用样�
  assert.equal(choices.size.values.M,'sizeM')
  assert.equal(sampleMappingsComplete(product,choices,keys),true)
 })
-test('不完整旧样板配置回退商品库稳定编号，不再抛出 SKU 映射错误',()=>{
+test('不完整旧样板配置必须阻断，不能回退本地伪编号',()=>{
  const product={variants:[{color_code:'black',color_label:'黑色',size_code:'M',size_label:'M'}]}
  const choices={color:{attr:'100000',values:{}},size:{attr:'100007',values:{}},product:{}}
  const attrs={miaoshou:{cid:'1201296',skuPropertyList:[
   {attrId:'100000',attrName:'颜色',attrValueList:[{attrValueId:'oldBlack',attrValue:'黑色'}]},
   {attrId:'100007',attrName:'尺码',attrValueList:[{attrValueId:'oldM',attrValue:'M'}]}
  ]},miaoshou_metadata:{version:2,stock:5,choices,warehouses:{'20027987':'warehouse-1'},sample_cid:'1201296',sample_shop:'20027987',sample_keys:[';oldBlack;oldM;']}}
- const config=configForDraft(attrs,[{...product.variants[0],sku:'black+M'}],99,0.25)
- assert.equal(Object.keys(config.skuMap).length,1)
- assert.match(Object.keys(config.skuMap)[0],/^;\d+;\d+;$/)
+ assert.throws(()=>configForDraft(attrs,[{...product.variants[0],sku:'black+M'}],99,0.25),/销售规格不是妙手官方 ID/)
 })

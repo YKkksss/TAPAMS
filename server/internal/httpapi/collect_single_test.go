@@ -23,7 +23,7 @@ func TestBuildSinglePlan(t *testing.T) {
  "skuPropertyList":[{"attrId":"100000","attrName":"Color","attrValueList":[{"attrValueId":"abc","attrValue":"black"}]},
  {"attrId":"100007","attrName":"Size","attrValueList":[{"attrValueId":"def","attrValue":"100"}]}],
  "collectBoxDetailShopList":[{"shopId":20027987,"site":"TH"}]},
- "miaoshou_metadata":{"sample_shop":"20027987","sample_cid":"1201296","sample_keys":[";def;abc;"],"stock":0,"warehouses":{"20027987":"9876543210123456789"},
+ "miaoshou_metadata":{"sales_mapping_source":"miaoshou_category","sample_shop":"20027987","sample_cid":"1201296","sample_keys":[";def;abc;"],"stock":0,"warehouses":{"20027987":"9876543210123456789"},
  "choices":{"color":{"values":{"BK":"abc"}},"size":{"values":{"100":"def"}}}}}`)
 	var d singleDraft
 	if e := json.Unmarshal([]byte(draft), &d); e != nil {
@@ -73,7 +73,7 @@ func TestBuildSinglePlanAllowsOtherStoreAndNonZeroStock(t *testing.T) {
  "skuPropertyList":[{"attrId":"color-attr","attrName":"Color","attrValueList":[{"attrValueId":"color-value","attrValue":"black"}]},
  {"attrId":"size-attr","attrName":"Size","attrValueList":[{"attrValueId":"size-value","attrValue":"100"}] }],
  "collectBoxDetailShopList":[{"shopId":9001,"site":"TH"}]},
- "miaoshou_metadata":{"stock":3,"warehouses":{"9001":"warehouse-1"},
+ "miaoshou_metadata":{"sales_mapping_source":"miaoshou_category","stock":3,"warehouses":{"9001":"warehouse-1"},
  "choices":{"color":{"values":{"BK":"color-value"}},"size":{"values":{"100":"size-value"}}}}}`)
 	var d singleDraft
 	if err := json.Unmarshal([]byte(draft), &d); err != nil {

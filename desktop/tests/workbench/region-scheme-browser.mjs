@@ -246,6 +246,34 @@ try {
   const materialCardOverlays = await page.locator('.asset-library-card .card-region-overlay').count()
   assert.equal(materialCardOverlays, 6)
 
+  // 验证方案卡片的「编辑与批量绑定」按钮单行展示不换行，且分页「每页 [select] 张」横向排列
+  const layoutCheck = await page.evaluate(() => {
+    const btn = document.querySelector('.scheme-card .scheme-card-actions .material-card-action')
+    const btnStyle = btn ? getComputedStyle(btn) : null
+    const btnRect = btn ? btn.getBoundingClientRect() : null
+    const pageSize = document.querySelector('.material-pagination .material-page-size')
+    const pageSizeStyle = pageSize ? getComputedStyle(pageSize) : null
+    const children = pageSize ? Array.from(pageSize.children).map(el => el.getBoundingClientRect()) : []
+    return {
+      btnWhiteSpace: btnStyle?.whiteSpace,
+      btnHeight: btnRect?.height ?? 0,
+      btnOverflow: btn ? btn.scrollWidth - btn.clientWidth : 999,
+      pageSizeFlexDir: pageSizeStyle?.flexDirection,
+      childCount: children.length,
+      leftRightOrder: children.length === 3 && children[0].right <= children[1].left + 1 && children[1].right <= children[2].left + 1,
+      sameRow: children.length === 3 &&
+        Math.abs((children[0].top + children[0].bottom) / 2 - (children[1].top + children[1].bottom) / 2) <= 4 &&
+        Math.abs((children[2].top + children[2].bottom) / 2 - (children[1].top + children[1].bottom) / 2) <= 4,
+    }
+  })
+  assert.equal(layoutCheck.btnWhiteSpace, 'nowrap')
+  assert.ok(layoutCheck.btnHeight > 0 && layoutCheck.btnHeight <= 38, `编辑与批量绑定按钮高度异常: ${layoutCheck.btnHeight}`)
+  assert.ok(layoutCheck.btnOverflow <= 1, `编辑与批量绑定按钮发生水平溢出: ${layoutCheck.btnOverflow}`)
+  assert.equal(layoutCheck.pageSizeFlexDir, 'row')
+  assert.equal(layoutCheck.childCount, 3)
+  assert.equal(layoutCheck.leftRightOrder, true)
+  assert.equal(layoutCheck.sameRow, true)
+
   // 3. 切页重挂后验证方案和绑定关系完整保留
   await page.evaluate(() => window.mountCatalog(true))
   await page.waitForFunction(() => window.stateMock.syncDoneCount >= 2)

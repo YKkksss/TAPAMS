@@ -3,11 +3,13 @@ import {onMounted,onUnmounted,ref,watch} from 'vue'
 import {Image,RotateCcw} from '@lucide/vue'
 
 const props=defineProps<{id:string;alt:string;original?:boolean}>()
+const emit=defineEmits<{availability:[id:string,ready:boolean]}>()
 const frame=ref<HTMLSpanElement>()
 const visible=ref(false)
 const attempt=ref(0)
 const url=ref('')
 const failed=ref(false)
+watch(failed,value=>{if(value)emit('availability',props.id,false)})
 const observer=new IntersectionObserver(entries=>{
   visible.value=entries.some(entry=>entry.isIntersecting)
 },{rootMargin:'180px'})
@@ -41,7 +43,7 @@ watch([()=>props.id,visible,attempt,()=>props.original],async ([id,show,,origina
   <span ref="frame" class="asset-preview">
     <!-- 预览重试按钮可能嵌套在卡片或详情点击区域内，不应触发外层点击。 -->
     <button v-if="failed" type="button" :title="'重新加载 '+alt" :aria-label="'重新加载 '+alt" @click.stop.prevent="attempt++"><RotateCcw/>重试</button>
-    <img v-else-if="url" :src="url" :alt="alt" @error="failed=true"/>
+    <img v-else-if="url" :src="url" :alt="alt" @load="emit('availability',id,true)" @error="failed=true"/>
     <Image v-else :size="20" aria-label="图片加载中"/>
   </span>
 </template>

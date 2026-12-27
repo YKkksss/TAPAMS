@@ -1,0 +1,77 @@
+import type {Draft} from '../ProductDraftPage.vue'
+import type {CollectBoxItem,Publication,Shop} from '../model'
+import {record, type DraftSKU} from './tk'
+import {resolvePrice} from './listing'
+
+export type Receipt=CollectBoxItem & {verified?:boolean}
+export type DraftEvent={id:string;shop:string;kind:string;label:string;state:string;date:string;detail?:string;error:string}
+
+export function draftEvents(receipts:Receipt[],publications:Publication[],shops:Shop[]):DraftEvent[]{
+ const labels:Record<string,string>={submitting:'提交中',created:'已创建 · 待核实',uncertain:'结果待核实',failed:'失败',published:'已发布',cancelled:'已取消'}
+ const events=receipts.map(r=>({
+  id:'box:'+r.id,shop:shops.find(s=>s.id===r.shop_id)?.name||r.shop_id,kind:'妙手采集箱',
+  state:r.state==='created'&&r.verified?'verified':r.state,
+  label:r.state==='created'&&r.verified?'已创建 · 已核实':labels[r.state],
+  date:r.updated_at||r.created_at||'',detail:r.detail_id,error:r.last_error
+ }))
+ return [...events,...publications.map(r=>({
+  id:'pub:'+r.id,shop:r.shop_name||r.shop_id,kind:'商品发布',label:labels[r.state]||'进行中',
+  state:r.state,date:r.updated_at||r.created_at||'',error:r.last_error
+ }))].sort((a,b)=>b.date.localeCompare(a.date))
+}
+
+export function skuPrice(d:Draft,row:DraftSKU){
+ const style=d.base.style
+ const option=record(record(style.attributes?.option_prices)[row.color_code]).price
+ try{return resolvePrice(String(style.price),option?String(option):undefined,d.overrides?.[row.sku]?.price,undefined,style.currency).amount}
+ catch{return ''}
+}
+export function priceRange(d:Draft){
+ const prices=d.skus.map(s=>skuPrice(d,s))
+ if(!prices.length||prices.includes(''))return '未定价'
+ const values=prices.map(Number),min=Math.min(...values),max=Math.max(...values)
+ return (min===max?min:min+' ~ '+max)+' '+d.base.style.currency
+}
+export function draftChart(d:Draft){
+ return d.chart_cover||d.images.find(i=>i.transform.size_chart)?.asset_id||d.size_chart?.asset_id
+}
+export function packageDimensions(d:Draft){
+ const style=d.base.style,raw=record(style.attributes?.miaoshou)
+ return ['packageLength','packageWidth','packageHeight'].map(k=>Number(style.logistics?.[k]??raw[k]))
+}
+
+// 只检查稿件本身。仓库、店铺授权和平台规则仍以选店后的预检为准。
+export function overview(d:Draft,events:DraftEvent[],failed:Set<string>,historyMissing:boolean){
+ const style=d.base.style,attrs=style.attributes||{},raw=record(attrs.miaoshou),meta=record(attrs.miaoshou_metadata)
+ const issues:string[]=[],warnings:string[]=[]
+ const colors=new Set(d.skus.map(s=>s.color_code))
+ const price=priceRange(d)
+ const title=d.title_th.trim(),weight=d.weight_g??style.weight_g
+ if(!/[ก-ฮ]/u.test(title)||Array.from(title).length<25||Array.from(title).length>255)issues.push('泰语标题须为 25～255 个字符')
+ if(!d.description_th.trim()||Array.from(d.description_th).length>10000)issues.push('请核对商品描述')
+ if(attrs.pending_tk||meta.version!==2||!/^[1-9]\d{0,19}$/.test(String(raw.cid)))issues.push('发布配置尚未确认')
+ if(!(weight>0&&weight<=100000)||!packageDimensions(d).every(n=>n>0&&n<=1000))issues.push('请补齐包裹重量和尺寸')
+ if(price==='未定价')issues.push('请核对 SKU 售价')
+ if(d.skus.some(s=>{
+  const n=d.overrides?.[s.sku]?.stock??meta.stock
+  return n==null||n===''||!Number.isSafeInteger(Number(n))||Number(n)<0||Number(n)>99999999
+ }))issues.push('请核对 SKU 库存')
+ const covers=d.images.filter(i=>i.kind==='main'&&i.asset_id)
+ if(!covers.length||covers.length>9)issues.push('展示图须为 1～9 张')
+ const skuImages=new Set(d.images.filter(i=>i.kind==='sku'&&i.asset_id).map(i=>i.color_code))
+ if([...colors].some(c=>!skuImages.has(c)))issues.push('部分颜色缺少 SKU 图')
+ const chart=draftChart(d)
+ if(meta.size_chart_required&&!chart)issues.push('缺少尺码图')
+ const reused=d.images.filter(i=>i.transform.fallback).length
+ if(reused)warnings.push(reused+' 张图片自动复用，需核对用途')
+ if(d.images.some(i=>failed.has(i.asset_id))||d.product_detail?.asset_ids?.some(id=>failed.has(id))||chart&&failed.has(chart))warnings.push('图片加载失败，请重试')
+ if(meta.version===2&&!(Date.parse(String(meta.fetched_at))>Date.now()-86400000))warnings.push('类目及属性资料需重新核对')
+ if(historyMissing)warnings.push('投店记录未完整加载')
+ const states=events.map(r=>r.state)
+ const status=states.some(s=>s==='uncertain'||s==='created')?'待核实':
+  states.includes('failed')?'投店失败':states.some(s=>!['published','verified','cancelled'].includes(s))?'进行中':
+  states.includes('published')?'已发布':states.includes('verified')?'已创建采集箱':
+  issues.length?'待完善':warnings.length?'待核对':'可选店'
+ return {draft:d,events,status,price,colors:colors.size,issues:[...issues,...warnings]}
+}
+export type DraftOverview=ReturnType<typeof overview>

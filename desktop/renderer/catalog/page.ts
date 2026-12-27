@@ -221,7 +221,7 @@ export type CatalogState = {
   products: ProductRecord[]
   product_drafts: Record<string, ProductDraft>
   selected_key: string
-  selected_tab: 'product' | 'template' | 'detail' | 'size'
+  selected_tab: 'product' | 'template'
   template_drafts: Record<string, TemplateDraft>
   active_template_key: string | null
 }
@@ -452,7 +452,7 @@ function isValidCatalogState(value: unknown): value is CatalogState {
   if (!isRecord(value.product_drafts)) return false
   if (!Object.values(value.product_drafts).every(isProductDraft)) return false
   if (typeof value.selected_key !== 'string') return false
-  if (typeof value.selected_tab !== 'string' || !['product', 'template', 'detail', 'size'].includes(value.selected_tab)) return false
+  if (value.selected_tab !== 'product' && value.selected_tab !== 'template') return false
   if (!isRecord(value.template_drafts)) return false
   if (!Object.values(value.template_drafts).every(isTemplateDraft)) return false
   if (value.active_template_key !== null && typeof value.active_template_key !== 'string') return false
@@ -470,7 +470,7 @@ export function loadCatalogState(storage: CatalogStorage): LoadCatalogResult {
   if (raw === null || raw === '') return {state: defaultState(), notice: ''}
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (isRecord(parsed) && parsed.selected_tab === 'publish') parsed.selected_tab = 'product'
+    if (isRecord(parsed) && ['publish','size','detail'].includes(String(parsed.selected_tab))) parsed.selected_tab = 'product'
     if (!isValidCatalogState(parsed)) throw new Error('invalid_catalog_state')
     const state = parsed
     if (!state.product_drafts.new) state.product_drafts.new = emptyProductDraft()

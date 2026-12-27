@@ -259,7 +259,7 @@ try{
  await common.click()
  await options.nth(1).click()
  await page.getByRole('button',{name:'图片与模板',exact:true}).click()
- await page.getByRole('button',{name:'基础资料',exact:true}).click()
+ await page.getByRole('button',{name:'商品资料',exact:true}).click()
  await common.waitFor()
  assert.equal(await stock.inputValue(),'125')
  assert.equal(await common.getAttribute('title'),'长选项'.repeat(35)+'1')

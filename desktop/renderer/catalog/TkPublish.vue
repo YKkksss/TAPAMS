@@ -443,6 +443,7 @@ function save(){
       </div>
     </section>
   </template>
+  <slot name="before-pricing"/>
   <section>
     <h3><Package/>定价与配送 <small>妙手默认配送</small></h3>
     <div class="grid three">

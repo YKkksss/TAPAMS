@@ -9,7 +9,7 @@ import {plainDetail,renderDetail} from './listing'
 import type {ProductMaterial} from './page'
 import type {Data} from './tk'
 
-const props=defineProps<{value:Data;name:string;materials:ProductMaterial[];chart:string;saving:boolean}>()
+const props=defineProps<{embedded?:boolean;value:Data;name:string;materials:ProductMaterial[];chart:string;saving:boolean}>()
 const emit=defineEmits<{change:[value:Data];save:[]}>()
 const host=ref<HTMLElement>()
 const blocks=shallowRef(readBlocks(props.value))
@@ -31,7 +31,7 @@ const count=computed(()=>ids.value.length+Number(chartSlot.value))
 const problem=computed(()=>{
  if(count.value>30)return '详情插图不能超过 30 张'
  if(ids.value.some(id=>!props.materials.some(m=>m.asset_id===id)))return '公共图片已移除，请删除对应图位'
- if(chartSlot.value&&!props.chart)return '请先在尺码页选择尺码图'
+ if(chartSlot.value&&!props.chart)return '请在尺码表中选择尺码图，或移除详情中的尺码图位'
  if(blocks.value.filter(b=>b.kind==='template').length>1||blocks.value.filter(b=>b.kind==='chart').length>1)return '请移除重复图位'
  if(new Set(ids.value).size!==ids.value.length)return '公共图片重复，请移除重复图位'
  if(length.value>10000)return '商品描述超过 10000 字符'
@@ -41,6 +41,7 @@ const length=computed(()=>{
  try{return Array.from(renderDetail(blocks.value,body.value,['00000000-0000-0000-0000-000000000000'],props.chart).html).length}
  catch{return Array.from(body.value).length}
 })
+defineExpose({problem})
 let editor:Quill,caret=0,disposed=false
 function format(name:string,value?:string){
  const active=formats.value[name]===(value??true)
@@ -129,7 +130,7 @@ function applyAI(){
     <i/>
     <button type="button" @click="filter='';drawer?.showModal()"><Images/>公共图片</button>
     <button type="button" :aria-pressed="dynamic" :title="dynamic?'移除模板详情图':'插入本次贴图生成的详情图'" @click="dynamic?remove('template'):insert('template')"><Layers/>模板详情图</button>
-    <button type="button" :disabled="!chart&&!chartSlot" :title="chart?'插入或移除尺码图':'请在尺码页设置图片'" :aria-pressed="chartSlot" @click="chartSlot?remove('chart'):insert('chart')"><Ruler/>尺码图</button>
+    <button type="button" :disabled="!chart&&!chartSlot" :title="chart||chartSlot?'插入或移除尺码图':'请在尺码表中选择尺码图'" :aria-pressed="chartSlot" @click="chartSlot?remove('chart'):insert('chart')"><Ruler/>尺码图</button>
    </div>
    <div class="work" :class="{preview}">
     <div v-show="!preview" class="writing">
@@ -152,10 +153,10 @@ function applyAI(){
    </div>
    <footer :class="{warn:problem}"><span>预计字符 {{length}} / 10000</span><span>图片 {{count}}{{dynamic?' + 模板图':''}} / 30</span></footer>
   </div>
-  <div class="bottom"><span role="status" class="warn">{{problem}}</span><button class="primary" type="button" :disabled="saving||!!problem" @click="emit('save')"><Save/>{{saving?'保存中':'保存商品详情'}}</button></div>
+  <div v-if="problem || !embedded" class="bottom"><span role="status" class="warn">{{problem}}</span><button v-if="!embedded" class="primary" type="button" :disabled="saving||!!problem" @click="emit('save')"><Save/>{{saving?'保存中':'保存商品详情'}}</button></div>
   <dialog ref="drawer" aria-label="插入公共图片" @click.self="drawer?.close()">
    <div class="bar"><b>插入公共图片</b><button type="button" aria-label="关闭" @click="drawer?.close()"><X/></button></div>
-   <label><Search/><input v-model="filter" type="search" placeholder="搜索素材名称" aria-label="搜索素材名称"/></label>
+   <label><Search/><input v-model="filter" type="search" placeholder="搜索素材名称" aria-label="搜索素材名称" @keydown.enter.prevent/></label>
    <div class="gallery"><button v-for="a in available" :key="a.asset_id" type="button" :title="a.file_name" :disabled="ids.includes(a.asset_id)" @click="insert(a.asset_id)"><AssetPreview :id="a.asset_id" :alt="a.file_name"/><span>{{a.file_name}}</span></button></div>
    <p v-if="!available.length">{{filter?'未找到匹配素材':'暂无商品素材'}}</p>
   </dialog>

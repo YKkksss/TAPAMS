@@ -158,14 +158,14 @@ try {
   // 1. Bug 2 正常流程：冷启动（清空本地缓存）加载服务器模板后，切换到“图片与模板”应立即展示 set-1
   await waitForSync(1)
   await page.getByRole('button', {name: '图片与模板'}).click()
-  await page.getByText('DS01 · 短袖 · 本地模板1 套').waitFor()
+  await page.getByText(/DS01 · 短袖 · (本地模板1 套|1 套模板)$/).waitFor()
   await page.getByText('set-1 · 新模板 set-1').waitFor()
 
   // 2. Bug 2 切页后返回：卸载重挂并清空缓存模拟切换页面返回，异步拉回模板后 set-1 仍应可见，且新增模板生成 set-2 时保留 set-1
   await page.evaluate(() => window.mountCatalog(true))
   await waitForSync(2)
   await page.getByRole('button', {name: '图片与模板'}).click()
-  await page.getByText('DS01 · 短袖 · 本地模板1 套').waitFor()
+  await page.getByText(/DS01 · 短袖 · (本地模板1 套|1 套模板)$/).waitFor()
   await page.getByText('set-1 · 新模板 set-1').waitFor()
   await page.getByRole('button', {name: '新增模板套系'}).click()
   assert.equal(await page.getByLabel('模板套系键').inputValue(), 'set-2')
@@ -179,16 +179,21 @@ try {
   await waitForSync(3)
   await page.getByText('服务器模板暂不可用，当前保留本地内容。').waitFor()
   await page.getByRole('button', {name: '图片与模板'}).click()
-  await page.getByText('DS01 · 短袖 · 本地模板1 套').waitFor()
+  await page.getByText(/DS01 · 短袖 · (本地模板1 套|1 套模板)$/).waitFor()
   await page.getByText('set-1 · 新模板 set-1').waitFor()
 
-  // 4. Bug 1 正常流程：尺码页选择尺码图素材并点击“保存尺码表”，应发送保存请求并展示成功提示
+  // 商品资料统一维护尺码、详情，只有一个提交入口。
   await page.evaluate(() => {
     window.stateMock.failTemplates = false
   })
-  await page.getByRole('button', {name: '尺码', exact: true}).click()
+  await page.getByRole('button', {name: '商品资料', exact: true}).click()
+  const chartSection = page.locator('.product-section > summary').filter({hasText:'尺码表'})
+  const detailSection = page.locator('.product-section > summary').filter({hasText:'商品详情'})
+  const saveProduct = page.getByRole('button', {name:'保存商品',exact:true})
+  assert.equal(await page.getByRole('button',{name:/^(详情|尺码|保存商品详情|保存尺码表)$/}).count(),0)
+  await chartSection.click()
   await page.getByLabel('尺码表.jpeg').check()
-  await page.getByRole('button', {name: '保存尺码表'}).click()
+  await saveProduct.click()
   const successNotice = page.locator('p.success', {hasText: '已保存到服务器：DS01 · 短袖'})
   await successNotice.waitFor()
   const savedChart = await page.evaluate(() => window.stateMock.lastUpdatePayload?.attributes?.size_chart)
@@ -197,59 +202,70 @@ try {
   // 5. Bug 1 失败边界：重复尺码时展示错误反馈（error-summary），而非静默无反应
   await page.getByRole('button', {name: '新增尺码'}).click()
   await page.getByRole('button', {name: '新增尺码'}).click()
-  const sizeInputs = page.locator('.measure label:first-child input')
+  const sizeInputs = page.locator('.product-section .measure label:first-child input')
   await sizeInputs.nth(0).fill('100')
+  await saveProduct.click()
+  await page.getByText('请填写尺码或移除空行').waitFor()
   await sizeInputs.nth(1).fill('100')
-  await page.getByRole('button', {name: '保存尺码表'}).click()
+  await chartSection.click()
+  await saveProduct.click()
   const dupError = page.locator('p.error-summary', {hasText: '尺码表存在重复尺码'})
   await dupError.waitFor()
+  assert.ok(await sizeInputs.first().isVisible())
 
   // 6. Bug 1 失败边界：服务端更新失败时给出明确错误反馈
   await sizeInputs.nth(1).fill('110')
   await page.evaluate(() => {
     window.stateMock.failUpdate = true
   })
-  await page.getByRole('button', {name: '保存尺码表'}).click()
+  await saveProduct.click()
   await page.getByText('服务器保存失败，当前商品仍保留在本地草稿中。').waitFor()
 
-  // 尺码保存失败后切到详情，旧错误不串页。详情重试保存时带上之前的尺码草稿。
-  await page.getByRole('button', {name: '详情', exact: true}).click()
-  assert.equal(await page.getByText('服务器保存失败，当前商品仍保留在本地草稿中。').count(), 0)
+  // 尺码保存失败后继续编辑详情，统一提交两者。
+  await detailSection.click()
   const editor = page.getByRole('textbox', {name: '商品详情正文'})
   await editor.fill('เสื้อยืดเด็ก')
+  await page.getByRole('button',{name:'尺码图',exact:true}).click()
+  await page.getByRole('button',{name:'取消选择',exact:true}).click()
+  await detailSection.click()
+  await saveProduct.click()
+  await page.locator('p.error-summary',{hasText:'请在尺码表中选择尺码图'}).waitFor()
+  assert.ok(await editor.isVisible())
+  await page.getByLabel('尺码表.jpeg').check()
   await page.evaluate(() => { window.stateMock.updateError = 'CATALOG_UNAVAILABLE' })
-  const saveDetail = page.getByRole('button', {name: '保存商品详情'})
-  await saveDetail.click()
+  await saveProduct.click()
   await page.getByText('商品库服务暂不可用，请稍后重试。本地草稿已保留。').waitFor()
   assert.match(await editor.innerText(), /เสื้อยืดเด็ก/)
   await page.evaluate(() => { window.stateMock.failUpdate = false })
-  await saveDetail.click()
+  await saveProduct.click()
   await successNotice.waitFor()
   const saved = await page.evaluate(() => window.stateMock.style.attributes)
   assert.match(JSON.stringify(saved.product_detail), /เสื้อยืดเด็ก/)
   assert.deepEqual(saved.size_chart.rows.map(row => row.size), ['100', '110'])
-  await page.getByRole('button', {name: '尺码', exact: true}).click()
   await page.evaluate(() => window.mountCatalog())
   await waitForSync(4)
+  await chartSection.click()
+  await detailSection.click()
+  await editor.waitFor()
+  assert.match(await editor.innerText(), /เสื้อยืดเด็ก/)
   assert.equal(await sizeInputs.nth(1).inputValue(), '110')
   assert.ok(await page.getByLabel('尺码表.jpeg').isChecked())
-  await page.getByRole('button', {name: '保存尺码表'}).click()
+  await saveProduct.click()
   await successNotice.waitFor()
   assert.deepEqual(await page.evaluate(() => window.stateMock.style.attributes), saved)
 
-  // 7. Bug 1 失败边界：基础资料校验不通过（如缺少必填面料）时，在尺码页明确展示 productErrors
+  // 基础资料校验不通过时展示字段错误。
   await page.evaluate(() => {
     window.stateMock.failUpdate = false
     window.stateMock.style.attributes.fabric = ''
     window.mountCatalog(true)
   })
   await waitForSync(5)
-  await page.getByRole('button', {name: '尺码', exact: true}).click()
-  await page.getByRole('button', {name: '保存尺码表'}).click()
+  await saveProduct.click()
   await page.locator('div.error-summary[role="alert"]', {hasText: '保存未完成，请修正以下问题'}).waitFor()
   await page.locator('div.error-summary[role="alert"]', {hasText: '面料'}).waitFor()
 
-  // 8. Bug 1 失败边界：生产色码含空格时，尺码页提前提示并可一键打开颜色编辑，点击保存给出错误提示而非无反应
+  // 生产色码含空格时可一键打开颜色编辑。
   await page.evaluate(() => {
     window.stateMock.style.attributes.fabric = '待补充'
     window.stateMock.style.variants = [
@@ -258,9 +274,8 @@ try {
     window.mountCatalog(true)
   })
   await waitForSync(6)
-  await page.getByRole('button', {name: '尺码', exact: true}).click()
-  await page.getByText('生产色码包含空格：dark blue。保存尺码表前请先修正。').waitFor()
-  await page.getByRole('button', {name: '保存尺码表'}).click()
+  await page.getByText('生产色码包含空格：dark blue。').waitFor()
+  await saveProduct.click()
   await page.locator('p.error-summary', {hasText: '生产色码不能包含空格，请将颜色名称与生产码分开'}).waitFor()
   await page.getByRole('button', {name: '修改颜色编码'}).click()
   await page.getByRole('heading', {name: '编辑商品 · DS01'}).waitFor()

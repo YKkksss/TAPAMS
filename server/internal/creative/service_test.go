@@ -32,18 +32,21 @@ func TestCreative(t *testing.T) {
 	}
 }
 
-func TestMergePairedVariationInputs(t *testing.T) {
+func TestBindPairedVariationGroups(t *testing.T) {
 	group := uuid.New()
 	inputs := []db.CreativeInput{
-		{Mode: "front", Label: "印花裂变", PairGroupID: &group, Faces: []db.CreativeFace{{Side: "front", Asset: uuid.New()}}},
-		{Mode: "back", Label: "印花裂变", PairGroupID: &group, Faces: []db.CreativeFace{{Side: "back", Asset: uuid.New()}}},
+		{Mode: "front", Label: "印花裂变", Faces: []db.CreativeFace{{Side: "front", Asset: uuid.New(), Quality: json.RawMessage(`{"pair_group_id":"` + group.String() + `"}`)}}},
+		{Mode: "back", Label: "印花裂变", Faces: []db.CreativeFace{{Side: "back", Asset: uuid.New(), Quality: json.RawMessage(`{"pair_group_id":"` + group.String() + `"}`)}}},
 		{Mode: "front", Label: "独立印花", Faces: []db.CreativeFace{{Side: "front", Asset: uuid.New(), Quality: json.RawMessage(`{"batch_id":"` + uuid.NewString() + `"}`)}}},
 	}
-	merged := mergePairedVariationInputs(inputs)
-	if len(merged) != 2 {
-		t.Fatalf("合并后输入数量=%d, want 2", len(merged))
+	bound := bindPairedVariationGroups(inputs)
+	if len(bound) != 3 {
+		t.Fatalf("绑定后输入数量=%d, want 3", len(bound))
 	}
-	if merged[0].Mode != "pair" || len(merged[0].Faces) != 2 || merged[0].Faces[0].Side != "front" || merged[0].Faces[1].Side != "back" {
-		t.Fatalf("正反面未合并为 pair: %+v", merged[0])
+	if bound[0].PairGroupID == nil || bound[1].PairGroupID == nil || *bound[0].PairGroupID != group || *bound[1].PairGroupID != group {
+		t.Fatalf("正反面未绑定同一关联组: %+v", bound)
+	}
+	if bound[2].PairGroupID != nil {
+		t.Fatalf("独立印花不应被绑定: %+v", bound[2])
 	}
 }

@@ -114,7 +114,10 @@ func Create(ctx context.Context, sc *identity.Scope, s Settings) (uuid.UUID, err
 		inputs = append(inputs, r)
 	}
 	if s.Mode == "variation" {
-		inputs = mergePairedVariationInputs(inputs)
+		// 正反面保持同一 pair_group_id，但分别创建步骤。算舟图片编辑接口对
+		// 一个步骤连续提交正反两张图的回执不稳定；单面步骤可以独立重试，
+		// 采纳时仍通过 pair_group_id 和 slot 还原为同一套裂变结果。
+		inputs = bindPairedVariationGroups(inputs)
 	}
 	if len(inputs) == 0 {
 		ref := db.CreativeInput{Label: "自由创作", Mode: "front", Faces: []db.CreativeFace{}}
@@ -153,10 +156,10 @@ func Create(ctx context.Context, sc *identity.Scope, s Settings) (uuid.UUID, err
 	return id, sc.Audit(ctx, "generation.create", "batch", id, info)
 }
 
-// mergePairedVariationInputs 将同一套正反面印花合并成一个 pair 输入。
-// 每个 pair 输入会在下方按 Count 创建独立变体，避免正面和背面被拆成
-// 两个互不相关的裂变任务。
-func mergePairedVariationInputs(inputs []db.CreativeInput) []db.CreativeInput {
+// bindPairedVariationGroups 将同时选择的正反面印花绑定到同一套裂变组，
+// 但不把两个面合并到同一个云端步骤。每个面仍是单图请求，避免图片编辑
+// 接口的双面连续提交出现无回执或参数错误；采纳后可按组和槽位配对。
+func bindPairedVariationGroups(inputs []db.CreativeInput) []db.CreativeInput {
 	if len(inputs) < 2 {
 		return inputs
 	}
@@ -169,45 +172,19 @@ func mergePairedVariationInputs(inputs []db.CreativeInput) []db.CreativeInput {
 			groups[group] = append(groups[group], index)
 		}
 	}
-	used := make(map[int]bool)
-	merged := make([]db.CreativeInput, 0, len(inputs))
-	for index, input := range inputs {
-		if used[index] {
+	for group, indexes := range groups {
+		if len(indexes) != 2 || inputs[indexes[0]].Mode == inputs[indexes[1]].Mode {
 			continue
 		}
-		group := creativePairGroup(input)
-		if indexes := groups[group]; group != "" && len(indexes) == 2 {
-			first, second := inputs[indexes[0]], inputs[indexes[1]]
-			if first.Mode == second.Mode {
-				merged = append(merged, input)
-				used[index] = true
-				continue
-			}
-			pair := first
-			if first.Mode != "front" {
-				pair = second
-			}
-			back := second
-			if second.Mode != "back" {
-				back = first
-			}
-			pair.Mode = "pair"
-			pair.Label = strings.TrimSuffix(strings.TrimSuffix(pair.Label, " · 正面"), " · 背面")
-			pair.Faces = []db.CreativeFace{pair.Faces[0], back.Faces[0]}
-			if pair.PairGroupID == nil {
-				groupID := uuid.MustParse(group)
-				pair.PairGroupID = &groupID
-			}
-			merged = append(merged, pair)
-			for _, pairedIndex := range indexes {
-				used[pairedIndex] = true
-			}
+		groupID, err := uuid.Parse(group)
+		if err != nil {
 			continue
 		}
-		merged = append(merged, input)
-		used[index] = true
+		for _, index := range indexes {
+			inputs[index].PairGroupID = &groupID
+		}
 	}
-	return merged
+	return inputs
 }
 
 func creativePairGroup(input db.CreativeInput) string {

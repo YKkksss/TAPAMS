@@ -2922,7 +2922,7 @@
     "/publication-drafts/collect-one": {
       "post": {
         "operationId": "createSingleDraftCollectBox",
-        "summary": "单稿单店正式创建并发布 TK 商品",
+        "summary": "单稿单店创建并回读 TK 采集箱商品，不上架",
         "x-actor": "authorizeSubmission",
         "requestBody": {
           "required": true,
@@ -2985,7 +2985,7 @@
         },
         "responses": {
           "200": {
-            "description": "必须同时检查 state、verified 和 published；不明状态禁止重发",
+            "description": "仅在 created、verified 为真、published 为假且详情编号有效时继续下一条，结果不明禁止重发",
             "content": {
               "application/json": {
                 "schema": {
@@ -2994,6 +2994,7 @@
                     "id",
                     "state",
                     "verified",
+                    "published",
                     "message"
                   ],
                   "properties": {
@@ -3013,10 +3014,8 @@
                     },
                     "published": {
                       "type": "boolean",
-                      "description": "妙手正式发布接口是否已受理"
-                    },
-                    "publish_error": {
-                      "type": "string"
+                      "enum": [false],
+                      "description": "仅入箱，永不触发发布"
                     },
                     "message": {
                       "type": "string"
@@ -3112,6 +3111,7 @@
                         "type": "integer",
                         "minimum": 1
                       },
+                      "collect_only":{"type":"boolean","enum":[true],"description":"支持仅入箱，缺失时禁止客户端提交"},
                       "digest":{"type":"string"},
                       "reasons": {
                         "type": "array",

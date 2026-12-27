@@ -32,14 +32,24 @@ try{
      base:{name:'测试短袖',template_name:'测试模板',style:{price:88,currency:'THB',weight_g:300,logistics:{originCurrency:'CNY',originPrice:'17.28'},attributes:{miaoshou,miaoshou_metadata}}},
      skus:[{sku:'DS+BK+100+@1',color_code:'BK',size_code:'100'}],
      images:['main','sku','detail'].map(kind=>({kind,transform:{},asset_id:crypto.randomUUID(),color_code:'BK'}))}
+    const shops=[shop]
+    if(location.hash){
+     const other={...shop,id:crypto.randomUUID(),name:'Second.Shop',external_shop_id:'30000002'}
+     shops.push(other)
+     draft.base.style_code='DS01'
+     Object.assign(miaoshou_metadata,{cid,site:'TH'})
+     miaoshou.collectBoxDetailShopList.push({shopId:Number(other.external_shop_id),site:'TH'})
+     miaoshou_metadata.warehouses[other.external_shop_id]='90000000000000002'
+     miaoshou_metadata.shop_sales=Object.fromEntries(shops.map(({external_shop_id:id})=>[id,{shop:id,cid,style:'DS01',colors:{bk:{name:'สีดำ',id:'abc'}},sizes:{100:{name:'100',id:'def'}},keys:[';def;abc;']}]))
+    }
     const ok=value=>({ok:true,value})
     window.sends=[]
-    window.pod={catalog:async()=>ok([]),shops:async()=>ok([shop]),assetPreview:async()=>({ok:false}),
-      publications:async op=>ok(op==='collectBoxList'?{items:window.sends.length?[{id:'1',state:'created',verified:true,published:true,shop_id:shop.id,draft_id:draft.id}]:[]}:[]),
+    window.pod={catalog:async()=>ok([]),shops:async()=>ok(shops),assetPreview:async()=>({ok:false}),
+      publications:async op=>ok(op==='collectBoxList'?{items:window.sends.length?[{id:'1',state:'created',verified:true,published:false,shop_id:shop.id,draft_id:draft.id}]:[]}:[]),
       source:async(_,v)=>{
-        if(v.op==='list')return ok([draft,{...draft,id:'second-draft',print_code:'2'}])
-        if(v.op==='preflight')return ok(v.targets.map(t=>({...t,reasons:[],digest:'a'.repeat(64)})))
-        if(v.op==='collectOne'){window.sends.push(v);return ok({message:'采集箱已创建、核验并发布',detail_id:'1',published:true})}
+        if(v.op==='list')return ok([draft,{...draft,id:'second-draft',print_code:'2',title_th:draft.title_th+' สอง',skus:[{...draft.skus[0],sku:'DS+BK+100+@2'}]}])
+        if(v.op==='preflight')return ok(v.targets.map(t=>({...t,collect_only:!window.legacy,reasons:[],digest:'a'.repeat(64)})))
+        if(v.op==='collectOne'){window.sends.push(v);if(window.sends.length===window.stopAt)return ok({state:'uncertain',message:'等待核实'});return ok({message:'采集箱已创建并核验',verified:true,state:'created',detail_id:'1',published:false})}
         return ok([])
       }}
     createApp(Page,{profile:{username:'test',permissions:['authorizeSubmission','confirmSources'],runtime:{}}}).mount('#app')
@@ -68,7 +78,7 @@ try{
  await page.getByRole('button',{name:'选择店铺',exact:true}).click()
  assert.ok(await picks.first().isChecked())
  await page.locator('.matrix-cell input').check()
- const create=page.getByText('创建并正式上架',{exact:true})
+ const create=page.getByText('创建到采集箱',{exact:true})
  assert.ok(await create.isDisabled())
  await page.locator('.target-review>summary').click()
  await page.getByLabel('本店库存').fill('12')
@@ -84,9 +94,39 @@ try{
  assert.equal(await page.evaluate(()=>window.sends.length),0)
  page.once('dialog',d=>d.accept())
  await create.click()
- await page.getByText('已发布',{exact:true}).filter({visible:true}).waitFor()
+ await page.getByText('已创建采集箱',{exact:true}).filter({visible:true}).waitFor()
  assert.ok(await create.isDisabled())
  assert.deepEqual(await page.evaluate(()=>window.sends.map(r=>r.target.stock)),[12])
+ await page.evaluate(()=>{sessionStorage.clear();location.hash='matrix'})
+ await page.reload()
+ await picks.first().check()
+ await picks.last().check()
+ await batch.click()
+ await page.getByRole('button',{name:'全选当前店铺'}).click()
+ assert.equal(await page.locator('.matrix-cell input:checked').count(),4)
+ await page.evaluate(()=>{window.legacy=true})
+ await check.click()
+ await page.getByText(/服务端未确认仅入箱能力/).waitFor()
+ assert.ok(await create.isDisabled())
+ await page.evaluate(()=>{window.legacy=false;window.stopAt=2})
+ await check.click()
+ assert.ok(await create.isEnabled(),await page.locator('.target-review').allTextContents())
+ page.once('dialog',d=>d.accept())
+ await create.click()
+ await page.getByText(/等待核实/).first().waitFor()
+ assert.equal(await page.locator('.matrix-cell input:checked').count(),3)
+ assert.equal(await page.evaluate(()=>window.sends.length),2)
+ assert.ok(await create.isDisabled())
+ await page.reload()
+ await picks.first().check()
+ await picks.last().check()
+ await batch.click()
+ await page.getByRole('button',{name:'全选当前店铺'}).click()
+ await check.click()
+ page.once('dialog',d=>d.accept())
+ await create.click()
+ await page.getByText(/已创建并核验 4 \/ 4/).first().waitFor()
+ assert.equal(await page.evaluate(()=>new Set(window.sends.map(v=>v.target.draft_id+v.target.shop_id)).size),4)
  assert.deepEqual(errors,[])
  console.log('通过：折叠多选、批量选店、单稿选店、库存覆盖、预检、取消、确认、回执与防重')
 }finally{await browser?.close();await vite.close()}

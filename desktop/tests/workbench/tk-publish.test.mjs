@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {buildAttributes,buildSKUMap,configForDraft,suggest,validShop,warehouses,normalizeAttribute,ensureSalesMappings,sampleMappingsComplete,matchSampleColors,sampleVariants,previousSales,reuseSales,saleOptionLabel,needsThaiSales} from '../../renderer/catalog/tk.ts'
+import {inheritProductChoices,buildProductAttributes,buildAttributes,buildSKUMap,configForDraft,suggest,validShop,warehouses,normalizeAttribute,ensureSalesMappings,sampleMappingsComplete,matchSampleColors,sampleVariants,previousSales,reuseSales,saleOptionLabel,needsThaiSales} from '../../renderer/catalog/tk.ts'
 
 const d={variants:[{color_code:'BK',color_label:'黑色',size_code:'M',size_label:'M'},{color_code:'WH',color_label:'白色',size_code:'M',size_label:'M'}]}
 const sales=[
@@ -8,6 +8,16 @@ const sales=[
   {attrId:'11',name:'Size',values:[{id:'12',name:'M'}]}
 ]
 const products=[{attrId:'23',name:'Material',isMandatory:true,values:[{id:'3',name:'Cotton'},{id:'4',name:'Other'}]}]
+test('同名属性按各自编号继承，保留手动清空并拦截过期值',()=>{
+  const choices={product:{24:[]}}
+  const field=id=>({attributeId:id,attributeValues:[{valueId:'3'}]})
+  inheritProductChoices(choices,[field('23'),field('24'),{attributeId:'25',attributeValues:[{valueName:'自定义'}]}])
+  assert.deepEqual(choices.product,{23:['3'],24:[]})
+  const fields=[...products,{...products[0],attrId:'24',isMandatory:false}]
+  assert.deepEqual(buildProductAttributes(fields,choices).map(a=>a.attributeId),['23'])
+  choices.product[23]=['99']
+  assert.throws(()=>buildProductAttributes(fields,choices),/23/)
+})
 function fixture(){
   const choices={color:{attr:'',values:{}},size:{attr:'',values:{}},product:{23:['3']}}
   for(const axis of ['color','size'])suggest(d,axis,sales,choices[axis])

@@ -272,12 +272,21 @@ export function reuseSales(d:ProductDraft,official:Attribute[],current:Choices,p
   }
   return choices
 }
+// 老商品可能只保存了官方属性列表。按属性编号恢复，保留发布稿手动清空的字段。
+export function inheritProductChoices(choices:Choices,attrs:unknown){
+  for(const a of list(attrs)){
+    const id=String(a.attributeId??'')
+    if(!/^\d+$/.test(id)||Object.hasOwn(choices.product,id))continue
+    const ids=list(a.attributeValues).map(v=>String(v.valueId??''))
+    if(ids.length&&ids.every(v=>/^\d+$/.test(v)))choices.product[id]=ids
+  }
+}
 export function buildProductAttributes(products:Attribute[],choices:Choices){
   const required=requiredAttributes(products,choices)
   const productAttributes=products.map(a=>{
     const selected=choices.product[a.attrId]||[]
     const values=(a.values||[]).filter(v=>selected.includes(v.id))
-    if(values.length!==selected.length||(!flag(a.isMultipleSelected)&&values.length>1))throw Error('请重新选择'+label(a))
+    if(values.length!==selected.length||(!flag(a.isMultipleSelected)&&values.length>1))throw Error('请重新选择'+label(a)+'（属性 '+a.attrId+'）')
     return {attributeId:a.attrId,attributeName:a.name,attributeNameAlias:a.attributeNameAlias,
       attributeValues:values.map(v=>({valueId:v.id,valueName:v.name||v.valueNameAlias}))}
   }).filter(a=>a.attributeValues.length)

@@ -6,7 +6,7 @@ import type {ProductDraft} from './page'
 import CategoryCascader from './CategoryCascader.vue'
 import ProductAttribute from './ProductAttribute.vue'
 import type {MiaoshouCategoryOption} from './category'
-import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,matchSampleColors,normalizeAttributes,ensureSalesMappings,sampleMappingsComplete} from './tk'
+import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,inheritProductChoices,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,matchSampleColors,normalizeAttributes,ensureSalesMappings,sampleMappingsComplete} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
 import {shopSalePlan} from './tk'
 import {saleLookupKey,previousSales,reuseSales,saleAxisLabel,saleOptionLabel,needsThaiSales} from './tk'
@@ -36,7 +36,11 @@ const form=reactive({
 // 妙手当前接口只支持平台默认配送，保留常量以便商品库和发布稿使用同一配置。
 const deliveryOptionSetType='default'
 const blank=():Choices=>({color:{attr:'',values:{}},size:{attr:'',values:{}},product:{}})
-const choices=ref<Choices>(saved.version===2?JSON.parse(JSON.stringify(saved.choices)):blank())
+const choices=ref<Choices>(saved.version===2&&saved.choices?JSON.parse(JSON.stringify(saved.choices)):blank())
+choices.value.product??={}
+if(!pending.choices&&cid.value&&String(old.cid)===cid.value){
+  inheritProductChoices(choices.value,old.productAttributes??saved.attribute_dictionary)
+}
 type VariantSource=NonNullable<ReturnType<typeof sampleVariants>>
 const source=ref<VariantSource|undefined>(Array.isArray(saved.sample_axes)&&Array.isArray(saved.sample_keys)?{
   sample_axes:saved.sample_axes,sample_keys:saved.sample_keys,sample_shop:String(saved.sample_shop),sample_cid:String(saved.sample_cid)
@@ -343,12 +347,20 @@ function fillSample(item=sample.value,onlySales=false){
   for(const k of ['packageLength','packageWidth','packageHeight'])if(!d.logistics[k]&&Number(item[k])>0)d.logistics[k]=Number(item[k])
   if(!d.weight_g&&Number(item.weight)>0)d.weight_g=Math.round(Number(item.weight)*1000)
   if(old.isCodOpen==null&&saved.cod==null&&!form.cod)form.cod=flag(item.isCodOpen)
+  const skipped:string[]=[]
   for(const a of list(item.productAttributes)){
     const key=String(a.attributeId)
-    if(/^\d+$/.test(key)&&!choices.value.product[key]?.length&&!custom.value[key]?.length)choices.value.product[key]=list(a.attributeValues).map(v=>String(v.valueId)).filter(v=>/^\d+$/.test(v))
+    const ids=list(a.attributeValues).map(v=>String(v.valueId??''))
+    if(!ids.length||choices.value.product[key]?.length||custom.value[key]?.length)continue
+    const field=products.value.find(p=>p.attrId===key)
+    if(!field||ids.some(id=>!field.values?.some(v=>v.id===id))||ids.length>1&&!flag(field.isMultipleSelected)){
+      skipped.push((field?label(field):'属性')+'（'+key+'）')
+      continue
+    }
+    choices.value.product[key]=ids
   }
   markChanged()
-  sample.value=undefined;message.value='已预填空缺，尚未保存'
+  sample.value=undefined;message.value='已预填空缺，尚未保存'+(skipped.length?'。未匹配当前类目，请手选：'+skipped.join('、'):'')
 }
 function stageConfig(){
   d.attributes.pending_tk=JSON.parse(JSON.stringify({...variants.value,version:2,cid:cid.value,choices:choices.value,custom:custom.value,shop_ids:ids.value,stock:form.stock,cod:form.cod,values,warehouses:warehouseIds,price_template_id:priceId.value,pricing_reference:appliedPrice.value}))

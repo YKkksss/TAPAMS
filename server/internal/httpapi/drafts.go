@@ -74,12 +74,16 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 						allowed[shop.ID.String()] = shop
 					}
 				}
-				checked := map[string]time.Time{}
-				list := make([]db.DraftAssessment, 0, len(input.Targets))
+				checked := map[string]tkSnapshot{}
+				type assessment struct {
+					db.DraftAssessment
+					CollectOnly bool `json:"collect_only"`
+				}
+				list := make([]assessment, 0, len(input.Targets))
 				for _, t := range input.Targets {
 					shop, ok := allowed[t.Shop.String()]
 					if !ok {
-						list = append(list, db.DraftAssessment{DraftTarget: t, Reasons: []string{"SHOP_UNAVAILABLE"}, Findings: []db.DraftFinding{{Code: "SHOP_UNAVAILABLE", Path: "shop", Message: "授权已变化或无权访问"}}})
+						list = append(list, assessment{db.DraftAssessment{DraftTarget: t, Reasons: []string{"SHOP_UNAVAILABLE"}, Findings: []db.DraftFinding{{Code: "SHOP_UNAVAILABLE", Path: "shop", Message: "授权已变化或无权访问"}}}, true})
 						continue
 					}
 					check, err := sc.Queries().PreflightDraft(ctx, sc.OrganizationID(), t, shop)
@@ -90,7 +94,7 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 						client, e := miaoshouClient(ctx, sc)
 						if e != nil || !currentListingRules(ctx, cache, client, sc.OrganizationID().String(), shop.ExternalShopID, check.Config, checked) {
 							check.Reasons = append(check.Reasons, "RULES_STALE")
-							check.Findings = append(check.Findings, db.DraftFinding{Code: "RULES_STALE", Path: "settings.category", Message: "类目或仓库字典已变化，请在本稿刷新并保存发布配置"})
+							check.Findings = append(check.Findings, db.DraftFinding{Code: "RULES_STALE", Path: "settings.category", Message: "请刷新类目和仓库资料，核对产品属性、选项及本店规格后保存"})
 						}
 					}
 					if len(check.Reasons) == 0 {
@@ -103,7 +107,7 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 							check.Findings = append(check.Findings, db.DraftFinding{Code: "SINGLE_CONFIG", Path: "settings", Message: "请检查店铺类目、属性、售价、库存、仓库及图片配置"})
 						}
 					}
-					list = append(list, check)
+					list = append(list, assessment{check, true})
 				}
 				result = list
 				return nil
@@ -168,13 +172,18 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 }
 
 // 只查本组织当前账号的缓存，不在预检中触发外部读取或续期。
-func currentListingRules(ctx context.Context, cache tkCache, client miaoshou.Client, org, shop string, config json.RawMessage, seen map[string]time.Time) bool {
+func currentListingRules(ctx context.Context, cache tkCache, client miaoshou.Client, org, shop string, config json.RawMessage, seen map[string]tkSnapshot) bool {
 	var attrs struct {
+		Item struct {
+			CID        string                                `json:"cid"`
+			Attributes []miaoshou.CollectBoxProductAttribute `json:"productAttributes"`
+		} `json:"miaoshou"`
 		Meta struct {
-			Shops []string    `json:"shop_ids"`
-			CID   string      `json:"cid"`
-			Times []time.Time `json:"dictionary_times"`
-			Profiles map[string]shopSales `json:"shop_sales"`
+			Shops      []string             `json:"shop_ids"`
+			CID        string               `json:"cid"`
+			Times      []time.Time          `json:"dictionary_times"`
+			Warehouses map[string]string    `json:"warehouses"`
+			Profiles   map[string]shopSales `json:"shop_sales"`
 		} `json:"miaoshou_metadata"`
 	}
 	if cache == nil || json.Unmarshal(config, &attrs) != nil || len(attrs.Meta.Times) != 2 || !slices.Contains(attrs.Meta.Shops, shop) {
@@ -194,16 +203,21 @@ func currentListingRules(ctx context.Context, cache tkCache, client miaoshou.Cli
 			return false
 		}
 		key := query.key(org, client)
-		at, found := seen[key]
+		snapshot, found := seen[key]
 		if !found {
 			raw, e := cache.load(ctx, key)
-			var snapshot tkSnapshot
 			if e != nil || json.Unmarshal(raw, &snapshot) != nil || len(snapshot.Data) == 0 || snapshot.Data[0] != '{' {
 				return false
 			}
-			at = snapshot.At
-			seen[key] = at
+			seen[key] = snapshot
 		}
+		if i == 0 && (attrs.Item.CID != attrs.Meta.CID || !productSelectionsValid(snapshot.Data, attrs.Item.Attributes)) {
+			return false
+		}
+		if i == 1 && !warehouseAvailable(snapshot.Data, shop, attrs.Meta.Warehouses[shop]) {
+			return false
+		}
+		at := snapshot.At
 		if !at.Equal(attrs.Meta.Times[i]) || time.Since(at) < 0 || time.Since(at) >= 15*time.Minute {
 			return false
 		}

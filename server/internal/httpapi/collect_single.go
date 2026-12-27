@@ -494,7 +494,7 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 			if e != nil {
 				return e
 			}
-			if !currentListingRules(ctx, cache, client, org.String(), shop.ExternalShopID, check.Config, map[string]time.Time{}) {
+			if !currentListingRules(ctx, cache, client, org.String(), shop.ExternalShopID, check.Config, map[string]tkSnapshot{}) {
 				return identity.ErrInput
 			}
 			initialShop = shop
@@ -548,8 +548,6 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 		var detailID int64
 		state, message := "uncertain", "图片转存结果待核实"
 		verified := false
-		published := false
-		publishError := ""
 		for id, link := range sources {
 			var picture m.PictureReceipt
 			picture, err = client.UploadProductPicture(ctx, link)
@@ -574,7 +572,7 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 						return identity.ErrDenied
 					}
 					current, e := miaoshouClient(ctx, sc)
-					if e != nil || current.AppKey != client.AppKey || !currentListingRules(ctx, cache, current, sc.OrganizationID().String(), s.ExternalShopID, initialConfig, map[string]time.Time{}) {
+					if e != nil || current.AppKey != client.AppKey || !currentListingRules(ctx, cache, current, sc.OrganizationID().String(), s.ExternalShopID, initialConfig, map[string]tkSnapshot{}) {
 						return identity.ErrInput
 					}
 					return nil
@@ -587,33 +585,19 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 				message = "转存图片规格或图文不符，请核查图片空间"
 			} else {
 				message = "创建结果待核实，禁止重复提交"
-				detailID, err = client.CreateCollectBoxProduct(ctx, m.CollectBoxCreateRequest{ShopIDs: []int64{shopID}, ItemDetail: plan.item})
-				if err == nil && detailID > 0 {
+				detailID, verified, err = createAndVerifyBox(ctx, cache, initialShop.OrgID.String(), client, plan)
+				if detailID > 0 {
 					state = "created"
 					message = "已返回编号，回读未通过，请在妙手核实"
-					got, e := client.VerifyCollectReceipt(ctx, m.CollectReceipt{DetailID: detailID, ShopID: shopID, Title: plan.item.Title, CID: plan.item.CID, SKUCount: len(plan.item.SKUMap), Expected: &plan.item})
-					verified = checkSaleReceipt(ctx, cache, initialShop.OrgID.String(), client, plan.profile, plan.item, got, e)
 					if verified {
-						if publishErr := client.PublishCollectBoxProducts(ctx, m.CollectBoxPublishRequest{ShopIDs: []int64{shopID}, DetailIDs: []int64{detailID}}); publishErr != nil {
-							publishError = m.UnavailableDetail(publishErr)
-							if publishError == "" {
-								publishError = "妙手发布接口返回失败"
-							}
-							message = "采集箱已创建并核验，但正式发布失败：" + publishError
-						} else {
-							published = true
-							message = "采集箱已创建、核验并发布"
-						}
+						message = "采集箱已创建并核验，未上架"
 					}
 				}
 			}
 		}
-		reply := gin.H{"id": task.ID, "state": state, "verified": verified, "published": published, "message": message, "picture_ids": ids}
+		reply := gin.H{"id": task.ID, "state": state, "verified": verified, "published": false, "message": message, "picture_ids": ids}
 		if detailID > 0 {
 			reply["detail_id"] = strconv.FormatInt(detailID, 10)
-		}
-		if publishError != "" {
-			reply["publish_error"] = publishError
 		}
 		receipt, _ := json.Marshal(reply)
 		delete(reply, "picture_ids")
@@ -626,8 +610,24 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 			return sc.Queries().FailCollectBoxItem(saveCtx, sc.OrganizationID(), task.ID, "uncertain", message, receipt)
 		})
 		if err != nil {
+			reply["verified"] = false
 			reply["message"] = "回执未保存，请人工核实，禁止重复创建"
 		}
 		c.JSON(http.StatusOK, reply)
 	})
+}
+
+// 每个目标仅允许一次创建和一次只读回查，入箱与正式发布相互独立。
+func createAndVerifyBox(ctx context.Context, cache tkCache, org string, client m.Client, plan singlePlan) (int64, bool, error) {
+	item := plan.item
+	if item.ShopID <= 0 || len(item.CollectBoxDetailShopList) != 1 || item.CollectBoxDetailShopList[0].ShopID != item.ShopID || item.CollectBoxDetailShopList[0].Site != "TH" {
+		return 0, false, identity.ErrInput
+	}
+	id, err := client.CreateCollectBoxProduct(ctx, m.CollectBoxCreateRequest{ShopIDs: []int64{item.ShopID}, ItemDetail: item})
+	if err != nil || id <= 0 {
+		return id, false, err
+	}
+	got, err := client.VerifyCollectReceipt(ctx, m.CollectReceipt{DetailID: id, ShopID: item.ShopID, Title: item.Title, CID: item.CID, SKUCount: len(item.SKUMap), Expected: &item})
+	ok := checkSaleReceipt(ctx, cache, org, client, plan.profile, item, got, err)
+	return id, ok, err
 }

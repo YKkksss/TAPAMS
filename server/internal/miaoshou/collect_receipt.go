@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -15,6 +17,32 @@ func writeAccepted(result, code string) bool {
 
 // 仅针对已确认同店同稿的组合键差异，网络、库存、金额错误不能作为规格失效依据。
 var ErrReceiptSaleKey = errors.New("回读 SKU 规格组合有差异")
+
+// 妙手可能补回未选的空字段，逐项核对已选 ID 集合，不依赖名称、顺序或总数。
+func sameProductAttributes(want, got []CollectBoxProductAttribute) bool {
+	index := func(attrs []CollectBoxProductAttribute) map[string]map[string]bool {
+		out := map[string]map[string]bool{}
+		for _, a := range attrs {
+			if len(a.AttributeValues) == 0 {
+				continue
+			}
+			if a.AttributeID == "" || out[a.AttributeID] != nil {
+				return nil
+			}
+			values := map[string]bool{}
+			for _, v := range a.AttributeValues {
+				if v.ValueID == "" || values[v.ValueID] {
+					return nil
+				}
+				values[v.ValueID] = true
+			}
+			out[a.AttributeID] = values
+		}
+		return out
+	}
+	a, b := index(want), index(got)
+	return a != nil && b != nil && reflect.DeepEqual(a, b)
+}
 
 type CollectReceipt struct {
 	DetailID int64
@@ -49,8 +77,28 @@ func (c Client) VerifyCollectReceipt(ctx context.Context, expected CollectReceip
 		return empty, errors.New("采集箱标题、类目或销售行数有差异")
 	}
 	if want := expected.Expected; want != nil {
-		if item.EditModel != want.EditModel || item.Weight != want.Weight || item.PackageLength != want.PackageLength || item.PackageWidth != want.PackageWidth || item.PackageHeight != want.PackageHeight || len(item.ImgURLs) != len(want.ImgURLs) || len(item.ProductAttributes) != len(want.ProductAttributes) || item.SizeChart == "" && want.SizeChart != "" || strings.Count(item.Notes, "<img") != strings.Count(want.Notes, "<img") {
+		if !sameProductAttributes(want.ProductAttributes, item.ProductAttributes) {
+			return empty, errors.New("回读产品属性或选项编号不一致")
+		}
+		if item.EditModel != want.EditModel || item.Weight != want.Weight || item.PackageLength != want.PackageLength || item.PackageWidth != want.PackageWidth || item.PackageHeight != want.PackageHeight {
 			return empty, errors.New("回读图片、属性或包装有差异")
+		}
+		if !slices.Equal(item.ImgURLs, want.ImgURLs) || item.SizeChart != want.SizeChart || item.Notes != want.Notes {
+			return empty, errors.New("回读主图、尺码图或商品详情有差异")
+		}
+		for _, axis := range want.SKUPropertyList {
+			for _, value := range axis.AttrValueList {
+				if value.ImgURL == "" {
+					continue
+				}
+				if !slices.ContainsFunc(item.SKUPropertyList, func(actual CollectBoxSKUProperty) bool {
+					return actual.AttrID == axis.AttrID && slices.ContainsFunc(actual.AttrValueList, func(v CollectBoxSKUValue) bool {
+						return v.AttrValueID == value.AttrValueID && v.ImgURL == value.ImgURL
+					})
+				}) {
+					return empty, errors.New("回读选色图与规格不一致")
+				}
+			}
 		}
 		key := strconv.FormatInt(expected.ShopID, 10)
 		for k, v := range want.SKUMap {

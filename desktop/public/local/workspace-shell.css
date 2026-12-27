@@ -71,7 +71,6 @@ html.workspace-shell-enabled .workspace-shell .workbench-nav a[aria-current="pag
   background:linear-gradient(110deg,color-mix(in srgb,var(--cockpit-accent) 13%,transparent),color-mix(in srgb,var(--cockpit-accent) 4%,transparent));
   box-shadow:inset 0 1px 0 color-mix(in srgb,var(--cockpit-text) 4%,transparent);font-weight:600;
 }
-html.workspace-shell-enabled .workspace-shell .workbench-nav a.nav-child {min-height:38px;padding-left:28px;font-size:12px}
 .workspace-shell .ws-shell-active-dot {width:5px;height:5px;border-radius:50%;background:var(--cockpit-accent);box-shadow:0 0 9px color-mix(in srgb,var(--cockpit-accent) 55%,transparent);margin-left:auto}
 .workspace-shell .ws-shell-bottom {margin-top:auto;padding-top:30px}
 .workspace-shell .ws-shell-platforms {display:flex;gap:6px;align-items:center;padding:0 12px 20px;color:var(--cockpit-muted);font-size:10px}

@@ -13,7 +13,7 @@ import CatalogPage from './CatalogPage.vue'
 import CompositionPage from './CompositionPage.vue'
 import ProductDraftPage from './ProductDraftPage.vue'
 import ShopsPage from './ShopsPage.vue'
-import {Layers} from '@lucide/vue'
+import {Layers,FileCheck2} from '@lucide/vue'
 import SettingsPage from './SettingsPage.vue'
 import TransferBar from './TransferBar.vue'
 
@@ -180,7 +180,7 @@ onUnmounted(() => {
           <a href="#/studio" :aria-current="page==='studio'?'page':undefined"><Sparkles/>AI 创作中心<i v-if="page==='studio'" class="ws-shell-active-dot"/></a>
           <a href="#/catalog" :aria-current="page==='catalog'?'page':undefined"><PackageOpen/>商品库<i v-if="page==='catalog'" class="ws-shell-active-dot"/></a>
           <a href="#/compose" :aria-current="page==='compose'?'page':undefined"><Layers/>组合与发布稿<i v-if="page==='compose'" class="ws-shell-active-dot"/></a>
-          <a class="nav-child" href="#/drafts" :aria-current="page==='drafts'?'page':undefined"><Layers/>商品发布稿<i v-if="page==='drafts'" class="ws-shell-active-dot"/></a>
+          <a href="#/drafts" :aria-current="page==='drafts'?'page':undefined"><FileCheck2/>商品发布稿<i v-if="page==='drafts'" class="ws-shell-active-dot"/></a>
           <a href="#/inbox" :aria-current="page==='inbox'?'page':undefined"><Inbox/>任务中心<i v-if="page==='inbox'" class="ws-shell-active-dot"/></a>
           <a href="#/shops" :aria-current="page==='shops'?'page':undefined"><Store/>店铺库<i v-if="page==='shops'" class="ws-shell-active-dot"/></a>
           <a href="#/settings" :aria-current="page==='settings'?'page':undefined"><Settings2/>设置<i v-if="page==='settings'" class="ws-shell-active-dot"/></a>

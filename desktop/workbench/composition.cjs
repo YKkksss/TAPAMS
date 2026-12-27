@@ -20,7 +20,9 @@ function layout(slot,face,adjust,adjustments=[],color=''){
   if(region?.side!==face.side)return null
   const base=region?.placement||region
   if(!box(base))return null
-   const override=adjustments.find(item=>item&&(item.region_index==null||item.region_index===regionIndex)&&item.slot_key===slot.slot_key&&item.side===face.side&&(!item.color_code||item.color_code===color)&&box(item.placement))
+   // 新建组合时会把模板默认区域同步到编辑器，但默认值不能屏蔽整体微调。
+   // 只有用户明确改过的区域（或历史稿件中没有 source 标记的区域）才算逐区覆盖。
+   const override=adjustments.find(item=>item&&(item.source!=='default')&&(item.region_index==null||item.region_index===regionIndex)&&item.slot_key===slot.slot_key&&item.side===face.side&&(!item.color_code||item.color_code===color)&&box(item.placement))
    const from=override?.placement||(adjust.original&&box(face.placement)?face.placement:base)
    const size=override?1:adjust.scale/100
   const width=clamp(from.width*size,.01,1),height=clamp(from.height*size,.01,1)
@@ -55,9 +57,11 @@ function plan(template,design,colors,adjust,adjustments=[]){
  }
  for(const color of colors)for(const face of design.faces){
  if(images.some(i=>i.kind==='sku'&&i.color===color&&i.face.side===face.side))continue
- const match=images.find(i=>i.color===color&&i.face.side===face.side)
+ // 没有指定颜色的主图/通用模板图可以复用同面可印区，不能因为缺少某个颜色的 SKU 图就误报覆盖缺失。
+ const match=images.find(i=>i.color===color&&i.face.side===face.side)||
+  images.find(i=>!i.color&&i.face.side===face.side)
   if(!match){const error=Error('coverage');error.missing=[`${color} / ${face.side}`];throw error}
- images.push({...match,kind:'sku',transform:{...match.transform,fallback:true},transforms:match.transforms.map(transform=>({...transform,fallback:true}))})
+ images.push({...match,kind:'sku',color,transform:{...match.transform,fallback:true},transforms:match.transforms.map(transform=>({...transform,fallback:true}))})
  }
  for(const kind of ['main','detail'])if(!images.some(i=>i.kind===kind)){
  for(const face of design.faces){

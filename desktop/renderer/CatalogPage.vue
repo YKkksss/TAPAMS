@@ -1808,10 +1808,10 @@ async function saveTemplate(mode: 'save' | 'save_as_new'): Promise<void> {
     templateErrors.value = []
     canReloadTemplate.value = false
     templateMessage.value = result.action === 'created'
-      ? `已保存模板套系 ${result.template.set_key} · v${result.template.version_no}`
+      ? `已保存模板套系 ${result.template.set_key}`
       : result.action === 'create_version'
-        ? `已另存新版本 v${result.template.version_no}`
-        : `已保存修改（版本 v${result.template.version_no}，行版本 ${result.template.row_version}）`
+        ? '已保存为新的模板配置，当前页面已切换到最新配置'
+        : '已保存模板修改，当前页面已更新为最新配置'
   } catch (error) {
     const detail = error instanceof Error && error.message ? error.message : '未知错误'
     templateErrors.value = [{field: 'template', code: 'SAVE_EXCEPTION', message: `保存模板时发生异常：${detail}`}]
@@ -1856,7 +1856,7 @@ async function freezeTemplate(setKey: string): Promise<void> {
   }
   await loadRemoteTemplates(product)
   templateErrors.value = []
-  templateMessage.value = `已冻结模板套系 ${setKey} 的当前版本 v${result.template.version_no}`
+  templateMessage.value = `已冻结模板套系 ${setKey} 的当前配置`
 }
 async function unfreezeTemplate(setKey: string): Promise<void> {
   const product = productRecord.value
@@ -2119,7 +2119,7 @@ function variantDraftSummary(): string {
           <span class="item-icon"><PackageOpen/></span>
           <span class="item-copy">
             <strong>{{ item.style_code }} · {{ item.name }}</strong>
-            <small>{{item.templates.length?'可组合 · '+item.templates.length+' 个模板版本':'待配模板'}} · {{record(item.attributes.miaoshou_metadata).path||'待配类目'}}</small>
+            <small>{{item.templates.length?'可组合 · '+item.templates.length+' 个模板套系':'待配模板'}} · {{record(item.attributes.miaoshou_metadata).path||'待配类目'}}</small>
           </span>
         </button>
       </aside>
@@ -2323,7 +2323,7 @@ function variantDraftSummary(): string {
         <template v-else>
           <div class="editor-head">
             <h2><Layers/>图片与模板</h2>
-            <small v-if="productRecord">{{ productRecord.style_code }} · {{ productRecord.name }} · 本地模板{{ templateSets.length }} 套</small>
+            <small v-if="productRecord">{{ productRecord.style_code }} · {{ productRecord.name }} · {{ templateSets.length }} 套模板</small>
           </div>
           <p v-if="templateMessage" role="status" class="success"><Check/>{{ templateMessage }}</p>
           <div v-if="templateErrors.length" class="error-summary" role="alert">
@@ -2503,10 +2503,8 @@ function variantDraftSummary(): string {
                     </div>
                     <strong>{{ set.set_key }} · {{ set.latest.name }}</strong>
                     <div class="badges">
-                      <span class="badge">当前 v{{ set.latest.version_no }}</span>
                       <span v-if="set.frozen" class="badge frozen"><Snowflake/>已冻结</span>
                       <span v-else class="badge editable">可编辑</span>
-                      <span class="badge">行版本 {{ set.latest.row_version }}</span>
                     </div>
                   </div>
                   <div class="set-actions">

@@ -20,6 +20,23 @@ test('缺少配对背面或颜色时不生成残缺的发布稿',()=>{
  assert.throws(()=>plan(templates[0],designs[0],['blue'],adjust),/coverage/)
 })
 
+test('无颜色通用模板区域可覆盖未配置 SKU 图的颜色',()=>{
+ const genericMain={...slot,kind:'main',color_code:undefined,slot_key:'main-1'}
+ const items=plan({...templates[0],slots:[genericMain]},designs[0],['apricot'],adjust)
+ assert.equal(items.some(item=>item.kind==='sku'&&item.color==='apricot'),true)
+ assert.equal(items.find(item=>item.kind==='sku'&&item.color==='apricot')?.transform.fallback,true)
+})
+
+test('模板默认逐区值不覆盖整体微调，手动逐区值仍然生效',()=>{
+ const defaultAdjustment={slot_key:slot.slot_key,region_index:0,side:'front',source:'default',placement:{...front}}
+ const [withGlobal]=plan({...templates[0],slots:[slot]},designs[0],['black'],{original:false,x:10,y:-5,scale:120},[defaultAdjustment])
+ assert.ok(Math.abs(withGlobal.transforms[0].width-0.48)<1e-9)
+ assert.ok(Math.abs(withGlobal.transforms[0].x-0.6)<1e-9)
+ const [withManual]=plan({...templates[0],slots:[slot]},designs[0],['black'],adjust,[{...defaultAdjustment,source:'manual',placement:{x:0.1,y:0.2,width:0.2,height:0.2,rotation_deg:12}}])
+ assert.ok(Math.abs(withManual.transforms[0].x-0.2)<1e-9)
+ assert.equal(withManual.transforms[0].angle,12)
+})
+
 test('同一底图的同一面多个可印区合成为一张图', {timeout:10000}, async()=>{
  const second={...front,x:0.55,width:0.3}
  const multiSlot={...slot,regions:{placements:[front,second]}}

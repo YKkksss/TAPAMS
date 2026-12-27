@@ -18,7 +18,7 @@ type SizeChart={rows:{size:string;chest:string;length:string}[]}
 type Override={price?:string;stock?:number}
 type Draft={sku_covers?:Record<string,string>;chart_cover?:string;settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{slot_id:string;asset_id:string;kind:string;color_code:string;transform:{size_chart?:boolean;side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
 type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
-type RegionAdjustment={slot_key:string;region_index?:number;side:'front'|'back';color_code?:string;placement:Placement}
+type RegionAdjustment={slot_key:string;region_index?:number;side:'front'|'back';color_code?:string;placement:Placement;source?:'default'|'manual'}
 type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number};adjustments:RegionAdjustment[]}
 type Pair=Edit&{template:string;design:string;key:string;name:string;code:string}
 const props=defineProps<{profile:Profile;initial:string[]}>()
@@ -76,7 +76,7 @@ function defaultRegionAdjustments(templateID:string): RegionAdjustment[] {
    const key=`${slot.slot_key}:${side}:${region_index}:${slot.color_code||''}`
    if(seen.has(key))continue
    seen.add(key)
-   output.push({region_index,slot_key:slot.slot_key,side,...(slot.color_code?{color_code:slot.color_code}:{}),placement:{x:Number(placement.x),y:Number(placement.y),width:Number(placement.width),height:Number(placement.height),rotation_deg:Number(placement.rotation_deg)||0}})
+   output.push({region_index,slot_key:slot.slot_key,side,...(slot.color_code?{color_code:slot.color_code}:{}),source:'default',placement:{x:Number(placement.x),y:Number(placement.y),width:Number(placement.width),height:Number(placement.height),rotation_deg:Number(placement.rotation_deg)||0}})
   }
  }
  regionDefaults.set(templateID,output)
@@ -152,11 +152,25 @@ function copyRegionAdjustment(index:number, scope:'same-side'|'all'):void {
  if(!window.confirm('将覆盖另外 '+targets.length+' 个区域的位置和尺寸，继续吗？'))return
  const placement={...source.placement}
  backupRegions()
- targets.forEach(target=>{target.placement={...placement}})
+ targets.forEach(target=>{target.placement={...placement};target.source='manual'})
  notice.value=`已复制到 ${targets.length} 个${scope==='all'?'可印区':'同面可印区'}，请检查不同版型的边界。`
 }
 function regionDisplay(region:RegionAdjustment):string {
- return `${region.slot_key} · 区域 ${(region.region_index??0)+1} · ${region.side==='front'?'正面':'背面'}${region.color_code?` · ${region.color_code}`:''}`
+ const slotLabel=/^main/i.test(region.slot_key)?'主图':/^sku/i.test(region.slot_key)?'SKU图':/^detail/i.test(region.slot_key)?'详情图':region.slot_key
+ return `${slotLabel} · 区域 ${(region.region_index??0)+1} · ${region.side==='front'?'正面':'背面'}${region.color_code?` · ${colorLabel(region.color_code)}`:''}`
+}
+function colorLabel(code:string):string {
+ return shades.value.find(([value])=>value===code)?.[1]||code
+}
+function templateSummary(template:Template):string {
+ const mainCount=template.slots.filter(slot=>slot.kind==='main').length
+ const skuColors=new Set(template.slots.filter(slot=>slot.kind==='sku'&&slot.color_code).map(slot=>slot.color_code))
+ const sides=new Set(template.slots.flatMap(slot=>{
+  const raw=Array.isArray(slot.regions)?slot.regions:slot.regions?.placements||[]
+  return raw.map(region=>region?.side==='back'?'背面':'正面')
+ }))
+ const sideText=sides.size?[...sides].join(' / '):'未设置可印区'
+ return `${mainCount} 张主图 · SKU ${skuColors.size} 色 · ${sideText}`
 }
 async function api<T>(op:string,params:object={}){
  const r=await window.pod.source<T>('composition',JSON.parse(JSON.stringify({op,...params})))
@@ -671,7 +685,7 @@ async function revise(d:Draft){
  <div class="tiles print-tiles"><label v-for="p in prints" :key="p.version_id"><AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/><span><input type="checkbox" :value="p.version_id" v-model="art"><b>{{p.print_code}}</b><em>{{printOriginLabels[p.origin]||'其他来源'}}</em></span></label></div></section>
  <section class="selection-section"><div class="section-heading"><div><b>模板套系</b><small>选择承载印花的商品图片模板</small></div><button @click="sets=sets.length?[]:templates.map(t=>t.template_version_id)">{{sets.length?'清空':'全选'}}</button></div>
  <p v-if="!templates.length&&!busy">暂无匹配模板</p>
- <div class="tiles template-tiles"><label v-for="t in templates" :key="t.template_version_id"><AssetPreview v-if="t.slots[0]" :id="t.slots[0].base_asset_id" alt="光版"/><span><input type="checkbox" v-model="sets" :value="t.template_version_id">{{t.name}} v{{t.version_no}}</span></label></div></section>
+  <div class="tiles template-tiles"><label v-for="t in templates" :key="t.template_version_id"><AssetPreview v-if="t.slots[0]" :id="t.slots[0].base_asset_id" alt="光版"/><span><input type="checkbox" v-model="sets" :value="t.template_version_id"><b>{{t.name}}</b><small>{{templateSummary(t)}}</small></span></label></div></section>
  <section class="selection-section combinations-section"><div class="section-heading"><div><b>发布组合</b><small>勾选需要生成的印花 × 模板组合</small></div><strong class="selection-count">{{included.length}} / {{pairs.length}}</strong><button @click="omit=omit.length?[]:pairs.map(p=>p.key)">{{omit.length?'全选':'清空'}}</button></div>
  <div class="list"><div class="combination-row" v-for="p in pairs" :key="p.key"><input type="checkbox" :checked="!omit.includes(p.key)" :aria-label="'选择 '+p.code+' '+p.name" @change="omit=omit.includes(p.key)?omit.filter(k=>k!==p.key):[...omit,p.key]"><button :aria-pressed="item?.key===p.key" @click="focus=p.key"><span>{{p.code}}</span><i>×</i><span>{{p.name}}</span></button></div></div>
  <p v-if="included.length>100" class="limit-note">单批最多 100 份</p>
@@ -679,22 +693,22 @@ async function revise(d:Draft){
  <button class="primary generate-button" :disabled="busy||!included.length||!variants.length||included.length>100||!!composeWarning" @click="submit(false)">生成 {{included.length}} 份发布稿</button></section>
  </div>
  <div v-if="item&&edit" class="editor">
- <div class="bar"><b>{{item.code}} · {{item.name}}</b><select v-model="color"><option v-for="c in colors" :key="c">{{c}}</option></select><select v-model="side"><option v-for="s in sides" :key="s" :value="s">{{s==='front'?'正面':'背面'}}</option></select></div>
+ <div class="bar"><b>{{item.code}} · {{item.name}}</b><select v-model="color"><option v-for="c in colors" :key="c" :value="c">{{colorLabel(c)}}</option></select><select v-model="side"><option v-for="s in sides" :key="s" :value="s">{{s==='front'?'正面':'背面'}}</option></select></div>
  <div class="preview"><img v-if="preview" :src="preview.url" alt="贴图效果"><Image v-else :size="32"/></div>
  <small v-if="preview">{{preview.original?'原印花位置':'模板区域'}} · 共 {{preview.count}} 张{{preview.fallback?' · 部分图位复用光版':''}}</small>
  <div class="bar"><label><input type="checkbox" v-model="edit.adjust.original">沿用原图位置</label><button title="重置" @click="edit.adjust={original:true,x:0,y:0,scale:100}"><RotateCcw :size="16"/></button><button :disabled="busy||!colors.length" @click="submit(true)">预览合成</button></div>
  <label>水平 {{edit.adjust.x}}%<input type="range" min="-50" max="50" v-model.number="edit.adjust.x"></label>
  <label>垂直 {{edit.adjust.y}}%<input type="range" min="-50" max="50" v-model.number="edit.adjust.y"></label>
  <label>大小 {{edit.adjust.scale}}%<input type="range" min="10" max="200" v-model.number="edit.adjust.scale"></label>
-  <section v-if="edit.adjustments.length" class="region-adjustments" aria-label="逐区微调">
-   <button v-if="oldRegions?.key===item.key" type="button" @click="undoRegions"><RotateCcw :size="14"/>撤销区域修改</button>
-   <div class="line"><b>逐区微调</b><button type="button" class="link-button" @click="resetRegionAdjustments"><RotateCcw :size="14"/>恢复模板默认</button></div>
+  <details v-if="edit.adjustments.length" class="region-adjustments">
+   <summary><b>逐区微调</b><small>高级设置 · {{edit.adjustments.length}} 个可印区</small></summary>
+   <div class="line"><span v-if="oldRegions?.key===item.key"><button type="button" class="link-button" @click="undoRegions"><RotateCcw :size="14"/>撤销区域修改</button></span><button type="button" class="link-button" @click="resetRegionAdjustments"><RotateCcw :size="14"/>恢复模板默认</button></div>
    <small>只影响选中的槽位、面别和颜色，不会改动商品模板源文件。</small>
     <div v-for="(region, regionIndex) in edit.adjustments" :key="`${region.slot_key}-${region.side}-${region.region_index}-${region.color_code||''}`" class="region-adjustment">
     <div class="region-adjustment-head"><strong>{{regionDisplay(region)}}</strong><div class="region-adjustment-actions"><button type="button" class="link-button" title="复制到同一面别的区域" @click="copyRegionAdjustment(regionIndex,'same-side')">复制同面</button><button type="button" class="link-button" title="复制到当前模板全部区域" @click="copyRegionAdjustment(regionIndex,'all')">复制全部</button></div></div>
-    <div class="region-number-grid"><label>X<input v-model.number="region.placement.x" type="number" min="0" max="1" step="0.01"></label><label>Y<input v-model.number="region.placement.y" type="number" min="0" max="1" step="0.01"></label><label>宽<input v-model.number="region.placement.width" type="number" min="0.01" max="1" step="0.01"></label><label>高<input v-model.number="region.placement.height" type="number" min="0.01" max="1" step="0.01"></label><label>旋转<input v-model.number="region.placement.rotation_deg" type="number" min="-180" max="180" step="1"></label></div>
+    <div class="region-number-grid"><label>X<input v-model.number="region.placement.x" type="number" min="0" max="1" step="0.01" @input="region.source='manual'"></label><label>Y<input v-model.number="region.placement.y" type="number" min="0" max="1" step="0.01" @input="region.source='manual'"></label><label>宽<input v-model.number="region.placement.width" type="number" min="0.01" max="1" step="0.01" @input="region.source='manual'"></label><label>高<input v-model.number="region.placement.height" type="number" min="0.01" max="1" step="0.01" @input="region.source='manual'"></label><label>旋转<input v-model.number="region.placement.rotation_deg" type="number" min="-180" max="180" step="1" @input="region.source='manual'"></label></div>
    </div>
-  </section>
+  </details>
  <label>泰语标题<input maxlength="255" v-model="edit.title" @input="changedTitles.add(item.key)"></label>
  <div class="bar"><button :disabled="!!generating||busy" @click="suggestTitle">{{generating===item.key?'生成中…':candidates[item.key]?'重新生成':'AI 生成标题'}}</button><small>{{Array.from(edit.title).length}} / 255</small></div>
  <button v-for="title in candidates[item.key]" :key="title" :aria-pressed="edit.title===title" @click="edit.title=title">{{title}}</button>
@@ -837,12 +851,12 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
  .selection-section .tiles{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:10px;max-height:236px;padding:1px;scrollbar-width:thin}
  .selection-section .tiles label,.selection-section .tiles>div{gap:5px;padding:5px;border:1px solid transparent;border-radius:7px;background:var(--cockpit-bg);transition:border-color .15s,background .15s}
  .selection-section .tiles label:hover,.selection-section .tiles>div:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}.selection-section .tiles label:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-bg))}
- .selection-section .tiles .asset-preview{border-radius:4px;background:#fff}.selection-section .tiles label>span:last-child,.selection-section .tiles>div{font-size:11px}.selection-section .tiles label>span:last-child{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selection-section .tiles label>span:last-child em{font-style:normal;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selection-section .tiles input{flex:none;margin:0}
+ .selection-section .tiles .asset-preview{border-radius:4px;background:#fff}.selection-section .tiles label>span:last-child,.selection-section .tiles>div{font-size:11px}.selection-section .tiles label>span:last-child{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selection-section .tiles label>span:last-child em{font-style:normal;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selection-section .tiles input{flex:none;margin:0}.template-tiles label>span:last-child{display:grid;gap:3px;white-space:normal}.template-tiles label>span:last-child small{font-size:10px;line-height:1.35;white-space:normal}
  .combinations-section{background:var(--cockpit-bg)}.combinations-section .list{display:grid;gap:5px;max-height:190px;padding-right:2px}.combination-row{display:grid;grid-template-columns:18px minmax(0,1fr);align-items:center;gap:7px}.combination-row>input{margin:0}.combination-row>button{display:flex;align-items:center;gap:8px;min-width:0;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);text-align:left;font-size:12px}.combination-row>button:hover,.combination-row>button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.combination-row>button i{color:var(--muted);font-style:normal}.limit-note{margin:8px 0;color:#d98c62;font-size:11px}.generate-button{width:100%;margin-top:10px;padding:10px 12px}
 .editor{border-left:1px solid var(--line);padding-left:20px;min-width:0}
 .editor>label{margin:12px 0}
 .editor input:not([type=checkbox]),textarea{flex:1}
- .region-adjustments{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:12px 0;margin:14px 0}.region-adjustments .line{display:flex;align-items:center;justify-content:space-between;gap:10px}.region-adjustment{display:grid;gap:8px;border-top:1px solid var(--line);padding:10px 0}.region-adjustment:first-of-type{margin-top:8px}.region-adjustment-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.region-adjustment-actions{display:flex;gap:8px;flex-wrap:wrap}.region-number-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.region-number-grid label{display:grid;gap:4px;color:var(--muted);font-size:11px}.region-number-grid input{width:100%;padding:6px;font-size:12px}.link-button{display:inline-flex;align-items:center;gap:4px}
+ .region-adjustments{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:0;margin:14px 0}.region-adjustments>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0}.region-adjustments .line{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 2px}.region-adjustments>small{display:block;padding:8px 2px}.region-adjustment{display:grid;gap:8px;border-top:1px solid var(--line);padding:10px 2px}.region-adjustment:first-of-type{margin-top:8px}.region-adjustment-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.region-adjustment-actions{display:flex;gap:8px;flex-wrap:wrap}.region-number-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.region-number-grid label{display:grid;gap:4px;color:var(--muted);font-size:11px}.region-number-grid input{width:100%;padding:6px;font-size:12px}.link-button{display:inline-flex;align-items:center;gap:4px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(116px,1fr));gap:12px;overflow:auto;max-height:310px}
 .tiles label,.tiles>div{align-content:start;display:grid;gap:6px;cursor:pointer}
 .tiles label:has(:checked){color:var(--accent)}

@@ -556,20 +556,20 @@ func (s *Service) ListTemplates(ctx context.Context, sc *identity.Scope, styleID
 	}
 	out := make([]Template, 0, len(sets))
 	for _, set := range sets {
-		versions, e := sc.Queries().CatalogListTemplateVersions(ctx, set.OrgID, set.ID)
+		// 组合页只需要当前生效的模板配置。历史版本仍保留在数据库中，供已生成发布稿追溯，
+		// 但不能继续作为可选模板返回，否则同一套系会被平铺成多个版本并可能误选旧快照。
+		version, e := sc.Queries().CatalogGetLatestTemplateVersion(ctx, set.OrgID, set.ID)
 		if errors.Is(e, pgx.ErrNoRows) {
 			continue
 		}
 		if e != nil {
 			return nil, e
 		}
-		for _, version := range versions {
-			item, e := templateOutputVersion(ctx, sc.Queries(), set, version)
-			if e != nil {
-				return nil, e
-			}
-			out = append(out, item)
+		item, e := templateOutputVersion(ctx, sc.Queries(), set, version)
+		if e != nil {
+			return nil, e
 		}
+		out = append(out, item)
 	}
 	return out, nil
 }

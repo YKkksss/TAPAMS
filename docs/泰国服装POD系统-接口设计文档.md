@@ -776,7 +776,7 @@ P03 按页重新验证会话并过滤待领取通知。历史无法重放时流�
 | 路径 | 参数 | 妙手文档编号 / 数据 |
 | --- | --- | --- |
 | category-tree | site | 446814588 / cateTree |
-| category-metadata | site、cid、shop_ids | 446814589 / categoryMetadata（含销售属性、商品属性及类目规则） |
+| category-metadata | site、cid，选填 shop_ids | 446814589 / categoryMetadata。商品库省略店铺，读取站点的通用销售属性、商品属性及类目规则；发布稿按目标店铺另行查询和校验。显式传空列表无效，站点快照不能替代店铺核验。 |
 | tk/warehouses | shop_ids | 446814590 / shopWarehouseList |
 | tk/brands | shop_id、可选 brand_name 和 next_page_token | 497001483 / brandList，仅授权通过的品牌供选择 |
 | tk/manufacturers | shop_id | 449869292 / manufacturerList |

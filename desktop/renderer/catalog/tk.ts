@@ -106,7 +106,7 @@ export function sampleVariants(item:Data){
     attrs.some(a=>!a.name||!a.values.length||a.values.some(v=>!v.name||!/^[a-zA-Z0-9]{1,32}$/.test(v.id))))return
   return {sample_shop:String(item.shopId),sample_cid:String(item.cid),sample_keys:keys,sample_axes:attrs}
 }
-export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attribute[],choices:Choices,sampleKeys:string[]=[]){
+export function buildProductAttributes(products:Attribute[],choices:Choices){
   const required=requiredAttributes(products,choices)
   const productAttributes=products.map(a=>{
     const selected=choices.product[a.attrId]||[]
@@ -119,6 +119,10 @@ export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attrib
     const a=products.find(v=>v.attrId===id)
     throw Error(a?'请补齐必填属性：'+label(a):'妙手未返回关联必填属性，请刷新类目')
   }
+  return productAttributes
+}
+export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attribute[],choices:Choices,sampleKeys:string[]=[]){
+  const productAttributes=buildProductAttributes(products,choices)
   if(choices.color.attr===choices.size.attr) throw Error('颜色和尺码必须对应不同的销售属性')
   const skuImageColorByValue:Record<string,string>={}
   const skuPropertyList=axes.map(axis=>{

@@ -109,6 +109,10 @@ func parseTKQuery(kind string, args url.Values) (tkQuery, error) {
 				return q, bad
 			}
 			q.cid = cid
+			// 商品库按站点获取通用规则；显式传入的店铺列表仍须完整校验。
+			if !args.Has("shop_ids") {
+				return q, nil
+			}
 		}
 		if kind == "brands" {
 			q.name = strings.TrimSpace(args.Get("brand_name"))

@@ -293,10 +293,14 @@ func (c Client) GetCommonCollectBoxDetail(ctx context.Context, detailID string) 
 // GetCategoryMetadata 只读取妙手 TK 类目元数据，返回真实的销售属性、商品属性和类目必填规则。
 func (c Client) GetCategoryMetadata(ctx context.Context, site string, cid int64, shopIDs []int64) (json.RawMessage, error) {
 	site = strings.TrimSpace(site)
-	if site == "" || cid <= 0 || len(shopIDs) == 0 || len(shopIDs) > 100 || strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" {
+	if site == "" || cid <= 0 || len(shopIDs) > 100 || strings.TrimSpace(c.AppKey) == "" || strings.TrimSpace(c.AppSecret) == "" {
 		return nil, ErrUnavailable
 	}
-	return c.readRaw(ctx, categoryMetadataPath, map[string]interface{}{"site": site, "cid": cid, "shopIds": shopIDs}, "妙手类目属性响应无效")
+	params := map[string]interface{}{"site": site, "cid": cid}
+	if len(shopIDs) > 0 {
+		params["shopIds"] = shopIDs
+	}
+	return c.readRaw(ctx, categoryMetadataPath, params, "妙手类目属性响应无效")
 }
 
 // GetCategoryTreeBySite 只读取妙手 TK 指定站点的类目树，用于选择真实末级 CID。

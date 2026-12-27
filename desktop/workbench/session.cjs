@@ -561,9 +561,9 @@ function createSession({origin, version, store, accountStore, deviceKey = random
     };
     if (action === 'miaoshouCategoryMetadata') {
       if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');
-      check(typeof input?.site === 'string' && input.site.trim().toUpperCase() === 'TH' && Number.isSafeInteger(input.cid) && input.cid > 0 && Array.isArray(input.shop_ids) && input.shop_ids.length > 0 && input.shop_ids.length <= 100);
+      check(typeof input?.site === 'string' && input.site.trim().toUpperCase() === 'TH' && Number.isSafeInteger(input.cid) && input.cid > 0 && Array.isArray(input.shop_ids) && input.shop_ids.length <= 100);
       const ids = input.shop_ids.map(id => { check(tkID(id)); return id; });
-      return await dictionary('category-metadata?site=' + encodeURIComponent(input.site.trim()) + '&cid=' + input.cid + '&shop_ids=' + ids.join(','));
+      return await dictionary('category-metadata?site=TH&cid=' + input.cid + (ids.length ? '&shop_ids=' + ids.join(',') : ''));
     }
     if (action === 'miaoshouCategoryTree') {
       if (!current.user.permissions.includes('listCatalog')) throw new Failure('denied');

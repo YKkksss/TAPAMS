@@ -40,7 +40,7 @@ try{
     const success=data=>({ok:true,value:{source:'remote',data,fetched_at:new Date().toISOString()}})
     const shops=['1','2'].map(id=>({id,name:'店铺'+id,enabled:true,external_shop_id:id,site:'TH',provider:'miaoshou',platform:'tiktok',auth_state:'active'}))
     window.pod={
-      shops:async()=>({ok:true,value:shops}),
+      shops:async()=>{window.shopReads++;return {ok:true,value:shops}},
       miaoshouCategoryMetadata:async({shop_ids,cid})=>{
         window.requests.push(cid)
         const status=window.mode
@@ -49,7 +49,7 @@ try{
         const name='属性'+shop_ids.join('')
         return success({categoryMetadata:{categorySaleAttrList:[],categoryProductAttrList:[{attrId:'1',name,valueIdAndRequiredCertificationIdsMap:{1:['C']},values:Array.from({length:88},(_,i)=>({id:String(i+1),name:'长选项'.repeat(35)+i}))}]}})
       },
-      miaoshouTkWarehouses:async()=>success({shopWarehouseList:[]}),
+      miaoshouTkWarehouses:async()=>{window.shopReads++;return success({shopWarehouseList:[]})},
       miaoshouTkBrands:async({next_page_token})=>success({brandList:[],nextPageToken:'T'})
     }
     window.openCatalog=async()=>{
@@ -70,8 +70,15 @@ try{
       window.vueApp=createApp(Catalog,{profile:{username:'test',permissions:['listCatalog','manageCatalog'],runtime:{}}})
       window.vueApp.mount('#app')
     }
-    window.vueApp=createApp(TK,{draft:reactive({category_id:'pending',variants:[],attributes:{},logistics:{}}),categories})
-    window.vueApp.mount('#app')
+    window.shopReads=0
+    window.mountConfig=revision=>{
+      window.vueApp?.unmount()
+      window.requests=[]
+      const draft=reactive({category_id:'pending',variants:[],attributes:{},logistics:{},price:'88',weight_g:180})
+      window.vueApp=createApp(TK,{draft,categories,revision,onSave:()=>window.savedConfig=JSON.parse(JSON.stringify(draft))})
+      window.vueApp.mount('#app')
+    }
+    window.mountConfig(false)
    `})
    return url.startsWith(origin)?route.continue():route.abort()
  })
@@ -80,11 +87,25 @@ try{
  await page.addStyleTag({path:'renderer/style.css'})
  await page.evaluate(()=>document.documentElement.classList.add('workspace-shell-enabled'))
  await page.setViewportSize({width:1350,height:850})
- await page.getByLabel('店铺1').check()
  const trigger=page.getByRole('button',{name:'商品类目',exact:true})
  const menu=page.getByRole('dialog',{name:'选择商品类目'})
  const option=name=>menu.getByRole('button',{name,exact:true})
  const search=menu.getByLabel('搜索类目')
+ assert.equal(await page.getByText(/适用店铺|请选择店铺/).count(),0)
+ await trigger.click()
+ await search.fill('男童T恤')
+ await search.press('Enter')
+ const common=page.getByLabel('属性',{exact:true})
+ await common.selectOption('2')
+ await page.getByText('保存发布配置').click()
+ const saved=await page.evaluate(()=>window.savedConfig)
+ assert.equal(saved.category_id,'20')
+ assert.deepEqual(saved.attributes.miaoshou_metadata.shop_ids,[])
+ assert.equal(saved.attributes.miaoshou.productAttributes[0].attributeValues[0].valueId,'2')
+ assert.equal(saved.attributes.miaoshou.collectBoxDetailShopList,undefined)
+ assert.equal(await page.evaluate(()=>window.shopReads),0)
+ await page.evaluate(()=>window.mountConfig(true))
+ await page.getByLabel('店铺1').check()
  await trigger.click()
  assert.equal(await menu.getByRole('group').count(),1)
  assert.equal(await option('男童 T 恤').count(),0)
@@ -167,7 +188,7 @@ try{
   await page.evaluate(mode=>window.mode=mode,mode)
   await page.getByText('刷新妙手资料').click()
   await page.getByText(mode,{exact:false}).first().waitFor()
-  assert.ok(await page.getByText('保存发布配置').isDisabled())
+  assert.ok(await page.getByText('应用到本稿').isDisabled())
  }
  await page.setViewportSize({width:1350,height:850})
  await page.evaluate(()=>window.openCatalog())

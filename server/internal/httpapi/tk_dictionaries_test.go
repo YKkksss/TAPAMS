@@ -33,6 +33,7 @@ func (m memoryTK) save(_ context.Context, key string, value []byte, _ time.Durat
 func TestTKResolve(t *testing.T) {
 	for _, tc := range []struct{ kind, query, path, field, body string }{
 		{"category-tree", "site=TH", "get_category_tree_by_site", `"cateTree":{"1":{"cid":1}}`, `{"site":"TH"}`},
+		{"category-metadata", "site=TH&cid=1", "get_category_metadata", `"categoryMetadata":{"categorySaleAttrList":[]}`, `{"cid":1,"site":"TH"}`},
 		{"category-metadata", "site=TH&cid=1&shop_ids=2,1,2", "get_category_metadata", `"categoryMetadata":{"categorySaleAttrList":[]}`, `{"cid":1,"shopIds":[1,2],"site":"TH"}`},
 		{"brands", "shop_id=1&brand_name=ABC&next_page_token=x", "get_brand_list", `"brandList":[]`, `{"brandName":"ABC","nextPageToken":"x","shopId":1}`},
 		{"warehouses", "shop_ids=1", "get_shop_warehouse_list", `"shopWarehouseList":[]`, `{"shopIds":[1]}`},
@@ -89,7 +90,7 @@ func TestTKResolve(t *testing.T) {
 	}
 }
 func TestTKScope(t *testing.T) {
-	for kind, s := range map[string]string{"category-tree": "site=US", "category-metadata": "site=TH&cid=1", "warehouses": "shop_ids=0", "brands": "shop_id=2,3", "price-templates": "page_size=21", "manufacturers": "shop_id=1&refresh=x"} {
+	for kind, s := range map[string]string{"category-tree": "site=US", "category-metadata": "site=TH&cid=1&shop_ids=", "warehouses": "shop_ids=0", "brands": "shop_id=2,3", "price-templates": "page_size=21", "manufacturers": "shop_id=1&refresh=x"} {
 		args, _ := url.ParseQuery(s)
 		if _, e := parseTKQuery(kind, args); e == nil {
 			t.Fatal(kind)

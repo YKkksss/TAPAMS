@@ -159,6 +159,18 @@ const unmatched=computed(()=>axes.flatMap(axis=>{
  const mapping=choices.value[axis]
  return variantOptions(d,axis).filter(v=>!mapping.values[v.code])
 }))
+function saleValues(axis:Axis){
+  return sales.value.find(a=>a.attrId===choices.value[axis].attr)?.values||[]
+}
+function saleValueUsed(axis:Axis,code:string,id:string){
+  return Object.entries(choices.value[axis].values).some(([other,value])=>other!==code&&value===id)
+}
+function setSaleMapping(axis:Axis,code:string,id:string){
+  markChanged()
+  if(id)choices.value[axis].values[code]=id
+  else delete choices.value[axis].values[code]
+  message.value=''
+}
 // 兼容旧草稿的单个字符串；自定义文本与官方值编号始终分开。
 const custom=ref<Record<string,string[]>>(Object.fromEntries(Object.entries(record(saved.custom)).map(([key,value])=>
   [key,(Array.isArray(value)?value:[value]).filter((v):v is string=>typeof v==='string'&&!!v.trim())]
@@ -466,7 +478,17 @@ function save(){
           </label>
           <label v-for="v in variantOptions(d,axis)" :key="v.code" class="pair">
             <span>{{v.name}}</span>
-            <span class="pair-value">沿用商品库</span>
+            <div class="pair-control">
+              <select :value="choices[axis].values[v.code]||''" :disabled="loading||!choices[axis].attr||!saleValues(axis).length"
+                :aria-label="(axis==='color'?'颜色':'尺码')+' '+v.name+' 的妙手官方值'"
+                @change="setSaleMapping(axis,v.code,($event.target as HTMLSelectElement).value)">
+                <option value="">请选择妙手官方值</option>
+                <option v-for="option in saleValues(axis)" :key="option.id" :value="option.id" :disabled="saleValueUsed(axis,v.code,option.id)">
+                  {{option.name}}{{option.valueNameAlias&&option.valueNameAlias!==option.name?' · '+option.valueNameAlias:''}}
+                </option>
+              </select>
+              <small v-if="choices[axis].values[v.code]" class="mapping-id">官方 ID：{{choices[axis].values[v.code]}}</small>
+            </div>
           </label>
         </div>
       </div>
@@ -566,9 +588,10 @@ section{display:grid;gap:15px;padding:18px;border:1px solid var(--line);border-r
 label,.tk-field,.axis{display:grid;align-content:start;gap:7px;min-width:0;overflow-wrap:anywhere}
 .axis{gap:10px}
 .pair{grid-template-columns:minmax(66px,1fr) 2fr;align-items:center}
+.pair-control{display:grid;gap:4px;min-width:0}
 .mapping-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
 .mapping-toolbar button{min-height:32px;padding:5px 10px!important}
-.pair-value{min-height:36px;display:flex;align-items:center;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--muted)}
+.mapping-id{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tk :is(input:not([type=checkbox]),select,button,summary):not(:where(.picker *, .attr-field *, .draft-block *)){border:1px solid var(--line);border-radius:6px;min-height:36px;background:var(--cockpit-input);font:inherit;color:var(--cockpit-text);padding:7px 10px;min-width:0;transition:border-color .14s,background-color .14s}
 .tk input:not([type=checkbox]),.tk select{width:100%;text-overflow:ellipsis}
 .tk :is(input,select,button,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}

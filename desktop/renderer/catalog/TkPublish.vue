@@ -29,6 +29,8 @@ const selected=computed(()=>shops.value.filter(s=>ids.value.includes(s.external_
 const form=reactive({
   stock:Number(saved.stock??0),cod:flag(saved.cod??old.isCodOpen)
 })
+// 妙手当前接口只支持平台默认配送，保留常量以便商品库和发布稿使用同一配置。
+const deliveryOptionSetType='default'
 const blank=():Choices=>({color:{attr:'',values:{}},size:{attr:'',values:{}},product:{}})
 const choices=ref<Choices>(saved.version===2?JSON.parse(JSON.stringify(saved.choices)):blank())
 type VariantSource=NonNullable<ReturnType<typeof sampleVariants>>
@@ -381,7 +383,7 @@ function save(){
     const excluded=Array.isArray(d.attributes.excluded_variants)?d.attributes.excluded_variants:[]
     if(!productOnly)buildSKUMap(d.variants.filter(v=>!excluded.includes(v.color_code+'+'+v.size_code)).map(v=>({...v,sku:v.color_code+'+'+v.size_code})),choices.value,wh,form.stock,Number(d.price),d.weight_g/1000,variants.value?.sample_keys)
     const config:Data={...attrs,cid:cid.value,packageLength:d.logistics.packageLength,packageWidth:d.logistics.packageWidth,packageHeight:d.logistics.packageHeight,
-      ...(props.revision?{editModel:'shop',collectBoxDetailShopList:shopList,deliveryOptionSetType:'default'}:{})}
+      deliveryOptionSetType,...(props.revision?{editModel:'shop',collectBoxDetailShopList:shopList}:{})}
     delete config.skuMap
     delete config.brandId
     delete config.isCodOpen
@@ -390,7 +392,7 @@ function save(){
     d.attributes.miaoshou=config
     undoSample.value=undefined
     delete d.attributes.pending_tk
-    d.attributes.miaoshou_metadata={...variants.value,version:2,source:'miaoshou',site:'TH',cid:cid.value,path:category.value.path,shop_ids:Object.keys(wh),
+    d.attributes.miaoshou_metadata={...variants.value,version:2,source:'miaoshou',site:'TH',cid:cid.value,path:category.value.path,shop_ids:Object.keys(wh),deliveryOptionSetType,
       dictionary_times:dictionaryTimes.value,choices:JSON.parse(JSON.stringify(choices.value)),stock:form.stock,warehouses:wh,fetched_at:checked.value,price_template_id:priceId.value,
       values:JSON.parse(JSON.stringify(values)),
       pricing_reference:priceId.value?appliedPrice.value:undefined,
@@ -504,6 +506,14 @@ function save(){
       <label>包装 · {{d.weight_g}} g<strong>{{d.logistics.packageLength||'–'}} × {{d.logistics.packageWidth||'–'}} × {{d.logistics.packageHeight||'–'}} cm</strong></label>
       <label v-if="codAllowed" class="check"><input type="checkbox" v-model="form.cod"/>支持货到付款</label>
     </div>
+    <fieldset class="delivery-method" aria-describedby="delivery-method-note">
+      <legend>发货方式</legend>
+      <div class="delivery-options">
+        <label class="check"><input type="radio" name="delivery-option-set-type" value="default" :checked="deliveryOptionSetType==='default'" disabled/>平台默认</label>
+        <label class="check"><input type="radio" name="delivery-option-set-type" value="seller_custom" disabled/>卖家自定义</label>
+      </div>
+      <small id="delivery-method-note">当前妙手接口仅支持平台默认，两个选项由系统固定。</small>
+    </fieldset>
     <details class="fees" @toggle="($event.target as HTMLDetailsElement).open&&!pricePage&&!priceBusy&&pricing()">
       <summary>妙手定价模板与费用参考 <ChevronDown/></summary>
       <p v-if="priceError" role="alert">{{priceError}}</p>
@@ -544,6 +554,10 @@ section{border-top:1px solid var(--line);display:grid;gap:15px;padding:20px 0;gr
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:16px}
 .two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.delivery-method{display:grid;gap:9px;margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.delivery-method legend{padding:0 4px;font-weight:600}
+.delivery-options{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+.delivery-method small{color:var(--muted)}
 label,.tk-field,.axis{display:grid;align-content:start;gap:7px;min-width:0;overflow-wrap:anywhere}
 .axis{gap:10px}
 .pair{grid-template-columns:minmax(66px,1fr) 2fr;align-items:center}

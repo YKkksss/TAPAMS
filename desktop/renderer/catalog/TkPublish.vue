@@ -322,7 +322,10 @@ function toggleShop(id:string){
   ids.value=ids.value.includes(id)?ids.value.filter(key=>key!==id):[...ids.value,id]
 }
 function prepareRevision(){
-  if(!modified.value&&(!pending.choices||!ready.value))return pending.choices?'店铺与规格尚未核对':''
+  const savedWarehouses=record(saved.warehouses)
+  const confirmedWarehouseConfig=!pending.choices&&saved.version===2&&saved.site==='TH'&&selected.value.length>0&&selected.value.every(shop=>String(savedWarehouses[shop.external_shop_id]||'').trim()!=='')
+  if(!modified.value&&!selected.value.length)return ''
+  if(!modified.value&&confirmedWarehouseConfig&&ready.value)return ''
   if(!selected.value.length||!save()){
     stageConfig()
     return message.value||'店铺与规格尚未核对'

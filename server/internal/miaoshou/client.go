@@ -41,6 +41,9 @@ const (
 
 var ErrUnavailable = errors.New("妙手店铺接口暂不可用")
 
+// 明确拒绝与临时不可用必须区分，防止字典刷新遭拒时沿用历史授权资料。
+var ErrRequestRejected = fmt.Errorf("%w: 妙手接口拒绝请求", ErrUnavailable)
+
 type Client struct {
 	AppKey, AppSecret, BaseURL string
 	HTTP                       *http.Client
@@ -543,7 +546,7 @@ func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, o
 		return fmt.Errorf("%w: 读取妙手响应失败", ErrUnavailable)
 	}
 	if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 429 {
-		return fmt.Errorf("%w: 妙手接口拒绝请求（HTTP %d，凭据或权限可能失效）", ErrUnavailable, resp.StatusCode)
+		return fmt.Errorf("%w（HTTP %d，凭据或权限可能失效）", ErrRequestRejected, resp.StatusCode)
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return fmt.Errorf("%w: 妙手接口请求频率受限（HTTP 429）", ErrUnavailable)

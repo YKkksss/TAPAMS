@@ -8,6 +8,7 @@ import ProductAttribute from './ProductAttribute.vue'
 import type {MiaoshouCategoryOption} from './category'
 import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,matchSampleColors,normalizeAttributes,ensureSalesMappings,sampleMappingsComplete} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
+import {shopSalePlan} from './tk'
 import {saleLookupKey,previousSales,reuseSales,saleAxisLabel,saleOptionLabel,needsThaiSales} from './tk'
 
 const props=defineProps<{embedded?:boolean;revision?:boolean;draft:ProductDraft;receipts?:CollectBoxItem[]; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
@@ -42,6 +43,31 @@ const source=ref<VariantSource|undefined>(Array.isArray(saved.sample_axes)&&Arra
 }:undefined)
 const variants=computed(()=>source.value?.sample_shop===ids.value[0]&&ids.value.length===1&&source.value?.sample_cid===cid.value?source.value:undefined)
 const official=ref<Attribute[]>([])
+const shopSales=ref<Data>({})
+const salesStatus=ref<Data>({})
+const otherCategories=ref<Data>({})
+const manualScope=ref('')
+const salesScope=computed(()=>[cid.value,...ids.value.slice().sort()].join('|'))
+const hasProfiles=computed(()=>inDraft&&selected.value.length>0&&manualScope.value!==salesScope.value&&
+  selected.value.some(s=>salesStatus.value[s.external_shop_id]||shopSales.value[s.external_shop_id]||otherCategories.value[s.external_shop_id]))
+const matchesByShop=computed(()=>selected.value.map(s=>{
+  const id=s.external_shop_id
+  const state=salesStatus.value[id]
+  let problem=''
+  try{
+    if(state==='invalid')throw Error('上次回读规格不一致，请重新核对样板')
+    if(otherCategories.value[id])throw Error('本店同款样板属于类目 '+otherCategories.value[id]+'，请分开核对类目')
+    if(!['100000','100007'].every(id=>official.value.some(a=>a.attrId===id)))throw Error('类目销售属性已变化')
+    shopSalePlan(shopSales.value[id],id,cid.value,d.style_code||'',d.variants)
+  }catch(e){problem=e instanceof Error?e.message:'请核对本店规格'}
+  return {id,name:s.name,problem,verified:state==='verified'}
+}))
+const firstProblem=computed(()=>matchesByShop.value.find(m=>m.problem))
+function useManualMapping(){
+  manualScope.value=salesScope.value
+  markChanged()
+  matchSales()
+}
 const sales=computed<Attribute[]>(()=>official.value.map(a=>{
   const sample=variants.value?.sample_axes.find(v=>a.attrId===v.attrId)
   return sample?{...a,values:sample.values}:a
@@ -81,7 +107,7 @@ async function loadShops(){
       // 旧稿可能使用本地店铺 UUID 或只保存一个仓库值，统一迁移到妙手外部店铺号。
       if(!warehouseIds[key]){
         const oldWarehouses=record(saved.warehouses??d.logistics.tk_warehouses)
-        const candidate=oldWarehouses[key]||oldWarehouses[s.id]||(Object.keys(oldWarehouses).length===1?Object.values(oldWarehouses)[0]:'')
+        const candidate=oldWarehouses[key]||oldWarehouses[s.id]||(ids.value.length===1&&ids.value[0]===key&&Object.keys(oldWarehouses).length===1?Object.values(oldWarehouses)[0]:'')
         if(candidate)warehouseIds[key]=String(candidate)
       }
     }
@@ -125,6 +151,7 @@ async function sync(refresh=false){
   error.value='';warning.value='';message.value='';checked.value=''
   ready.value=false;loading.value=false
   entries.value={};rules.value={};products.value=[];official.value=[]
+  shopSales.value={};salesStatus.value={};otherCategories.value={}
   if(!category.value||props.staleTree||(props.revision&&((!inDraft&&!selected.value.length)||missingShops.value.length)))return
   const keys=selected.value.map(s=>s.external_shop_id)
   const shop_ids=keys
@@ -140,7 +167,13 @@ async function sync(refresh=false){
   }
   try{
     if(!Number.isSafeInteger(Number(cid.value)))throw Error('类目编号超出安全范围')
-    const meta=record(data(await window.pod.miaoshouCategoryMetadata({site:'TH',cid:Number(cid.value),shop_ids,refresh})).categoryMetadata)
+    const snapshot=data(await window.pod.miaoshouCategoryMetadata({site:'TH',cid:Number(cid.value),shop_ids,refresh,...(inDraft&&keys.length?{style_code:d.style_code}:{})}))
+    const meta=record(snapshot.categoryMetadata)
+    shopSales.value=record(snapshot.shopSales)
+    salesStatus.value=record(snapshot.shopSalesStatus)
+    otherCategories.value=record(snapshot.shopSalesCategories)
+    // 手工确认过的单店样板优先，切换目标后只读取新店的规格。
+    if(variants.value&&!saved.shop_sales&&salesStatus.value[keys[0]]!=='invalid'&&sampleMappingsComplete(d,choices.value,variants.value.sample_keys))manualScope.value=salesScope.value
     if(!Array.isArray(meta.categorySaleAttrList)&&(props.revision||!Array.isArray(meta.categoryProductAttrList)))throw Error('未返回销售规格')
     official.value=normalizeAttributes(meta.categorySaleAttrList)
     products.value=normalizeAttributes(meta.categoryProductAttrList).filter(appliesTH)
@@ -154,7 +187,7 @@ async function sync(refresh=false){
     }
     matchSales()
     // 类目选项不足时，复用同店同款已确认的销售轴。核对期间切换店铺时丢弃旧响应。
-    if(inDraft&&lookupSales&&selected.value.length===1&&!variants.value&&unmatched.value.length&&!warning.value){
+    if(inDraft&&!hasProfiles.value&&lookupSales&&selected.value.length===1&&!variants.value&&unmatched.value.length&&!warning.value){
       const shop=selected.value[0]
       const history=await lookupSales(shop,cid.value)
       if(run!==requestVersion)return
@@ -424,7 +457,7 @@ function prepareRevision(){
   const warehouseNeedsMigration=selected.value.some(shop=>!String(savedWarehouses[shop.external_shop_id]||'').trim())
   const confirmedWarehouseConfig=!pending.choices&&saved.version===2&&saved.site==='TH'&&selected.value.length>0&&!warehouseNeedsMigration
   if(!modified.value&&!selected.value.length)return ''
-  if(!modified.value&&!reused.value&&!needsThaiSales(old)&&confirmedWarehouseConfig&&ready.value&&!sampleNeedsMigration&&!unmatched.value.length&&saved.sales_mapping_source==='miaoshou_category')return ''
+  if(!hasProfiles.value&&!saved.shop_sales&&!modified.value&&!reused.value&&!needsThaiSales(old)&&confirmedWarehouseConfig&&ready.value&&!sampleNeedsMigration&&!unmatched.value.length&&saved.sales_mapping_source==='miaoshou_category')return ''
   if(!selected.value.length||!save()){
     stageConfig()
     return message.value||'店铺与规格尚未核对'
@@ -443,7 +476,10 @@ function save(){
     if(priceId.value&&(refPrice.stock_source!==inventorySource.value||refPrice.cost!==d.logistics.originPrice||refPrice.cost_currency!==d.logistics.originCurrency||refPrice.id!==priceId.value||refPrice.amount!==String(d.price)||refPrice.currency!==d.currency||refPrice.stock!==form.stock||JSON.stringify(refPrice.shops)!==JSON.stringify([...ids.value].sort())||ids.value.some(k=>record(refPrice.warehouses)[k]!==warehouseIds[k])||(template.value&&refPrice.at!==priceAt.value)))throw Error('模板或适用范围已变化，请重新核对价格依据')
     // 站点字典不一定提供店铺实际使用的规格值，未匹配的规格在发布稿内核实。
     const productOnly=!props.revision&&(unmatched.value.length>0||!choices.value.color.attr||!choices.value.size.attr)
-    const attrs=productOnly?{productAttributes:buildProductAttributes(products.value,choices.value)}
+    const scoped=hasProfiles.value
+    if(scoped&&firstProblem.value)throw Error(firstProblem.value.name+'：'+firstProblem.value.problem)
+    if(scoped&&official.value.some(a=>flag(a.isMandatory)&&!['100000','100007'].includes(a.attrId)))throw Error('请核实其他必填销售规格')
+    const attrs=productOnly||scoped?{productAttributes:buildProductAttributes(products.value,choices.value)}
       :buildAttributes(d,sales.value,products.value,choices.value,variants.value?.sample_keys,props.revision)
     const wh:Record<string,string>={}
     const shopList=selected.value.map(s=>{
@@ -457,7 +493,13 @@ function save(){
       return {shopId:Number.isSafeInteger(Number(key))?Number(key):key,site:'TH',brandId:val.brand,manufacturerIds:maker?[val.manufacturer]:[],responsiblePersonIds:person?[val.person]:[]}
     })
     const excluded=Array.isArray(d.attributes.excluded_variants)?d.attributes.excluded_variants:[]
-    if(!productOnly)buildSKUMap(d.variants.filter(v=>!excluded.includes(v.color_code+'+'+v.size_code)).map(v=>({...v,sku:v.color_code+'+'+v.size_code})),choices.value,wh,form.stock,Number(d.price),d.weight_g/1000,variants.value?.sample_keys)
+    const rows=d.variants.filter(v=>!excluded.includes(v.color_code+'+'+v.size_code)).map(v=>({...v,sku:v.color_code+'+'+v.size_code}))
+    if(scoped){
+      for(const key of Object.keys(wh)){
+        const plan=shopSalePlan(shopSales.value[key],key,cid.value,d.style_code||'',rows)
+        buildSKUMap(rows,plan.choices,{[key]:wh[key]},form.stock,Number(d.price),d.weight_g/1000,plan.keys)
+      }
+    }else if(!productOnly)buildSKUMap(rows,choices.value,wh,form.stock,Number(d.price),d.weight_g/1000,variants.value?.sample_keys)
     const config:Data={...attrs,cid:cid.value,packageLength:d.logistics.packageLength,packageWidth:d.logistics.packageWidth,packageHeight:d.logistics.packageHeight,
       deliveryOptionSetType,...(props.revision?{editModel:'shop',collectBoxDetailShopList:shopList}:{})}
     delete config.skuMap
@@ -468,7 +510,8 @@ function save(){
     d.attributes.miaoshou=config
     undoSample.value=undefined
     delete d.attributes.pending_tk
-    d.attributes.miaoshou_metadata={...variants.value,version:2,source:'miaoshou',sales_mapping_source:'miaoshou_category',site:'TH',cid:cid.value,path:category.value.path,shop_ids:Object.keys(wh),deliveryOptionSetType,
+    const mapping=scoped?{shop_sales:Object.fromEntries(Object.keys(wh).map(key=>[key,shopSales.value[key]]))}:variants.value
+    d.attributes.miaoshou_metadata={...mapping,version:2,source:'miaoshou',sales_mapping_source:'miaoshou_category',site:'TH',cid:cid.value,path:category.value.path,shop_ids:Object.keys(wh),deliveryOptionSetType,
       dictionary_times:dictionaryTimes.value,choices:JSON.parse(JSON.stringify(choices.value)),stock:form.stock,warehouses:wh,fetched_at:checked.value,price_template_id:priceId.value,
       values:JSON.parse(JSON.stringify(values)),
       pricing_reference:priceId.value?appliedPrice.value:undefined,
@@ -527,7 +570,18 @@ function save(){
       <p v-if="certificates.length" role="alert">所选属性需要 {{certificates.length}} 项认证，暂不能确认配置。</p>
       <small v-if="!revision && unmatched.length">{{unmatched.length}} 项规格待在发布稿中按店铺核对</small>
       <details v-if="revision" open>
-      <summary>销售规格匹配 <small>{{d.variants.length}} 个 SKU · {{sampleConflict?'样板组合待核对':unmatched.length?'待匹配 '+unmatched.length+' 项':'已匹配'}}</small><ChevronDown/></summary>
+      <summary>销售规格匹配 <small>{{d.variants.length}} 个 SKU · {{hasProfiles?'已匹配 '+matchesByShop.filter(m=>!m.problem).length+' / '+selected.length+' 家店铺':sampleConflict?'样板组合待核对':unmatched.length?'待匹配 '+unmatched.length+' 项':'已匹配'}}</small><ChevronDown/></summary>
+      <template v-if="hasProfiles">
+        <div class="mapping-toolbar">
+          <small>按本店同款、同类目样板自动匹配。回读验证仅在实际创建后进行。</small>
+          <button type="button" :disabled="busy||loading" @click="refreshAll">刷新店铺资料</button>
+          <button v-if="selected.length===1" type="button" :disabled="busy||loading" @click="useManualMapping">手动匹配</button>
+        </div>
+        <div class="grid two">
+          <small v-for="m in matchesByShop" :key="m.id" :role="m.problem?'alert':'status'">{{m.name}} · {{m.problem||(m.verified?'已回读验证':'样板已匹配')}}{{m.problem?'':' · '+d.variants.length+' 个 SKU'}}</small>
+        </div>
+      </template>
+      <template v-else>
       <div class="mapping-toolbar">
         <small v-if="!sales.length" role="alert">未读取到销售属性，请核对店铺和类目后刷新妙手资料。</small>
         <small v-else-if="emptyAxes" role="status">当前类目缺少{{emptyAxes}}选项。{{selected.length===1?'用本店同类目样板匹配并保存后，同款新稿可自动沿用。':'请选择一家店铺核对采集箱样板。'}}</small>
@@ -571,6 +625,7 @@ function save(){
           </label>
         </div>
       </div>
+      </template>
       </details>
       <small v-if="sizesRequired">此类目要求提供尺码表</small>
     </section>

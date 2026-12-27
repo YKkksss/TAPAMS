@@ -174,9 +174,13 @@ func currentListingRules(ctx context.Context, cache tkCache, client miaoshou.Cli
 			Shops []string    `json:"shop_ids"`
 			CID   string      `json:"cid"`
 			Times []time.Time `json:"dictionary_times"`
+			Profiles map[string]shopSales `json:"shop_sales"`
 		} `json:"miaoshou_metadata"`
 	}
 	if cache == nil || json.Unmarshal(config, &attrs) != nil || len(attrs.Meta.Times) != 2 || !slices.Contains(attrs.Meta.Shops, shop) {
+		return false
+	}
+	if !currentShopSales(ctx, cache, org, client, shop, attrs.Meta.CID, attrs.Meta.Profiles) {
 		return false
 	}
 	for i, kind := range []string{"category-metadata", "warehouses"} {

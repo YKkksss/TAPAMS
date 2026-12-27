@@ -336,6 +336,47 @@ export function buildSKUMap(rows:DraftSKU[],choices:Choices,warehouses:Record<st
   return skuMap
 }
 
+// 工作台使用生产编码。每个目标按本店样板独立还原规格、顺序和图片索引。
+export function shopSalePlan(input:unknown,shop:string,cid:string,style:string,rows:Pick<DraftSKU,'color_code'|'size_code'>[]){
+  const p=record(input)
+  if(!shop||p.shop!==shop||!cid||p.cid!==cid||!style||p.style!==style.trim().toUpperCase()||!Array.isArray(p.keys)||!p.keys.length)
+    throw Error('缺少本店同款、同类目的规格样板')
+  const keys=p.keys.map(String)
+  const choices:Choices={color:{attr:'100000',values:{}},size:{attr:'100007',values:{}},product:{}}
+  const skuImageColorByValue:Record<string,string>={}
+  const skuPropertyList=axes.map(axis=>{
+    const color=axis==='color',dictionary=record(color?p.colors:p.sizes)
+    const mapping=choices[axis],used=new Set<string>()
+    const attrValueList=Array.from(new Set(rows.map(row=>color?row.color_code:row.size_code)),code=>{
+      const value=record(dictionary[compact(code)]),id=String(value.id||'')
+      if(!/^[a-zA-Z0-9]{1,32}$/.test(id)||typeof value.name!=='string'||!value.name||used.has(id))
+        throw Error((color?'颜色':'尺码')+'未唯一匹配：'+code)
+      mapping.values[code]=id
+      used.add(id)
+      if(color)skuImageColorByValue[id]=code
+      return {attrValueId:id,attrValue:value.name}
+    })
+    return {attrId:mapping.attr,attrName:color?'สี':'ขนาด',attrValueList}
+  })
+  const known=new Set(keys)
+  for(const row of rows){
+    const c=choices.color.values[row.color_code],s=choices.size.values[row.size_code]
+    if(c===s||known.has(';'+c+';'+s+';')===known.has(';'+s+';'+c+';'))
+      throw Error('本店规格组合缺失或重复：'+row.color_code+' / '+row.size_code)
+  }
+  return {choices,keys,skuPropertyList,skuImageColorByValue}
+}
+
+export function shopListingAttributes(attrs:Data,shop:string,style:string,rows:DraftSKU[]){
+  const meta=record(attrs.miaoshou_metadata)
+  if(!meta.shop_sales)return attrs
+  const raw=record(attrs.miaoshou),warehouse=record(meta.warehouses)[shop]
+  if(!warehouse||meta.cid!==raw.cid||meta.site!=='TH')throw Error('请核对本店类目和仓库')
+  const p=shopSalePlan(record(meta.shop_sales)[shop],shop,String(meta.cid),style,rows)
+  return {...attrs,miaoshou:{...raw,skuPropertyList:p.skuPropertyList,skuImageColorByValue:p.skuImageColorByValue},
+    miaoshou_metadata:{...meta,choices:p.choices,sample_shop:shop,sample_cid:meta.cid,sample_keys:p.keys,warehouses:{[shop]:warehouse}}}
+}
+
 export function configForDraft(attributes:Data,rows:DraftSKU[],price:number,weight:number){
   const raw=record(attributes.miaoshou)
   const saved=record(attributes.miaoshou_metadata)

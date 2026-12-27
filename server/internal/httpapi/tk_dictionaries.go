@@ -213,7 +213,7 @@ func (q tkQuery) resolve(ctx context.Context, org string, client miaoshou.Client
 		return fresh, nil
 	})
 	if callErr != nil {
-		if valid && errors.Is(callErr, miaoshou.ErrUnavailable) && ctx.Err() == nil {
+		if valid && errors.Is(callErr, miaoshou.ErrUnavailable) && !errors.Is(callErr, miaoshou.ErrRequestRejected) && ctx.Err() == nil {
 			cached.Source = "fallback"
 			return cached, nil
 		}
@@ -253,6 +253,9 @@ func registerTKDictionaries(r *gin.Engine, auth *identity.Service, cache tkCache
 					return e
 				}
 				reply, e = query.resolve(ctx, sc.OrganizationID().String(), client, cache)
+				if e == nil && c.Query("snapshot") == "1" {
+					return attachShopSales(ctx, cache, sc.OrganizationID().String(), client, query, c.Query("style_code"), &reply)
+				}
 				return e
 			})
 			if errors.Is(err, errTKStorage) {

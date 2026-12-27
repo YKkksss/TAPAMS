@@ -13,6 +13,9 @@ func writeAccepted(result, code string) bool {
 	return strings.EqualFold(result, "success") && (strings.EqualFold(code, "success") || code == "0" || code == "")
 }
 
+// 仅针对已确认同店同稿的组合键差异，网络、库存、金额错误不能作为规格失效依据。
+var ErrReceiptSaleKey = errors.New("回读 SKU 规格组合有差异")
+
 type CollectReceipt struct {
 	DetailID int64
 	ShopID   int64
@@ -52,7 +55,10 @@ func (c Client) VerifyCollectReceipt(ctx context.Context, expected CollectReceip
 		key := strconv.FormatInt(expected.ShopID, 10)
 		for k, v := range want.SKUMap {
 			actual, ok := item.SKUMap[k]
-			if !ok || v.ItemNum != actual.ItemNum || v.Stock != actual.Stock || v.Price != actual.Price || v.OriginPrice != actual.OriginPrice || v.PriceIncludeVAT != actual.PriceIncludeVAT {
+			if !ok {
+				return empty, ErrReceiptSaleKey
+			}
+			if v.ItemNum != actual.ItemNum || v.Stock != actual.Stock || v.Price != actual.Price || v.OriginPrice != actual.OriginPrice || v.PriceIncludeVAT != actual.PriceIncludeVAT {
 				return empty, errors.New("回读规格、货号、价格或库存有差异")
 			}
 			for warehouse, stock := range v.ShopIDToWarehouseIDAndStockMap[key] {

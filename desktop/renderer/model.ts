@@ -121,7 +121,7 @@ declare global {
       catalogFile(file:File|null,params?:unknown):Promise<Result<unknown>>
       shops(action:'list'|'candidates'|'create'|'select'|'update'|'delete'|'restore'|'sync',params?:unknown):Promise<Result<Shop[]|Shop|ShopCandidate[]|{candidates:ShopCandidate[];count:number;refreshed?:number;targets?:number;warnings?:string[];synced_at?:string}|{id:string;removed:boolean;count?:number;restored?:number;platform?:string;site?:string}>>
       miaoshouCategoryTree(params:{refresh?:boolean;site:string}):Promise<Result<unknown>>
-      miaoshouCategoryMetadata(params:{refresh?:boolean;site:string;cid:number;shop_ids:(string|number)[]}):Promise<Result<unknown>>
+      miaoshouCategoryMetadata(params:{refresh?:boolean;site:string;cid:number;shop_ids:(string|number)[];style_code?:string}):Promise<Result<unknown>>
       miaoshouTkWarehouses(params:{refresh?:boolean;shop_ids:(string|number)[]}):Promise<Result<unknown>>
       miaoshouTkBrands(params:{refresh?:boolean;shop_id:string|number;brand_name?:string;next_page_token?:string}):Promise<Result<unknown>>
       miaoshouTkManufacturers(params:{refresh?:boolean;shop_id:string|number}):Promise<Result<unknown>>

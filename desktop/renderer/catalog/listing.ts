@@ -1,4 +1,4 @@
-import {record,list,configForDraft,type DraftSKU,type Data,validShop,needsThaiSales} from './tk'
+import {record,list,configForDraft,type DraftSKU,type Data,validShop,needsThaiSales,shopListingAttributes} from './tk'
 import type {Shop} from '../model'
 
 const fingerprint=(s:string)=>s.normalize('NFC').toLowerCase().replace(/[\s\p{P}\d]+/gu,'')
@@ -69,7 +69,7 @@ export function description(attributes:Data,fallback:string){
 type PreviewDraft={
  picture_layout?:{main:string[];detail:string[]}
  sku_covers?:Record<string,string>;chart_cover?:string;title_th:string;description_th:string;cover?:string;weight_g?:number;size_chart?:{asset_id?:string;rows:unknown[]}
- base:{style:{attributes?:Data;logistics?:Data;weight_g:number;price:number;currency:string}}
+ base:{style_code?:string;style:{attributes?:Data;logistics?:Data;weight_g:number;price:number;currency:string}}
  images:{kind:string;asset_id:string;color_code:string;transform:{fallback?:boolean;size_chart?:boolean}}[]
  product_detail?:{asset_ids:string[]};skus:DraftSKU[];overrides?:Record<string,{originPrice?:string;price?:string;stock?:number}>
 }
@@ -110,9 +110,13 @@ function asset(id:string){
  return 'asset:'+id
 }
 export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;stock?:string},issues:string[]){
- const style=d.base.style,attrs=style.attributes||{},log=style.logistics||{},meta=record(attrs.miaoshou_metadata)
+ const style=d.base.style,log=style.logistics||{}
  const shopKey=shop.external_shop_id,shopId=Number.isSafeInteger(Number(shopKey))?Number(shopKey):shopKey
  if(!validShop(shop))return
+ let attrs:Data
+ try{attrs=shopListingAttributes(style.attributes||{},shopKey,d.base.style_code||'',d.skus)}
+ catch(e){issues.push(e instanceof Error?e.message:'请核对本店销售规格');return}
+ const meta=record(attrs.miaoshou_metadata)
  if(attrs.pending_tk)issues.push('发布配置尚未确认')
  if(Array.isArray(attrs.plain_colors)&&attrs.plain_colors.length)issues.push('光板原款履约规则待确认')
  if(meta.version!==2||!(Date.parse(String(meta.fetched_at))>Date.now()-86400000))issues.push('请重新核对类目、属性及店铺资料')

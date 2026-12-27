@@ -36,6 +36,7 @@ type singleDraft struct {
 		Size  string `json:"size_code"`
 	} `json:"skus"`
 	Base struct {
+		StyleCode string `json:"style_code"`
 		Style struct {
 			Weight    int         `json:"weight_g"`
 			Currency  string      `json:"currency"`
@@ -82,10 +83,12 @@ type storedListing struct {
 		Keys       []string `json:"sample_keys"`
 		SampleCID  string   `json:"sample_cid"`
 		SampleShop string   `json:"sample_shop"`
+		Profiles map[string]shopSales `json:"shop_sales"`
 	} `json:"miaoshou_metadata"`
 }
 
 type singlePlan struct {
+	profile                  shopSales
 	item                     m.CollectBoxItemDetail
 	main, detail             []uuid.UUID
 	chart                    uuid.UUID
@@ -119,8 +122,13 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 	if a.Meta.SalesMappingSource != "miaoshou_category" {
 		return p, bad
 	}
-	c := a.Config
 	key := strconv.FormatInt(shop, 10)
+	profile, err := selectShopSales(&a, d, key)
+	if err != nil {
+		return p, bad
+	}
+	p.profile = profile
+	c := a.Config
 	style := d.Base.Style
 	rawCost := strings.TrimSpace(style.Logistics.OriginPrice.String())
 	cost, parseErr := style.Logistics.OriginPrice.Float64()
@@ -583,8 +591,8 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 				if err == nil && detailID > 0 {
 					state = "created"
 					message = "已返回编号，回读未通过，请在妙手核实"
-					_, e := client.VerifyCollectReceipt(ctx, m.CollectReceipt{DetailID: detailID, ShopID: shopID, Title: plan.item.Title, CID: plan.item.CID, SKUCount: len(plan.item.SKUMap), Expected: &plan.item})
-					verified = e == nil
+					got, e := client.VerifyCollectReceipt(ctx, m.CollectReceipt{DetailID: detailID, ShopID: shopID, Title: plan.item.Title, CID: plan.item.CID, SKUCount: len(plan.item.SKUMap), Expected: &plan.item})
+					verified = checkSaleReceipt(ctx, cache, initialShop.OrgID.String(), client, plan.profile, plan.item, got, e)
 					if verified {
 						if publishErr := client.PublishCollectBoxProducts(ctx, m.CollectBoxPublishRequest{ShopIDs: []int64{shopID}, DetailIDs: []int64{detailID}}); publishErr != nil {
 							publishError = m.UnavailableDetail(publishErr)

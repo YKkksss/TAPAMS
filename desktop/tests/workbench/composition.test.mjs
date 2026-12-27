@@ -15,6 +15,45 @@ const face={side:'front',art_asset_id:randomUUID(),placement:{...front,x:0.1}}
 const designs=['123','124'].map(print_code=>({print_code,state:'approved',version_id:randomUUID(),faces:[face]}))
 const templates=['A','B','C'].map(name=>({name,template_version_id:randomUUID(),slots:[slot]}))
 
+// 固定种子的高频彩色纹理用于稳定触发超限分支，不依赖客户素材。
+function pattern(width,height){
+ const data=Buffer.alloc(width*height*3)
+ let n=87
+ for(let i=0;i<data.length;i++){
+  n=(Math.imul(n,1664525)+1013904223)>>>0
+  data[i]=n>>>24
+ }
+ return sharp(data,{raw:{width,height,channels:3}})
+}
+test('主图与选色图保留细线的彩色采样和尺寸，不重复压缩',async()=>{
+ const base=await sharp({create:{width:1000,height:1000,channels:3,background:'#ffffff'}}).png().toBuffer()
+ const art=await sharp(Buffer.from('<svg width="300" height="300"><path stroke="red" stroke-width="2" d="M150 0V300"/></svg>')).png().toBuffer()
+ for(const kind of ['main','sku']){
+  const out=await render(base,art,{side:'front',x:.5,y:.5,width:.3,height:.3,angle:0},kind)
+  const meta=await sharp(out).metadata()
+  assert.deepEqual([meta.width,meta.height,meta.chromaSubsampling,meta.density],[1000,1000,'4:4:4',96])
+  const rgb=await sharp(out).extract({left:499,top:500,width:1,height:1}).raw().toBuffer()
+  assert.ok(rgb[0]>240&&rgb[1]<20&&rgb[2]<20)
+  assert.ok(out.length<2000000)
+ }
+})
+test('详情图超限优先保留尺寸，只在高质量仍超限时等比缩小', {timeout:20000},async t=>{
+ for(const height of [820,3200]){
+  const base=await pattern(1500,height).png({compressionLevel:0}).toBuffer()
+  const large=await sharp(base).jpeg({quality:94,chromaSubsampling:'4:4:4'}).toBuffer()
+  assert.ok(large.length>=2000000)
+  const copy=await render(base,null,[],'detail')
+  const meta=await sharp(copy).metadata()
+  t.diagnostic('1500 x '+height+'：'+large.length+' B → '+copy.length+' B，'+meta.width+' x '+meta.height)
+  assert.ok(copy.length<=1900000)
+  assert.equal(meta.density,96)
+  assert.equal(meta.chromaSubsampling,'4:4:4')
+  if(height===820)assert.equal(meta.width,1500)
+  else assert.ok(meta.width<1500)
+  assert.ok(Math.abs(meta.height-meta.width*height/1500)<=1)
+ }
+})
+
 test('缺少配对背面或颜色时不生成残缺的发布稿',()=>{
  assert.throws(()=>plan(templates[0],{...designs[0],faces:[face,{side:'back'}]},['black'],adjust),/coverage/)
  assert.throws(()=>plan(templates[0],designs[0],['blue'],adjust),/coverage/)
@@ -86,6 +125,10 @@ test('两印花三套模板减一组，按原位置合成、独立上传保存�
  t.after(()=>fs.rm(dir,{recursive:true,force:true}))
  const files=new Map(),assets=new Map(),jobs=[],drafts=[]
  const detailAssetID=randomUUID()
+ const chartID=randomUUID()
+ const chart=await pattern(1200,1000).png({compressionLevel:0}).toBuffer()
+ files.set(chartID,chart)
+ assets.set(chartID,{id:chartID,kind:'template',state:'ready',size_bytes:chart.length,sha256:createHash('sha256').update(chart).digest('hex')})
  for(const [id,kind,background] of [[face.art_asset_id,'print_art','#ff0000'],[slot.base_asset_id,'template','#ffffff'],[detailAssetID,'detail','#eeeeee']]){
   const data=await sharp({create:{width:100,height:100,channels:3,background}}).png().toBuffer()
   files.set(id,data)
@@ -116,10 +159,17 @@ test('两印花三套模板减一组，按原位置合成、独立上传保存�
   if(jobs.length===5&&jobs.every(j=>j.state==='saved'))done.resolve()
  })
  const pairs=designs.flatMap(d=>templates.map(v=>({design:d.version_id,template:v.template_version_id,title:'เสื้อ',description:'สินค้า'}))).slice(1)
- assert.deepEqual(await run({op:'create',style:randomUUID(),version:randomUUID(),pairs,colors:['black'],adjust}),{count:5})
+ assert.deepEqual(await run({op:'create',style:randomUUID(),version:randomUUID(),pairs,colors:['black'],adjust,
+  size_chart:{asset_id:chartID,rows:[]},product_detail:{asset_ids:[detailAssetID,chartID]}}),{count:5})
  await done.promise
  assert.equal(new Set(drafts.map(d=>d.id)).size,5)
  const d=drafts[0]
+ assert.equal(new Set(drafts.map(row=>row.publish_copies[chartID])).size,1)
+ assert.equal(d.size_chart.asset_id,chartID)
+ assert.equal(d.publish_copies[detailAssetID],undefined)
+ assert.equal(files.get(chartID),chart)
+ assert.ok(files.get(d.publish_copies[chartID]).length<2000000)
+ assert.equal(assets.get(d.publish_copies[chartID]).kind,'detail')
  assert.deepEqual(d.images.map(i=>i.kind),['sku','main','detail'])
  assert.deepEqual(d.images.map(i=>assets.get(i.asset_id).kind),['sku','main','detail'])
  const img=files.get(d.images[0].asset_id)

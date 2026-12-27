@@ -48,6 +48,8 @@ type Draft struct {
 	SizeChart     *DraftSizeChart     `json:"size_chart,omitempty"`
 	Colors        []string            `json:"colors"`
 	Images        []DraftImage        `json:"images"`
+	// 原素材不变，发布时仅为公共详情图和尺码图选用缩小副本。
+	PublishCopies map[uuid.UUID]uuid.UUID `json:"publish_copies,omitempty"`
 }
 
 func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft) error {
@@ -59,6 +61,11 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
 	}
 	if d.SizeChart != nil && len(d.SizeChart.Rows) > 50 {
 		return pgx.ErrNoRows
+	}
+	if len(d.PublishCopies) > 0 {
+		if err := q.validatePublishCopies(ctx, org, d); err != nil {
+			return err
+		}
 	}
 	raw, e := json.Marshal(d)
 	if e != nil {

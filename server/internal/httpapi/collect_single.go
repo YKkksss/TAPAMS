@@ -90,6 +90,7 @@ type singlePlan struct {
 	sku                      map[string]uuid.UUID
 	description, measurement string
 	layout                   []detailBlock
+	publishCopies            map[uuid.UUID]uuid.UUID
 }
 
 func (p singlePlan) pictures() []uuid.UUID {
@@ -376,7 +377,12 @@ func loadSinglePlan(ctx context.Context, sc *identity.Scope, assessment db.Draft
 	if len(rows) != 1 || json.Unmarshal(rows[0], &d) != nil {
 		return singlePlan{}, identity.ErrInput
 	}
-	return buildSinglePlan(d, assessment.Config, target, 20027987)
+	plan, err := buildSinglePlan(d, assessment.Config, target, 20027987)
+	if err != nil {
+		return singlePlan{}, err
+	}
+	plan.publishCopies = d.PublishCopies
+	return plan, nil
 }
 
 func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsService *assets.Service, cache tkCache) {
@@ -450,14 +456,19 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 				if _, ok := sources[id]; ok {
 					continue
 				}
-				asset, e := assetsService.Get(ctx, sc, id)
+				// 仅替换传输文件，不改变已校验的原图编号、图文顺序或尺码图位置。
+				sourceID := plan.pictureSource(id)
+				asset, e := assetsService.Get(ctx, sc, sourceID)
 				if e != nil || asset.State != "ready" || asset.SizeBytes < 1 || asset.SizeBytes >= 2000000 || !strings.HasPrefix(asset.MimeType, "image/") {
 					return identity.ErrInput
 				}
 				if asset.Kind != "main" && asset.Kind != "sku" && asset.Kind != "detail" && asset.Kind != "template" {
 					return identity.ErrInput
 				}
-				link, _, e := assetsService.Download(ctx, sc, id)
+				if sourceID != id && (asset.Kind != "detail" || asset.MimeType != "image/jpeg") {
+					return identity.ErrInput
+				}
+				link, _, e := assetsService.Download(ctx, sc, sourceID)
 				if e != nil {
 					return e
 				}

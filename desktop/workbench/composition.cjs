@@ -6,6 +6,10 @@ const {createFiles}=require('./files.cjs')
 const {uuid}=require('./executor.cjs')
 
 const {clamp,layout,plan}=require('./composition-layout.mjs')
+const IMAGE_LIMIT=2_000_000
+const RETRY_TARGET=1_900_000
+const MAX_QUALITY=94
+const MIN_QUALITY=85
 function imageExtension(data){
  if(data?.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')))return 'png'
  if(data?.subarray(0,2).equals(Buffer.from('ffd8','hex')))return 'jpg'
@@ -14,10 +18,63 @@ function imageExtension(data){
 }
 function checkOutput(kind,width,height,bytes,dpi){
  if(!['main','detail','sku'].includes(kind)||!(width>0&&height>0)||kind!=='detail'&&(width!==1000||height!==1000))throw Error('dimensions')
- if(!(bytes>0&&bytes<2000000))throw Error('size')
+ if(!(bytes>0&&bytes<IMAGE_LIMIT))throw Error('size')
  if(!(dpi>=72&&dpi<=150))throw Error('density')
 }
-async function render(base,art,t,kind='main'){
+function withDensity(jpeg){
+ // 把 96 DPI 写入最终文件，字节校验包含 JFIF 头。
+ const header=Buffer.from('ffe000104a46494600010101006000600000','hex')
+ const offset=jpeg.subarray(2,11).equals(header.subarray(0,9))?20:2
+ return Buffer.concat([jpeg.subarray(0,2),header,jpeg.subarray(offset)])
+}
+async function encodeProduct(pixels,kind,signal){
+ const sharp=require('sharp')
+ const {data,info:{width,height,channels}}=pixels
+ const raw={width,height,channels}
+ let widthPx=width
+ // 每次试压都从合成后的无损像素开始，保留彩色边缘，不对上一版 JPEG 再压缩。
+ async function encode(quality){
+  signal?.throwIfAborted()
+  const image=sharp(data,{raw})
+  if(widthPx!==width)image.resize({width:widthPx})
+  const out=await image.jpeg({quality,chromaSubsampling:'4:4:4'}).toBuffer({resolveWithObject:true})
+  return {bytes:withDensity(out.data),width:out.info.width,height:out.info.height}
+ }
+ function accept(out){
+  checkOutput(kind,out.width,out.height,out.bytes.length,96)
+  return out.bytes
+ }
+ const first=await encode(MAX_QUALITY)
+ if(first.bytes.length<IMAGE_LIMIT)return accept(first)
+ let best=await encode(MIN_QUALITY)
+ // 主图和选色图不改尺寸。长详情图在质量下限仍超限时才等比缩小。
+ let upper=width
+ while(best.bytes.length>RETRY_TARGET){
+  if(kind!=='detail'||widthPx<=1)throw Error('size')
+  upper=widthPx
+  const ratio=Math.sqrt(RETRY_TARGET/best.bytes.length)
+  widthPx=Math.max(1,Math.floor(widthPx*Math.min(.97,ratio)))
+  best=await encode(MIN_QUALITY)
+ }
+ // 降采样会消除部分高频纹理，按字节比例估算可能过度缩小，再回探更大的可行尺寸。
+ for(let i=0;i<4&&upper>best.width+1&&best.bytes.length<RETRY_TARGET*.98;i++){
+  widthPx=Math.floor((best.width+upper)/2)
+  const trial=await encode(MIN_QUALITY)
+  if(trial.bytes.length<=RETRY_TARGET)best=trial
+  else upper=widthPx
+ }
+ widthPx=best.width
+ // 在允许的体积内找最高质量；优先保留原分辨率。
+ let low=MIN_QUALITY+1,high=widthPx===width?MAX_QUALITY-1:MAX_QUALITY
+ while(low<=high){
+  const mid=Math.floor((low+high)/2)
+  const trial=await encode(mid)
+  if(trial.bytes.length<=RETRY_TARGET){best=trial;low=mid+1}
+  else high=mid-1
+ }
+ return accept(best)
+}
+async function render(base,art,t,kind='main',signal){
  const sharp=require('sharp')
  const settings={limitInputPixels:32000000}
  const original=sharp(base,settings).rotate()
@@ -32,13 +89,8 @@ async function render(base,art,t,kind='main'){
   if(info.width>width||info.height>height)throw Error('bounds')
   layers.push({input:data,left:clamp(Math.round(width*transform.x-info.width/2),0,width-info.width),top:clamp(Math.round(height*transform.y-info.height/2),0,height-info.height)})
  }
- const jpeg=await sharp(bg).composite(layers).jpeg({quality:91}).toBuffer()
- // 统一写入 JFIF 英寸密度，保留 JPEG 像素和色彩。
- const header=Buffer.from('ffe000104a46494600010101006000600000','hex')
- const offset=jpeg.subarray(2,11).equals(header.subarray(0,9))?20:2
- const result=Buffer.concat([jpeg.subarray(0,2),header,jpeg.subarray(offset)])
- checkOutput(kind,width,height,result.length,96)
- return result
+ const pixels=await sharp(bg).composite(layers).removeAlpha().raw().toBuffer({resolveWithObject:true})
+ return encodeProduct(pixels,kind,signal)
 }
 
 async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
@@ -59,7 +111,7 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
  const detailRows=[]
  for(const [i,id] of detailAssets.entries()){
   signal?.throwIfAborted()
-  const data=await read(id)
+  const data=await read(draft.publish_copies?.[id]||id)
   const file='detail-'+(i+1)+'.'+imageExtension(data)
   const output=rows.some(row=>row.文件===file)?'material-'+file:file
   await fs.writeFile(path.join(destination,output),data,{flag:'wx'})
@@ -87,6 +139,7 @@ function createComposition(options,jobs,publish){
  const {api,signal,dialogs,allowed,disk}=options
  let running=false
  const recovery=options.recovery
+ const publicationCopies=new Map()
  if(recovery&&allowed('confirmSources')&&allowed('assetRead')){
   jobs.push(...recovery.restore())
   if(jobs.length)publish()
@@ -96,9 +149,9 @@ function createComposition(options,jobs,publish){
   try{recovery.save(task)}
   catch{task.error='本机恢复记录不可用，请勿退出工作台'}
  }
- async function read(id,abort){
+ async function read(id,abort,metadata){
  if(!uuid.test(id))throw Error('invalid')
- const meta=await api('/assets/'+id,'GET',undefined,{signal:abort})
+ const meta=metadata||await api('/assets/'+id,'GET',undefined,{signal:abort})
  if(meta.id!==id||meta.state!=='ready'||!['template','print_art','source','main','sku','detail'].includes(meta.kind))throw Error('invalid')
  const receive=createFiles({...options,source:{preview:true,job:{id,meta}}})
  return disk?disk.get(meta,'raw',()=>receive(abort),disk.revision):receive(abort)
@@ -107,7 +160,7 @@ function createComposition(options,jobs,publish){
   const base=await read(item.slot.base_asset_id,abort)
   let art=item.original?null:await read(item.face.art_asset_id,abort)
   if(item.back)art={front:art,back:await read(item.back.art_asset_id,abort)}
-  return render(base,art,item.transforms||item.transform,item.kind)
+  return render(base,art,item.transforms||item.transform,item.kind,abort)
  }
  async function save(data,kind,abort){
  const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-compose-'))
@@ -119,6 +172,34 @@ function createComposition(options,jobs,publish){
  if(!job.ready)throw Error('upload')
  return job.id
  }finally{await fs.rm(tmp,{recursive:true,force:true})}
+ }
+ async function prepareReferences(task,abort){
+  const {draft}=task
+  const ids=new Set(draft.product_detail?.asset_ids||[])
+  if(draft.size_chart?.asset_id&&!draft.images.some(i=>i.transform.size_chart))ids.add(draft.size_chart.asset_id)
+  for(const id of ids){
+   abort.throwIfAborted()
+   if(draft.publish_copies?.[id])continue
+   if(!publicationCopies.has(id)){
+    const meta=await api('/assets/'+id,'GET',undefined,{signal:abort})
+    if(meta.id!==id||meta.state!=='ready'||!(meta.size_bytes>0))throw Error('invalid')
+    let copy=id
+    if(meta.size_bytes>=IMAGE_LIMIT){
+     const base=await read(id,abort,meta)
+     const data=await render(base,null,[],'detail',abort)
+     abort.throwIfAborted()
+     copy=await save(data,'detail',abort)
+    }
+    if(publicationCopies.size>=128)publicationCopies.delete(publicationCopies.keys().next().value)
+    publicationCopies.set(id,copy)
+   }
+   const copy=publicationCopies.get(id)
+   if(copy!==id){
+    draft.publish_copies??={}
+    draft.publish_copies[id]=copy
+    checkpoint(task)
+   }
+  }
  }
  async function drain(){
  if(running)return
@@ -142,6 +223,8 @@ function createComposition(options,jobs,publish){
  checkpoint(task)
  publish()
  }
+ stop.throwIfAborted()
+ await prepareReferences(task,stop)
  stop.throwIfAborted()
  if(!draft.title_th?.trim()&&Object.hasOwn(draft,'title_th')){
    if(!task.titleRequest&&options.titleProvider){
@@ -217,7 +300,7 @@ function createComposition(options,jobs,publish){
   if(!transforms.length)throw Error('bounds')
   const art={}
   for(const face of design.faces)if(transforms.some(t=>t.side===face.side))art[face.side]=await read(face.art_asset_id,signal)
-  const data=await render(await read(slot.base_asset_id,signal),art,transforms,old.kind)
+  const data=await render(await read(slot.base_asset_id,signal),art,transforms,old.kind,signal)
   const asset_id=await save(data,old.kind,signal)
   return {...old,asset_id,transform:{...transforms[0],placements:transforms}}
  }
@@ -239,6 +322,10 @@ function createComposition(options,jobs,publish){
   const {draft_id,shop_id,revision,price,stock,expected_digest}=t
   return api('/publication-drafts/collect-one','POST',{target:{draft_id,shop_id,revision,price,stock,expected_digest},confirm:true})
  }
+  if(input.op==='delete'){
+   if(!allowed('confirmSources')||!uuid.test(input.id))throw Error('denied')
+   return api('/publication-drafts/delete','POST',{id:input.id})
+  }
  if(input.op==='preflight'){
   if(!allowed('confirmSources'))throw Error('denied')
   return api('/publication-drafts/preflight','POST',{targets:input.targets})

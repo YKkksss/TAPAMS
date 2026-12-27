@@ -21,6 +21,20 @@ type detailBlock struct {
 	pictures []uuid.UUID
 }
 
+func (p singlePlan) pictureSource(id uuid.UUID) uuid.UUID {
+	if copyID, ok := p.publishCopies[id]; ok {
+		if id == p.chart {
+			return copyID
+		}
+		for _, detail := range p.detail {
+			if id == detail {
+				return copyID
+			}
+		}
+	}
+	return id
+}
+
 // 在转存前将模板图位展开；公共图片只允许引用本款快照里的素材。
 func (p *singlePlan) arrangeDetail(materials map[uuid.UUID]bool) error {
 	templates := p.detail

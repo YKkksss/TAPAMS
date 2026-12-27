@@ -10372,6 +10372,12 @@
           "size_chart": {
             "$ref": "#/components/schemas/SizeChart"
           },
+          "publish_copies": {
+            "type": "object",
+            "description": "可选，公共详情图或尺码图的原素材 UUID 到发布副本 UUID 的映射。仅原图达到 2000000 字节时使用，副本必须为同组织就绪的 detail JPEG 且小于 2000000 字节。",
+            "maxProperties": 31,
+            "additionalProperties": {"type": "string", "format": "uuid"}
+          },
           "colors": {
             "type": "array",
             "items": {

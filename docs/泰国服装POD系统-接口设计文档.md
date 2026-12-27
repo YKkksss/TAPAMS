@@ -282,6 +282,7 @@ sequenceDiagram
 以第 4.3 节的两步选择为默认流程。当前工作台实际接口如下，后面的云端批次、发布和独立规则管理接口仍为设计契约，不表示已接入妙手。
 
 - `POST /publication-drafts`：confirmSources，正文 PublicationDraftInput（最多 256 KiB）。桌面端合成、上传后提交稿号、款式/模板/印花版本、编号、标题、描述、详情描述及详情素材、尺码表、颜色与图片变换。每稿 1～100 色、最多 300 张；校验审批、面别、资产及规格。成功 200 返回 id；同稿同内容复用，冲突或图片不合格 409。不能用 SKU 代替稿号。
+- `publish_copies`（可选）仅在公共详情素材、尺码图达到 2,000,000 字节时提供。键为本款原素材 UUID，值为同组织的已就绪 detail JPEG 副本 UUID（小于 2,000,000 字节、72～150 DPI）。保留原图引用和图文顺序，转存时使用副本，不修改商品库。未传时沿用原图及原有大小校验。
 - `GET /publication-drafts`：listCatalog，返回组织内的 PublicationDraft 数组，含商品与模板快照、详情描述、详情素材、尺码表、颜色尺码 SKU 和创建时间。桌面端按完整 SKU 过滤、微调另存和导出；导出资料包包含详情素材和“详情尺码”工作表。 支持 id 单稿、id+revision 历史修订、limit（1～100）和 offset 分页；未指定 limit 兼容旧列表。可选 settings 为本稿类目、属性、包装覆盖，原始 base 不变。
 - `POST /publication-drafts/revisions`：confirmSources，提交稿号 id、previous、request_id、title_th、description_th、weight_g、cover 和按生产码索引的 overrides（price 为十进制字符串，stock 为整数，0 不是未填）。初稿版本 1；基线过期、主图或 SKU 不属于该稿、锁定及存在非失败采集记录时 409。相同内容和请求号重试复用，修订以独立 compose 批次追加。列表按原稿号返回最新修订；原始商品资料和生产关联不改。
 - `POST /publication-drafts/collect-one`：authorizeSubmission，单稿、单店、泰国 TK 零库存试点，仅开放已联验目标及类目。请求为 `{confirm:true,target:{draft_id,shop_id,revision,expected_digest,price?,stock?}}`；目标来自预检，价格及库存例外须保持一致，店铺用工作台 UUID。拒绝直接传商品体、外部图片或多个目标。旧批量入口仍禁用。

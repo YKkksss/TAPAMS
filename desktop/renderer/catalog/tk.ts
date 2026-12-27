@@ -83,16 +83,39 @@ export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mappi
   const matches=attrs.filter(a=>re.test(a.name)||re.test(a.attributeNameAlias||''))
   if(!mapping.attr &&  matches.length===1) mapping.attr=matches[0].attrId
   const attr=attrs.find(a=>a.attrId===mapping.attr)
-  const norm=(s:string)=>{
-    const key=s.trim().toLowerCase().replace(/[\s_-]+/g,'')
-    if(axis==='size')return key
-    const color=key.replace(/色$/,'')
-    return basicColors.get(color)??color
-  }
+  const norm=(s:string)=>axis==='size'?compact(s):colorName(s)
   for(const {code,name} of variantOptions(d,axis)){
     if(Object.hasOwn(mapping.values,code)) continue
     const candidates=attr?.values?.filter(v=>[v.name,v.valueNameAlias].some(s=>s&&norm(s)===norm(name)))
     if(candidates?.length===1&&!Object.values(mapping.values).includes(candidates[0].id))mapping.values[code]=candidates[0].id
+  }
+}
+
+function compact(s:string){return s.trim().toLowerCase().replace(/[\s_-]+/g,'')}
+function colorName(s:string){
+  const key=compact(s).replace(/色$/,'')
+  return basicColors.get(key)??key
+}
+
+// 运营已确认的同款样板用色，仅在该店该类目的短袖上补空缺，值 ID 始终取自样板。
+const shirtColors=new Map([['apricot','米'],['darkbrown','brown'],['darkblue','蓝']])
+export function matchSampleColors(d:ProductDraft,sample:ReturnType<typeof sampleVariants>,mapping:Mapping){
+  if(!sample||d.site!=='TH'||d.style_code?.trim().toUpperCase()!=='DS01'||
+     sample.sample_shop!=='20027987'||sample.sample_cid!=='1201296'||mapping.attr!=='100000')return
+  const values=sample.sample_axes.find(a=>a.attrId===mapping.attr)?.values||[]
+  const used=new Set(Object.values(mapping.values))
+  const colors=variantOptions(d,'color')
+  for(const {code,name} of colors){
+    if(Object.hasOwn(mapping.values,code))continue
+    const target=shirtColors.get(compact(code))
+    if(!target)continue
+    // 精确值优先；同名多值、独立米色/棕色/蓝色等情况留给用户核对。
+    if(values.some(v=>colorName(v.name)===colorName(name))||
+       colors.some(other=>other.code!==code&&colorName(other.name)===target))continue
+    const candidates=values.filter(v=>colorName(v.name)===target)
+    if(candidates.length!==1||used.has(candidates[0].id))continue
+    mapping.values[code]=candidates[0].id
+    used.add(candidates[0].id)
   }
 }
 
@@ -221,7 +244,7 @@ export function buildSKUMap(rows:DraftSKU[],choices:Choices,warehouses:Record<st
   for(const row of rows){
     const ids=[choices.color.values[row.color_code],choices.size.values[row.size_code]]
     if(!row.sku||row.sku.length>50||ids[0]===ids[1]||ids.some(id=>!id||!(known.size?/^[a-zA-Z0-9]{1,32}$/:/^[1-9]\d{0,19}$/).test(id)))throw Error('请先匹配妙手官方颜色和尺码 ID')
-    // 妙手要求值 ID 按数值排序，不能将长 ID 转成浮点数。
+    // 样板逐条保留实际键顺序。只有无样板的纯数字字典才按原规则排序。
     const match=[';'+ids[0]+';'+ids[1]+';',';'+ids[1]+';'+ids[0]+';'].filter(k=>known.has(k))
     if(known.size&&match.length!==1)throw Error('样板缺少对应的颜色尺码组合或组合不唯一：'+row.color_code+' / '+row.size_code)
     const key=known.size?match[0]:';'+ids.sort((a,b)=>a.length-b.length||a.localeCompare(b)).join(';')+';'

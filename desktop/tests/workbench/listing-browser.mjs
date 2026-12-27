@@ -87,6 +87,33 @@ try{
       window.vueApp=createApp(TK,{draft,categories,revision,onSave:()=>window.savedConfig=JSON.parse(JSON.stringify(draft))})
       window.vueApp.mount('#app')
     }
+    window.openShirt=()=>{
+      window.vueApp?.unmount()
+      const shopId='20027987',cid='1201296'
+      const colors=['apricot','darkbrown','darkblue'],names=['米色','棕色','蓝色']
+      const sample={sample_shop:shopId,sample_cid:cid,sample_keys:[';c0;s100;',';s100;c1;',';c2;s100;'],
+        sample_axes:[{attrId:'100000',name:'颜色',values:names.map((name,i)=>({id:'c'+i,name}))},
+          {attrId:'100007',name:'尺码',values:[{id:'s100',name:'100'}]}]}
+      window.pod.shops=async()=>({ok:true,value:[{...shops[0],external_shop_id:shopId},shops[1]]})
+      window.pod.miaoshouCategoryMetadata=async()=>success({categoryMetadata:{
+        categorySaleAttrList:sample.sample_axes.map(a=>({...a,values:[]})),categoryProductAttrList:[]}})
+      window.pod.miaoshouTkWarehouses=async()=>success({shopWarehouseList:[shopId,'2'].map(shopId=>({
+        shopId,warehouseList:[{warehouseId:'42',warehouseName:'默认仓',isDefault:true}]}))})
+      const draft=reactive({style_code:'DS01',site:'TH',category_id:cid,price:'88',weight_g:300,logistics:{},
+        variants:colors.map(color_code=>({color_code,size_code:'100'})),attributes:window.savedShirt||{
+          miaoshou_metadata:{...sample,version:2,site:'TH',cid,stock:3,shop_ids:[shopId],warehouses:{[shopId]:'42'},
+            sales_mapping_source:'miaoshou_category',choices:{color:{attr:'100000',values:{}},size:{attr:'100007',values:{100:'s100'}},product:{}}}
+        }})
+      window.vueApp=createApp(TK,{draft,categories:flattenMiaoshouCategoryTree({[cid]:{cid,nameChinese:'男童 T 恤',isLastLevel:true}}),revision:true,embedded:true})
+      const editor=window.vueApp.mount('#app')
+      window.saveShirt=()=>{
+        const error=editor.prepareRevision()
+        if(error)throw Error(error)
+        window.savedShirt=JSON.parse(JSON.stringify(draft.attributes))
+        return window.savedShirt
+      }
+      window.switchShop=()=>{editor.toggleShop(shopId);editor.toggleShop('2')}
+    }
     window.mountConfig(false)
    `})
    return url.startsWith(origin)?route.continue():route.abort()
@@ -286,6 +313,18 @@ try{
  await page.evaluate(()=>{window.original.style_version_id=crypto.randomUUID();return window.openCatalog()})
  await save.click()
  await page.getByText(/版本冲突/).first().waitFor()
+ await page.evaluate(()=>window.openShirt())
+ const matched=page.getByText(/已按本店样板核对全部/)
+ await matched.waitFor()
+ const shirt=await page.evaluate(()=>window.saveShirt())
+ assert.deepEqual(shirt.miaoshou_metadata.choices.color.values,{apricot:'c0',darkbrown:'c1',darkblue:'c2'})
+ assert.deepEqual(shirt.miaoshou.skuImageColorByValue,{c0:'apricot',c1:'darkbrown',c2:'darkblue'})
+ await page.evaluate(()=>window.openShirt())
+ await matched.waitFor()
+ assert.equal(await page.getByLabel('颜色 darkblue 的妙手官方值').inputValue(),'c2')
+ await page.evaluate(()=>window.switchShop())
+ await page.getByText(/待匹配 4 项/).waitFor()
+ assert.equal(await page.locator('.pair select').count(),0)
  assert.deepEqual(errors,[])
  console.log('通过：四级类目、搜索、取消更换、窄屏返回、键盘、长选项、清空撤回、品牌令牌、切店慢响应、超时及限流')
 }finally{await browser?.close();await vite.close()}

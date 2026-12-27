@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {buildAttributes,buildSKUMap,configForDraft,suggest,validShop,warehouses,normalizeAttribute,ensureSalesMappings,sampleMappingsComplete} from '../../renderer/catalog/tk.ts'
+import {buildAttributes,buildSKUMap,configForDraft,suggest,validShop,warehouses,normalizeAttribute,ensureSalesMappings,sampleMappingsComplete,matchSampleColors,sampleVariants} from '../../renderer/catalog/tk.ts'
 
 const d={variants:[{color_code:'BK',color_label:'黑色',size_code:'M',size_label:'M'},{color_code:'WH',color_label:'白色',size_code:'M',size_label:'M'}]}
 const sales=[
@@ -128,4 +128,55 @@ test('不完整旧样板配置必须阻断，不能回退本地伪编号',()=>{
   {attrId:'100007',attrName:'尺码',attrValueList:[{attrValueId:'oldM',attrValue:'M'}]}
  ]},miaoshou_metadata:{version:2,stock:5,choices,warehouses:{'20027987':'warehouse-1'},sample_cid:'1201296',sample_shop:'20027987',sample_keys:[';oldBlack;oldM;']}}
  assert.throws(()=>configForDraft(attrs,[{...product.variants[0],sku:'black+M'}],99,0.25),/销售规格不是妙手官方 ID/)
+})
+
+test('本店短袖按中文样板匹配 17 项，保留每个 SKU 的实际键顺序和本稿数据',()=>{
+ const colors=['black','white','lightgrey','apricot','pink','purple','red','darkbrown','green','darkblue']
+ const names=['黑色','白色','浅灰色','米色','粉色','紫色','红色','棕色','绿色','蓝色']
+ const sizes=['100','110','120','130','140','150','160']
+ const colorIds=colors.map((_,i)=>i===3?'0012345678':'c0ffee'+i)
+ const sizeIds=sizes.map(size=>'d00d'+size)
+ const rows=colors.flatMap((color_code,i)=>sizes.map((size_code,j)=>({
+  color_code,size_code,sku:'DS01+'+color_code+'+'+size_code+'+@000001',
+  key:(i+j)%2?';'+colorIds[i]+';'+sizeIds[j]+';':';'+sizeIds[j]+';'+colorIds[i]+';'
+ })))
+ const product={style_code:'DS01',site:'TH',variants:rows}
+ const sample=sampleVariants({shopId:20027987,cid:1201296,skuPropertyList:[
+  {attrId:100007,attrName:'尺码',attrValueList:sizes.map((attrValue,i)=>({attrValue,attrValueId:sizeIds[i]}))},
+  {attrId:100000,attrName:'颜色',attrValueList:names.map((attrValue,i)=>({attrValue,attrValueId:colorIds[i]})).reverse()}
+ ],skuMap:Object.fromEntries(rows.map(r=>[r.key,{stock:555,itemNum:'OLD'}]))})
+ const choices={color:{attr:'',values:{}},size:{attr:'',values:{}},product:{}}
+ ensureSalesMappings(product,sample.sample_axes,choices,sample.sample_keys,sample.sample_axes)
+ assert.equal(Object.keys(choices.color.values).length,7)
+ matchSampleColors(product,sample,choices.color)
+ assert.deepEqual(colors.map(c=>choices.color.values[c]),colorIds)
+ assert.deepEqual(sizes.map(s=>choices.size.values[s]),sizeIds)
+ assert.ok(sampleMappingsComplete(product,choices,sample.sample_keys))
+ const raw={...buildAttributes(product,sample.sample_axes,[],choices,sample.sample_keys),cid:'1201296'}
+ const meta={...sample,version:2,sales_mapping_source:'miaoshou_category',choices,warehouses:{20027987:'42'},stock:6}
+ const cfg=configForDraft({miaoshou:raw,miaoshou_metadata:meta},rows,88,0.3)
+ assert.equal(Object.keys(cfg.skuMap).length,70)
+ for(const row of rows){
+  assert.equal(cfg.skuMap[row.key].itemNum,row.sku)
+  assert.equal(cfg.skuMap[row.key].stock,6)
+  assert.deepEqual(cfg.skuMap[row.key].shopIdToWarehouseIdAndStockMap,{20027987:{42:'6'}})
+ }
+ assert.equal(raw.skuImageColorByValue[colorIds[3]],'apricot')
+ assert.equal(raw.skuImageColorByValue[colorIds[7]],'darkbrown')
+ assert.equal(raw.skuImageColorByValue[colorIds[9]],'darkblue')
+})
+
+test('本款颜色对应不跨店、站点、类目或款号，不抢占手选与歧义值',()=>{
+ const d={style_code:'DS01',site:'TH',variants:[{color_code:'apricot'}]}
+ const sample={sample_shop:'20027987',sample_cid:'1201296',sample_axes:[{attrId:'100000',values:[{id:'m',name:'米色'}]}]}
+ const match=(product,source,values={})=>{
+  matchSampleColors(product,source,{attr:'100000',values})
+  return values
+ }
+ assert.deepEqual(match(d,sample),{apricot:'m'})
+ for(const patch of [{sample_shop:'9'},{sample_cid:'30'}])assert.deepEqual(match(d,{...sample,...patch}),{})
+ for(const patch of [{style_code:'LM03'},{site:'VN'}])assert.deepEqual(match({...d,...patch},sample),{})
+ for(const values of [{apricot:'manual'},{apricot:''},{other:'m'}])assert.deepEqual(match(d,sample,{...values}),values)
+ sample.sample_axes[0].values.push({id:'other',name:'米色'})
+ assert.deepEqual(match(d,sample),{})
 })

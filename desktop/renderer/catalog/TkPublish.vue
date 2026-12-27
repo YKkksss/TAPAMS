@@ -6,7 +6,7 @@ import type {ProductDraft} from './page'
 import CategoryCascader from './CategoryCascader.vue'
 import ProductAttribute from './ProductAttribute.vue'
 import type {MiaoshouCategoryOption} from './category'
-import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,suggest,normalizeAttributes,ensureSalesMappings,sampleMappingsComplete} from './tk'
+import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,matchSampleColors,normalizeAttributes,ensureSalesMappings,sampleMappingsComplete} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
 
 const props=defineProps<{embedded?:boolean;revision?:boolean;draft:ProductDraft;receipts?:CollectBoxItem[]; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
@@ -87,16 +87,21 @@ async function loadShops(){
 }
 onMounted(()=>{if(props.revision)void loadShops()})
 const missingShops=computed(()=>ids.value.filter(id=>!shops.value.some(s=>s.external_shop_id===id)))
+function matchSales(){
+  const current=variants.value
+  ensureSalesMappings(d,sales.value,choices.value,current?.sample_keys,current?.sample_axes)
+  matchSampleColors(d,current,choices.value.color)
+}
 function changeAxis(axis:Axis){
   choices.value[axis].values={}
-  ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys,variants.value?.sample_axes)
+  matchSales()
 }
 function autoMatch(){
   for(const axis of axes){
     const mapping=choices.value[axis]
     for(const {code} of variantOptions(d,axis))if(!mapping.values[code])delete mapping.values[code]
   }
-  ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys,variants.value?.sample_axes)
+  matchSales()
   markChanged()
 }
 function useCategoryValues(){
@@ -137,14 +142,13 @@ async function sync(refresh=false){
     products.value=normalizeAttributes(meta.categoryProductAttrList).filter(appliesTH)
     rules.value=record(meta.categoryConfig)
     for(const a of products.value)choices.value.product[a.attrId]??=[]
-    ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys,variants.value?.sample_axes)
     if(variants.value&&(!variants.value.sample_keys.length||variants.value.sample_axes.length!==2||
       !variants.value.sample_axes.every(v=>official.value.some(a=>a.attrId===v.attrId)))){
       source.value=undefined
       for(const axis of axes)choices.value[axis].values={}
-      ensureSalesMappings(d,sales.value,choices.value)
       message.value='当前类目与样板销售属性不一致，请重新核对规格'
     }
+    matchSales()
     subject='仓库'
     const wh=keys.length?data(await window.pod.miaoshouTkWarehouses({shop_ids,refresh})):{}
     for(const key of keys){
@@ -277,10 +281,9 @@ function fillSample(item=sample.value,onlySales=false){
     for(const [i,axis] of axes.entries()){
       const mapping=choices.value[axis],a=source.value.sample_axes[i]
       mapping.attr=a.attrId
-      if(onlySales)mapping.values={}
-      else for(const [code,id] of Object.entries(mapping.values))if(!a.values.some(v=>v.id===id))delete mapping.values[code]
-      suggest(d,axis,sales.value,mapping)
+      for(const [code,id] of Object.entries(mapping.values))if(!a.values.some(v=>v.id===id))delete mapping.values[code]
     }
+    matchSales()
   }
   if(onlySales){markChanged();return}
   for(const k of ['packageLength','packageWidth','packageHeight'])if(!d.logistics[k]&&Number(item[k])>0)d.logistics[k]=Number(item[k])
@@ -372,7 +375,7 @@ if(props.embedded&&!props.revision){
   watch(()=>JSON.stringify([cid.value,form,priceId.value,appliedPrice.value,custom.value,
     Object.entries(choices.value.product).filter(([,ids])=>ids.length)]),stageConfig)
   watch(()=>[d.variants,d.attributes.excluded_variants],()=>{
-    if(ready.value)ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys,variants.value?.sample_axes)
+    if(ready.value)matchSales()
   },{deep:true})
 }
 function prepareProduct():string{
@@ -394,7 +397,9 @@ function toggleShop(id:string){
 function prepareRevision(){
   const savedWarehouses=record(saved.warehouses)
   const legacySample=Array.isArray(saved.sample_keys)&&saved.sample_keys.length>0
-  const sampleNeedsMigration=legacySample&&(!variants.value||!sampleMappingsComplete(d,choices.value,variants.value.sample_keys))
+  // 旧稿加载后可能刚补齐映射，需要将新值和组合写入修订，不能沿用原来的不完整快照。
+  const sampleNeedsMigration=legacySample&&(!variants.value||!sampleMappingsComplete(d,choices.value,variants.value.sample_keys)||
+    axes.some(axis=>JSON.stringify(record(saved.choices)[axis])!==JSON.stringify(choices.value[axis])))
   const warehouseNeedsMigration=selected.value.some(shop=>!String(savedWarehouses[shop.external_shop_id]||'').trim())
   const confirmedWarehouseConfig=!pending.choices&&saved.version===2&&saved.site==='TH'&&selected.value.length>0&&!warehouseNeedsMigration
   if(!modified.value&&!selected.value.length)return ''

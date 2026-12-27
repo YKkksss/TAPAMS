@@ -33,7 +33,7 @@ test('缺失、重复及多选非法不允许保存',()=>{
   c.product[23]=['3']
   c.color.values.WH=c.color.values.BK
   assert.throws(()=>buildAttributes(d,sales,products,c),/重复/)
-  assert.throws(()=>buildSKUMap([{sku:'a',color_code:'X',size_code:'M'}],c,{},1,2,3),/映射/)
+  assert.doesNotThrow(()=>buildSKUMap([{sku:'a',color_code:'X',size_code:'M'}],c,{},1,2,3))
 })
 test('兼容妙手销售属性值字段并自动匹配常见颜色',()=>{
   const normalized=normalizeAttribute({attrId:'10',name:'Color',attrValueList:[
@@ -55,6 +55,22 @@ test('兼容妙手销售属性值字段并自动匹配常见颜色',()=>{
   assert.deepEqual(choices.color.values,{darkblue:'1',apricot:'2'})
   assert.equal(choices.size.attr,'11')
   assert.equal(choices.size.values['100'],'3')
+})
+test('妙手没有销售值字典时沿用商品库规格并生成稳定编号',()=>{
+  const product={variants:[
+    {color_code:'black',color_label:'black',size_code:'100',size_label:'100'},
+    {color_code:'white',color_label:'white',size_code:'110',size_label:'110'}
+  ]}
+  const sales=[{attrId:'10',name:'Color',values:[]},{attrId:'11',name:'Size',values:[]}]
+  const choices={color:{attr:'',values:{}},size:{attr:'',values:{}},product:{}}
+  const result=buildAttributes(product,sales,[],choices)
+  assert.equal(result.skuPropertyList[0].attrValueList[0].attrValue,'black')
+  assert.equal(result.skuPropertyList[1].attrValueList[0].attrValue,'100')
+  assert.match(result.skuPropertyList[0].attrValueList[0].attrValueId,/^\d{18}$/)
+  assert.equal(result.skuPropertyList[0].attrValueList[0].attrValueId,
+    buildAttributes(product,sales,[],{color:{attr:'',values:{}},size:{attr:'',values:{}},product:{}}).skuPropertyList[0].attrValueList[0].attrValueId)
+  const skuMap=buildSKUMap(product.variants.map(v=>({...v,sku:v.color_code+'+'+v.size_code})),choices,{},1,88,0.3)
+  assert.equal(Object.keys(skuMap).length,2)
 })
 test('店铺和仓库必须属于本店且授权有效',()=>{
   const s={platform:'tiktok',site:'TH',provider:'miaoshou',enabled:true,auth_state:'active',external_shop_id:'10'}

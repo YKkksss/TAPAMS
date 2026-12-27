@@ -8,7 +8,7 @@ export const flag = (v:unknown) => /^(1|true|yes)$/i.test(String(v))
 export const label = (a:Attribute) => a.attributeNameAlias || a.name
 
 // 妙手接口的销售属性在历史快照中出现过 values、attrValueList 和 attributeValues
-// 三种等价结构。统一后，页面和提交逻辑只依赖官方的属性/值编号，不凭名称造编号。
+// 三种等价结构。统一后，页面只把官方字典用于识别属性；销售值可安全沿用商品库本地名称。
 export function normalizeAttribute(value:unknown):Attribute|undefined {
   const raw=record(value)
   const attrId=String(raw.attrId??raw.attributeId??'').trim()
@@ -62,6 +62,18 @@ export function variantOptions(d:ProductDraft,axis:Axis){
     ([code,name])=>({code,name:name||code}))
 }
 
+// 没有妙手样板时，销售属性值来自商品库而不是类目枚举。为每个草稿生成稳定的数字编号，
+// 只用于妙手 skuPropertyList / skuMap 的内部关联，不改变用户看到的颜色、尺码名称。
+export function localValueId(axis:Axis,code:string){
+  const seed=`tapams:${axis}:${code.normalize('NFC').trim().toLowerCase()}`
+  let hash=2166136261
+  for(const char of seed){
+    hash^=char.codePointAt(0)??0
+    hash=Math.imul(hash,16777619)
+  }
+  return String(100000000000000000+(hash>>>0))
+}
+
 // 只匹配语义确定的同色名称，不把相近色或光板款合并成同一规格。
 const basicColors=new Map([
   ['black','black'],['黑','black'],['สีดำ','black'],
@@ -90,6 +102,16 @@ export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mappi
     if(Object.hasOwn(mapping.values,code)) continue
     const candidates=attr?.values?.filter(v=>[v.name,v.valueNameAlias].some(s=>s&&norm(s)===norm(name)))
     if(candidates?.length===1) mapping.values[code]=candidates[0].id
+  }
+}
+
+// 自动补齐商品库已有的颜色/尺码值；有样板时只沿用样板编号，没有样板时使用草稿稳定编号。
+export function ensureSalesMappings(d:ProductDraft,sales:Attribute[],choices:Choices,sampleKeys:string[]=[]){
+  for(const axis of axes){
+    const mapping=choices[axis]
+    suggest(d,axis,sales,mapping)
+    if(sampleKeys.length)continue
+    for(const {code} of variantOptions(d,axis))mapping.values[code]??=localValueId(axis,code)
   }
 }
 
@@ -156,6 +178,7 @@ export function buildProductAttributes(products:Attribute[],choices:Choices){
 }
 export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attribute[],choices:Choices,sampleKeys:string[]=[]){
   const productAttributes=buildProductAttributes(products,choices)
+  ensureSalesMappings(d,sales,choices,sampleKeys)
   if(choices.color.attr===choices.size.attr) throw Error('颜色和尺码必须对应不同的销售属性')
   const skuImageColorByValue:Record<string,string>={}
   const skuPropertyList=axes.map(axis=>{
@@ -164,12 +187,13 @@ export function buildAttributes(d:ProductDraft,sales:Attribute[],products:Attrib
     if(!a)throw Error('请选择对应的颜色和尺码属性')
     const taken=new Set<string>()
     const attrValueList=variantOptions(d,axis).map(({code,name})=>{
-      const v=a.values?.find(value=>value.id===m.values[code])
-      if(!v || !(sampleKeys.length?/^[a-zA-Z0-9]{1,32}$/:/^\d{1,20}$/).test(v.id))throw Error('缺少官方规格：'+name)
-      if(taken.has(v.id))throw Error('重复映射了'+label(a)+'：'+name)
-      taken.add(v.id)
-      if(axis==='color')skuImageColorByValue[v.id]=code
-      return {attrValueId:v.id,attrValue:v.name||v.valueNameAlias}
+      const id=m.values[code]
+      const v=a.values?.find(value=>value.id===id)
+      if(!id || !(sampleKeys.length?/^[a-zA-Z0-9]{1,32}$/:/^\d{1,20}$/).test(id))throw Error('缺少销售规格：'+name)
+      if(taken.has(id))throw Error('重复映射了'+label(a)+'：'+name)
+      taken.add(id)
+      if(axis==='color')skuImageColorByValue[id]=code
+      return {attrValueId:id,attrValue:v?.name||v?.valueNameAlias||name}
     })
     return {attrId:a.attrId,attrName:a.name||a.attributeNameAlias,attrValueList}
   })
@@ -184,6 +208,10 @@ export function buildSKUMap(rows:DraftSKU[],choices:Choices,warehouses:Record<st
   if(!rows.length||!Number.isSafeInteger(stock)||stock<0||!(price>0)||!(weight>0))throw Error('请核对售价、重量与库存')
   const skuMap:Data={}
   for(const row of rows){
+    if(!known.size){
+      choices.color.values[row.color_code]??=localValueId('color',row.color_code)
+      choices.size.values[row.size_code]??=localValueId('size',row.size_code)
+    }
     const ids=[choices.color.values[row.color_code],choices.size.values[row.size_code]]
     if(!row.sku||row.sku.length>50||ids[0]===ids[1]||ids.some(id=>!id||!(known.size?/^[a-zA-Z0-9]{1,32}$/:/^[1-9]\d{0,19}$/).test(id)))throw Error('请核对 SKU 与颜色尺码映射')
     // 妙手要求值 ID 按数值排序，不能将长 ID 转成浮点数。

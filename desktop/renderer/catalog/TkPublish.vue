@@ -6,7 +6,7 @@ import type {ProductDraft} from './page'
 import CategoryCascader from './CategoryCascader.vue'
 import ProductAttribute from './ProductAttribute.vue'
 import type {MiaoshouCategoryOption} from './category'
-import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,suggest,normalizeAttributes} from './tk'
+import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,suggest,normalizeAttributes,ensureSalesMappings} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
 
 const props=defineProps<{embedded?:boolean;revision?:boolean;draft:ProductDraft; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
@@ -76,13 +76,13 @@ onMounted(()=>{if(props.revision)void loadShops()})
 const missingShops=computed(()=>ids.value.filter(id=>!shops.value.some(s=>s.external_shop_id===id)))
 function changeAxis(axis:Axis){
   choices.value[axis].values={}
-  suggest(d,axis,sales.value,choices.value[axis])
+  ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys)
 }
 function autoMatch(){
   const before=axes.reduce((count,axis)=>count+Object.keys(choices.value[axis].values).length,0)
-  for(const axis of axes)suggest(d,axis,sales.value,choices.value[axis])
+  ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys)
   const after=axes.reduce((count,axis)=>count+Object.keys(choices.value[axis].values).length,0)
-  message.value=after>before?`已自动匹配 ${after-before} 项官方规格，剩余 ${unmatched.value.length} 项需要核对`:'没有找到可确认的官方规格，请检查类目或刷新妙手资料'
+  message.value=after>before?`已沿用商品库并补齐 ${after-before} 项销售规格`:'销售规格已经沿用商品库，无需重新填写'
   markChanged()
 }
 function brandOptions(data:Data){
@@ -116,7 +116,7 @@ async function sync(refresh=false){
     products.value=normalizeAttributes(meta.categoryProductAttrList).filter(appliesTH)
     rules.value=record(meta.categoryConfig)
     for(const a of products.value)choices.value.product[a.attrId]??=[]
-    for(const axis of axes)suggest(d,axis,sales.value,choices.value[axis])
+    ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys)
     subject='仓库'
     const wh=keys.length?data(await window.pod.miaoshouTkWarehouses({shop_ids,refresh})):{}
     for(const key of keys){
@@ -143,8 +143,7 @@ const needed=computed(()=>requiredAttributes(products.value,choices.value))
 const certificates=computed(()=>requiredCertificates(products.value,choices.value,rules.value))
 const unmatched=computed(()=>axes.flatMap(axis=>{
  const mapping=choices.value[axis]
- const values=sales.value.find(a=>a.attrId===mapping.attr)?.values||[]
- return variantOptions(d,axis).filter(v=>!values.some(o=>o.id===mapping.values[v.code]))
+ return variantOptions(d,axis).filter(v=>!mapping.values[v.code])
 }))
 // 兼容旧草稿的单个字符串；自定义文本与官方值编号始终分开。
 const custom=ref<Record<string,string[]>>(Object.fromEntries(Object.entries(record(saved.custom)).map(([key,value])=>
@@ -309,7 +308,7 @@ if(props.embedded&&!props.revision){
   watch(()=>JSON.stringify([cid.value,form,priceId.value,appliedPrice.value,custom.value,
     Object.entries(choices.value.product).filter(([,ids])=>ids.length)]),stageConfig)
   watch(()=>[d.variants,d.attributes.excluded_variants],()=>{
-    if(ready.value)for(const axis of axes)suggest(d,axis,sales.value,choices.value[axis])
+    if(ready.value)ensureSalesMappings(d,sales.value,choices.value,variants.value?.sample_keys)
   },{deep:true})
 }
 function prepareProduct():string{
@@ -435,10 +434,10 @@ function save(){
       <details v-if="revision" :open="!inDraft">
       <summary>销售规格匹配 <small>{{d.variants.length}} 个 SKU · 待匹配 {{unmatched.length}} 项</small><ChevronDown/></summary>
       <div class="mapping-toolbar">
-        <button type="button" @click="autoMatch" :disabled="loading||busy||!sales.length">按名称自动匹配</button>
+        <button type="button" @click="autoMatch" :disabled="loading||busy||!sales.length">沿用商品库规格</button>
         <small v-if="!sales.length" role="alert">没有读取到妙手销售属性，请点击顶部刷新按钮并确认店铺授权。</small>
-        <small v-else-if="sales.some(a=>!(a.values||[]).length)" role="alert">妙手未返回该销售属性的官方值，请刷新资料；没有官方值时不能保存。</small>
-        <small v-else>下拉框中的选项均来自妙手官方类目字典。</small>
+        <small v-else-if="sales.some(a=>!(a.values||[]).length)" role="status">妙手未返回标准值，将直接沿用商品库已有颜色和尺码。</small>
+        <small v-else>颜色、尺码和 SKU 组合均沿用商品库，不需要逐项重新填写。</small>
       </div>
       <div class="grid two">
         <div v-for="axis in axes" :key="axis" class="axis">
@@ -450,11 +449,7 @@ function save(){
           </label>
           <label v-for="v in variantOptions(d,axis)" :key="v.code" class="pair">
             <span>{{v.name}}</span>
-            <select v-model="choices[axis].values[v.code]" :aria-label="v.name" :required="revision">
-              <option value="">请选择对应值</option>
-              <option v-if="!(sales.find(a=>a.attrId===choices[axis].attr)?.values||[]).length" value="" disabled>妙手未返回官方选项</option>
-              <option v-for="item in sales.find(a=>a.attrId===choices[axis].attr)?.values||[]" :key="item.id" :value="item.id">{{item.valueNameAlias||item.name}}</option>
-            </select>
+            <span class="pair-value">沿用商品库</span>
           </label>
         </div>
       </div>
@@ -539,6 +534,7 @@ label,.tk-field,.axis{display:grid;align-content:start;gap:7px;min-width:0;overf
 .pair{grid-template-columns:minmax(66px,1fr) 2fr;align-items:center}
 .mapping-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
 .mapping-toolbar button{min-height:32px;padding:5px 10px!important}
+.pair-value{min-height:36px;display:flex;align-items:center;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--muted)}
 .tk :is(input:not([type=checkbox]),select,button,summary):not(:where(.picker *, .attr-field *, .draft-block *)){border:1px solid var(--line);border-radius:6px;min-height:36px;background:var(--cockpit-input);font:inherit;color:var(--cockpit-text);padding:7px 10px;min-width:0;transition:border-color .14s,background-color .14s}
 .tk input:not([type=checkbox]),.tk select{width:100%;text-overflow:ellipsis}
 .tk :is(input,select,button,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}

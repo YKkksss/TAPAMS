@@ -93,6 +93,15 @@ function savedProductState() {
   return {storage, state, product: result.product}
 }
 
+test('商品类型随草稿保存，不当作未知生产属性，其他未定义属性仍提示', () => {
+  const {state} = savedProductState()
+  Object.assign(activeProductDraft(state).attributes, {product_type: '童装短袖', other: '未定义'})
+  const result = saveProductDraft(state, rules, deterministicOptions())
+  assert.equal(result.ok, true)
+  assert.equal(result.product.attributes.product_type, '童装短袖')
+  assert.deepEqual(result.warnings.map(w => w.field), ['attributes.other'])
+})
+
 test('编辑颜色一次更新整行，保留停售尺码、光板、售价与妙手映射，保存前不改原商品', () => {
   const {state,product} = savedProductState()
   const draft = activeProductDraft(state)

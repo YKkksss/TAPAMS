@@ -304,7 +304,7 @@ func (s *Service) UpdateStyle(ctx context.Context, sc *identity.Scope, id uuid.U
 		return Style{}, ErrInvalid
 	}
 	org := pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}
-	row, e := sc.Queries().CatalogGetStyle(ctx, org, pgtype.UUID{Bytes: id, Valid: true})
+	row, e := sc.Queries().CatalogLockStyle(ctx, org, pgtype.UUID{Bytes: id, Valid: true})
 	if errors.Is(e, pgx.ErrNoRows) {
 		return Style{}, ErrMissing
 	}
@@ -350,18 +350,18 @@ func (s *Service) UpdateStyle(ctx context.Context, sc *identity.Scope, id uuid.U
 	if e = sc.Queries().CatalogUpdateStyle(ctx, org, row.ID, strings.TrimSpace(in.Name)); e != nil {
 		return Style{}, e
 	}
-	if e = sc.Queries().CatalogArchiveVariants(ctx, org, row.ID); e != nil {
-		return Style{}, e
-	}
 	if _, e = sc.Queries().CatalogCreateStyleVersion(ctx, db.AppStyleVersion{ID: pgtype.UUID{Bytes: uuid.New(), Valid: true}, OrgID: org, StyleID: row.ID, VersionNo: latest.VersionNo + 1, Platform: strings.TrimSpace(in.Platform), Site: strings.TrimSpace(in.Site), CategoryID: strings.TrimSpace(in.CategoryID), Price: parseNumeric(in.Price), Currency: strings.ToUpper(strings.TrimSpace(in.Currency)), WeightG: in.WeightG, Logistics: logistics, Attributes: attrs, SchemaVersion: strings.TrimSpace(in.SchemaVersion)}); e != nil {
 		return Style{}, e
 	}
-	for _, v := range in.Variants {
-		color := strings.TrimSpace(v.ColorCode)
-		size := strings.TrimSpace(v.SizeCode)
-		if _, e = sc.Queries().CatalogCreateVariant(ctx, db.AppVariant{ID: pgtype.UUID{Bytes: uuid.New(), Valid: true}, OrgID: org, StyleID: row.ID, ColorCode: color, ColorLabel: strings.TrimSpace(v.ColorLabel), SizeCode: size, SizeLabel: strings.TrimSpace(v.SizeLabel), GarmentCode: row.StyleCode + "+" + color + "+" + size}); e != nil {
-			return Style{}, e
+	variants := make([]db.AppVariant, len(in.Variants))
+	for i, v := range in.Variants {
+		variants[i] = db.AppVariant{
+			ColorCode: strings.TrimSpace(v.ColorCode), ColorLabel: strings.TrimSpace(v.ColorLabel),
+			SizeCode: strings.TrimSpace(v.SizeCode), SizeLabel: strings.TrimSpace(v.SizeLabel),
 		}
+	}
+	if e = sc.Queries().CatalogSyncVariants(ctx, row, variants); e != nil {
+		return Style{}, e
 	}
 	if e = sc.Audit(ctx, "catalog.style.update", "style", id, nil); e != nil {
 		return Style{}, e
@@ -390,7 +390,7 @@ func (s *Service) UpdateMaterials(ctx context.Context, sc *identity.Scope, id uu
 		}
 	}
 	org := pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}
-	row, err := sc.Queries().CatalogGetStyle(ctx, org, pgtype.UUID{Bytes: id, Valid: true})
+	row, err := sc.Queries().CatalogLockStyle(ctx, org, pgtype.UUID{Bytes: id, Valid: true})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Style{}, ErrMissing
 	}

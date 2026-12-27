@@ -4,7 +4,7 @@ import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check
 import TkPublish from './catalog/TkPublish.vue'
 import {record} from './catalog/tk'
 import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
-import type {MiaoshouCategoryNode, Profile} from './model'
+import type {MiaoshouCategoryNode, Profile, Result} from './model'
 import AssetPreview from './AssetPreview.vue'
 import {validateStyleBase, switchStyleContext} from './catalog/style'
 import {garmentCodeFor, resolveSelectedVariants} from './catalog/variants'
@@ -329,7 +329,10 @@ function addPlain(color:string){
   stock:'',price:'',image:''
  }}
 }
-watch(draft,initBasics,{immediate:true})
+watch(draft, () => {
+  initBasics()
+  syncDetailAndSizeText()
+}, {immediate: true})
 type RegionHandle = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 type RegionDrag = {
   slotIndex: number; regionIndex: number; handle: RegionHandle
@@ -748,6 +751,7 @@ async function saveMaterialList(materials: ProductMaterial[]): Promise<boolean> 
   }
   if (!saved && !materialSaveError.value) {
     const reason = productErrors.value.map(error => error.message).filter(Boolean).join('；')
+      || productMessage.value
       || remoteError.value
       || '服务器未接受素材登记'
     materialSaveError.value = `商品素材自动保存失败：${reason}`
@@ -1108,8 +1112,21 @@ async function importClothingTemplates(): Promise<void> {
   }
 }
 
-async function saveRemoteProduct(product: ProductRecord): Promise<ProductRecord | null> {
-  if(state.products.find(p=>p.id===product.id)?.conflict)return null
+function productSaveError(code: string): string {
+  switch (code) {
+    case 'CATALOG_CONFLICT': case 'conflict': return '商品版本或款号冲突，请核对服务器版本和款号。本地草稿已保留。'
+    case 'INVALID_ARGUMENT': case 'input': return '商品参数未通过服务器校验，请核对基础资料和规格。本地草稿已保留。'
+    case 'FORBIDDEN': case 'denied': return '当前账号没有保存商品的权限。本地草稿已保留。'
+    case 'SESSION_EXPIRED': case 'expired': return '登录已过期，请重新登录后再保存。本地草稿已保留。'
+    case 'NOT_FOUND': return '服务器上找不到该商品，请核对商品是否已停用。本地草稿已保留。'
+    case 'CATALOG_UNAVAILABLE': return '商品库服务暂不可用，请稍后重试。本地草稿已保留。'
+    case 'offline': return '未收到服务器保存确认，请检查网络并核对商品版本。本地草稿已保留。'
+    default: return '服务器保存失败，当前商品仍保留在本地草稿中。'
+  }
+}
+
+async function saveRemoteProduct(product: ProductRecord): Promise<Result<ProductRecord>> {
+  if(state.products.find(p=>p.id===product.id)?.conflict)return {ok:false, error:'conflict'}
   const payload = plainIpcValue({
     style_code: product.style_code, name: product.name, platform: product.platform, site: product.site,
     category_id: product.category_id, price: product.price, currency: product.currency, weight_g: product.weight_g,
@@ -1119,10 +1136,11 @@ async function saveRemoteProduct(product: ProductRecord): Promise<ProductRecord 
   const action = product.id.startsWith('local-') ? 'createStyle' : 'updateStyle'
   const input = action === 'createStyle' ? payload : {id: product.id,expected_version_id:styleVersions.get(product.id), ...payload}
   const reply = await window.pod.catalog(action, input)
-  if (!reply.ok) return null
+  if (!reply.ok) return reply
   const row=record(reply.value)
-  if(!row.style_version_id||typeof row.style_version_id!=='string'||(action==='updateStyle'&&row.id!==product.id))return null
-  return remoteStyleToProduct(reply.value)
+  if(!row.style_version_id||typeof row.style_version_id!=='string'||(action==='updateStyle'&&row.id!==product.id))return {ok:false, error:'offline'}
+  const remote = remoteStyleToProduct(reply.value)
+  return remote ? {ok:true, value:remote} : {ok:false, error:'offline'}
 }
 
 onMounted(() => {
@@ -1342,7 +1360,7 @@ async function saveProduct(): Promise<boolean> {
   if(remoteSyncing.value)return false
   productErrors.value = []
   if(productRecord.value?.conflict){productMessage.value='版本冲突，请先核对本机修改，再取消编辑以载入最新版本';return false}
-  const publishing=activeTab.value==='publish'
+  const submittedTab = activeTab.value
   applyDetailAndSizeText()
   initBasics()
   const {originPrice,originCurrency}=draft.value.logistics
@@ -1374,13 +1392,18 @@ async function saveProduct(): Promise<boolean> {
   productWarnings.value = result.warnings
   productMessage.value = ''
   remoteSyncing.value = true
-  const remote = await saveRemoteProduct(result.product).catch(()=>null)
+  const reply = await saveRemoteProduct(result.product).catch(() => ({ok:false, error:'offline'} as const))
   remoteSyncing.value = false
-  if (!remote) {
-    remoteError.value = '服务器保存失败，当前商品仍保留在本地草稿中。'
+  if (!reply.ok) {
+    if (!disposed && state.selected_key === originalKey && activeTab.value === submittedTab) {
+      productMessage.value = productSaveError(('code' in reply && reply.code) || reply.error)
+    }
     return false
   }
   if(disposed)return true
+  const remote = reply.value
+  // 请求返回前可能继续编辑了尺码，比较草稿前先同步表单，避免回执覆盖新输入。
+  if (state.selected_key === originalKey) applyDetailAndSizeText()
   const index=state.products.findIndex(p=>p.id===remote.id)
   if(index<0)state.products.push(remote)
   else state.products[index]={...remote,templates:state.products[index].templates,frozen_templates:state.products[index].frozen_templates}
@@ -1389,12 +1412,12 @@ async function saveProduct(): Promise<boolean> {
   if(originalKey!==remote.id)delete state.product_drafts[originalKey]
   state.product_drafts[remote.id]=changed?local:draftFromProduct(remote)
   if(state.selected_key===originalKey)state.selected_key=remote.id
-  remoteError.value=''
   if(state.selected_key!==remote.id)return true
   const current=state.product_drafts[remote.id]
   if(current&&Array.isArray(remote.attributes.product_materials))current.attributes.product_materials=remote.attributes.product_materials
   const target = state.products.find(p => p.id === remote.id)
-  if(publishing){state.selected_tab='publish';if(target)await loadRemoteTemplates(target)}
+  if (submittedTab === 'publish' && target) await loadRemoteTemplates(target)
+  if (disposed || state.selected_key !== remote.id || activeTab.value !== submittedTab) return true
   productMessage.value = changed?'已保存提交版本，后续修改尚未保存':`已保存到服务器：${remote.style_code} · ${remote.name}`
   return true
 }

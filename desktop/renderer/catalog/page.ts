@@ -679,7 +679,7 @@ export function validateProductDraft(
     }
   }
   // 只有生产属性使用生产字段字典；模板、图库和平台配置各自校验并原样保留。
-  const internal = new Set(['product_materials','template_asset_ids','template_prices','plain_options','plain_colors','option_prices','excluded_variants','product_detail','size_chart','miaoshou','miaoshou_metadata','pending_tk'])
+  const internal = new Set(['product_type','product_materials','template_asset_ids','template_prices','plain_options','plain_colors','option_prices','excluded_variants','product_detail','size_chart','miaoshou','miaoshou_metadata','pending_tk'])
   const fields = Object.fromEntries(Object.entries(draft.attributes).filter(([key])=>!internal.has(key)))
   const fieldResult = rules.precheckFields(fieldSpec, fields, {
     expected_schema_version: draft.schema_version,

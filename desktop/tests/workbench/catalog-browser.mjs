@@ -123,7 +123,7 @@ try {
               }
               if (action === 'updateStyle') {
                 window.stateMock.lastUpdatePayload = structuredClone(payload)
-                if (window.stateMock.failUpdate) return {ok: false, detail: 'mock update fail'}
+                if (window.stateMock.failUpdate) return {ok: false, code: window.stateMock.updateError, detail: 'mock update fail'}
                 window.stateMock.style = {
                   ...window.stateMock.style,
                   ...payload,
@@ -212,13 +212,38 @@ try {
   await page.getByRole('button', {name: '保存尺码表'}).click()
   await page.getByText('服务器保存失败，当前商品仍保留在本地草稿中。').waitFor()
 
+  // 尺码保存失败后切到详情，旧错误不串页。详情重试保存时带上之前的尺码草稿。
+  await page.getByRole('button', {name: '详情', exact: true}).click()
+  assert.equal(await page.getByText('服务器保存失败，当前商品仍保留在本地草稿中。').count(), 0)
+  const editor = page.getByRole('textbox', {name: '商品详情正文'})
+  await editor.fill('เสื้อยืดเด็ก')
+  await page.evaluate(() => { window.stateMock.updateError = 'CATALOG_UNAVAILABLE' })
+  const saveDetail = page.getByRole('button', {name: '保存商品详情'})
+  await saveDetail.click()
+  await page.getByText('商品库服务暂不可用，请稍后重试。本地草稿已保留。').waitFor()
+  assert.match(await editor.innerText(), /เสื้อยืดเด็ก/)
+  await page.evaluate(() => { window.stateMock.failUpdate = false })
+  await saveDetail.click()
+  await successNotice.waitFor()
+  const saved = await page.evaluate(() => window.stateMock.style.attributes)
+  assert.match(JSON.stringify(saved.product_detail), /เสื้อยืดเด็ก/)
+  assert.deepEqual(saved.size_chart.rows.map(row => row.size), ['100', '110'])
+  await page.getByRole('button', {name: '尺码', exact: true}).click()
+  await page.evaluate(() => window.mountCatalog())
+  await waitForSync(4)
+  assert.equal(await sizeInputs.nth(1).inputValue(), '110')
+  assert.ok(await page.getByLabel('尺码表.jpeg').isChecked())
+  await page.getByRole('button', {name: '保存尺码表'}).click()
+  await successNotice.waitFor()
+  assert.deepEqual(await page.evaluate(() => window.stateMock.style.attributes), saved)
+
   // 7. Bug 1 失败边界：基础资料校验不通过（如缺少必填面料）时，在尺码页明确展示 productErrors
   await page.evaluate(() => {
     window.stateMock.failUpdate = false
     window.stateMock.style.attributes.fabric = ''
     window.mountCatalog(true)
   })
-  await waitForSync(4)
+  await waitForSync(5)
   await page.getByRole('button', {name: '尺码', exact: true}).click()
   await page.getByRole('button', {name: '保存尺码表'}).click()
   await page.locator('div.error-summary[role="alert"]', {hasText: '保存未完成，请修正以下问题'}).waitFor()
@@ -232,7 +257,7 @@ try {
     ]
     window.mountCatalog(true)
   })
-  await waitForSync(5)
+  await waitForSync(6)
   await page.getByRole('button', {name: '尺码', exact: true}).click()
   await page.getByText('生产色码包含空格：dark blue。保存尺码表前请先修正。').waitFor()
   await page.getByRole('button', {name: '保存尺码表'}).click()

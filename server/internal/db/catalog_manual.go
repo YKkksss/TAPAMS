@@ -101,8 +101,41 @@ func (q *Queries) CatalogUpdateStyleMaterials(ctx context.Context, org, styleID,
 	}
 	return result.RowsAffected() == 1, nil
 }
-func (q *Queries) CatalogArchiveVariants(ctx context.Context, org, styleID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, `UPDATE app.variants SET archived_at=clock_timestamp(),updated_at=clock_timestamp(),row_version=row_version+1 WHERE org_id=$1 AND style_id=$2 AND archived_at IS NULL`, org, styleID)
+
+// 同一款式的素材登记和整款保存串行核对最新版本，避免并发覆盖。
+func (q *Queries) CatalogLockStyle(ctx context.Context, org, id pgtype.UUID) (AppStyle, error) {
+	var v AppStyle
+	err := q.db.QueryRow(ctx, `SELECT id,org_id,style_code,name,archived_at,created_at,updated_at,row_version
+		FROM app.styles WHERE org_id=$1 AND id=$2 FOR UPDATE`, org, id).
+		Scan(&v.ID, &v.OrgID, &v.StyleCode, &v.Name, &v.ArchivedAt, &v.CreatedAt, &v.UpdatedAt, &v.RowVersion)
+	return v, err
+}
+
+// 停用后服装编码仍然唯一；恢复原行才能保留历史生产 SKU 对规格 ID 的引用。
+func (q *Queries) CatalogSyncVariants(ctx context.Context, style AppStyle, variants []AppVariant) error {
+	colors, colorLabels := make([]string, len(variants)), make([]string, len(variants))
+	sizes, sizeLabels := make([]string, len(variants)), make([]string, len(variants))
+	for i, v := range variants {
+		colors[i], colorLabels[i] = v.ColorCode, v.ColorLabel
+		sizes[i], sizeLabels[i] = v.SizeCode, v.SizeLabel
+	}
+	_, err := q.db.Exec(ctx, `
+		WITH incoming AS (
+			SELECT * FROM unnest($4::text[], $5::text[], $6::text[], $7::text[])
+				AS r(color_code, color_label, size_code, size_label)
+		), retired AS (
+			UPDATE app.variants v SET archived_at=now(), updated_at=now(), row_version=row_version+1
+			WHERE v.org_id=$1 AND v.style_id=$2 AND v.archived_at IS NULL
+			  AND NOT EXISTS (SELECT FROM incoming i WHERE i.color_code=v.color_code AND i.size_code=v.size_code)
+		)
+		INSERT INTO app.variants AS v(id,org_id,style_id,color_code,color_label,size_code,size_label,garment_code)
+		SELECT gen_random_uuid(),$1,$2,color_code,color_label,size_code,size_label,$3::text||'+'||color_code||'+'||size_code
+		FROM incoming
+		ON CONFLICT (org_id,style_id,color_code,size_code) DO UPDATE
+		SET color_label=excluded.color_label, size_label=excluded.size_label,
+		    archived_at=NULL, updated_at=now(), row_version=v.row_version+1
+		WHERE v.archived_at IS NOT NULL OR v.color_label<>excluded.color_label OR v.size_label<>excluded.size_label`,
+		style.OrgID, style.ID, style.StyleCode, colors, colorLabels, sizes, sizeLabels)
 	return err
 }
 
@@ -149,6 +182,7 @@ func (q *Queries) CatalogListTemplateVersions(ctx context.Context, org, setID pg
 	}
 	return result, rows.Err()
 }
+
 type CatalogSlotRow struct {
 	AppTemplateSlot
 	BaseAsset []byte

@@ -56,6 +56,36 @@ test('兼容妙手销售属性值字段并自动匹配常见颜色',()=>{
   assert.equal(choices.size.attr,'11')
   assert.equal(choices.size.values['100'],'3')
 })
+test('空字典兼容旧字段，保留长编号，多个来源不混用',()=>{
+  const attr={attrId:'100000',name:'Color',values:[],attrValueList:[{attrValueId:'',attrValue:'无效'}],
+    attributeValues:[{attributeValueId:'9123456789012345678',attributeValueName:'Apricot'}]}
+  const normalized=normalizeAttribute(attr)
+  assert.equal(normalized.values[0].id,'9123456789012345678')
+  assert.equal(normalized.values[0].name,'Apricot')
+  assert.deepEqual(normalizeAttribute({...attr,values:[{id:'9',name:'Black'}]}).values.map(v=>v.id),['9'])
+  assert.equal(normalizeAttribute({attrId:'1',values:[{id:Number.MAX_SAFE_INTEGER+1,name:'丢失精度'}]}).values.length,0)
+})
+test('同名样板值不取第一项，已排除的 SKU 不要求匹配，双向组合冲突时阻断',()=>{
+  const product={...d,attributes:{excluded_variants:['WH+M']}}
+  const sample=[{attrId:'100000',name:'颜色',values:[{id:'a',name:'Black'},{id:'b',name:'黑色'}]},
+    {attrId:'100007',name:'尺码',values:[{id:'m',name:'M'}]}]
+  const choices={color:{attr:'',values:{}},size:{attr:'',values:{}},product:{}}
+  const keys=[';a;m;',';b;m;']
+  ensureSalesMappings(product,sample,choices,keys,sample)
+  assert.deepEqual(choices.color.values,{})
+  choices.color.values.BK='b'
+  assert.ok(sampleMappingsComplete(product,choices,keys))
+  assert.ok(!sampleMappingsComplete(product,choices,[...keys,';m;b;']))
+})
+test('纯数字样板也不能跨店沿用或在缺少组合时自动拼键',()=>{
+  const choices=fixture()
+  const raw={...buildAttributes(d,sales,products,choices),cid:'20'}
+  const meta={version:2,sales_mapping_source:'miaoshou_category',stock:5,choices,warehouses:{1:'2'},sample_shop:'9',sample_cid:'20',sample_keys:[';8;12;']}
+  const build=()=>configForDraft({miaoshou:raw,miaoshou_metadata:meta},[{...d.variants[0],sku:'test'}],99,0.25)
+  assert.throws(build,/店铺或类目/)
+  meta.sample_shop='1'
+  assert.throws(build,/样板缺少/)
+})
 test('妙手没有销售值字典时必须阻断，不能生成本地伪编号',()=>{
   const product={variants:[
     {color_code:'black',color_label:'black',size_code:'100',size_label:'100'},

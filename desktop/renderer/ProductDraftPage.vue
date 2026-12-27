@@ -707,7 +707,7 @@ async function revise(d:Draft){
  </div>
  </template>
  <template v-else>
- <DraftEditor v-if="editing&&configDraft" :key="editorGeneration" :draft="editing" :config="configDraft"
+ <DraftEditor v-if="editing&&configDraft" :key="editorGeneration" :draft="editing" :config="configDraft" :receipts="collectBoxItems"
    :busy="busy" :error="error" :notice="notice" :categories="categoryRows" :tree-error="treeFailure"
    :tree-busy="loadingTree" :stale-tree="oldTree" :generating="!!generating" :titles="candidates[editing.id]||[]"
    :undoable="!!imageUndo" @close="leaveEdit" @save="finishEdit" @titles="draftTitles" @reload="readCategories(true)"

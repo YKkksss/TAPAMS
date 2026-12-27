@@ -49,7 +49,7 @@ try{
         if(status==='超时'||status==='限流')return {ok:false,detail:status}
         const name='属性'+shop_ids.join('')
         return success({categoryMetadata:{categorySaleAttrList:window.original?[
-          {attrId:'100000',name:'颜色',values:[{id:'111',name:'white'}]},
+          {attrId:'100000',name:'颜色',values:[],attrValueList:[{attrValueId:'111',attrValue:'white'}]},
           {attrId:'100007',name:'尺码',values:[{id:'222',name:'M'}]}
         ]:[],categoryProductAttrList:[
           {attrId:'1',name,valueIdAndRequiredCertificationIdsMap:{1:['C']},values:Array.from({length:88},(_,i)=>({id:String(i+1),name:'长选项'.repeat(35)+i}))},
@@ -63,7 +63,7 @@ try{
     }
     window.openCatalog=async()=>{
       const {default:Catalog}=await import('/CatalogPage.vue')
-      const draft=window.original??={id:crypto.randomUUID(),style_version_id:crypto.randomUUID(),style_code:'DS01',name:'测试短袖',category_id:'20',platform:'Tiktok shop',site:'TH',price:'88',currency:'THB',weight_g:100,attributes:{fabric:"棉"},logistics:{},variants:[{color_code:'white',size_code:'M',color_label:'白',size_label:'M'}]}
+      const draft=window.original??={id:crypto.randomUUID(),style_version_id:crypto.randomUUID(),style_code:'DS01',name:'测试短袖',category_id:'20',platform:'Tiktok shop',site:'TH',price:'88',currency:'THB',weight_g:100,attributes:{fabric:"棉"},logistics:{originPrice:'17.28',originCurrency:'CNY'},variants:[{color_code:'white',size_code:'M',color_label:'白',size_label:'M'}]}
       window.pod.catalog=async(action,payload)=>{
        if(action==='listStyles')return {ok:true,value:[structuredClone(draft)]}
        if(action==='listTemplates')return {ok:true,value:[]}
@@ -217,7 +217,7 @@ try{
  await page.getByText('撤销清空').click()
  await page.getByText(/所选属性需要/).waitFor()
  assert.equal(await select.getAttribute('title'),'长选项'.repeat(35)+'0')
- await page.getByText('查找更多品牌').click()
+ if(!await page.getByText('更多',{exact:true}).isVisible())await page.getByText('查找更多品牌').click()
  await page.getByText('更多',{exact:true}).click()
  await page.getByText('更多',{exact:true}).waitFor({state:'hidden'})
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
@@ -230,7 +230,7 @@ try{
  await page.evaluate(()=>window.resume())
  for(const mode of ['超时','限流']){
   await page.evaluate(mode=>window.mode=mode,mode)
-  await page.getByText('刷新妙手资料').click()
+  await page.getByRole('button',{name:'刷新妙手资料',exact:true}).click()
   await page.getByText(mode,{exact:false}).first().waitFor()
   assert.ok(await page.getByText('应用到本稿').isDisabled())
  }

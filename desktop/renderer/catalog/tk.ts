@@ -7,25 +7,25 @@ export const list = (v:unknown):Data[] => Array.isArray(v) ? v.map(record) : []
 export const flag = (v:unknown) => /^(1|true|yes)$/i.test(String(v))
 export const label = (a:Attribute) => a.attributeNameAlias || a.name
 
-// 妙手接口的销售属性在历史快照中出现过 values、attrValueList 和 attributeValues
-// 三种等价结构。统一后，页面只把官方字典用于识别属性；销售值可安全沿用商品库本地名称。
+// 部分快照同时含空 values 和非空旧字段。只取第一组可用的官方值，不拼接不同字典。
 export function normalizeAttribute(value:unknown):Attribute|undefined {
   const raw=record(value)
   const attrId=String(raw.attrId??raw.attributeId??'').trim()
   if(!attrId)return
   const name=String(raw.name??raw.attrName??raw.attributeName??'').trim()
   const alias=String(raw.attributeNameAlias??raw.nameAlias??'').trim()
-  const rawValues=Array.isArray(raw.values)?raw.values:
-    Array.isArray(raw.attrValueList)?raw.attrValueList:
-    Array.isArray(raw.attributeValues)?raw.attributeValues:
-    Array.isArray(raw.valueList)?raw.valueList:[]
-  const values=rawValues.map(value=>{
-    const item=record(value)
-    const id=String(item.id??item.attrValueId??item.valueId??'').trim()
-    const alias=String(item.valueNameAlias??item.nameAlias??'').trim()
-    const name=String(item.name??item.attrValue??item.valueName??alias).trim()
-    return id&&name?{id,name,valueNameAlias:alias||undefined}:undefined
-  }).filter((item):item is {id:string;name:string;valueNameAlias:string|undefined}=>!!item)
+  let values:NonNullable<Attribute['values']>=[]
+  for(const field of [raw.values,raw.attrValueList,raw.attributeValues,raw.valueList]){
+    values=list(field).flatMap(item=>{
+      const key=item.id??item.attrValueId??item.valueId??item.attributeValueId
+      if(typeof key!=='string'&&!Number.isSafeInteger(key))return []
+      const id=String(key).trim()
+      const alias=String(item.valueNameAlias??item.nameAlias??'').trim()
+      const name=String(item.name||item.attrValue||item.valueName||item.attributeValueName||alias).trim()
+      return id&&name?[{id,name,valueNameAlias:alias||undefined}]:[]
+    })
+    if(values.length)break
+  }
   return {...raw,attrId,name,attributeNameAlias:alias||undefined,values} as Attribute
 }
 
@@ -55,9 +55,12 @@ export const axes=['color','size'] as const
 export type Axis=typeof axes[number]
 export type Mapping={attr:string; values:Record<string,string>}
 export type Choices={color:Mapping;size:Mapping;product:Record<string,string[]>}
-export function variantOptions(d:ProductDraft,axis:Axis){
+function activeVariants(d:ProductDraft){
   const excluded=d.attributes?.excluded_variants
-  const active=d.variants.filter(v=>!Array.isArray(excluded)||!excluded.includes(v.color_code+'+'+v.size_code))
+  return d.variants.filter(v=>!Array.isArray(excluded)||!excluded.includes(v.color_code+'+'+v.size_code))
+}
+export function variantOptions(d:ProductDraft,axis:Axis){
+  const active=activeVariants(d)
   return Array.from(new Map(active.map(v=>[v[axis+'_code' as 'color_code'|'size_code'],v[axis+'_label' as 'color_label'|'size_label']])).entries(),
     ([code,name])=>({code,name:name||code}))
 }
@@ -71,7 +74,7 @@ const basicColors=new Map([
   ['pink','pink'],['粉','pink'],['粉红','pink'],['สีชมพู','pink'],
   ['green','green'],['绿','green'],['สีเขียว','green'],
   ['darkblue','darkblue'],['深蓝','darkblue'],['藏青','darkblue'],['navy','darkblue'],['navyblue','darkblue'],
-  ['darkbrown','darkbrown'],['深棕','darkbrown'],['咖啡','darkbrown'],['brown','darkbrown'],
+  ['darkbrown','darkbrown'],['深棕','darkbrown'],['咖啡','brown'],['棕','brown'],
   ['lightgrey','lightgrey'],['lightgray','lightgrey'],['浅灰','lightgrey'],
   ['apricot','apricot'],['杏','apricot'],['杏色','apricot']
 ])
@@ -89,36 +92,17 @@ export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mappi
   for(const {code,name} of variantOptions(d,axis)){
     if(Object.hasOwn(mapping.values,code)) continue
     const candidates=attr?.values?.filter(v=>[v.name,v.valueNameAlias].some(s=>s&&norm(s)===norm(name)))
-    if(candidates?.length===1) mapping.values[code]=candidates[0].id
+    if(candidates?.length===1&&!Object.values(mapping.values).includes(candidates[0].id))mapping.values[code]=candidates[0].id
   }
 }
 
-function optionKey(axis:Axis,value:string){
-  const key=value.trim().toLowerCase().replace(/[\s_-]+/g,'')
-  if(axis==='size')return key
-  return basicColors.get(key.replace(/色$/,''))??key
-}
-
-function sampleValue(d:ProductDraft,axis:Axis,name:string,attr:Attribute|undefined){
-  const key=optionKey(axis,name)
-  return attr?.values?.find(v=>optionKey(axis,v.valueNameAlias||v.name)===key)?.id
-}
-
-// 只从妙手类目字典补齐颜色/尺码值。商品库编码不是妙手销售属性 ID，
-// 没有官方值时必须保持未匹配，交给保存/发布校验阻断，不能生成本地伪 ID。
+// 仅使用类目字典或已核验的本店样板。商品库编码不能充当妙手销售属性 ID。
 export function ensureSalesMappings(d:ProductDraft,sales:Attribute[],choices:Choices,sampleKeys:string[]=[],sampleAxes:Attribute[]=[]){
   for(const axis of axes){
     const mapping=choices[axis]
     if(mapping.attr && !sales.some(a=>a.attrId===mapping.attr))mapping.attr=''
-    suggest(d,axis,sales,mapping)
-    const sample=sampleAxes[axes.indexOf(axis)]
-    if(sample){
-      if(!mapping.attr)mapping.attr=sample.attrId
-      for(const {code,name} of variantOptions(d,axis)){
-        const value=sampleValue(d,axis,name,sample)
-        if(value)mapping.values[code]??=value
-      }
-    }
+    const sample=sampleKeys.length?sampleAxes[axes.indexOf(axis)]:undefined
+    if(!mapping.attr&&sample&&sales.some(a=>a.attrId===sample.attrId))mapping.attr=sample.attrId
     const attr=sales.find(a=>a.attrId===mapping.attr)
     for(const {code} of variantOptions(d,axis)){
       const id=mapping.values[code]
@@ -131,10 +115,13 @@ export function ensureSalesMappings(d:ProductDraft,sales:Attribute[],choices:Cho
 export function sampleMappingsComplete(d:ProductDraft,choices:Choices,sampleKeys:string[]){
   if(!sampleKeys.length)return false
   const known=new Set(sampleKeys)
-  return axes.every(axis=>variantOptions(d,axis).every(v=>/^[a-zA-Z0-9]{1,32}$/.test(String(choices[axis].values[v.code]||'')))) &&
-    d.variants.every(row=>{
+  return axes.every(axis=>{
+    const ids=variantOptions(d,axis).map(v=>choices[axis].values[v.code])
+    return new Set(ids).size===ids.length&&ids.every(id=>id&&/^[a-zA-Z0-9]{1,32}$/.test(id))
+  }) &&
+    activeVariants(d).every(row=>{
       const color=choices.color.values[row.color_code],size=choices.size.values[row.size_code]
-      return known.has(';'+color+';'+size+';')||known.has(';'+size+';'+color+';')
+      return known.has(';'+color+';'+size+';')!==known.has(';'+size+';'+color+';')
     })
 }
 
@@ -178,10 +165,11 @@ export function sampleVariants(item:Data){
   const attrs=list(item.skuPropertyList).map(a=>({
     attrId:String(a.attrId),name:String(a.attrName||''),
     values:list(a.attrValueList).map(v=>({id:String(v.attrValueId||''),name:String(v.attrValue||'')}))
-  }))
+  })).sort((a,b)=>a.attrId.localeCompare(b.attrId))
   if(attrs.length!==2||attrs[0].attrId!=='100000'||attrs[1].attrId!=='100007'||!keys.length||
     keys.some(k=>!/^;[a-zA-Z0-9]{1,32};[a-zA-Z0-9]{1,32};$/.test(k))||
-    attrs.some(a=>!a.name||!a.values.length||a.values.some(v=>!v.name||!/^[a-zA-Z0-9]{1,32}$/.test(v.id))))return
+    attrs.some(a=>!a.name||!a.values.length||new Set(a.values.map(v=>v.id)).size!==a.values.length||
+      a.values.some(v=>!v.name||!/^[a-zA-Z0-9]{1,32}$/.test(v.id))))return
   return {sample_shop:String(item.shopId),sample_cid:String(item.cid),sample_keys:keys,sample_axes:attrs}
 }
 export function buildProductAttributes(products:Attribute[],choices:Choices){
@@ -261,16 +249,14 @@ export function configForDraft(attributes:Data,rows:DraftSKU[],price:number,weig
   choices.size.values=record(choices.size.values) as Record<string,string>
   const warehouses=record(saved.warehouses) as Record<string,string>
   const keys=Array.isArray(saved.sample_keys)?saved.sample_keys.map(String):[]
-  const usableKeys=keys.length&&saved.sample_cid===raw.cid&&Object.keys(warehouses).length===1&&Object.hasOwn(warehouses,String(saved.sample_shop)) &&
-    rows.every(row=>{
-      const color=choices.color?.values?.[row.color_code],size=choices.size?.values?.[row.size_code]
-      return color&&size&&(keys.includes(';'+color+';'+size+';')||keys.includes(';'+size+';'+color+';'))
-    }) ? keys : []
-  const skuMap=buildSKUMap(rows,choices,warehouses,Number(saved.stock),price,weight,usableKeys)
+  if(keys.length&&(saved.sample_cid!==raw.cid||Object.keys(warehouses).length!==1||!Object.hasOwn(warehouses,String(saved.sample_shop)))){
+    throw Error('样板店铺或类目已变化，请重新匹配妙手官方颜色和尺码 ID')
+  }
+  const skuMap=buildSKUMap(rows,choices,warehouses,Number(saved.stock),price,weight,keys)
   const skuPropertyList=list(raw.skuPropertyList).map((attr,i)=>{
     const ids=new Set(rows.map(r=>i===0?choices.color.values[r.color_code]:choices.size.values[r.size_code]))
     const attrValueList=list(attr.attrValueList).filter(v=>ids.has(String(v.attrValueId)))
-    if(usableKeys.length&&ids.size!==attrValueList.length) throw Error('请重新核对 SKU 规格')
+    if(keys.length&&ids.size!==attrValueList.length) throw Error('请重新核对 SKU 规格')
     return {...attr,attrValueList}
   })
   return {...raw,skuMap,skuPropertyList}

@@ -3,12 +3,13 @@ import {computed,onMounted,ref} from 'vue'
 import {Store,X,Sparkles,FileText,Images,Package,Layers,RotateCcw} from '@lucide/vue'
 import type {Draft} from '../CompositionPage.vue'
 import type {ProductDraft} from './page'
+import type {CollectBoxItem} from '../model'
 import type {MiaoshouCategoryOption} from './category'
 import TkPublish from './TkPublish.vue'
 import DraftSales from './DraftSales.vue'
 import DraftPictures from './DraftPictures.vue'
 
-const props=defineProps<{draft:Draft;config:ProductDraft;categories:MiaoshouCategoryOption[];busy:boolean;error:string;notice:string;
+const props=defineProps<{draft:Draft;config:ProductDraft;receipts:CollectBoxItem[];categories:MiaoshouCategoryOption[];busy:boolean;error:string;notice:string;
  treeBusy:boolean;treeError:string;staleTree:boolean;generating:boolean;titles:string[];undoable:boolean}>()
 const emit=defineEmits<{close:[];save:[mode:string,pending:string];titles:[];reload:[];undo:[];reset:[];
  replace:[index:number,adjust:{scale:number;x:number;y:number}]}>()
@@ -117,7 +118,7 @@ function save(mode:string){
       </div></div>
      </section>
      <div data-part="1"></div>
-     <TkPublish ref="tk" embedded revision :draft="config" :categories="categories" :busy="busy" :tree-error="treeError" :tree-busy="treeBusy" :stale-tree="staleTree" @reload="emit('reload')">
+     <TkPublish ref="tk" embedded revision :draft="config" :receipts="receipts" :categories="categories" :busy="busy" :tree-error="treeError" :tree-busy="treeBusy" :stale-tree="staleTree" @reload="emit('reload')">
       <template #before-pricing>
        <div class="draft-block" @change.stop>
         <section data-part="2">

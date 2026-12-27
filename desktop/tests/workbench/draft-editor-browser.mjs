@@ -22,8 +22,9 @@ try{
     import {createApp} from '/vue-lib.js'
     import ProductDraftPage from '/ProductDraftPage.vue'
     import '/style.css'
-    const colors=['black','white','grey','red','brown','blue','cream','pink','orange','green']
-    const skus=colors.flatMap(color_code=>['100','110','120','130','140','150','160'].map(size_code=>({color_code,size_code,sku:'T-'+color_code+'-'+size_code})))
+    const colors=['black','white','lightgrey','red','darkbrown','darkblue','apricot','pink','purple','green']
+    const sizes=['100','110','120','130','140','150','160']
+    const skus=colors.flatMap(color_code=>sizes.map(size_code=>({color_code,size_code,sku:'T-'+color_code+'-'+size_code})))
     const image=(kind,asset_id,color_code='')=>({kind,asset_id,slot_id:asset_id,color_code,transform:{side:'front'}})
     const draft={id:'first',revision:1,title_th:'เสื้อยืดเด็ก',description_th:'เสื้อยืดแขนสั้น',print_code:'123',colors,skus,
       base:{name:'短袖',template_name:'基础款',template_version:1,style:{currency:'THB',price:89,weight_g:180,attributes:{miaoshou:{cid:'20'}},logistics:{originPrice:'17.28',originCurrency:'CNY',packageLength:28,packageWidth:36,packageHeight:1}}},
@@ -42,10 +43,23 @@ try{
         return ok([])
       },
       shops:async()=>ok([{id:'10',name:'测试店铺',enabled:true,external_shop_id:'1',site:'TH',provider:'miaoshou',platform:'tiktok',auth_state:'active'}]),
-      catalog:empty,publications:empty,
+      catalog:empty,publications:async op=>op==='collectBoxList'?ok({items:[
+        {shop_id:'10',state:'created',detail_id:'123'},{shop_id:'20',state:'created',detail_id:'456'},
+        {shop_id:'10',state:'failed',detail_id:'789'}
+      ]}):ok([]),
       assetPreview:async()=>ok('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/YQAAAAASUVORK5CYII='),
       miaoshouCategoryTree:async()=>data({cateTree:{20:{cid:20,nameChinese:'童装短袖',isLastLevel:true}}}),
-      miaoshouCategoryMetadata:async()=>data({categoryMetadata:{categorySaleAttrList:[],categoryProductAttrList:[]}}),
+      miaoshouCategoryMetadata:async()=>data({categoryMetadata:{categorySaleAttrList:[
+        {attrId:'100000',name:'颜色',values:[]},{attrId:'100007',name:'尺码',values:[]},{attrId:'9',name:'可选规格',values:[]}
+      ],categoryProductAttrList:[]}}),
+      miaoshouCollectBoxDetail:async({detail_id,shop_id})=>ok({shopCollectItemInfo:{
+        detailId:detail_id,shopId:detail_id===121?2:shop_id,cid:detail_id===122?30:20,site:'TH',weight:9,
+        skuPropertyList:[
+          {attrId:'100007',attrName:'Size',attrValueList:sizes.map(attrValue=>({attrValue,attrValueId:'s'+attrValue}))},
+          {attrId:'100000',attrName:'Color',attrValueList:colors.map((attrValue,i)=>({attrValue,attrValueId:'c'+i}))}
+        ],
+        skuMap:Object.fromEntries(skus.slice(detail_id===124?1:0).map(s=>[';s'+s.size_code+';c'+colors.indexOf(s.color_code)+';',{}]))
+      }}),
       miaoshouTkWarehouses:async()=>data({shopWarehouseList:[{shopId:1,warehouseList:[{warehouseId:'2',warehouseName:'测试仓',isDefault:true}]}]}),
       miaoshouTkBrands:async()=>data({brandList:[]})
     }
@@ -94,6 +108,35 @@ try{
  const editor=page.getByRole('dialog',{name:'编辑发布稿'})
  await editor.waitFor()
  await editor.getByText('测试店铺').waitFor()
+ await page.getByLabel('测试店铺').check()
+ await button('类目与属性').click()
+ const toolbar=editor.locator('.mapping-toolbar')
+ await toolbar.getByText(/当前类目缺少颜色、尺码选项/).waitFor()
+ await editor.getByText(/待匹配 17 项/).waitFor()
+ assert.equal(await editor.locator('.pair select').count(),0)
+ assert.deepEqual(await editor.locator('#draft-samples option').evaluateAll(rows=>rows.map(x=>x.value)),['123'])
+ const match=async id=>{
+   await toolbar.getByLabel('规格样板详情编号').fill(id)
+   await toolbar.getByRole('button',{name:'只匹配样板规格'}).click()
+ }
+ await match('121')
+ await toolbar.getByText(/未能核对本店/).waitFor()
+ await match('122')
+ await toolbar.getByText(/样板类目与当前稿件不同/).waitFor()
+ await match('124')
+ await toolbar.getByText(/样板缺少对应的 SKU/).waitFor()
+ await toolbar.getByRole('button',{name:'撤回样板预填'}).click()
+ await editor.getByText(/待匹配 17 项/).waitFor()
+ await match('123')
+ await toolbar.getByText(/已按本店样板核对全部/).waitFor()
+ assert.equal(await editor.locator('.pair select').count(),17)
+ assert.equal(await editor.getByLabel('颜色 apricot 的妙手官方值').inputValue(),'c6')
+ assert.equal(await editor.getByLabel('尺码 160 的妙手官方值').inputValue(),'s160')
+ await editor.getByLabel('尺码 160 的妙手官方值').selectOption('')
+ await editor.getByText(/待匹配 1 项/).waitFor()
+ await toolbar.getByRole('button',{name:'按商品库名称匹配'}).click()
+ await toolbar.getByText(/已按本店样板核对全部/).waitFor()
+ assert.equal(await page.getByLabel('包裹实重 (g)').inputValue(),'180')
  await button('销售属性').click()
  assert.equal(await editor.locator('.sheet tbody tr').count(),70)
  const sheet=editor.locator('.sheet')
@@ -151,6 +194,9 @@ try{
  await button('保存并下一份').click()
  await page.waitForFunction(()=>document.querySelector('#draft-title')?.value==='ใหม่')
  const saved=await page.evaluate(()=>window.payloads[1])
+ assert.equal(saved.settings.attributes.miaoshou_metadata.sample_keys.length,70)
+ assert.equal(saved.settings.attributes.miaoshou_metadata.choices.color.values.apricot,'c6')
+ assert.equal(saved.settings.attributes.pending_tk,undefined)
  assert.equal(saved.cover,'m2')
  assert.equal(saved.sku_covers.black,'alternate')
  assert.equal(saved.chart_cover,'d2')
@@ -165,6 +211,8 @@ try{
  assert.ok(await editor.locator('.body').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
  await page.getByLabel('测试店铺').check()
  await page.getByLabel('发货仓库').waitFor()
+ await toolbar.getByText(/当前类目缺少颜色、尺码选项/).waitFor()
+ assert.ok(await editor.locator('.body').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
  await page.getByLabel('每个 SKU 库存').fill('15')
  await button('保存并选店').click()
  await editor.waitFor({state:'hidden'})
@@ -174,7 +222,7 @@ try{
  assert.deepEqual(pending.shop_ids,['1'])
  assert.equal(await page.locator('.matrix-cell input:checked').count(),0)
  assert.deepEqual(errors,[])
- console.log('发布稿编辑：70 SKU、批改与撤销、图片选择、校验、断线保留、连续保存和窄屏通过')
+ console.log('发布稿编辑：70 SKU、样板匹配与撤回、跨店和错类目拦截、批改、图片选择、断线保留、连续保存和窄屏通过')
 }finally{
  await browser?.close()
  await vite.close()

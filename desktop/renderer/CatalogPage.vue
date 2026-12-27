@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {defineAsyncComponent,computed,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
-import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload,FileText,Ruler,ChevronDown} from '@lucide/vue'
+import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload,FileText,Ruler,ChevronDown,Copy} from '@lucide/vue'
 import TkPublish from './catalog/TkPublish.vue'
 import {record} from './catalog/tk'
 import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
@@ -101,6 +101,11 @@ const activeTab = computed(() => state.selected_tab)
 const productErrors = ref<CatalogFieldError[]>([])
 const productWarnings = ref<CatalogFieldError[]>([])
 const productMessage = ref('')
+const copyDialogOpen = ref(false)
+const copying = ref(false)
+const copySource = ref<ProductRecord | null>(null)
+const copyError = ref('')
+const copyForm = reactive({style_code: '', name: '', copy_templates: true})
 const templateErrors = ref<CatalogFieldError[]>([])
 const templateMessage = ref('')
 const canReloadTemplate = ref(false)
@@ -1596,7 +1601,7 @@ async function saveProduct(): Promise<boolean> {
   const submittedTab = activeTab.value
   initBasics()
   const {originPrice,originCurrency}=draft.value.logistics
-  if(originPrice!=null&&originPrice!==''&&(!originCurrency||!/^\d{1,9}(\.\d{1,4})?$/.test(String(originPrice))||Number(originPrice)<=0)){productMessage.value='请填写正数货源价和币种，最多四位小数';return false}
+  if(originPrice==null||originPrice===''||!originCurrency||!/^\d{1,9}(\.\d{1,4})?$/.test(String(originPrice))||Number(originPrice)<=0){productMessage.value='请填写正数货源价和货源币种，最多四位小数';return false}
   if(products.value.some(p=>p.id!==state.selected_key&&p.style_code===draft.value.style_code.trim())){productMessage.value='此款号已存在';return false}
   if(Object.keys(packageFields).some(k=>{const v=draft.value.logistics[k];return v!=null&&v!==''&&!(Number(v)>0&&Number(v)<=1000)})){productMessage.value='请检查包装尺寸';return false}
   if(Object.entries(priceRules.value).some(([key,rule])=>rule.mode!=='base'&&(!/^-?\d{1,10}(\.\d{1,4})?$/.test(rule.amount)||Number(amountFor(key))<=0))){productMessage.value='请检查套系价格，最终售价必须大于零';return false}
@@ -2144,7 +2149,7 @@ function variantDraftSummary(): string {
             <small v-else>新草稿会先本地校验，再尝试写入服务器商品库</small>
           </div>
 
-          <form class="product-form" @submit.prevent="saveProduct">
+          <form class="product-form" novalidate @submit.prevent="saveProduct">
             <fieldset class="form-block basic-fields">
               <legend>基础资料</legend>
               <div class="form-grid">
@@ -2168,8 +2173,8 @@ function variantDraftSummary(): string {
                   <select v-model="draft.currency" aria-label="币种"><option>THB</option><option>CNY</option><option v-if="!['THB','CNY'].includes(draft.currency)">{{draft.currency}}</option></select>
                   <small v-for="(error, index) in errorList('currency')" :key="`currency-${index}`" class="field-error">{{ error.message }}</small>
                 </label>
-                <label><span>货源价</span><input type="number" min="0" step="0.0001" v-model="draft.logistics.originPrice" /></label>
-                <label><span>货源币种</span><select v-model="draft.logistics.originCurrency"><option>CNY</option><option>THB</option></select></label>
+                <label><span>货源价 <b>*</b></span><input v-model="draft.logistics.originPrice" type="number" min="0" step="0.0001" required aria-label="货源价" /></label>
+                <label><span>货源币种 <b>*</b></span><select v-model="draft.logistics.originCurrency" required aria-label="货源币种"><option value="">请选择</option><option>CNY</option><option>THB</option></select></label>
               </div>
               <div class="form-grid package-fields">
                 <label>

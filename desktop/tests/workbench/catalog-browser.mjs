@@ -74,7 +74,7 @@ try {
               price: '0.0000',
               currency: 'THB',
               weight_g: 180,
-              logistics: {},
+              logistics: {originPrice: '17.28', originCurrency: 'CNY'},
               attributes: {
                 fabric: '待补充',
                 product_materials: [
@@ -191,6 +191,12 @@ try {
   const detailSection = page.locator('.product-section > summary').filter({hasText:'商品详情'})
   const saveProduct = page.getByRole('button', {name:'保存商品',exact:true})
   assert.equal(await page.getByRole('button',{name:/^(详情|尺码|保存商品详情|保存尺码表)$/}).count(),0)
+  // 货源价和货源币种为必填项，缺失时阻止保存。
+  await page.getByLabel('货源价').fill('')
+  await saveProduct.click()
+  await page.getByText('请填写正数货源价和货源币种，最多四位小数').waitFor()
+  await page.getByLabel('货源价').fill('17.28')
+  await page.getByLabel('货源币种').selectOption('CNY')
   // 商品资料中的尺码表默认展开，同时验证仍可手动收起再展开。
   await page.getByLabel('尺码表.jpeg').waitFor()
   assert.equal(await page.getByLabel('尺码表.jpeg').isVisible(), true)

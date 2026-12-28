@@ -28,6 +28,7 @@ type DraftSettings struct {
 	Attributes map[string]json.RawMessage `json:"attributes"`
 }
 type DraftRevision struct {
+	ShopEdits   DraftShopEdits           `json:"shop_edits,omitempty"`
 	Order       *PictureOrder            `json:"picture_order,omitempty"`
 	Layout      *PictureLayout           `json:"picture_layout,omitempty"`
 	Images      []DraftImage             `json:"images,omitempty"`
@@ -66,7 +67,11 @@ func (r DraftRevision) valid() bool {
 			}
 		}
 	}
-	for _, v := range r.Overrides {
+	return validOverrides(r.Overrides)
+}
+
+func validOverrides(overrides map[string]DraftOverride) bool {
+	for _, v := range overrides {
 		if v.OriginPrice != "" && (!listingAmount.MatchString(v.OriginPrice) || strings.Trim(v.OriginPrice, "0.") == "") {
 			return false
 		}
@@ -179,6 +184,18 @@ func (q *Queries) SaveRevision(ctx context.Context, org, member uuid.UUID, r Dra
 	}
 	for sku := range r.Overrides {
 		if !valid[sku] {
+			return pgx.ErrNoRows
+		}
+	}
+	if len(r.ShopEdits) > 0 {
+		page, err := q.DraftPage(ctx, org, r.ID, r.Previous, 1, 0)
+		if err != nil {
+			return err
+		}
+		var original struct {
+			Link *ShopLink `json:"shop_product"`
+		}
+		if len(page) != 1 || json.Unmarshal(page[0], &original) != nil || !r.ShopEdits.validFor(original.Link, valid) {
 			return pgx.ErrNoRows
 		}
 	}

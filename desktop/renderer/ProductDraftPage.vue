@@ -32,7 +32,8 @@ type ProductDetail={title:string;description:string;asset_ids:string[]}
 type SizeChart={asset_id?:string;rows:{size:string;chest:string;length:string}[]}
 type Override={originPrice?:string;price?:string;price_thb?:string;stock?:number}
 import type {ShopLink} from './catalog/shopProducts'
-export type Draft={current_template_id?:string;picture_order?:import('../workbench/composition-layout.mjs').PictureOrder;shop_product?:ShopLink;picture_layout?:{main:string[];detail:string[]};square_details?:string[];picture_types?:Record<string,string>;sku_covers?:Record<string,string>;chart_cover?:string;settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{slot_id:string;asset_id:string;kind:string;color_code:string;transform:{size_chart?:boolean;original?:boolean;placements?:{side:string}[];side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
+import {editFor} from './catalog/draftShops'
+export type Draft={shop_edits?:Record<string,import('./catalog/draftShops').ShopEdit>;current_template_id?:string;picture_order?:import('../workbench/composition-layout.mjs').PictureOrder;shop_product?:ShopLink;picture_layout?:{main:string[];detail:string[]};square_details?:string[];picture_types?:Record<string,string>;sku_covers?:Record<string,string>;chart_cover?:string;settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{slot_id:string;asset_id:string;kind:string;color_code:string;transform:{size_chart?:boolean;original?:boolean;placements?:{side:string}[];side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
 export type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
 export type RegionAdjustment={slot_key:string;region_index?:number;side:'front'|'back';color_code?:string;placement:Placement;source?:'default'|'manual'}
 export type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number};adjustments:RegionAdjustment[]}
@@ -379,7 +380,11 @@ const targets=computed(()=>publishDrafts.value.flatMap(draft=>(draftShopSelectio
  if(!shop||!validShop(shop))issues.push('目标店已不可用')
  if(collectBoxItems.value.some(r=>r.shop_id===id&&r.draft_id===draft.id&&r.state!=='failed'))issues.push('已有记录或结果待核实')
  const others=publishDrafts.value.filter(o=>o.id!==draft.id&&isDraftShopSelected(o.id,id))
- if(others.some(o=>o.title_th.trim()===draft.title_th.trim()))issues.push('同店标题重复')
+ const title=(row:Draft)=>{
+  const plan=shop&&cell(row,shop).current?.plan
+  return (plan&&editFor(row,plan).title_th||row.title_th).trim()
+ }
+ if(others.some(o=>title(o)===title(draft)))issues.push('同店标题重复')
  const codes=new Set(draft.skus.map(s=>s.sku))
  const matches=others.filter(o=>o.skus.some(s=>codes.has(s.sku)))
  const display=(d:Draft)=>JSON.stringify(draftPictures(d).filter(i=>i.kind==='main').map(i=>[i.asset_id===d.cover,i.slot_id||i.asset_id,i.color_code,i.transform]))
@@ -602,7 +607,7 @@ async function draftTitles(context?:object){
  generating.value=row.id;error.value=''
  try{
   const existing=drafts.value.filter(d=>d.id!==row.id).map(d=>d.title_th)
-  const list=await api<string[]>('draftTitles',{...context,id:row.id,revision:row.revision,description:row.description_th,existing})
+  const list=await api<string[]>('draftTitles',{description:row.description_th,...context,id:row.id,revision:row.revision,existing})
   if(editing.value===row)candidates.value[row.id]=list
  }catch{if(editing.value===row)error.value='未取得可用标题，已保留原稿和图片。'}
  finally{generating.value=''}
@@ -756,6 +761,7 @@ function restoreImages(row:Draft){
 }
 function startEdit(d:Draft){
  previewID.value=''
+ delete candidates.value[d.id]
  imageUndo.value=undefined;notice.value='';error.value=''
  const ancestors=[]
  let element:Element|null=document.querySelector('.compose')
@@ -964,10 +970,10 @@ async function revise(d:Draft){
  </template>
  <template v-else>
  <CheckHost/>
- <DraftEditor v-if="editing&&configDraft" :key="editorGeneration" :draft="editing" :config="configDraft" :receipts="collectBoxItems"
+ <DraftEditor v-if="editing&&configDraft" :key="editorGeneration" :shops="shops" :draft="editing" :config="configDraft" :receipts="collectBoxItems"
    :busy="busy" :error="error" :notice="notice" :categories="categoryRows" :tree-error="treeFailure"
    :tree-busy="loadingTree" :stale-tree="oldTree" :generating="!!generating" :titles="candidates[editing.id]||[]"
-   :undoable="!!imageUndo" @close="leaveEdit" @save="finishEdit" @titles="draftTitles" @reload="readCategories(true)"
+   :undoable="!!imageUndo" @close="leaveEdit" @save="finishEdit" @titles="draftTitles" @switch-shop="delete candidates[editing.id]" @reload="readCategories(true)"
    @replace="(i,adjust)=>run(()=>replaceImage(i,adjust))" @undo="restoreImages(editing)" @reset-pictures="run(resetPictures)"
    @reset="editing.settings=undefined;configure(editing)">
    <template #history>

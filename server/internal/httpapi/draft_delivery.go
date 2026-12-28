@@ -71,9 +71,20 @@ func deliveryFits(d singleDraft, p db.ShopProduct) bool {
 	return true
 }
 
-// 共享标题、描述和图片。目标店的价格、库存和包裹不能继承来源店的 SKU 特例。
+func (d singleDraft) shopEdit(p db.ShopProduct) db.DraftShopEdit {
+	if d.ShopProduct == nil || !slices.Contains(d.ShopProduct.Targets, p.SchemeKey()) {
+		return db.DraftShopEdit{}
+	}
+	return d.ShopEdits[p.SchemeKey()]
+}
+
+// 共用成品图。只叠加当前稿和目标方案的文案、销售特例。
 func applyDelivery(d *singleDraft, p db.ShopProduct) {
-	d.Settings, d.Overrides, d.WeightG = nil, nil, p.Weight
+	edit := d.shopEdit(p)
+	d.Settings, d.Overrides, d.WeightG = nil, edit.Overrides, p.Weight
+	if edit.Title != "" {
+		d.Title, d.Description = edit.Title, edit.Description
+	}
 	style := &d.Base.Style
 	style.Attributes.Options = nil
 	style.Price, style.Currency = json.Number(p.Price), "CNY"
@@ -102,7 +113,7 @@ func deliveryConfig(ctx context.Context, sc *identity.Scope, rules *listingCheck
 	}
 	for _, row := range doc.Shops {
 		if row.Shop == shop.ExternalShopID && row.Scheme == sel.Scheme {
-			p = row
+			p = d.shopEdit(row).Apply(row)
 			break
 		}
 	}

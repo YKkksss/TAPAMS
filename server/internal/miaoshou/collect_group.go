@@ -33,7 +33,7 @@ func SharedCollectRequest(items []CollectBoxItemDetail) (CollectBoxCreateRequest
 	seen := map[int64]bool{}
 	for _, item := range items {
 		id := item.ShopID
-		if id <= 0 || seen[id] || item.Title != base.Title || item.CID != base.CID || item.DetailID != 0 ||
+		if id <= 0 || seen[id] || strings.TrimSpace(item.Title) == "" || item.CID != base.CID || item.DetailID != 0 ||
 			item.EditModel != "shop" || len(item.CollectBoxDetailShopList) != 1 || len(item.SKUMap) != len(keys) {
 			return req, ErrUnavailable
 		}
@@ -82,7 +82,9 @@ func (c Client) CompleteCollectShops(ctx context.Context, detailID int64, ids []
 		if _, err := verifyCollectItem(expected, data.Info); err == nil {
 			continue
 		}
-		if strings.TrimSpace(data.ETag) == "" || data.Info.Title != item.Title || data.Info.CID != item.CID {
+		// 初建时各店可能仍是共用的首店标题。拒绝覆盖创建后由他人改写的陌生标题。
+		knownTitle := data.Info.Title == item.Title || data.Info.Title == items[0].Title
+		if strings.TrimSpace(data.ETag) == "" || !knownTitle || data.Info.CID != item.CID {
 			return errors.New("无法确认本次创建的店铺资料")
 		}
 		item.Site, item.DetailID, item.Version = "TH", detailID, data.Info.Version

@@ -52,7 +52,7 @@ export async function persistRevision(d:Draft){
  const overrides=Object.fromEntries(Object.entries(localOverrides).map(([k,v])=>[k,{origin_price:v.originPrice,price:v.price,price_thb:v.price_thb,stock:v.stock}]))
  const revision={
   id:d.id,previous:d.revision||1,request_id:crypto.randomUUID(),title_th:d.title_th,description_th:d.description_th,
-  cover:d.cover,weight_g:d.weight_g,settings:d.settings,images:d.images,picture_layout:d.picture_layout,
+  cover:d.cover,weight_g:d.weight_g,settings:d.settings,shop_edits:d.shop_edits,images:d.images,picture_layout:d.picture_layout,
   picture_order:d.picture_order,sku_covers:d.sku_covers,chart_cover:d.chart_cover,overrides
  }
  const reply=await window.pod.source<{revision:number;id:string}>('composition',JSON.parse(JSON.stringify({op:'revision',revision})))

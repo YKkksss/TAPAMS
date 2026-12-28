@@ -12,7 +12,7 @@ import {shopSalePlan} from './tk'
 import {resolveReference,type Reference} from './salesLibrary'
 import {saleLookupKey,previousSales,reuseSales,saleAxisLabel,saleOptionLabel,needsThaiSales} from './tk'
 
-const props=defineProps<{batchCheck?:boolean;boundShop?:string;embedded?:boolean;revision?:boolean;draft:ProductDraft;receipts?:CollectBoxItem[]; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
+const props=defineProps<{linked?:boolean;batchCheck?:boolean;boundShop?:string;embedded?:boolean;revision?:boolean;draft:ProductDraft;receipts?:CollectBoxItem[]; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
 const emit=defineEmits<{save:[];reload:[]}>()
 const d=props.draft
 const inDraft=props.embedded&&props.revision
@@ -53,11 +53,13 @@ const salesStatus=ref<Data>({})
 const otherCategories=ref<Data>({})
 const references=ref<Record<string,Reference[]>>({})
 const preferred=ref<Record<string,string>>({})
+const selectedRef=ref('')
 const problems=ref<Record<string,string>>({})
 function selectReference(shop:string,ref:string){
  const option=references.value[shop]?.find(o=>o.ref===ref)
  if(!option)return
  preferred.value[shop]=ref
+ selectedRef.value=ref
  shopSales.value[shop]=option.sales
  salesStatus.value[shop]=option.status
  delete problems.value[shop]
@@ -237,7 +239,7 @@ async function sync(refresh=false){
       const available=warehouses(wh,key)
       const possible=available.filter(w=>!w.disabled)
       const defaults=possible.filter(w=>w.primary)
-      if(!possible.some(w=>w.id===warehouseIds[key]))warehouseIds[key]=defaults.length===1?defaults[0].id:''
+      if(!props.linked&&!possible.some(w=>w.id===warehouseIds[key]))warehouseIds[key]=defaults.length===1?defaults[0].id:''
       subject='品牌'
       const b=data(await window.pod.miaoshouTkBrands({shop_id,refresh}))
       subject='制造商'
@@ -521,7 +523,12 @@ async function checkBoundShop(){
 function titleContext(){
  return {category:category.value?.path||'',attributes:choices.value.product,custom:custom.value,dictionary:products.value}
 }
-defineExpose({titleContext,checkBoundShop,prepareProduct,prepareRevision,shops,ids,toggleShop,reloading,modified,form})
+function linkedValues(){
+  const id=props.boundShop||''
+  return {attributes:choices.value.product,stock:form.stock,cod:form.cod,warehouse:warehouseIds[id],
+    brand:values[id]?.brand||'0',sales_ref:selectedRef.value||String(saved.sales_ref||'')}
+}
+defineExpose({linkedValues,hasCustom,titleContext,checkBoundShop,prepareProduct,prepareRevision,shops,ids,toggleShop,reloading,modified,form})
 function save(){
   message.value=''
   if(!category.value||!ready.value||warning.value||props.staleTree||props.treeError||loading.value||props.busy)return
@@ -600,7 +607,7 @@ function save(){
       <small v-if="!shops.length&&!reloading&&!error">暂无可用的泰国 TikTok 店铺，请先在店铺库核对授权和启用状态。</small>
       <button v-if="missingShops.length&&!reloading&&shops.length" type="button" @click="markChanged();ids=selected.map(s=>s.external_shop_id)">移除 {{missingShops.length}} 家不可用店铺</button>
     </div>
-    <details v-if="selected.length===1" class="fees" open><summary>参考已有采集箱商品</summary>
+    <details v-if="!linked&&selected.length===1" class="fees" open><summary>参考已有采集箱商品</summary>
       <div class="grid sample-read"><label>详情编号<input inputmode="numeric" list="draft-samples" v-model.trim="sampleID" @change.stop></label><button type="button" :disabled="reading||!sampleID" @click="readSample()">{{reading?'正在核对':'读取样板'}}</button></div>
       <datalist id="draft-samples"><option v-for="id in detailOptions" :key="id" :value="id"/></datalist>
       <small v-if="sampleError" role="alert">{{sampleError}}</small>
@@ -609,7 +616,8 @@ function save(){
       <p v-if="sample">类目 {{sample.cid}} · {{list(sample.productAttributes).length}} 项属性 · {{sample.weight}} kg · {{sample.packageLength}} × {{sample.packageWidth}} × {{sample.packageHeight}} cm · COD {{sample.isCodOpen}}
       <button type="button" @click="fillSample()">{{sample.variants&&ids.length===1?'补空缺并匹配样板规格':'仅补空缺'}}</button><button type="button" @click="sample=undefined">取消</button></p>
     </details>
-    <CategoryCascader :options="categories" :selected="category" :loading="treeBusy" @select="selectCategory"/>
+    <div v-if="linked" class="line">商品类目 <strong>{{category?.path||cid}}</strong><small>与发布稿一致</small></div>
+    <CategoryCascader v-else :options="categories" :selected="category" :loading="treeBusy" @select="selectCategory"/>
     <p v-if="treeError||error||warning||staleTree" role="alert">{{treeError||error||warning||'当前为历史类目，请刷新后再保存'}}</p>
     <small v-if="loading" role="status">{{revision?'正在核对店铺与类目资料…':'正在读取类目属性…'}}</small>
   </section>
@@ -632,7 +640,7 @@ function save(){
         <div class="mapping-toolbar">
           <small>按本店同款、同类目样板自动匹配。回读验证仅在实际创建后进行。</small>
           <button type="button" :disabled="busy||loading" @click="refreshAll">刷新店铺资料</button>
-          <button v-if="selected.length===1" type="button" :disabled="busy||loading" @click="useManualMapping">手动匹配</button>
+          <button v-if="!linked&&selected.length===1" type="button" :disabled="busy||loading" @click="useManualMapping">手动匹配</button>
         </div>
         <div class="grid two">
           <div v-for="m in matchesByShop" :key="m.id">
@@ -644,6 +652,7 @@ function save(){
           </div>
         </div>
       </template>
+      <small v-else-if="linked" role="alert">未找到本店可用的规格样板，请先核对店铺方案。</small>
       <template v-else>
       <div class="mapping-toolbar">
         <small v-if="!sales.length" role="alert">未读取到销售属性，请核对店铺和类目后刷新妙手资料。</small>
@@ -733,7 +742,7 @@ function save(){
       </div>
       <small id="delivery-method-note">当前妙手接口仅支持平台默认，两个选项由系统固定。</small>
     </fieldset>
-    <details class="fees" open @toggle="($event.target as HTMLDetailsElement).open&&!pricePage&&!priceBusy&&pricing()">
+    <details v-if="!linked" class="fees" open @toggle="($event.target as HTMLDetailsElement).open&&!pricePage&&!priceBusy&&pricing()">
       <summary>妙手定价模板与费用参考 <ChevronDown/></summary>
       <p v-if="priceError" role="alert">{{priceError}}</p>
       <div class="line"><small v-for="fee in fees" :key="fee.name">{{fee.name}} {{fee.value}} THB</small>

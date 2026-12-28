@@ -2,6 +2,7 @@ import {computed,ref,shallowRef,type Ref} from 'vue'
 import type {Draft} from '../ProductDraftPage.vue'
 import type {Shop,CollectBoxItem} from '../model'
 import {categoryOf,draftMismatch,useDeliveryChecks,type Match} from './delivery'
+import {shopPlan} from './draftShops'
 import {schemeKey,shopCatalog,type ShopCatalog,type ShopProduct} from './shopProducts'
 import {list,record,validShop} from './tk'
 
@@ -33,7 +34,7 @@ export function useDeliveryMatrix(rows:Ref<Draft[]>,shops:Ref<Shop[]>,receipts:R
    const ids=shops.value.filter(validShop).map(s=>s.external_shop_id)
    const scopes=snapshot.flatMap(d=>{
     const cid=categoryOf(d),style=d.base.style_code||''
-    const plans=loaded[styleID(d)]?.shops.filter(p=>p.cid===cid&&ids.includes(p.shop))||[]
+    const plans=loaded[styleID(d)]?.shops.filter(p=>p.cid===cid&&ids.includes(p.shop)).map(p=>shopPlan(d,p))||[]
     return plans.map(p=>({style,cid,ids:[p.shop],brands:p.brand&&p.brand!=='0'?[p.shop]:[]}))
    })
    await checks.inspect(scopes,refresh)
@@ -59,11 +60,11 @@ export function useDeliveryMatrix(rows:Ref<Draft[]>,shops:Ref<Shop[]>,receipts:R
    choices.push({key:'saved',name:'稿内已核对方案',problem:''})
   }
   const plans=doc?.shops.filter(p=>p.shop===id&&p.cid===categoryOf(d))||[]
-  for(const p of plans){
+  for(const original of plans){
+   const p=shopPlan(d,original)
    const mismatch=draftMismatch(d,p)
    const match=mismatch?{problem:mismatch}:checks.match(p,d.base.style_code||'',d.skus)
-   const priceTHB=p.priceTHB||String(record(d.base).delivery_price_thb||'')
-   choices.push({key:schemeKey(p),name:p.name,problem:match.problem,plan:{...p,priceTHB},match})
+   choices.push({key:schemeKey(p),name:p.name,problem:match.problem,plan:p,match})
   }
   const preference=chosen.value[matrixKey(d,s)]||link?.targets?.find(k=>k.split(':')[0]===id)
   const usable=choices.filter(c=>!c.problem)

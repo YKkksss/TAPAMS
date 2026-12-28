@@ -58,11 +58,17 @@ try{
      doc.shops=shops.map(({external_shop_id:id},i)=>({shop:id,name:'方案'+i,warehouse:'91'+i,brand:'0',template:draft.template_version_id,
       cid:i===3?'99':cid,weight:250+i,length:10,width:20,height:1,cost:'10',price:'16',priceTHB:i?String(90+i):'',stock:8+i,colors:['BK'],sizes:['100'],attributes:{1:['2']}}))
      doc.shops.push({...doc.shops[2],scheme:crypto.randomUUID(),name:'备用方案',priceTHB:'120'})
+     if(sessionStorage.editor){
+      draft.shop_product.targets[2]+=':'+doc.shops.at(-1).scheme
+      window.catalog=doc
+     }
     }
     const dictionary=data=>ok({source:'cache',fetched_at:new Date().toISOString(),data})
     window.sends=[]
     window.pod={catalog:async()=>ok([]),shops:async()=>ok(shops),assetPreview:async()=>({ok:false}),
-      miaoshouCategoryMetadata:async({shop_ids})=>dictionary({categoryMetadata:{categoryProductAttrList:[{attrId:'1',name:'材质',values:[{id:'2',name:'棉'}]}],categorySaleAttrList:[]},
+      miaoshouCategoryTree:async()=>dictionary({cateTree:{[cid]:{cid:Number(cid),nameChinese:'童装短袖',isLastLevel:true}}}),
+      miaoshouTkBrands:async()=>dictionary({brandList:[]}),
+      miaoshouCategoryMetadata:async({shop_ids})=>dictionary({categoryMetadata:{categoryProductAttrList:[{attrId:'1',name:'材质',values:[{id:'2',name:'棉'},{id:'3',name:'麻'}]}],categorySaleAttrList:[{attrId:'100000',name:'颜色',values:[]},{attrId:'100007',name:'尺码',values:[]}]},
        shopSales:Object.fromEntries(shop_ids.filter(v=>!v.endsWith('05')).map(id=>[id,{shop:id,cid,style:'DS01',colors:{bk:{name:'สีดำ',id:'c'+id}},sizes:{100:{name:'100',id:'s'+id}},keys:[';s'+id+';c'+id+';']}]))}),
       miaoshouTkWarehouses:async()=>dictionary({shopWarehouseList:doc.shops.map(p=>({shopId:p.shop,warehouseList:[{warehouseId:p.warehouse,warehouseName:'默认',warehouseEffectStatus:'1'}]}))}),
       publications:async op=>{
@@ -71,7 +77,13 @@ try{
         return ok(window.sends.flatMap((v,i)=>(v.targets||[v.target]).map((t,j)=>({id:j===0?String(i+1):(i+1)+'-'+j,row_version:5,state:window.stopAt===i+1?'uncertain':'created',verified:window.stopAt!==i+1,published:false,publish_status:window.sends[i].publish?(window.refuseAt===i+1?'failed':'accepted'):'',detail_id:String(i+1),shop_id:t.shop_id,draft_id:t.draft_id}))))
       },
       source:async(_,v)=>{
-        if(v.op==='shopCatalog')return ok(doc)
+        if(v.op==='shopCatalog')return ok(structuredClone(doc))
+        if(v.op==='saveShopCatalog')throw Error('不得回写刊登方案')
+        if(v.op==='revision'&&sessionStorage.editor){
+          window.saved=structuredClone(v.revision)
+          Object.assign(draft,window.saved,{revision:draft.revision+1})
+          return ok({id:draft.id,revision:draft.revision})
+        }
         if(v.op==='list')return ok([draft,{...draft,id:'second-draft',print_code:'2',title_th:draft.title_th+' สอง',skus:[{...draft.skus[0],sku:'DS+BK+100+@2'}]}])
         if(v.op==='preflight'){
           if(window.staleOption){
@@ -318,6 +330,90 @@ try{
  await create.click()
  await page.waitForFunction(()=>window.sends.length===2)
  assert.ok(await page.evaluate(()=>window.sends[1].target&&!window.sends[0].targets.some(t=>t.shop_id===window.sends[1].target.shop_id)))
+ await page.evaluate(()=>{sessionStorage.clear();sessionStorage.editor='1';location.hash='shared'})
+ await page.reload()
+ const edit=page.getByRole('button',{name:'编辑本稿'}).first()
+ await edit.click()
+ const editor=page.getByRole('dialog',{name:'编辑发布稿'})
+ const stores=editor.locator('.shop-tab')
+ const weight=editor.getByLabel('包裹实重')
+ const stock=editor.getByLabel('每个 SKU 库存')
+ const title=editor.locator('#draft-title')
+ await weight.waitFor()
+ assert.equal(await stores.count(),3)
+ assert.deepEqual(await stores.locator('b').allTextContents(),['Demo.Shop','Second.Shop','测试店03'])
+ assert.equal(await weight.inputValue(),'250')
+ assert.equal(await stock.inputValue(),'8')
+ const common=await title.inputValue()
+ await stores.nth(2).click()
+ assert.equal(await weight.inputValue(),'252')
+ assert.equal(await stock.inputValue(),'10')
+ assert.match(await stores.nth(2).textContent(),/备用方案/)
+ const price=editor.getByLabel('DS+BK+100+@1 税前售价 THB')
+ assert.equal(await price.getAttribute('placeholder'),'120')
+ const fabric=editor.getByRole('combobox',{name:'材质'})
+ await fabric.waitFor()
+ assert.equal(await fabric.getAttribute('title'),'棉')
+ await editor.getByRole('button',{name:'展开材质'}).click()
+ await editor.getByRole('option',{name:'麻',exact:true}).click()
+ assert.equal(await fabric.getAttribute('title'),'麻')
+ assert.equal(await editor.getByLabel('发货仓库').inputValue(),'912')
+ await editor.getByLabel('本店单独设置标题和描述').check()
+ await title.fill(common+' 123')
+ await weight.fill('321')
+ await price.fill('135')
+ await stock.fill('0')
+ await stores.nth(1).click()
+ assert.equal(await title.inputValue(),common)
+ assert.equal(await weight.inputValue(),'251')
+ await fabric.waitFor()
+ assert.equal(await fabric.getAttribute('title'),'棉')
+ assert.equal(await editor.getByLabel('发货仓库').inputValue(),'911')
+ assert.equal(await stock.inputValue(),'9')
+ assert.equal(await price.inputValue(),'')
+ await weight.fill('322')
+ await stores.nth(2).click()
+ assert.equal(await weight.inputValue(),'321')
+ assert.equal(await price.inputValue(),'135')
+ assert.equal(await title.inputValue(),common+' 123')
+ assert.equal(await stock.inputValue(),'0')
+ await editor.getByRole('button',{name:'保存本稿'}).click()
+ await editor.waitFor({state:'hidden'})
+ const saved=await page.evaluate(()=>({revision:window.saved,catalog:window.catalog}))
+ const third='30000003:'+saved.catalog.shops.at(-1).scheme
+ assert.deepEqual(Object.keys(saved.revision.shop_edits).sort(),['30000002',third],JSON.stringify(saved.revision.shop_edits))
+ assert.equal(saved.revision.shop_edits[third].stock,0)
+ assert.deepEqual(saved.revision.shop_edits[third].attributes,{'1':['3']})
+ assert.deepEqual(saved.catalog.shops.at(-1).attributes,{'1':['2']})
+ assert.equal(saved.revision.shop_edits[third].overrides['DS+BK+100+@1'].price_thb,'135')
+ assert.equal(saved.catalog.shops.at(-1).stock,10)
+ assert.equal(saved.catalog.shops[1].weight,251)
+ await edit.click()
+ await weight.waitFor()
+ await stores.nth(2).click()
+ assert.equal(await title.inputValue(),common+' 123')
+ assert.equal(await price.inputValue(),'135')
+ await fabric.waitFor()
+ assert.equal(await fabric.getAttribute('title'),'麻')
+ await editor.getByRole('button',{name:'保存并选店'}).click()
+ await page.locator('.matrix-cell input:checked').first().waitFor()
+ assert.equal(await page.locator('.matrix-cell input:checked').count(),3)
+ await check.click()
+ const thirdReview=page.locator('.target-review').filter({hasText:'测试店03'})
+ assert.match(await thirdReview.textContent(),/THB 135.00/)
+ assert.match(await thirdReview.textContent(),/321 g · 库存 0/)
+ await page.locator('.matrix-cell select').first().selectOption({label:'方案2'})
+ assert.match(await thirdReview.textContent(),/THB 92.00/)
+ assert.match(await thirdReview.textContent(),/252 g · 库存 10/)
+ await page.reload()
+ await page.evaluate(()=>window.catalog.shops.pop())
+ await edit.click()
+ await weight.waitFor()
+ await stores.nth(2).click()
+ await editor.locator('.missing').getByText(/关联方案已不存在/).waitFor()
+ assert.equal(await weight.count(),0)
+ await stores.first().click()
+ assert.equal(await weight.inputValue(),'250')
  assert.deepEqual(errors,[])
- console.log('通过：三选二及单店补发、同稿多店合并、跨稿隔离、批量选店、单稿选店、库存覆盖、仅入箱、可选上架、受理回查、上架中断与防重')
+ console.log('通过：逐店编辑、保存重开、方案隔离、缺失方案、三选二及单店补发、同稿多店合并、跨稿隔离、批量选店、单稿选店、库存覆盖、仅入箱、可选上架、受理回查、上架中断与防重')
 }finally{await browser?.close();await vite.close()}

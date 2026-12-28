@@ -26,6 +26,7 @@ type singleDraft struct {
 	db.Draft
 	CurrentTemplate uuid.UUID `json:"current_template_id"`
 
+	ShopEdits db.DraftShopEdits           `json:"shop_edits"`
 	Layout    *db.PictureLayout           `json:"picture_layout"`
 	Cover     uuid.UUID                   `json:"cover"`
 	Chart     uuid.UUID                   `json:"chart_cover"`

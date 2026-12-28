@@ -1,5 +1,6 @@
 import {shallowRef} from 'vue'
 import type {Draft} from '../ProductDraftPage.vue'
+import {shopContent} from './draftShops'
 import type {ShopProduct} from './shopProducts'
 import {resolveReference} from './salesLibrary'
 import {appliesTH,buildProductAttributes,flag,list,normalizeAttributes,record,requiredCertificates,shopSalePlan,warehouses,type Data} from './tk'
@@ -125,6 +126,6 @@ export function forDelivery(d:Draft,p:ShopProduct,m:Match):Draft{
   ...(m.cod?{isCodOpen:p.cod?'1':'0'}:{}),collectBoxDetailShopList:[{shopId:id,site:'TH',brandId:p.brand==='0'?'':p.brand}]}
  attributes.miaoshou_metadata={version:2,site:'TH',cid:p.cid,stock:p.stock,fetched_at:m.snapshot?.at,
   sales_mapping_source:'miaoshou_category',shop_sales:{[id]:m.sales},warehouses:{[id]:p.warehouse},size_chart_required:m.chartRequired}
- return {...d,settings:undefined,overrides:undefined,weight_g:p.weight,base:{...d.base,style:{...style,attributes,
+ return {...d,...shopContent(d,p),settings:undefined,weight_g:p.weight,base:{...d.base,style:{...style,attributes,
   price:Number(p.price),currency:'CNY',weight_g:p.weight,logistics:{...dims,originPrice:p.cost,originCurrency:'CNY',priceTHB:p.priceTHB}}}}
 }

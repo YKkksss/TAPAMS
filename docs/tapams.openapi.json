@@ -2945,30 +2945,13 @@
                     "format": "uuid"
                   },
                   "settings": {"$ref":"#/components/schemas/DraftSettings"},
+                  "shop_edits": {"$ref":"#/components/schemas/DraftShopEdits"},
                   "images":{"type":"array","maxItems":300,"items":{"type":"object","required":["slot_id","asset_id","kind","color_code","transform"],"properties":{"slot_id":{"type":"string","format":"uuid"},"asset_id":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["main","sku","detail"]},"color_code":{"type":"string"},"transform":{"type":"object"}}}},
                   "picture_layout":{"$ref":"#/components/schemas/DraftPictureLayout"},
                   "picture_order":{"$ref":"#/components/schemas/DraftPictureOrder"},
                   "sku_covers":{"type":"object","description":"颜色编码到本稿同色成品的映射。有 picture_layout 时，缺项表示暂存空位，发布前必须补齐。","additionalProperties":{"type":"string","format":"uuid"}},
                   "chart_cover":{"type":"string","format":"uuid"},
-                  "overrides": {
-                    "type": "object",
-                    "additionalProperties": {
-                      "type": "object",
-                      "properties": {
-                        "price_thb":{"type":"string","pattern":"^(0|[1-9][0-9]{0,7})(\\.[0-9]{1,2})?$","description":"人民币稿 SKU 独立泰铢税前售价，须大于零。"},
-                        "origin_price": {
-                          "type": "string"
-                        },
-                        "price": {
-                          "type": "string"
-                        },
-                        "stock": {
-                          "type": "integer",
-                          "minimum": 0
-                        }
-                      }
-                    }
-                  }
+                  "overrides": {"$ref":"#/components/schemas/DraftSaleOverrides"}
                 }
               }
             }
@@ -10791,6 +10774,49 @@
           "detail":{"type":"array","maxItems":30,"uniqueItems":true,"items":{"type":"string","format":"uuid"}}
         }
       },
+      "DraftSaleOverrides": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "properties": {
+            "price_thb":{"type":"string","pattern":"^(0|[1-9][0-9]{0,7})(\\.[0-9]{1,2})?$","description":"人民币稿 SKU 独立泰铢税前售价，须大于零。"},
+            "origin_price": {
+              "type": "string"
+            },
+            "price": {
+              "type": "string"
+            },
+            "stock": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "DraftShopEdits": {
+        "type": "object",
+        "description": "本稿的店铺调整，以 shop_product.targets 中的完整方案键索引。仅应用到原店铺的该套方案，未填写的字段沿用当前店铺方案或通用文案。",
+        "maxProperties": 100,
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "title_th":{"type":"string","minLength":25,"maxLength":255,"description":"与 description_th 同时填写。"},
+            "description_th":{"type":"string","minLength":1,"maxLength":10000},
+            "attributes":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"},"uniqueItems":true,"minItems":1,"maxItems":100}},
+            "warehouse":{"type":"string"},
+            "brand":{"type":"string"},
+            "sales_ref":{"type":"string"},
+            "stock":{"type":"integer","minimum":0,"maximum":99999999},
+            "cod":{"type":"boolean"},
+            "weight":{"type":"integer","minimum":1,"maximum":100000},
+            "length":{"type":"integer","minimum":1,"maximum":1000},
+            "width":{"type":"integer","minimum":1,"maximum":1000},
+            "height":{"type":"integer","minimum":1,"maximum":1000},
+            "overrides":{"$ref":"#/components/schemas/DraftSaleOverrides"}
+          }
+        }
+      },
       "DraftSettings": {
         "type":"object",
         "properties":{
@@ -10815,6 +10841,7 @@
               "revision": {"type": "integer", "minimum": 1},
               "current_template_id":{"type":"string","format":"uuid","readOnly":true,"description":"原稿所属套图的当前编号。店铺方案的默认套图不限制投递。原稿的 template_version_id 与成图保持不变。"},
               "settings": {"$ref":"#/components/schemas/DraftSettings"},
+              "shop_edits": {"$ref":"#/components/schemas/DraftShopEdits"},
               "cover": {"type": "string", "format": "uuid"},
               "picture_layout":{"$ref":"#/components/schemas/DraftPictureLayout"},
               "sku_covers":{"type":"object","additionalProperties":{"type":"string","format":"uuid"}},

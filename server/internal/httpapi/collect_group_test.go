@@ -56,9 +56,10 @@ func groupFixture(id int64, price float64) collectEntry {
 }
 
 func TestSharedCollect(t *testing.T) {
-	for _, change := range []string{"", "漏店", "多店", "重复", "错详情", "未保存", "保存后价格错误", "创建无回执"} {
+	for _, change := range []string{"", "漏店", "多店", "重复", "错详情", "陌生标题", "未保存", "保存后价格错误", "创建无回执"} {
 		t.Run("多店同稿"+change, func(t *testing.T) {
 			entries := []collectEntry{groupFixture(21, 88), groupFixture(29, 92)}
+			entries[1].plan.item.Title += " ขาย"
 			want := []int64{21, 29}
 			creates, saves, publishes := 0, 0, 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -94,6 +95,8 @@ func TestSharedCollect(t *testing.T) {
 						scope = append(scope, 30)
 					case "重复":
 						scope[0] = 21
+					case "陌生标题":
+						got.Title = "已由其他人修改"
 					case "错详情":
 						got.DetailID = 99
 					}
@@ -105,7 +108,7 @@ func TestSharedCollect(t *testing.T) {
 						OssMd5              string
 						ShopCollectItemInfo m.CollectBoxItemDetail
 					}
-					if json.NewDecoder(r.Body).Decode(&req) != nil || req.ShopID != 29 || req.DetailID != 77 || req.OssMd5 != "version" || req.ShopCollectItemInfo.SKUMap[";29;3;"].Price != 92 {
+					if json.NewDecoder(r.Body).Decode(&req) != nil || req.ShopID != 29 || req.DetailID != 77 || req.OssMd5 != "version" || req.ShopCollectItemInfo.Title != entries[1].plan.item.Title || req.ShopCollectItemInfo.SKUMap[";29;3;"].Price != 92 {
 						t.Error("未按第二家店的规格和价格保存")
 					}
 					if change != "未保存" {

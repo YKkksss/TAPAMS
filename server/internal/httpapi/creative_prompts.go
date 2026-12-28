@@ -1,10 +1,12 @@
 package httpapi
+
 import (
 	"context"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -15,10 +17,13 @@ import (
 type creativePromptView struct {
 	CutoutPrompt    string `json:"cutout_prompt"`
 	VariationPrompt string `json:"variation_prompt"`
+	TitlePrompt     string `json:"title_prompt"`
+	DefaultTitle    string `json:"default_title_prompt"`
 	UpdatedAt       string `json:"updated_at,omitempty"`
 }
+
 func defaultCreativePromptView() creativePromptView {
-	return creativePromptView{CutoutPrompt: creative.DefaultExtractionPromptForSettings(), VariationPrompt: creative.DefaultVariationPromptForSettings()}
+	return creativePromptView{CutoutPrompt: creative.DefaultExtractionPromptForSettings(), VariationPrompt: creative.DefaultVariationPromptForSettings(), TitlePrompt: defaultTitlePrompt, DefaultTitle: defaultTitlePrompt}
 }
 
 func registerCreativePrompts(r *gin.Engine, service *identity.Service) {
@@ -36,7 +41,7 @@ func registerCreativePrompts(r *gin.Engine, service *identity.Service) {
 			if e != nil {
 				return e
 			}
-			output = creativePromptView{CutoutPrompt: row.CutoutPrompt, VariationPrompt: row.VariationPrompt}
+			output = creativePromptView{CutoutPrompt: row.CutoutPrompt, VariationPrompt: row.VariationPrompt, TitlePrompt: resolvedTitlePrompt(row.TitlePrompt), DefaultTitle: defaultTitlePrompt}
 			if row.UpdatedAt.Valid {
 				output.UpdatedAt = row.UpdatedAt.Time.UTC().Format(time.RFC3339)
 			}
@@ -53,21 +58,21 @@ func registerCreativePrompts(r *gin.Engine, service *identity.Service) {
 		defer cancel()
 		token := strings.TrimSpace(strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer "))
 		var body creativePromptView
-		if c.Request.ContentLength > 32*1024 || c.ShouldBindJSON(&body) != nil || validCreativePrompts(body) != nil {
+		if c.Request.ContentLength > 80*1024 || c.ShouldBindJSON(&body) != nil || validCreativePrompts(body) != nil {
 			fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "提示词不能为空且长度不能超过 6000 个字符", "correct")
 			return
 		}
 		var output creativePromptView
 		err := service.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "saveIntegrationSettings", func(sc *identity.Scope) error {
-			row, e := sc.Queries().UpsertCreativePromptSettings(ctx, pgUUID(sc.OrganizationID()), strings.TrimSpace(body.CutoutPrompt), strings.TrimSpace(body.VariationPrompt))
+			row, e := sc.Queries().UpsertCreativePromptSettings(ctx, pgUUID(sc.OrganizationID()), strings.TrimSpace(body.CutoutPrompt), strings.TrimSpace(body.VariationPrompt), strings.TrimSpace(body.TitlePrompt))
 			if e != nil {
 				return e
 			}
-			output = creativePromptView{CutoutPrompt: row.CutoutPrompt, VariationPrompt: row.VariationPrompt}
+			output = creativePromptView{CutoutPrompt: row.CutoutPrompt, VariationPrompt: row.VariationPrompt, TitlePrompt: resolvedTitlePrompt(row.TitlePrompt), DefaultTitle: defaultTitlePrompt}
 			if row.UpdatedAt.Valid {
 				output.UpdatedAt = row.UpdatedAt.Time.UTC().Format(time.RFC3339)
 			}
-			return sc.Audit(ctx, "saveCreativePrompts", "organization", sc.OrganizationID(), []byte(`{"fields":["cutout_prompt","variation_prompt"]}`))
+			return sc.Audit(ctx, "saveCreativePrompts", "organization", sc.OrganizationID(), []byte(`{"fields":["cutout_prompt","variation_prompt","title_prompt"]}`))
 		})
 		if err != nil {
 			handleCreativePromptError(c, err)
@@ -78,8 +83,15 @@ func registerCreativePrompts(r *gin.Engine, service *identity.Service) {
 }
 
 func validCreativePrompts(value creativePromptView) error {
-	if strings.TrimSpace(value.CutoutPrompt) == "" || strings.TrimSpace(value.VariationPrompt) == "" || len(value.CutoutPrompt) > 6000 || len(value.VariationPrompt) > 6000 || strings.ContainsAny(value.CutoutPrompt, "\x00") || strings.ContainsAny(value.VariationPrompt, "\x00") {
-		return identity.ErrInput
+	fields := []string{value.CutoutPrompt, value.VariationPrompt}
+	// 旧客户端只提交前两个字段，保留已保存的标题提示词。
+	if value.TitlePrompt != "" {
+		fields = append(fields, value.TitlePrompt)
+	}
+	for _, field := range fields {
+		if strings.TrimSpace(field) == "" || utf8.RuneCountInString(field) > 6000 || strings.ContainsRune(field, 0) {
+			return identity.ErrInput
+		}
 	}
 	return nil
 }

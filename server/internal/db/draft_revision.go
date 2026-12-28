@@ -48,7 +48,7 @@ var listingAmount = regexp.MustCompile(`^[0-9]{1,10}(\.[0-9]{1,4})?$`)
 
 func (r DraftRevision) valid() bool {
 	if r.ID == uuid.Nil || r.Request == uuid.Nil || r.Previous < 1 || r.Previous > 100000 || r.Weight < 1 || r.Weight > 100000 ||
-		strings.TrimSpace(r.Title) == "" || utf8.RuneCountInString(r.Title) > 255 || strings.TrimSpace(r.Description) == "" || utf8.RuneCountInString(r.Description) > 10000 {
+		utf8.RuneCountInString(r.Title) > 255 || strings.TrimSpace(r.Description) == "" || utf8.RuneCountInString(r.Description) > 10000 {
 		return false
 	}
 	if p := r.Settings; p != nil {

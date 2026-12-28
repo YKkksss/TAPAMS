@@ -835,7 +835,8 @@ P03 按页重新验证会话并过滤待领取通知。历史无法重放时流�
 ### 泰国 TK 提交前检查增量
 
 - 店铺同步候选保留 parent_shop_id 字符串及 is_cb/is_cnsc 可空标记。店铺主键和外部店号不得混用。
-- POST /ai/general/chat 传入 listing（style_version_id、version_id，可选 category_name）时，服务端读取商品名、已审核印花标签和面别，结合类目名称生成提示词，不传图片，仍需通用 AI 权限与凭据。同批相同印花和图片模板共享一次生成，跨类目或未知时省略类目。失败保留已就绪的图片，允许手填或确认后仅重试标题。
+- GET /creative-prompts 返回组织共享的 cutout_prompt、variation_prompt、title_prompt 和只读 default_title_prompt。PUT 保存前三项，每项 1～6000 字符，旧客户端省略 title_prompt 时保留原设置。
+- POST /ai/general/chat 的 listing 包含 style_version_id、version_id，可选 category_name、attributes（name 和 values）、colors、sizes、description 和 reference。服务端核实组织、款式和审核信息后，使用组织提示词和可选的 image_data_url 生成三条泰语候选。客户端校验每条正文 25～245 字符，加空格及编号后不超过 255 字符。同批按印花和刊登资料复用结果。未生成标题时允许 title_th 为空字符串保存和修订，投店前必须补齐。
 - POST /publication-drafts/revisions 支持 settings、images、picture_layout、sku_covers、chart_cover。images 保留初稿图位顺序、颜色和来源，单图重贴使用绑定稿号及图位的上传请求。服务端核对本稿原图、历史修订或重贴记录，不接收稿外图片。版本冲突返回 409，重新读取后处理。
 - 初稿与修订可带 picture_order。sku 是本稿 colors 的零基排列，移动整个颜色选项及同色图片。inserts 按描述中 asset 图位排序，旧稿按 product_detail.asset_ids 排序。detail 仅用于初稿非尺码详情图，编辑后由 picture_layout.detail 接管。每组非空时须完整无重复，空对象恢复默认顺序。每稿独立保存，主图与轮播图仅手动排序，文字、尺码表与 SKU 组合键不随打乱变化。
 - 泰国站发布稿预检与单店入箱共用目标字段 `cny_thb_rate`。售价沿用稿件币种，人民币稿按妙手汇率设置填写每元折合的泰铢数，最多 3 位整数、6 位小数，须大于零。泰铢稿不传汇率。服务端先确定最终覆盖价，再按泰铢分四舍五入，写入 price 和 priceIncludeVat。货源价 originPrice 保持 CNY。其他币种需先核实。汇率变化后必须重新预检。

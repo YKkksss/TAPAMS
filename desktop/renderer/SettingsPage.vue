@@ -143,23 +143,23 @@ async function bindMiaoshouShop() {
   miaoshouFeedback.value = result.ok ? '妙手店铺绑定已保存到本机。' : result.error
   if (result.ok) miaoshouShopBindings.value[miaoshouBinding.browserKey] = result.value as MiaoshouShopBinding
 }
-const prompts=reactive<CreativePromptSettings>({cutout_prompt:'',variation_prompt:''})
+const prompts=reactive<CreativePromptSettings>({cutout_prompt:'',variation_prompt:'',title_prompt:''})
 const promptLoading=ref(false),promptSaving=ref(false),promptFeedback=ref(''),promptError=ref('')
 async function loadCreativePrompts() {
   promptLoading.value=true
   promptError.value=''
   const result=await window.pod.creativePrompts()
-  if(result.ok){prompts.cutout_prompt=result.value.cutout_prompt;prompts.variation_prompt=result.value.variation_prompt}
+  if(result.ok){Object.assign(prompts,result.value)}
   else promptError.value='读取 AI 提示词失败，请稍后重试。'
   promptLoading.value=false
 }
 async function saveCreativePrompts() {
   if(!canEdit.value||promptSaving.value)return
-  if(!prompts.cutout_prompt.trim()||!prompts.variation_prompt.trim()){promptFeedback.value='两个提示词都不能为空。';return}
-  if(prompts.cutout_prompt.length>6000||prompts.variation_prompt.length>6000){promptFeedback.value='每个提示词最多 6000 个字符。';return}
+  if(!prompts.cutout_prompt.trim()||!prompts.variation_prompt.trim()||!prompts.title_prompt.trim()){promptFeedback.value='提示词都不能为空。';return}
+  if(prompts.cutout_prompt.length>6000||prompts.variation_prompt.length>6000||prompts.title_prompt.length>6000){promptFeedback.value='每个提示词最多 6000 个字符。';return}
   promptSaving.value=true;promptFeedback.value='';promptError.value=''
-  const result=await window.pod.saveCreativePrompts({cutout_prompt:prompts.cutout_prompt.trim(),variation_prompt:prompts.variation_prompt.trim()})
-  if(result.ok){prompts.cutout_prompt=result.value.cutout_prompt;prompts.variation_prompt=result.value.variation_prompt;promptFeedback.value='提示词已保存，后续新任务将使用最新版本。'}
+  const result=await window.pod.saveCreativePrompts({cutout_prompt:prompts.cutout_prompt.trim(),variation_prompt:prompts.variation_prompt.trim(),title_prompt:prompts.title_prompt.trim()})
+  if(result.ok){Object.assign(prompts,result.value);promptFeedback.value='提示词已保存，后续新任务将使用最新版本。'}
   else promptFeedback.value=result.error==='denied'?'当前账号没有修改提示词的权限。':'保存提示词失败，请检查服务状态。'
   promptSaving.value=false
 }
@@ -285,10 +285,18 @@ onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void load
     </div>
   </details>
   <details class="settings-accordion">
-    <summary class="settings-accordion-summary"><div><h2><Sparkles/>AI 创作提示词</h2><p>统一管理抠图与印花裂变任务使用的基础指令。</p></div><ChevronDown class="accordion-chevron"/></summary>
+    <summary class="settings-accordion-summary"><div><h2><Sparkles/>AI 创作提示词</h2><p>统一管理抠图、印花裂变和泰语标题生成的基础指令。</p></div><ChevronDown class="accordion-chevron"/></summary>
     <div class="settings-accordion-body">
       <div class="prompt-toolbar"><span>修改后只影响后续创建的任务，历史任务保持原样。</span><button class="tool" title="重新读取提示词" aria-label="重新读取提示词" :disabled="promptLoading||promptSaving" @click="loadCreativePrompts"><RefreshCw/></button></div>
-      <div v-if="promptLoading" class="api-loading">正在读取提示词…</div><div v-else class="prompt-grid"><article class="prompt-card cutout"><div class="prompt-card-head"><div class="prompt-mark">01</div><div><h3>AI 抠图提示词</h3><p>只提取衣服上的印花，输出透明 PNG。</p></div></div><textarea v-model="prompts.cutout_prompt" :disabled="!canEdit||promptSaving" rows="8" maxlength="6000" placeholder="请输入抠图时发送给 AI 的基础提示词"/><div class="prompt-card-foot"><span>{{prompts.cutout_prompt.length}} / 6000</span><span>用于印花提取任务</span></div></article><article class="prompt-card variation"><div class="prompt-card-head"><div class="prompt-mark">02</div><div><h3>AI 印花裂变提示词</h3><p>在保留主题识别度的前提下生成新印花。</p></div></div><textarea v-model="prompts.variation_prompt" :disabled="!canEdit||promptSaving" rows="8" maxlength="6000" placeholder="请输入裂变生图时发送给 AI 的基础提示词"/><div class="prompt-card-foot"><span>{{prompts.variation_prompt.length}} / 6000</span><span>用于印花裂变任务</span></div></article></div>
+      <div v-if="promptLoading" class="api-loading">正在读取提示词…</div><div v-else class="prompt-grid"><article class="prompt-card cutout"><div class="prompt-card-head"><div class="prompt-mark">01</div><div><h3>AI 抠图提示词</h3><p>只提取衣服上的印花，输出透明 PNG。</p></div></div><textarea v-model="prompts.cutout_prompt" :disabled="!canEdit||promptSaving" rows="8" maxlength="6000" placeholder="请输入抠图时发送给 AI 的基础提示词"/><div class="prompt-card-foot"><span>{{prompts.cutout_prompt.length}} / 6000</span><span>用于印花提取任务</span></div></article><article class="prompt-card variation"><div class="prompt-card-head"><div class="prompt-mark">02</div><div><h3>AI 印花裂变提示词</h3><p>在保留主题识别度的前提下生成新印花。</p></div></div><textarea v-model="prompts.variation_prompt" :disabled="!canEdit||promptSaving" rows="8" maxlength="6000" placeholder="请输入裂变生图时发送给 AI 的基础提示词"/><div class="prompt-card-foot"><span>{{prompts.variation_prompt.length}} / 6000</span><span>用于印花裂变任务</span></div></article>
+       <article class="prompt-card" style="grid-column:1/-1">
+        <div class="prompt-card-head"><div class="prompt-mark">03</div><div><h3>泰语标题生成</h3><p>组织共享。组合贴图与发布稿编辑共用，自动参考刊登资料和印花图。</p></div></div>
+        <textarea aria-label="泰语标题生成" v-model="prompts.title_prompt" :disabled="!canEdit||promptSaving" rows="9" maxlength="6000"/>
+        <div class="prompt-card-foot"><span>{{prompts.title_prompt.length}} / 6000 · 每条正文最多 245 字符，系统另加印花编号</span>
+         <button class="tool" :disabled="!canEdit||promptSaving||!prompts.default_title_prompt" @click="prompts.title_prompt=prompts.default_title_prompt||'';promptFeedback='已恢复默认内容，保存后生效。'">恢复默认</button>
+        </div>
+       </article>
+      </div>
       <div class="prompt-actions"><small v-if="!canEdit" class="settings-help">当前账号可以使用提示词，但没有修改权限。</small><small v-else-if="promptFeedback" class="prompt-feedback" :class="{error:promptFeedback.includes('失败')||promptFeedback.includes('不能为空')||promptFeedback.includes('最多')||promptFeedback.includes('没有')}" role="status">{{promptFeedback}}</small><small v-if="promptError" class="prompt-feedback error" role="alert">{{promptError}}</small><button class="primary" :disabled="!canEdit||promptSaving||promptLoading" @click="saveCreativePrompts"><Save/> {{promptSaving?'保存中…':'保存提示词'}}</button></div>
     </div>
   </details>

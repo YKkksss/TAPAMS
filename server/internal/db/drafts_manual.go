@@ -55,7 +55,7 @@ type Draft struct {
 }
 
 func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft) error {
-	if d.ID == uuid.Nil || len(d.Images) == 0 || len(d.Images) > 300 || len(d.Colors) == 0 || len(d.Colors) > 100 || strings.TrimSpace(d.Title) == "" || utf8.RuneCountInString(d.Title) > 255 || strings.TrimSpace(d.Description) == "" || utf8.RuneCountInString(d.Description) > 10000 {
+	if d.ID == uuid.Nil || len(d.Images) == 0 || len(d.Images) > 300 || len(d.Colors) == 0 || len(d.Colors) > 100 || utf8.RuneCountInString(d.Title) > 255 || strings.TrimSpace(d.Description) == "" || utf8.RuneCountInString(d.Description) > 10000 {
 		return pgx.ErrNoRows
 	}
 	if d.ProductDetail != nil && (utf8.RuneCountInString(d.ProductDetail.Title) > 500 || utf8.RuneCountInString(d.ProductDetail.Description) > 10000 || len(d.ProductDetail.AssetIDs) > 30) {

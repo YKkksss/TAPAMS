@@ -12,7 +12,7 @@ import {descriptionImages,detailLimit} from './draftPictureEdit'
 
 const props=defineProps<{draft:Draft;config:ProductDraft;receipts:CollectBoxItem[];categories:MiaoshouCategoryOption[];busy:boolean;error:string;notice:string;
  treeBusy:boolean;treeError:string;staleTree:boolean;generating:boolean;titles:string[];undoable:boolean}>()
-const emit=defineEmits<{close:[];save:[mode:string,pending:string];titles:[];reload:[];undo:[];reset:[];
+const emit=defineEmits<{close:[];save:[mode:string,pending:string];titles:[context?:object];reload:[];undo:[];reset:[];
  resetPictures:[];replace:[index:number,adjust:{scale:number;x:number;y:number}]}>()
 const modal=ref<HTMLDialogElement>(),body=ref<HTMLElement>(),tk=ref<InstanceType<typeof TkPublish>>()
 const tabs=['基本信息','类目与属性','销售属性','产品图片','物流信息']
@@ -64,7 +64,7 @@ function save(mode:string){
  if(blocked.value||!tk.value)return
  const d=props.draft,c=props.config
  function fail(part:number,text:string){issue.value=text;jump(part)}
- if(!d.title_th.trim()||[...d.title_th].length>255)return fail(0,'标题需填写 1 至 255 个字符')
+ if([...d.title_th].length>255)return fail(0,'标题最多 255 个字符')
  if(!d.description_th.trim()||[...d.description_th].length>10000)return fail(0,'描述需填写 1 至 10000 个字符')
  if(d.picture_layout&&!d.picture_layout.main.length)return fail(3,'保存前请至少添加一张主图')
  if(d.picture_layout&&d.picture_layout.main.length>9)return fail(3,'主图与轮播图合计最多 9 张')
@@ -109,7 +109,7 @@ function save(mode:string){
       <h3><FileText/>基本信息 <small>TikTok Shop · 泰国</small></h3>
       <div class="row"><label for="draft-title">产品标题</label><div>
        <textarea id="draft-title" lang="th" rows="2" v-model="draft.title_th"/>
-       <div class="line"><button @click="emit('titles')" :disabled="blocked"><Sparkles/>{{generating?'生成中…':'AI 生成标题'}}</button><small>{{[...draft.title_th].length}} / 255</small></div>
+       <div class="line"><button @click="emit('titles',tk?.titleContext())" :disabled="blocked"><Sparkles/>{{generating?'生成中…':'AI 生成标题'}}</button><small>{{[...draft.title_th].length}} / 255{{draft.title_th.trim()?'':' · 可先保存，投店前需补标题'}}</small></div>
        <button class="option" v-for="t in titles" :key="t" @click="draft.title_th=t">{{t}}</button>
       </div></div>
       <div class="row"><label for="draft-text">产品描述</label><div class="writing">

@@ -70,7 +70,8 @@ test('S1-S5 受控样本及桌面外发边界',()=>{
 })
 const ts=stripTypeScriptTypes(source('../../renderer/catalog/listing.ts')).replace("'./tk'","'"+new URL('../../renderer/catalog/tk.ts',import.meta.url).href+"'")
  .replace("'../../workbench/composition-layout.mjs'","'"+new URL('../../workbench/composition-layout.mjs',import.meta.url).href+"'")
-const {previewListing,titleCandidates,resolvePrice,thaiPrice}=await import('data:text/javascript;base64,'+Buffer.from(ts).toString('base64'))
+import {titleCandidates} from '../../workbench/listing-title.cjs'
+const {previewListing,resolvePrice,thaiPrice}=await import('data:text/javascript;base64,'+Buffer.from(ts).toString('base64'))
 const title='เสื้อแขนสั้นสำหรับเด็กพิมพ์ลายกราฟิก'
 test('AI 标题要求三个候选且拒绝违规和重复',()=>{
  assert.throws(()=>titleCandidates('{"titles":[]}',[],'123'))

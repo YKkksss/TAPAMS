@@ -2,7 +2,7 @@
 import PendingTitle from './catalog/PendingTitle.vue'
 import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
 import {shopCatalog,schemeKey,variantProblem,type ShopCatalog,type ShopProduct} from './catalog/shopProducts'
-import {record,type DraftSKU} from './catalog/tk'
+import {record,normalizeAttributes,appliesTH,type DraftSKU} from './catalog/tk'
 import {compositionIssue,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
 import {computed,onMounted,ref,watch} from 'vue'
@@ -184,7 +184,20 @@ function templateSummary(template:Template):string {
 async function api<T>(op:string,params:object={},categoryIds?:string[]){
  // 等待类目资料前固定用户已确认的店铺、印花和排版。
  const request:Record<string,unknown>=JSON.parse(JSON.stringify({op,...params}))
- if(categoryIds)request.categoryNames=await titleCategories(categoryIds)
+ if(categoryIds){
+  request.categoryNames=await titleCategories(categoryIds)
+  const dictionaries:Record<string,unknown>={}
+  for(const cid of new Set(categoryIds)){
+   if(!/^\d+$/.test(cid))continue
+   try{
+    const reply=await window.pod.miaoshouCategoryMetadata({site:'TH',cid:Number(cid),shop_ids:[],refresh:false})
+    if(!reply.ok)continue
+    const data=record(record(reply.value).data)
+    dictionaries[cid]=normalizeAttributes(record(data.categoryMetadata).categoryProductAttrList).filter(appliesTH)
+   }catch{ /* 无字典时只传可核实的资料，允许继续存稿。 */ }
+  }
+  request.titleDictionaries=dictionaries
+ }
  const r=await window.pod.source<T>('composition',request)
  if(!r.ok)throw Error('组合处理失败，请核对服务器连接、原图及权限。')
  return r.value
@@ -242,7 +255,7 @@ async function titleCategories(ids:string[]){
   const reply=await window.pod.miaoshouCategoryTree({site:'TH',refresh:false})
   if(reply.ok){
    const options=flattenMiaoshouCategoryTree(unwrapMiaoshouCategoryTree(reply.value))
-   return Object.fromEntries(options.filter(o=>ids.includes(o.cid)&&!o.disabled&&o.name!==o.cid).map(o=>[o.cid,o.name]))
+   return Object.fromEntries(options.filter(o=>ids.includes(o.cid)&&!o.disabled&&o.name!==o.cid).map(o=>[o.cid,o.path]))
   }
  }catch{ /* 类目字典不可用时只使用已核实的商品与印花信息。 */ }
  return {}
@@ -253,14 +266,17 @@ function submit(){
   if(!rows.length||composeWarning.value)throw Error(composeWarning.value||'请选择组合')
   if(!storeMode.value&&rows.some(r=>!r.description.trim()))throw Error('请在商品库补充商品描述。')
   const generateTitle=autoTitle.value
-  if(generateTitle&&!window.confirm('将按印花和图片模板生成泰语标题，最多调用算舟 AI '+rows.length+' 次，可能产生费用。继续吗？'))return
+  if(generateTitle&&!window.confirm('将发送印花预览图和刊登资料生成泰语标题，相同印花和资料会复用结果。最多调用算舟 AI '+draftCount.value+' 次，可能产生费用。继续吗？'))return
   const category=product.value?.category_id||''
   const ids=storeMode.value?chosen.value.map(p=>p.cid):[category].filter(Boolean)
+  const attrs=product.value?.attributes||{}
+  const choices=record(record(attrs.pending_tk).choices||record(attrs.miaoshou_metadata).choices)
+  const titleProfile={attributes:choices.product,custom:record(attrs.pending_tk).custom,official:record(attrs.miaoshou).productAttributes,sizes:variants.value.map(v=>v.size_code)}
   const output=await api<{error?:string;message?:string;missing?:string[];count:number;ids:string[]}>('create',{
    style:styleID.value,version:product.value?.style_version_id,materials:product.value?.attributes?.product_materials,
    ...(storeMode.value?{stores:storeIds.value,catalogRevision:shopDoc.value?.revision}:{}),
    pairs:rows,confirmPair:rows.some(r=>r.back),colors:activeColors.value,includeIds:true,adjust:rows[0].adjust,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart,
-   shufflePictures:shufflePictures.value,generateTitle,category},generateTitle?ids:undefined)
+   shufflePictures:shufflePictures.value,generateTitle,category,titleProfile:generateTitle&&!storeMode.value?titleProfile:undefined},generateTitle?ids:undefined)
   if(output.error==='stale')throw Error('店铺配置或图片模板已变化，请刷新商品后重新选择。')
   if(output.error==='pair')throw Error('双面印花未能确认，请检查印花审核状态或连接后重试。相同配对会复用编号。')
   if(output.error==='duplicate')throw Error('已选择相同的双面款和模板，请取消重复组合。')
@@ -361,7 +377,7 @@ function submit(){
   <small v-else-if="composeWarning" class="blocked">{{composeWarning}}</small>
   <label title="每稿独立排序，主图、轮播图、尺码图和文字位置不变"><input type="checkbox" v-model="shufflePictures" :disabled="busy">逐稿打乱详情图、描述插图和 SKU 颜色</label>
   <label><input type="checkbox" v-model="autoTitle" :disabled="busy">AI 生成泰语标题</label>
-  <small v-if="!autoTitle">图片完成后手填标题</small>
+  <small v-if="!autoTitle">图片完成后存为待补标题的发布稿</small>
   <small v-if="batchJobs.some(j=>j.state==='generatingTitle')">正在生成泰语标题…</small>
   <a v-if="submitted.length&&finished" href="#/drafts">查看发布稿</a>
   <a v-else-if="batchJobs.length" href="#/inbox">已完成 {{batchJobs.filter(j=>j.state==='saved').length}} / {{submitted.length}}</a>

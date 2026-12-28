@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // 只使用显式指定的隔离库；测试数据始终回滚。
@@ -61,6 +62,13 @@ func TestPublicationDraft(t *testing.T) {
 	if err = q.BindOrganization(ctx, id.String()); err != nil {
 		t.Fatal(err)
 	}
+	org := pgtype.UUID{Bytes: id, Valid: true}
+	for _, title := range []string{"组织标题规则", ""} {
+		settings, e := q.UpsertCreativePromptSettings(ctx, org, "提取", "裂变", title)
+		if e != nil || settings.TitlePrompt != "组织标题规则" {
+			t.Fatal("组织提示词兼容旧客户端", e)
+		}
+	}
 	d := Draft{ID: uuid.New(), Style: id, Template: id, Design: id, Code: "123", Title: "เสื้อ", Description: "สินค้า", Colors: []string{"black"}}
 	for _, kind := range []string{"main", "sku", "detail"} {
 		asset := uuid.New()
@@ -76,10 +84,15 @@ func TestPublicationDraft(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		if i == 2 {
 			d.ID = uuid.New()
+			d.Title = ""
 		}
 		if err = q.SaveDraft(ctx, id, id, d); err != nil {
 			t.Fatal(err)
 		}
+	}
+	pending, err := q.PreflightDraft(ctx, id, DraftTarget{Draft: d.ID, Shop: id, Revision: 1})
+	if err != nil || !strings.Contains(strings.Join(pending.Reasons, ","), "TITLE_INVALID") {
+		t.Fatal("待补标题应可保存，但不能投店", err, pending)
 	}
 	d.Title = "冲突"
 	if err = q.SaveDraft(ctx, id, id, d); !errors.Is(err, pgx.ErrNoRows) {

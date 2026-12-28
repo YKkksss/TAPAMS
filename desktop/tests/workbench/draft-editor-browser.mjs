@@ -38,7 +38,11 @@ try{
     const data=data=>ok({source:'remote',data,fetched_at:new Date().toISOString()})
     window.payloads=[]
     window.pod={
-      source:async(_,{op,revision,id})=>{
+      source:async(_,{op,revision,id,category,description})=>{
+        if(op==='draftTitles'){
+          window.titleFacts={category,description}
+          return ok(['เสื้อยืดแขนสั้นสำหรับเด็กพิมพ์ลายกราฟิก 123'])
+        }
         if(op==='list'&&window.reopen)return ok([revision===1?draft:{...draft,...window.previousRevision,revision:2}])
         if(op==='list'&&window.previousRevision){
           if(id===draft.id)return ok([{...draft,settings:window.previousRevision.settings}])
@@ -126,6 +130,12 @@ try{
  const editor=page.getByRole('dialog',{name:'编辑发布稿'})
  await editor.waitFor()
  await editor.getByText('测试店铺').waitFor()
+ page.once('dialog',dialog=>dialog.accept())
+ await button('AI 生成标题').click()
+ await editor.locator('button.option').filter({hasText:'กราฟิก 123'}).click()
+ assert.match(await editor.locator('#draft-title').inputValue(),/กราฟิก 123$/)
+ assert.deepEqual(await page.evaluate(()=>window.titleFacts),{category:'童装短袖',description:'เสื้อยืดแขนสั้น'})
+ await editor.locator('#draft-title').fill('เสื้อยืดเด็ก')
  await page.getByLabel('测试店铺').check()
  await button('类目与属性').click()
  const toolbar=editor.locator('.mapping-toolbar')

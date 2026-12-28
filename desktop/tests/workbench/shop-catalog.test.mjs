@@ -53,13 +53,13 @@ test('同一批次共享合成任务时每份子稿单独保留插图排列',asy
  assert.equal(new Set(children.map(c=>c.picture_order)).size,6)
  assert.ok(jobs.every(j=>!j.draft.picture_order))
 })
-test('按印花和模板共享标题请求，跨类目只用通用事实',async()=>{
+test('按印花和刊登信息复用标题，跨类目独立生成',async()=>{
  const {run,jobs}=setup(true,{...doc,shops:shops.map((s,i)=>({...s,cid:i===1?'92':'91'}))})
  await run({...input,generateTitle:true,categoryNames:{91:'女童短袖',92:'男童短袖'}})
- assert.equal(new Set(jobs.map(t=>t.titleSpec.group)).size,4)
+ assert.equal(new Set(jobs.flatMap(t=>t.titleSpec.plans.map(p=>p.group))).size,4)
  for(const t of jobs){
   assert.equal(t.titleSpec.auto,true)
-  assert.equal(t.titleSpec.category,t.children.length===2?'':'女童短袖')
+  assert.deepEqual(t.titleSpec.plans.map(p=>p.facts.category_name),t.children.length===2?['女童短袖','男童短袖']:['女童短袖'])
  }
 })
 test('同店按方案选择，子稿保留独立图位，不重复选店',async()=>{

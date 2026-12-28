@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import PendingTitle from './catalog/PendingTitle.vue'
 import {record,validShop,saleLookupKey,previousSales,type DraftSKU} from './catalog/tk'
-import {compositionIssue,previewListing,titleCandidates,description} from './catalog/listing'
+import {compositionIssue,previewListing,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
 import {productionPair,draftPictures} from '../workbench/composition-layout.mjs'
 import {computed,nextTick,onMounted,onUnmounted,provide,ref,watch} from 'vue'
@@ -458,24 +458,16 @@ function switchTab(value:boolean){
 }
 watch(()=>active.value.filter(j=>j.state==='saved').length,()=>{if(history.value)void run(load)})
 const candidates=ref<Record<string,string[]>>({}),generating=ref('')
-const attempts=new Set<string>()
-async function requestTitles(key:string,code:string,style_version_id:string,version_id:string,existing:string[]){
- if(attempts.has(key)&&!window.confirm('将重新调用通用 AI 并产生费用，继续吗？'))return
- attempts.add(key)
- generating.value=key;error.value=''
- try{
-  const response=await window.pod.generalAI({prompt:'生成泰语标题',listing:{style_version_id,version_id}})
-  if(!response.ok||response.value.finish_reason==='length')throw Error()
-  return titleCandidates(response.value.content,existing,code)
- }finally{generating.value=''}
-}
-async function draftTitles(){
+async function draftTitles(context?:object){
  const row=editing.value
- if(!row||generating.value)return
+ if(!row||generating.value||!window.confirm('将发送本稿的刊登资料和印花预览图给算舟 AI，可能产生费用。继续吗？'))return
+ generating.value=row.id;error.value=''
  try{
-  const list=await requestTitles(row.id,row.print_code,row.style_version_id,row.version_id,drafts.value.filter(d=>d.id!==row.id).map(d=>d.title_th))
-  if(list&&editing.value===row)candidates.value[row.id]=list
+  const existing=drafts.value.filter(d=>d.id!==row.id).map(d=>d.title_th)
+  const list=await api<string[]>('draftTitles',{...context,id:row.id,revision:row.revision,description:row.description_th,existing})
+  if(editing.value===row)candidates.value[row.id]=list
  }catch{if(editing.value===row)error.value='未取得可用标题，已保留原稿和图片。'}
+ finally{generating.value=''}
 }
 const submitted=ref<string[]>([])
 const batchJobs=computed(()=>active.value.filter(job=>submitted.value.includes(job.key)))
@@ -938,7 +930,7 @@ async function revise(d:Draft){
   </div>
   <span class="spec">{{count}} 色 <small>/</small> {{d.skus.length}} SKU</span>
   <strong class="amount">{{price}}</strong>
-  <span class="draft-state" :data-status="status" :title="issues.join('；')">{{status}}</span>
+  <span class="draft-state" :data-status="status" :title="issues.join('；')">{{d.title_th.trim()?status:"待补标题"}}</span>
   <div class="row-actions">
    <button :disabled="busy||locked(d)" :title="locked(d)?lockReason(d):'编辑发布稿'" aria-label="编辑本稿" @click="editOriginal(d)"><Pencil :size="15"/><span>编辑</span></button>
    <button :disabled="busy" title="预览发布稿" aria-label="预览" @click="showPreview(d)"><Eye :size="16"/><span>预览</span></button>

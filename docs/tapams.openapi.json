@@ -856,6 +856,17 @@
         }
       }
     },
+    "/creative-prompts": {
+      "get": {
+        "summary":"读取组织提示词和默认泰语标题提示词","operationId":"getCreativePrompts",
+        "responses":{"200":{"description":"当前配置","content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreativePrompts"}}}}}
+      },
+      "put": {
+        "summary":"保存组织共享提示词，省略标题提示词时保留原配置","operationId":"saveCreativePrompts",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreativePrompts"}}}},
+        "responses":{"200":{"description":"已保存","content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreativePrompts"}}}}}
+      }
+    },
     "/ai/general/chat": {
       "post": {
         "tags": ["AI 能力"],
@@ -873,7 +884,13 @@
                 "required": ["prompt"],
                 "properties": {
                   "prompt": {"type": "string", "minLength": 1, "maxLength": 12000},
-                  "listing": {"type":"object","required":["style_version_id","version_id"],"properties":{"style_version_id":{"type":"string","format":"uuid"},"version_id":{"type":"string","format":"uuid"},"category_name":{"type":"string","description":"同一组合共用的类目名称，最多取前 120 字，跨类目或未知时留空"}}},
+                  "listing": {"type":"object","description":"使用组织提示词生成三条泰语标题，每条正文最多 245 字符，可配合印花参考图。","required":["style_version_id","version_id"],"properties":{
+                    "style_version_id":{"type":"string","format":"uuid"},"version_id":{"type":"string","format":"uuid"},
+                    "category_name":{"type":"string","description":"当前稿件的类目路径，取前 120 字"},
+                    "attributes":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"values":{"type":"array","items":{"type":"string"}}}}},
+                    "sizes":{"type":"array","items":{"type":"string"}},"colors":{"type":"array","items":{"type":"string"}},
+                    "description":{"type":"string"},"reference":{"type":"string","description":"参考图类型"}
+                  }},
                   "image_data_url": {"type": "string", "description": "可选的 PNG/JPEG/WebP Base64 Data URL，服务端限制解码后不超过 12 MB"},
                   "max_tokens": {"type": "integer", "minimum": 1, "maximum": 4000, "default": 1200},
                   "temperature": {"type": "number", "minimum": 0, "maximum": 2, "default": 0}
@@ -2884,6 +2901,7 @@
                   },
                   "title_th": {
                     "type": "string",
+                    "description": "可暂存为空，投店前需补全泰语标题",
                     "maxLength": 255
                   },
                   "description_th": {
@@ -8709,6 +8727,16 @@
       }
     },
     "schemas": {
+      "CreativePrompts": {
+        "type":"object","required":["cutout_prompt","variation_prompt"],
+        "properties":{
+          "cutout_prompt":{"type":"string","minLength":1,"maxLength":6000},
+          "variation_prompt":{"type":"string","minLength":1,"maxLength":6000},
+          "title_prompt":{"type":"string","minLength":1,"maxLength":6000},
+          "default_title_prompt":{"type":"string","readOnly":true},
+          "updated_at":{"type":"string","format":"date-time","readOnly":true}
+        }
+      },
       "FaceMode": {
         "type": "string",
         "enum": [
@@ -10573,7 +10601,7 @@
             "pattern": "^[0-9]+$"
           },
           "title_th": {
-            "type": "string", "maxLength": 255
+            "type": "string", "maxLength": 255, "description":"可暂存为空，投店前需补全泰语标题"
           },
           "description_th": {
             "type": "string", "maxLength": 10000
@@ -13307,7 +13335,7 @@
           },
           "title_th": {
             "type": "string",
-            "minLength": 1
+            "maxLength": 255
           },
           "state": {
             "$ref": "#/components/schemas/ProductState"

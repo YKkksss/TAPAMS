@@ -325,7 +325,8 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       check(typeof input?.cutout_prompt === 'string' && typeof input?.variation_prompt === 'string');
       check(input.cutout_prompt.trim().length > 0 && input.variation_prompt.trim().length > 0);
       check(input.cutout_prompt.length <= 6000 && input.variation_prompt.length <= 6000);
-      return await authorized('/creative-prompts','PUT',{cutout_prompt:input.cutout_prompt,variation_prompt:input.variation_prompt});
+      if(input.title_prompt!==undefined)check(typeof input.title_prompt==='string'&&input.title_prompt.trim().length>0&&input.title_prompt.length<=6000);
+      return await authorized('/creative-prompts','PUT',{cutout_prompt:input.cutout_prompt,variation_prompt:input.variation_prompt,title_prompt:input.title_prompt});
     }
     if (action === 'collectionSettings' && current.user.permissions.includes('getIntegrationSettings')) {
       return await authorized('/collection-settings');

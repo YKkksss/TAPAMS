@@ -2,22 +2,6 @@ import {record,list,configForDraft,type DraftSKU,type Data,validShop,needsThaiSa
 import type {Shop} from '../model'
 import {ordered,orderedBlocks,insertAssets,type PictureOrder} from '../../workbench/composition-layout.mjs'
 
-const fingerprint=(s:string)=>s.normalize('NFC').toLowerCase().replace(/[\s\p{P}\d]+/gu,'')
-export function titleCandidates(raw:string,existing:string[],code:string){
- const reply=record(JSON.parse(raw))
- if(!Array.isArray(reply.titles)||reply.titles.length!==3||reply.titles.some(s=>typeof s!=='string'))throw Error('候选格式不正确')
- const used=new Set(existing.map(fingerprint))
- const titles:string[]=[]
- for(const value of reply.titles){
-   const text=String(value).normalize('NFC').trim().replace(/\s+/gu,' ')
-   const title=text+' '+code
-   const key=fingerprint(text)
-   if(!/[ก-ฮ]/u.test(text)||/[<>\p{Script=Han}\d]|https?:|ฟรี|แท้|ดีที่สุด|กันน้ำ|ผ้าฝ้าย|คอตตอน|ลดราคา|รับประกัน|nike|adidas/iu.test(text)||used.has(key)||Array.from(text).length<25||Array.from(title).length>255)continue
-   used.add(key);titles.push(title)
- }
- if(!titles.length)throw Error('没有符合要求的泰语标题')
- return titles
-}
 export type DetailRun={text:string;bold?:boolean;italic?:boolean;underline?:boolean}
 export type DetailBlock={kind:'p'|'ul'|'ol'|'asset'|'template'|'chart';runs?:DetailRun[];id?:string}
 export const plainDetail=(blocks:DetailBlock[])=>blocks.filter(b=>b.runs).map(b=>b.runs!.map(r=>r.text).join('')).join('\n').trim()

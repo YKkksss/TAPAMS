@@ -516,7 +516,10 @@ async function checkBoundShop(){
   if(form.cod&&!codAllowed.value)return '请核对货到付款选项'
   return prepareRevision()
 }
-defineExpose({checkBoundShop,prepareProduct,prepareRevision,shops,ids,toggleShop,reloading,modified,form})
+function titleContext(){
+ return {category:category.value?.path||'',attributes:choices.value.product,custom:custom.value,dictionary:products.value}
+}
+defineExpose({titleContext,checkBoundShop,prepareProduct,prepareRevision,shops,ids,toggleShop,reloading,modified,form})
 function save(){
   message.value=''
   if(!category.value||!ready.value||warning.value||props.staleTree||props.treeError||loading.value||props.busy)return

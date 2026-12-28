@@ -30,6 +30,7 @@ try{
    import '/style.css'
    import Drafts from '/ProductDraftPage.vue'
    import Compose from '/CompositionPage.vue'
+   import Settings from '/SettingsPage.vue'
    import Products from '/catalog/ShopProducts.vue'
    const ok=value=>({ok:true,value})
    const data=data=>ok({source:'cache',data,fetched_at:new Date().toISOString()})
@@ -74,7 +75,15 @@ try{
      return ok([])
     }}
    const profile={permissions:['confirmSources','manageCatalog'],runtime:{},username:'test'}
-   if(location.search==='?pending'){
+   if(location.search==='?settings'){
+    profile.permissions.push('saveIntegrationSettings')
+    const unavailable=async()=>({ok:false})
+    Object.assign(window.pod,{integrations:async()=>ok([]),miaoshouBrowser:unavailable,collectionSettings:unavailable,imageCache:unavailable,
+     creativePrompts:async()=>ok({cutout_prompt:'提取',variation_prompt:'裂变',title_prompt:'组织设置',default_title_prompt:'默认提示词'}),
+     saveCreativePrompts:async input=>{window.prompts=input;return ok(input)}})
+    createApp(Settings,{profile,look:{}}).mount('#app')
+   }
+   else if(location.search==='?pending'){
     profile.runtime.imports=[{kind:'compose',key:'test-title',state:'needsTitle',name:'待补测试'}]
     createApp(Compose,{profile,initial:[]}).mount('#app')
    }
@@ -254,6 +263,17 @@ try{
  await fill.fill('เสื้อยืดแขนสั้นสำหรับเด็กพิมพ์ลายกราฟิก')
  await button('保存发布稿').click()
  await page.waitForFunction(()=>window.calls.includes('completeTitle'))
+ await button('先存为待补标题').click()
+ await page.waitForFunction(()=>window.calls.includes('saveUntitled'))
+ await page.goto(origin+'?settings')
+ await page.getByText('AI 创作提示词',{exact:true}).click()
+ const titleInput=page.getByLabel('泰语标题生成',{exact:true})
+ assert.equal(await titleInput.inputValue(),'组织设置')
+ await button('恢复默认').click()
+ assert.equal(await titleInput.inputValue(),'默认提示词')
+ await titleInput.fill('自定义标题规则')
+ await button('保存提示词').click()
+ assert.deepEqual(await page.evaluate(()=>window.prompts),{cutout_prompt:'提取',variation_prompt:'裂变',title_prompt:'自定义标题规则'})
  await page.goto(origin+'?draft')
  await page.getByText('核对并保存 2 份配置').click()
  await page.getByText(/已保存 2 \/ 2/).waitFor()

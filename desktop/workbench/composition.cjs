@@ -1,4 +1,5 @@
 const {randomUUID}=require('node:crypto')
+const {titleFacts,planTitles,titleCandidates,titleImage}=require('./listing-title.cjs')
 const fs=require('node:fs/promises')
 const os=require('node:os')
 const path=require('node:path')
@@ -242,37 +243,43 @@ function createComposition(options,jobs,publish){
    }
   }
  }
- // 同一批次的印花和图片模板共用一次请求，颜色或尺码图导致的多次排版不重复计费。
- async function generateTitle(task,stop){
-  const {draft,titleSpec}=task
-  const group=titleSpec?.group?jobs.filter(j=>j.draft&&j.titleSpec?.group===titleSpec.group):[task]
-  const request={id:draft.id,version:[draft.style_version_id,draft.template_version_id,draft.version_id].join(':'),status:'pending'}
+ // 手动与批量生成共用输入和候选校验，参考图只从当前印花或该稿成品中取。
+ async function askTitles(draft,facts,faces,existing,stop){
+  const {reference,image_data_url}=await titleImage(faces,draft.images,read,stop)
+  stop.throwIfAborted()
+  const listing={style_version_id:draft.style_version_id,version_id:draft.version_id,...facts,...(reference?{reference}:{})}
+  const response=await api('/ai/general/chat','POST',{prompt:'生成泰语标题',listing,...(image_data_url?{image_data_url}:{})},{key:randomUUID(),signal:stop})
+  if(response?.finish_reason==='length'||typeof response?.content!=='string')throw Error('invalid')
+  return titleCandidates(response.content,existing,draft.print_code)
+ }
+ async function generateTitle(task,plan,stop){
+  const {draft}=task
+  const request={id:draft.id,status:'pending'}
+  // 先记录已发起。中断、结果未知或保存重试都不自动二次计费。
   function remember(){
-   for(const job of group){
-    job.titleRequest=request
-    if(request.title)job.draft.title_th=request.title
+   for(const job of jobs){
+    if(!job.draft||job.kind!=='compose')continue
+    const target=job.titleSpec?.plans?.find(p=>p.group===plan.group)
+    if(target)target.request=request
+    else if(!job.titleSpec?.plans&&(job===task||plan.group&&job.titleSpec?.group===plan.group)){
+     job.titleRequest=request
+     if(request.title)job.draft.title_th=request.title
+    }else continue
     checkpoint(job)
    }
   }
   task.state='generatingTitle'
   remember();publish()
   try{
-   let result
    if(options.titleProvider){
-    result=await options.titleProvider({...request,code:draft.print_code},stop)
+    const result=await options.titleProvider({...request,code:draft.print_code,facts:plan.facts},stop)
+    request.title=titleCandidates(JSON.stringify(result),[],draft.print_code)[0]
+    request.usage=result.usage
    }else{
-    const listing={style_version_id:draft.style_version_id,version_id:draft.version_id,category_name:titleSpec?.category||''}
-    const response=await api('/ai/general/chat','POST',{prompt:'生成泰语标题',listing},{key:randomUUID(),signal:stop})
-    if(response?.finish_reason==='length'||typeof response?.content!=='string')throw Error('invalid')
-    result=JSON.parse(response.content)
+    const faces=task.titleSpec?.faces||task.items.flatMap(i=>[i.face,i.back])
+    request.title=(await askTitles(draft,plan.facts,faces,[],stop))[0]
    }
-   const titles=result?.titles
-   if(!Array.isArray(titles)||titles.length!==3||!titles.every(t=>typeof t==='string'))throw Error('invalid')
-   const valid=titles.map(t=>t.normalize('NFC').trim().replace(/\s+/gu,' ')).find(t=>/[ก-ฮ]/u.test(t)&&!/[<>\d\p{Script=Han}]|https?:|ฟรี|แท้|ดีที่สุด|กันน้ำ|ผ้าฝ้าย|คอตตอน|ลดราคา|รับประกัน|nike|adidas/iu.test(t)&&Array.from(t).length>=25&&Array.from(t+' '+draft.print_code).length<=255)
-   if(!valid)throw Error('invalid')
-   request.title=valid+' '+draft.print_code
    request.status='ready'
-   if(options.titleProvider)request.usage=result.usage
   }catch{
    request.status='unavailable'
   }
@@ -314,12 +321,16 @@ function createComposition(options,jobs,publish){
  await prepareReferences(task,stop)
  stop.throwIfAborted()
  if(!draft.title_th?.trim()&&Object.hasOwn(draft,'title_th')){
-   if(!task.titleRequest&&(task.titleSpec?.auto||options.titleProvider))await generateTitle(task,stop)
-   stop.throwIfAborted()
-   if(!draft.title_th?.trim()){
-     task.state='needsTitle';task.error=task.titleRequest?'未取得合格的泰语标题，图片已保留，可重试或手填':'图片已就绪，请补充泰语标题'
-     checkpoint(task)
-     continue
+   if(task.titleSpec?.auto||options.titleProvider){
+    const plans=task.titleSpec?.plans||[{group:task.titleSpec?.group,request:task.titleRequest,facts:{category_name:task.titleSpec?.category||''}}]
+    for(const plan of plans){
+     if(!plan.request)await generateTitle(task,plan,stop)
+     stop.throwIfAborted()
+     if(plan.indices)for(const index of plan.indices){
+      const row=task.children?.[index]||draft
+      row.title_th=plan.request?.title||''
+     }
+    }
    }
  }
  task.state='savingDraft';publish()
@@ -327,10 +338,12 @@ function createComposition(options,jobs,publish){
   // 相同排版只上传一次。断点重试时沿用每个子稿的稿号，已保存的稿件按服务端幂等键复用。
   for(const child of task.children){
    stop.throwIfAborted()
-   await api('/publication-drafts','POST',{...draft,...child,title_th:child.title_th||draft.title_th})
+   await api('/publication-drafts','POST',{...draft,...child,title_th:child.title_th??draft.title_th})
   }
  }else await api('/publication-drafts','POST',draft)
  task.state='saved';task.progress=100
+ const pending=(task.children||[draft]).filter(row=>!(row.title_th??draft.title_th)?.trim()).length
+ if(pending)task.error=pending+' 份已保存，待补泰语标题，请到商品发布稿编辑'
  checkpoint(task)
  delete task.items;delete task.draft
  }catch(e){
@@ -372,6 +385,18 @@ function createComposition(options,jobs,publish){
   for(const key of ['revision','limit','offset'])if(Number.isSafeInteger(input[key]))params.set(key,String(input[key]))
   return api('/publication-drafts'+(params.size?'?'+params:''))
  }
+ if(input.op==='draftTitles'){
+  if(!allowed('confirmSources')||!uuid.test(input.id))throw Error('denied')
+  const [draft]=await api('/publication-drafts?id='+input.id)
+  if(!draft||draft.id!==input.id||draft.revision!==input.revision)throw Error('conflict')
+  let faces=[]
+  try{
+   const designs=await api('/designs?state=approved')
+   faces=designs.find(d=>d.version_id===draft.version_id&&d.print_code===draft.print_code)?.faces||[]
+  }catch{signal.throwIfAborted()}
+  const facts=titleFacts({attributes:input.attributes,custom:input.custom,description:input.description,colors:draft.colors,sizes:draft.skus.map(v=>v.size_code)},input.dictionary,input.category,draft.print_code)
+  return askTitles(draft,facts,faces,input.existing||[],signal)
+ }
  if(input.op==='rerender'){
   if(!allowed('confirmSources')||!allowed('assetUpload')||!allowed('assetComplete')||!uuid.test(input.id))throw Error('denied')
   const {index,adjust}=input
@@ -395,10 +420,12 @@ function createComposition(options,jobs,publish){
   const codes=productionPair(design)
   return {...old,asset_id,transform:{...transforms[0],placements:transforms,...(codes?{paired_print_codes:codes}:{})}}
  }
- if(input.op==='completeTitle'||input.op==='retryTitle'){
+ if(['completeTitle','retryTitle','saveUntitled'].includes(input.op)){
    const task=jobs.find(j=>j.kind==='compose'&&j.key===input.id&&j.state==='needsTitle')
    if(!allowed('confirmSources')||!task||task.controller)throw Error('denied')
-   if(input.op==='retryTitle'){
+   if(input.op==='saveUntitled'){
+     task.titleSpec={auto:false}
+   }else if(input.op==='retryTitle'){
      if(input.confirm!==true)throw Error('invalid')
      // 只重试当前任务，避免覆盖其他已手填或已保存的稿件。
      task.titleSpec={auto:true,category:task.titleSpec?.category,group:randomUUID()}
@@ -575,14 +602,13 @@ function createComposition(options,jobs,publish){
    if(Object.keys(order).length)row.picture_order=order
   }
  }
- const titleKey=identity.version_id+':'+pair.template
- if(!titleGroups.has(titleKey)){
-  const cids=scoped?new Set(pairs.filter(p=>p.template===pair.template).flatMap(p=>p.profiles.map(s=>s.cid))):new Set([input.category])
-  const [cid]=cids
-  const category=cids.size===1?input.categoryNames?.[cid]:''
-  titleGroups.set(titleKey,{group:randomUUID(),auto:input.generateTitle===true,category:typeof category==='string'?category.slice(0,120):''})
+ const titleSpec={auto:input.generateTitle===true}
+ if(titleSpec.auto){
+  const profiles=scoped?pair.profiles:[{...input.titleProfile,cid:input.category,colors:draft.colors,description:draft.description_th}]
+  titleSpec.plans=planTitles(draft,profiles,input,titleGroups)
+  titleSpec.faces=design.faces.map(({side,art_asset_id})=>({side,art_asset_id}))
  }
- batch.push({titleSpec:titleGroups.get(titleKey),children,key:draft.id,style,templateName:template.name,pairKey:pair.back?design.version_id:undefined,name:(children?children.length+' 家店 · ':'')+code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})
+ batch.push({titleSpec,children,key:draft.id,style,templateName:template.name,pairKey:pair.back?design.version_id:undefined,name:(children?children.length+' 家店 · ':'')+code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})
  }
  // 配对可能复用已有编号。入队前再次核对真实编号，整批通过后才允许合成和上传。
  if(!scoped){

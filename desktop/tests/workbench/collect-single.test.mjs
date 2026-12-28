@@ -61,4 +61,8 @@ test('单稿创建必须再次确认，断线不重发，不透传外来字段',
  assert.equal(calls.length,0)
  await assert.rejects(send({...request,target:{...target,shopIds:[1,2]}}),/断线/)
  assert.deepEqual(calls,[['/publication-drafts/collect-one','POST',{target,confirm:true}]])
+ const direct={...target,price:undefined,price_thb:'88'}
+ delete direct.cny_thb_rate
+ await assert.rejects(send({...request,target:direct}),/断线/)
+ assert.deepEqual(calls[1][2],{target:direct,confirm:true})
 })

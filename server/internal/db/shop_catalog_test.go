@@ -28,6 +28,7 @@ func TestShopCatalogSnapshot(t *testing.T) {
 	p := plan
 	p.Shop = "100"
 	p.Stock = 2
+	plan.PriceTHB = "88"
 	p.CID = "1201296"
 	p.Plan = plan.Shop
 	p.Inherit = []string{"pricing"}
@@ -38,10 +39,11 @@ func TestShopCatalogSnapshot(t *testing.T) {
 		t.Fatal("字段继承范围错误")
 	}
 	d := Draft{ShopProduct: &ShopLink{Shop: p.Shop, Group: uuid.New(), Revision: 1}, Template: template, Colors: p.Colors}
-	base := json.RawMessage(`{"style":{"attributes":{"miaoshou_metadata":{"shop_ids":["200"]},"fabric":"棉"}}}`)
+	base := json.RawMessage(`{"style":{"logistics":{"priceTHB":"85","originPriceTHB":"77"},"attributes":{"miaoshou_metadata":{"shop_ids":["200"]},"fabric":"棉"}}}`)
 	raw, sizes, err := c.snapshot(base, d)
 	var out struct {
 		Style struct {
+			Logistics  map[string]interface{}
 			Attributes struct {
 				Fabric  string
 				Pending struct {
@@ -55,6 +57,17 @@ func TestShopCatalogSnapshot(t *testing.T) {
 	}
 	if err != nil || json.Unmarshal(raw, &out) != nil || len(sizes) != 1 {
 		t.Fatal("缺少快照")
+	}
+	if out.Style.Logistics["priceTHB"] != "88" || out.Style.Logistics["originPriceTHB"] != "77" {
+		t.Fatal("应优先使用方案售价，参考货源价沿用商品资料")
+	}
+	c.Shops[0].PriceTHB = ""
+	raw, _, err = c.snapshot(base, d)
+	if err != nil || json.Unmarshal(raw, &out) != nil || out.Style.Logistics["priceTHB"] != "85" {
+		t.Fatal("未定泰铢价的旧方案应继承商品资料")
+	}
+	if ValidTHB("0") || ValidTHB("88.555") || !ValidTHB("88.50") {
+		t.Fatal("泰铢精度校验异常")
 	}
 	a := out.Style.Attributes
 	if a.Fabric != "棉" || a.Old != nil || a.Pending.CID != p.CID || len(a.Pending.Shops) != 1 || a.Pending.Shops[0] != p.Shop || a.Pending.Warehouses[p.Shop] != p.Warehouse {

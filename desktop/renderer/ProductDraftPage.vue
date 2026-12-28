@@ -23,7 +23,7 @@ export type TemplateSlot={id?:string;slot_key:string;base_asset_id:string;color_
 export type Template={name:string;template_version_id:string;version_no:number;slots:TemplateSlot[]}
 type ProductDetail={title:string;description:string;asset_ids:string[]}
 type SizeChart={asset_id?:string;rows:{size:string;chest:string;length:string}[]}
-type Override={originPrice?:string;price?:string;stock?:number}
+type Override={originPrice?:string;price?:string;price_thb?:string;stock?:number}
 type WireOverride=Override&{origin_price?:string}
 import type {ShopLink} from './catalog/shopProducts'
 export type Draft={picture_order?:import('../workbench/composition-layout.mjs').PictureOrder;shop_product?:ShopLink;picture_layout?:{main:string[];detail:string[]};square_details?:string[];picture_types?:Record<string,string>;sku_covers?:Record<string,string>;chart_cover?:string;settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{slot_id:string;asset_id:string;kind:string;color_code:string;transform:{size_chart?:boolean;original?:boolean;placements?:{side:string}[];side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
@@ -55,23 +55,16 @@ const summaries=computed(()=>drafts.value.map(d=>{
 const filtered=computed(()=>summaries.value.filter(({draft:d,pair:codes,events,status})=>{
  const term=search.value.trim().toLowerCase()
  if(draftFilter.value==='未投店'?events.length:draftFilter.value!=='全部状态'&&draftFilter.value!==status)return false
- return !term||[d.base.style_code,d.shop_product?.name,d.shop_product?.shop,d.settings?.category_id,String(record(d.base.style.attributes?.miaoshou).cid||""),d.id,d.print_code,codes?.front,codes?.back,d.base.name,d.title_th,d.description_th,d.base.template_name].some(v=>v?.toLowerCase().includes(term))||
+ return !term||[d.base.style_code,draftShop(d),d.shop_product?.name,d.shop_product?.shop,d.settings?.category_id,String(record(d.base.style.attributes?.miaoshou).cid||""),d.id,d.print_code,codes?.front,codes?.back,d.base.name,d.title_th,d.description_th,d.base.template_name].some(v=>v?.toLowerCase().includes(term))||
   d.skus.some(s=>s.sku.toLowerCase().includes(term))||events.some(e=>e.shop.toLowerCase().includes(term))
 }))
-const collapsed=ref<string[]>([])
-const draftGroups=computed(()=>{
- const groups=new Map<string,typeof filtered.value>()
- for(const row of filtered.value){
-  const key=row.draft.shop_product?.group||row.draft.id
-  if(!groups.has(key))groups.set(key,[])
-  groups.get(key)!.push(row)
- }
- return Array.from(groups,([key,rows])=>({key,rows,first:rows[0].draft}))
-})
-function toggleChildren(rows:typeof filtered.value){
- const ids=new Set(rows.map(r=>r.draft.id))
- selectedDraftIDs.value=rows.every(r=>selectedDraftIDs.value.includes(r.draft.id))
-  ?selectedDraftIDs.value.filter(id=>!ids.has(id)):[...new Set([...selectedDraftIDs.value,...ids])]
+function productLabel(d:Draft){
+ const name=d.base.name
+ const prefix=draftShop(d)+' · '
+ return d.shop_product&&name.startsWith(prefix)?name.slice(prefix.length)||name:name
+}
+function draftShop(d:Draft){
+ return d.shop_product?shops.value.find(shop=>compatible(d,shop))?.name||d.shop_product.name:'未绑定'
 }
 const originalDrafts=computed(()=>new Map(drafts.value.map(d=>[d.id,d])))
 const matches=computed(()=>filtered.value.map(row=>originalDrafts.value.get(row.draft.id)!))
@@ -310,8 +303,9 @@ function toggleGroup(rows:Shop[]){
  assessments.value={}
 }
 onMounted(()=>{emit('consumed');void run(load)})
-const cnyRate=ref('')
-const needsRate=computed(()=>publishDrafts.value.some(d=>d.base.style.currency==='CNY'))
+function storePrice(d:Draft,price?:string){
+ return d.base.style.currency==='CNY'?{price_thb:price||undefined}:{price:price||undefined}
+}
 const exceptions=ref<Record<string,{price?:string;stock?:string}>>({})
 type Assessment={collect_only?:boolean;digest?:string;reasons:string[];findings?:{code:string;path:string;message:string}[]}
 const assessments=ref<Record<string,Assessment>>({})
@@ -328,7 +322,7 @@ const targets=computed(()=>publishDrafts.value.flatMap(draft=>(draftShopSelectio
  const display=(d:Draft)=>JSON.stringify(draftPictures(d).filter(i=>i.kind==='main').map(i=>[i.asset_id===d.cover,i.slot_id||i.asset_id,i.color_code,i.transform]))
  if(matches.some(o=>o.template_version_id===draft.template_version_id||display(o)===display(draft)))issues.push('同店生产码和展示图重复，请取消一份')
  else if(matches.length)issues.push('同生产码不同展示图，请核对：'+matches.map(o=>o.base.template_name).join('、'))
- const preview=shop?previewListing({...effectiveDraft(draft),images:draftPictures(draft)},shop,exceptions.value[key]||{},issues,cnyRate.value):undefined
+ const preview=shop?previewListing({...effectiveDraft(draft),images:draftPictures(draft)},shop,{...storePrice(draft,exceptions.value[key]?.price),stock:exceptions.value[key]?.stock},issues):undefined
  const amounts=Object.values(preview?.itemDetail.skuMap||{}).map(v=>Number(record(v).price))
  const min=Math.min(...amounts),max=Math.max(...amounts)
  const thb=amounts.length&&Number.isFinite(min)&&Number.isFinite(max)?'THB '+min.toFixed(2)+(min===max?'':' – '+max.toFixed(2)):''
@@ -357,8 +351,7 @@ function revealIssue(key:string){
 type Cell=typeof targets.value[number]
 function targetPayload(t:Cell,digest?:string){
  const v=exceptions.value[t.key]||{}
- return {draft_id:t.draft.id,shop_id:t.id,revision:t.draft.revision||1,price:v.price||undefined,
-   cny_thb_rate:t.draft.base.style.currency==='CNY'?cnyRate.value:undefined,
+ return {draft_id:t.draft.id,shop_id:t.id,revision:t.draft.revision||1,...storePrice(t.draft,v.price),
    stock:v.stock&&/^\d{1,8}$/.test(v.stock)?Number(v.stock):undefined,expected_digest:digest}
 }
 const submitting=ref(false)
@@ -611,7 +604,7 @@ function normalizeDraft(d:Draft):Draft{
  if(!overrides)return d
  d.overrides=Object.fromEntries(Object.entries(overrides).map(([sku,value])=>{
   const wire=value as WireOverride
-  return [sku,{originPrice:wire.originPrice??wire.origin_price,price:wire.price,stock:wire.stock}]
+  return [sku,{originPrice:wire.originPrice??wire.origin_price,price:wire.price,price_thb:wire.price_thb,stock:wire.stock}]
  }))
  return d
 }
@@ -669,8 +662,8 @@ function startEdit(d:Draft){
  configure(editing.value)
 }
 async function saveRevision(d:Draft){
- const localOverrides=Object.fromEntries(Object.entries(d.overrides||{}).map(([k,v])=>[k,{originPrice:v.originPrice?String(v.originPrice):undefined,price:v.price?String(v.price):undefined,stock:String(v.stock)===''?undefined:v.stock}]))
- const overrides=Object.fromEntries(Object.entries(localOverrides).map(([k,v])=>[k,{origin_price:v.originPrice,price:v.price,stock:v.stock}]))
+ const localOverrides=Object.fromEntries(Object.entries(d.overrides||{}).map(([k,v])=>[k,{originPrice:v.originPrice?String(v.originPrice):undefined,price:v.price?String(v.price):undefined,price_thb:v.price_thb||undefined,stock:String(v.stock)===''?undefined:v.stock}]))
+ const overrides=Object.fromEntries(Object.entries(localOverrides).map(([k,v])=>[k,{origin_price:v.originPrice,price:v.price,price_thb:v.price_thb,stock:v.stock}]))
  const result=await api<{revision:number;id:string}>('revision',{revision:{id:d.id,previous:d.revision||1,request_id:crypto.randomUUID(),title_th:d.title_th,description_th:d.description_th,cover:d.cover,weight_g:d.weight_g,settings:d.settings,images:d.images,picture_layout:d.picture_layout,picture_order:d.picture_order,sku_covers:d.sku_covers,chart_cover:d.chart_cover,overrides}})
  if(result?.id!==d.id||result.revision!==(d.revision||1)+1)throw Error('修订未确认，请刷新后核对')
  if(d.settings){
@@ -686,13 +679,10 @@ async function saveRevision(d:Draft){
 }
 const checking=ref<{id:string;shop:string;config:ProductDraft}>()
 const checker=ref<InstanceType<typeof TkPublish>>()
-function unchecked(rows:typeof filtered.value){
- return rows.flatMap(r=>{
-  const d=originalDrafts.value.get(r.draft.id)
-  return d?.shop_product&&!d.settings&&!locked(d)&&record(d.base.style.attributes?.pending_tk).choices?[d]:[]
- })
+function unchecked(rows:Draft[]){
+ return rows.filter(d=>d.shop_product&&!d.settings&&!locked(d)&&record(d.base.style.attributes?.pending_tk).choices)
 }
-async function checkGroup(rows:typeof filtered.value){
+async function checkGroup(rows:Draft[]){
  const children=unchecked(rows)
  if(!children.length||!window.confirm('逐店核对并保存 '+children.length+' 份未确认子稿的配置？不会创建采集箱商品或上架。'))return
  await readCategories()
@@ -787,7 +777,8 @@ async function bulkEdit(){
   const d=cloneDraft(row)
   let changed=false
   for(const v of Object.values(d.overrides||{})){
-   if(batchPrice.value&&!v.price){v.price=String(batchPrice.value);changed=true}
+   const field=d.base.style.currency==='CNY'?'price_thb':'price'
+   if(batchPrice.value&&!v[field]){v[field]=String(batchPrice.value);changed=true}
    if(batchStock.value!==''&&v.stock==null){v.stock=Number(batchStock.value);changed=true}
   }
   if(!changed)continue
@@ -901,35 +892,28 @@ async function revise(d:Draft){
    <button v-if="selectedBulk.length" class="selection-clear" @click="selectedDraftIDs=[]" :disabled="busy" title="清空已选">已选 {{selectedBulk.length}} 份{{selectedBulk.length>visibleSelected?'（含 '+(selectedBulk.length-visibleSelected)+' 份隐藏）':''}}<X :size="14"/></button>
    <button v-if="bulkUndo.length" :disabled="busy" @click="run(revertBatch)" title="撤销上次批量修改" aria-label="撤销上次批量修改"><RotateCcw :size="16"/></button>
    <button v-if="selectedBulk.length" :disabled="busy||!bulkGroups.length" :title="bulkGroups.length?'批量修改售价和库存':'所选稿件均已锁定'" @click="openBulk"><SlidersHorizontal :size="16"/>批量修改</button>
-   <button class="batch-shop" :disabled="busy||!selectedBulk.length" @click="showPublish(selectedBulk)"><Store :size="16"/>批量选择店铺</button>
+   <button v-if="unchecked(selectedBulk).length" :disabled="busy" @click="run(()=>checkGroup(selectedBulk))">核对并保存 {{unchecked(selectedBulk).length}} 份配置</button>
+   <button class="batch-shop" :disabled="busy||!selectedBulk.length" @click="showPublish(selectedBulk)"><Store :size="16"/>{{selectedBulk.length&&selectedBulk.every(d=>d.shop_product)?'按绑定店铺预检':'批量选择店铺'}}</button>
   </div>
  </div>
  <div class="draft-grid column-head">
   <input type="checkbox" aria-label="全选当前结果" :disabled="busy||!matches.length" :checked="matches.length>0&&visibleSelected===matches.length" :indeterminate="visibleSelected>0&&visibleSelected<matches.length" @change="toggleVisible">
-  <span>商品信息</span><span>规格</span><span>售价</span><span>发布状态</span><span>操作</span>
+  <span>商品信息</span><span>店铺</span><span>规格</span><span>税前售价</span><span>发布状态</span><span>操作</span>
  </div>
  <p v-if="!filtered.length" class="empty">{{busy?'正在读取发布稿…':search||draftFilter!=='全部状态'?'没有匹配的发布稿':'暂无发布稿'}}</p>
- <template v-for="group in draftGroups" :key="group.key">
-  <div v-if="group.first.shop_product" class="shop-group">
-   <input type="checkbox" aria-label="选择本组当前显示的子稿" :checked="group.rows.every(r=>selectedDraftIDs.includes(r.draft.id))" @change="toggleChildren(group.rows)"/>
-   <button :aria-expanded="!collapsed.includes(group.key)" @click="collapsed=collapsed.includes(group.key)?collapsed.filter(k=>k!==group.key):[...collapsed,group.key]">{{collapsed.includes(group.key)?'▸':'▾'}} {{group.first.base.style_code}} · 印花 {{group.first.print_code}}　{{group.rows.length}} 份店铺子稿</button>
-   <small>店铺配置 v{{group.first.shop_product.revision}}</small>
-   <button v-if="unchecked(group.rows).length" :disabled="busy" @click="run(()=>checkGroup(group.rows))">核对并保存 {{unchecked(group.rows).length}} 份配置</button>
-   <button :disabled="busy" @click="showPublish(group.rows.map(r=>originalDrafts.get(r.draft.id)!))">按绑定店铺预检</button>
-  </div>
- <article v-show="!collapsed.includes(group.key)" v-for="{draft:d,pair,status,price,colors:count,issues} in group.rows" :key="d.id" class="draft draft-grid">
+ <article v-for="{draft:d,pair,status,price,colors:count,issues} in filtered" :key="d.id" class="draft draft-grid">
   <input class="draft-pick" type="checkbox" :aria-label="'选择发布稿 '+d.base.name+' '+d.print_code+' '+d.id.slice(0,8)" :checked="selectedDraftIDs.includes(d.id)" :disabled="busy" @change="toggleDraftSelection(d.id)"/>
   <div class="draft-product">
    <div class="cover" @click="showPreview(d)"><AssetPreview v-if="main(d)" :id="main(d)!.asset_id" alt="主图" @availability="imageAvailability"/><Image v-else :size="18"/></div>
    <button class="draft-name" :title="'查看 '+d.base.name+' · '+d.print_code" @click="showPreview(d)">
-    <b>{{d.base.name}} · {{pair?'组合 ':''}}{{d.print_code}}</b>
+    <b>{{productLabel(d)}} · {{pair?'组合 ':''}}{{d.print_code}}</b>
     <small v-if="pair" class="source-codes">正面 {{pair.front}} · 背面 {{pair.back}}</small>
-    <small v-if="d.shop_product">{{shops.find(s=>compatible(d,s))?.name||d.shop_product.name}} · 类目 {{d.settings?.category_id||record(d.base.style.attributes?.miaoshou).cid}}</small>
     <small>{{d.base.template_name}} · v{{d.base.template_version}}</small>
    </button>
   </div>
+  <span class="draft-shop" :title="draftShop(d)">{{draftShop(d)}}<small v-if="d.shop_product">类目 {{d.settings?.category_id||record(d.base.style.attributes?.miaoshou).cid||'待选'}}</small></span>
   <span class="spec">{{count}} 色 <small>/</small> {{d.skus.length}} SKU</span>
-  <strong class="amount">{{price}}</strong>
+  <strong class="amount">{{price}}<small v-if="d.base.style.currency==='CNY'&&price==='待补泰铢价'">参考 CNY {{d.base.style.price}}</small></strong>
   <span class="draft-state" :data-status="status" :title="issues.join('；')">{{d.title_th.trim()?status:"待补标题"}}</span>
   <div class="row-actions">
    <button :disabled="busy||locked(d)" :title="locked(d)?lockReason(d):'编辑发布稿'" aria-label="编辑本稿" @click="editOriginal(d)"><Pencil :size="15"/><span>编辑</span></button>
@@ -942,14 +926,13 @@ async function revise(d:Draft){
    </div>
   </div>
  </article>
- </template>
  <DraftPreview v-if="previewRow" :row="previewRow" :index="previewIndex" :count="previewOrder.length" :locked="locked(previewRow.draft)?lockReason(previewRow.draft):''"
   @availability="imageAvailability" @close="previewID=''" @move="previewID=previewOrder[$event]" @edit="editOriginal" @shops="showPublish"/>
  <dialog ref="bulkDialog" class="bulk-modal" aria-label="批量修改">
   <form @submit.prevent="run(bulkEdit)">
    <header><strong>批量修改</strong><button type="button" title="关闭" aria-label="关闭" @click="bulkDialog?.close()"><X/></button></header>
    <label>修改范围<select v-model="bulkGroup" aria-label="批改分组"><option v-for="(key,i) in bulkGroups" :key="key" :value="key">第 {{i+1}} 组 · {{key.split(' / ').slice(0,2).join(' / ')}} · {{selectedBulk.filter(d=>!locked(d)&&groupOf(d)===key).length}} 稿</option></select></label>
-   <label>统一售价（{{bulkGroup.split(' / ')[0]}}）<input inputmode="decimal" v-model.trim="batchPrice" aria-label="统一售价" pattern="[0-9]{1,10}([.][0-9]{1,4})?" placeholder="保持原价"></label>
+   <label>统一税前售价（THB）<input inputmode="decimal" v-model.trim="batchPrice" aria-label="统一售价" pattern="(0|[1-9][0-9]{0,7})([.][0-9]{1,2})?" placeholder="保持原价"></label>
    <label>统一库存<input type="number" min="0" max="99999999" v-model.number="batchStock" aria-label="统一库存" placeholder="保持原库存"></label>
    <small>保留单独设置的 SKU 价格与库存。<template v-if="selectedBulk.length>editableBulk.length">跳过其他分组或已锁定的 {{selectedBulk.length-editableBulk.length}} 份稿件。</template></small>
    <footer><button type="button" @click="bulkDialog?.close()">取消</button><button class="batch-shop" :disabled="busy||!editableBulk.length||(!batchPrice&&batchStock==='')||!!batchPrice&&Number(batchPrice)<=0">保存 {{editableBulk.length}} 份</button></footer>
@@ -970,14 +953,14 @@ async function revise(d:Draft){
     </div>
    </div>
    <div v-if="selectedPublishShopIDs.length" class="preflight-list"><strong>店铺预检</strong><div v-for="check in shopChecks" :key="check.shop?.id || 'missing'" class="preflight-row"><span>{{check.shop?.name || '未知店铺'}}</span><span :class="check.ready?'ready':'blocked'">{{check.ready?'已启用且授权有效':check.shop?.removed?'已移除':check.shop?.auth_state!=='active'?'未授权或授权过期':'未启用'}}</span></div></div>
-   <div v-if="needsRate" class="bar"><label>1 CNY 兑换 THB <input v-model.trim="cnyRate" :disabled="busy" inputmode="decimal" placeholder="输入妙手汇率" @input="assessments={}"></label><small>在妙手「更多 → 汇率设置」查看泰铢汇率。仅折算税前售价，货源价保留人民币。填写后请重新核对。</small></div>
+   <small>入箱使用人民币货源价和泰铢税前售价。展开目标可单独指定本店泰铢售价，覆盖本稿所有 SKU。</small>
    <div class="preflight-list"><strong>逐店预检 · {{targets.length}} 个目标</strong>
     <details v-if="issueGroups.length"><summary>按问题查看 · {{issueGroups.length}} 类</summary>
      <div class="bar" v-for="[label,keys] in issueGroups" :key="label"><button @click="revealIssue(keys[0])">{{label}} · {{keys.length}}</button></div>
     </details>
     <details v-for="t in targets" :key="t.key" :id="t.key" class="target-review">
      <summary>{{t.draft.print_code}} · {{t.shop?.name||'店铺不可用'}} · <strong v-if="t.thb">{{t.thb}} · </strong><span :class="(t.issues.length||assessments[t.key]?.reasons.length)?'blocked':'ready'">{{t.issues[0]||'本地检查通过'}}{{t.issues.length>1?' 等 '+t.issues.length+' 项':''}}</span><small v-if="assessments[t.key]"> · {{assessments[t.key].reasons.length?assessments[t.key].reasons.map(r=>reasons[r]||r).join('；'):'服务器已核对通过'}}</small></summary>
-     <div class="bar"><label>本店税前售价 {{t.draft.base.style.currency}}<input :value="exceptions[t.key]?.price" inputmode="decimal" :placeholder="String(t.draft.base.style.price)" @input="changeException(t.key,'price',$event)"></label>
+     <div class="bar"><label>本店税前售价 THB<input :value="exceptions[t.key]?.price" inputmode="decimal" :placeholder="range(t.draft)==='待补泰铢价'?'请补填泰铢价':'跟随发布稿'" @input="changeException(t.key,'price',$event)"></label>
      <label>本店库存<input :value="exceptions[t.key]?.stock" type="number" min="0" placeholder="跟随发布稿" @input="changeException(t.key,'stock',$event)"></label>
      <button :disabled="busy" @click="run(()=>checkTargets(t.key))">单独复测</button><button :disabled="busy||locked(t.draft)" @click="startEdit(t.draft)">修正本稿</button>
      <button @click="delete exceptions[t.key];delete assessments[t.key]">恢复继承</button><button @click="toggleDraftShop(t.draft.id,t.id)">取消选择</button></div>
@@ -994,8 +977,8 @@ async function revise(d:Draft){
 </section>
 </template>
 <style scoped>
-.shop-group{display:flex;align-items:center;gap:14px;padding:10px 14px;border-block:1px solid var(--line);background:color-mix(in srgb,var(--accent) 6%,transparent)}
-.shop-group button{background:transparent;border:0;color:var(--accent)}.shop-group small{margin-right:auto}
+.draft-shop{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.amount small,.draft-shop small{display:block;font-size:12px;margin-top:4px;color:var(--muted)}
 .target-review{padding:12px 0;border-bottom:1px solid var(--line);min-width:0}
 .danger-button{border:1px solid color-mix(in srgb,var(--cockpit-danger) 42%,var(--line));color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 7%,transparent)}
 .danger-button:not(:disabled):hover{border-color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 13%,transparent)}
@@ -1014,7 +997,7 @@ async function revise(d:Draft){
 .bulk-actions .selection-clear{color:var(--accent);background:none;border:0}
 button.batch-shop:not(:disabled){background:var(--accent);color:var(--cockpit-bg);font-weight:650;border-color:transparent}
 button.batch-shop:not(:disabled):hover{filter:brightness(.95)}
-.draft-grid{display:grid;grid-template-columns:20px minmax(205px,2.4fr) minmax(90px,1fr) minmax(95px,1fr) minmax(94px,1fr) 195px;align-items:center;gap:16px;padding:11px 14px;font-variant-numeric:tabular-nums}
+.draft-grid{display:grid;grid-template-columns:20px minmax(190px,2.4fr) minmax(92px,1fr) minmax(90px,1fr) minmax(110px,1.2fr) minmax(94px,1fr) 195px;align-items:center;gap:16px;padding:11px 14px;font-variant-numeric:tabular-nums}
 .draft-grid>input{width:17px;height:17px;margin:0;padding:0;cursor:pointer}
 .column-head{background:var(--cockpit-panel);border-block:1px solid var(--line);font-size:12px;color:var(--muted)}
 .column-head span:last-child{text-align:right;padding-right:10px}
@@ -1030,7 +1013,7 @@ button.batch-shop:not(:disabled):hover{filter:brightness(.95)}
 .draft-name .source-codes{color:var(--accent);white-space:normal}
 .draft-name:hover,.row-actions>button:hover{color:var(--accent)}
 .spec small{margin:0 2px;color:var(--muted)}
-.amount{font-weight:600}
+.amount{font-weight:600;overflow-wrap:anywhere}
 .draft-state{display:flex;align-items:center;gap:7px;font-size:12px}
 .draft-state:before{content:"";width:7px;height:7px;border-radius:50%;background:#e2a33e;flex:none}
 .draft-state:is([data-status="已创建采集箱"],[data-status="已发布"],[data-status="可选店"]):before{background:#30b488}
@@ -1051,18 +1034,18 @@ button.batch-shop:not(:disabled):hover{filter:brightness(.95)}
 .bulk-modal header button{padding:4px;background:none;border:0}
 .bulk-modal footer{justify-content:flex-end;border-top:1px solid var(--line);padding-top:14px}
 .publish-panel{scroll-margin-top:76px}
-@container(max-width:880px){
- .draft-grid{grid-template-columns:18px minmax(175px,2fr) 90px 90px 95px 108px;gap:8px;padding-inline:6px}
+@container(max-width:950px){
+ .draft-grid{grid-template-columns:18px minmax(140px,2fr) minmax(82px,1fr) 82px 96px 90px 108px;gap:8px;padding-inline:6px}
  .row-actions>button{padding:7px}.row-actions>button span{display:none}
 }
-@container(max-width:655px){
+@container(max-width:720px){
  .library-head{gap:10px}.library-head h1{font-size:18px}
  .library-tools .query{flex:1 1 180px}.bulk-actions{margin-left:0}
  .draft-grid{grid-template-columns:18px minmax(0,1fr) auto;gap:9px 10px}
  .column-head span:nth-child(n+3){display:none}
  .row-actions{grid-column:3;grid-row:1}
  .spec{grid-column:2;grid-row:2}.amount{grid-column:3;grid-row:2;text-align:right}
- .draft-state{grid-column:2/-1;grid-row:3}
+ .draft-shop{grid-column:2;grid-row:3}.draft-state{grid-column:3;grid-row:3;justify-self:end}
  .cover{width:44px;height:44px}.draft-product{gap:7px}
  .draft-name b{font-size:13px}.row-actions{gap:0}
  .draft-grid .spec,.amount{font-size:12px}
@@ -1122,7 +1105,7 @@ summary{cursor:pointer;display:block;padding:12px 0}
 .publish-panel .muted,.publish-panel small,.empty-shops{color:var(--muted)}
 .draft-meta{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:6px 0}
 .search{display:flex;align-items:center;gap:6px;flex:1;min-width:220px}.search input{flex:1}
-.shop-group{border-top:1px solid var(--line);padding:10px 0}.shop-group .bar{padding:4px 0}.shop-group .bar button{margin-left:auto}
+
 .shop-choice{display:grid;grid-template-columns:20px minmax(120px,1fr) auto;gap:8px;padding:9px 8px;border-radius:5px}.shop-choice:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}.shop-choice small{justify-self:end}
 .publish-footer{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:14px;margin-top:12px}.empty-shops{padding:24px;text-align:center}
 .publish-actions{display:flex;gap:8px;flex-wrap:wrap}.preflight-list{display:grid;gap:6px;border:1px solid var(--line);padding:10px;border-radius:6px;margin-bottom:10px}.preflight-row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line)}.preflight-row:first-of-type{border-top:0}.ready{color:#21864b}.blocked{color:#bd3f3f}

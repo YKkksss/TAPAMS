@@ -23,6 +23,10 @@ type ShopCatalog struct {
 	Templates []ShopProduct `json:"templates"`
 }
 
+func ValidTHB(value string) bool {
+	return shopAmount.MatchString(value) && strings.Trim(value, "0.") != ""
+}
+
 type ShopProduct struct {
 	Scheme      string              `json:"scheme,omitempty"`
 	SalesRef    string              `json:"sales_ref,omitempty"`
@@ -42,6 +46,8 @@ type ShopProduct struct {
 	COD         bool                `json:"cod"`
 	Cost        string              `json:"cost"`
 	Price       string              `json:"price"`
+	CostTHB     string              `json:"costTHB,omitempty"`
+	PriceTHB    string              `json:"priceTHB,omitempty"`
 	Stock       int                 `json:"stock"`
 	Weight      int                 `json:"weight"`
 	Length      int                 `json:"length"`
@@ -137,6 +143,9 @@ func (p ShopProduct) valid(plan bool) bool {
 			return false
 		}
 	}
+	if p.PriceTHB != "" && !ValidTHB(p.PriceTHB) || p.CostTHB != "" && !ValidTHB(p.CostTHB) {
+		return false
+	}
 	for _, v := range []string{p.Price, p.Cost} {
 		n, e := strconv.ParseFloat(v, 64)
 		if e != nil || n <= 0 || !shopAmount.MatchString(v) {
@@ -189,6 +198,7 @@ func (c *ShopCatalog) resolve() bool {
 				p.Template, p.Chart = t.Template, t.Chart
 			case "pricing":
 				p.Cost, p.Price, p.Stock = t.Cost, t.Price, t.Stock
+				p.CostTHB, p.PriceTHB = t.CostTHB, t.PriceTHB
 			case "shipping":
 				p.Weight, p.Length, p.Width, p.Height, p.COD = t.Weight, t.Length, t.Width, t.Height, t.COD
 			default:
@@ -284,8 +294,26 @@ func (c ShopCatalog) snapshot(raw json.RawMessage, d Draft) (json.RawMessage, []
 			}
 			attrs["product_detail"] = detail
 		}
+
+		// 未指定店铺泰铢价时继承本次选用的商品版本，旧稿快照保持不变。
+		logistics, _ := style["logistics"].(map[string]interface{})
+		priceTHB, costTHB := p.PriceTHB, p.CostTHB
+		if priceTHB == "" {
+			if style["currency"] == "THB" {
+				basePrice, _ := style["price"].(json.Number)
+				priceTHB = basePrice.String()
+				if strings.Contains(priceTHB, ".") {
+					priceTHB = strings.TrimRight(strings.TrimRight(priceTHB, "0"), ".")
+				}
+			} else {
+				priceTHB, _ = logistics["priceTHB"].(string)
+			}
+		}
+		if costTHB == "" {
+			costTHB, _ = logistics["originPriceTHB"].(string)
+		}
+		style["logistics"] = map[string]interface{}{"priceTHB": priceTHB, "originPriceTHB": costTHB, "originPrice": json.Number(p.Cost), "originCurrency": "CNY", "packageLength": p.Length, "packageWidth": p.Width, "packageHeight": p.Height}
 		style["attributes"], style["category_id"], style["price"], style["currency"], style["weight_g"] = attrs, p.CID, json.Number(p.Price), "CNY", p.Weight
-		style["logistics"] = map[string]interface{}{"originPrice": json.Number(p.Cost), "originCurrency": "CNY", "packageLength": p.Length, "packageWidth": p.Width, "packageHeight": p.Height}
 		base["name"] = p.Name
 		result, err := json.Marshal(base)
 		return result, p.Sizes, err

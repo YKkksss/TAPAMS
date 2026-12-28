@@ -137,7 +137,7 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 							check.Findings = append(check.Findings, db.DraftFinding{Code: "SINGLE_CONFIG", Path: "settings.shop", Message: "店铺外部编号无效"})
 						} else if _, err := loadSinglePlan(ctx, sc, check, shopID); err == errListingMoney {
 							check.Reasons = append(check.Reasons, "PRICE_INVALID")
-							check.Findings = append(check.Findings, db.DraftFinding{Code: "PRICE_INVALID", Path: "target.cny_thb_rate", Message: err.Error()})
+							check.Findings = append(check.Findings, db.DraftFinding{Code: "PRICE_INVALID", Path: "target.price_thb", Message: err.Error()})
 						} else if err != nil {
 							check.Reasons = append(check.Reasons, "SINGLE_CONFIG")
 							check.Findings = append(check.Findings, db.DraftFinding{Code: "SINGLE_CONFIG", Path: "settings", Message: "请检查店铺类目、属性、售价、库存、仓库及图片配置"})

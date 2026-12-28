@@ -29,6 +29,10 @@ try{
     const draft={id:'20000000-0000-4000-8000-000000000001',revision:1,title_th:'เสื้อยืดเด็ก',description_th:'เสื้อยืดแขนสั้น',print_code:'123',colors,skus,
       base:{name:'短袖',template_name:'基础款',template_version:1,style:{currency:'THB',price:89,weight_g:180,attributes:{miaoshou:{cid:'20'}},logistics:{originPrice:'17.28',originCurrency:'CNY',packageLength:28,packageWidth:36,packageHeight:1}}},
       images:[image('main','m1'),image('main','m2'),image('detail','d1'),image('detail','d2'),...colors.map(c=>image('sku',c,c)),image('sku','alternate','black')]}
+    if(window.dual){
+      Object.assign(draft.base.style,{price:17.28,currency:'CNY'})
+      Object.assign(draft.base.style.logistics,{priceTHB:'88',originPriceTHB:'75'})
+    }
     draft.base.style_code='DS01'
     draft.product_detail={asset_ids:['insert1','insert2']}
     draft.picture_types={m1:'model',white:'hanger'}
@@ -360,6 +364,22 @@ try{
  assert.equal(await page.getByLabel('尺码表来源').inputValue(),'')
  await button('撤回图片调整').click()
  assert.equal(await page.getByLabel('尺码表来源').inputValue(),'d2')
+ await page.addInitScript(()=>{window.dual=true})
+ await page.reload()
+ await button('编辑本稿').click()
+ await button('销售属性').click()
+ const thb=editor.getByLabel('T-black-100 税前售价 THB')
+ assert.equal(await thb.getAttribute('placeholder'),'88')
+ await editor.locator('th').filter({hasText:'税前售价'}).getByText('批量').click()
+ await priceDialog.getByLabel('统一设置税前售价').fill('90.001')
+ assert.ok(await priceDialog.getByRole('button',{name:'确定'}).isDisabled())
+ await priceDialog.getByLabel('统一设置税前售价').fill('90')
+ await priceDialog.getByRole('button',{name:'确定'}).click()
+ assert.equal(await thb.inputValue(),'90')
+ assert.equal(await editor.getByLabel('T-black-100 人民币参考价').inputValue(),'88.50')
+ await button('保存本稿').click()
+ await page.waitForFunction(()=>window.payloads.length>0)
+ assert.equal(await page.evaluate(()=>Object.values(window.payloads[0].overrides).filter(v=>v.price_thb==='90').length),70)
  assert.deepEqual(errors,[])
  console.log('发布稿编辑通过：本稿图库、原图隔离、同色替换、跨用途多选、拖动排序、数量边界、重开预览和恢复、70 SKU、跨店拦截、断线保留和窄屏')
 }finally{

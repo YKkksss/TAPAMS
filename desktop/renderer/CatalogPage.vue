@@ -95,6 +95,16 @@ onUnmounted(() => {
 
 const products = computed(() => sortCatalogProducts(state.products))
 const draft = computed(() => activeProductDraft(state))
+// 兼容旧泰铢货源价，只有用户补录人民币后才更换主币种。
+const costCNY = computed({
+  get:()=>draft.value.logistics.originCurrency==='CNY'?String(draft.value.logistics.originPrice??''):'',
+  set:(value:string)=>{
+    const pkg=draft.value.logistics
+    if(pkg.originCurrency==='THB')pkg.originPriceTHB=String(pkg.originPrice??'')
+    pkg.originCurrency='CNY'
+    pkg.originPrice=value
+  }
+})
 const tkEditor = ref<InstanceType<typeof TkPublish> | null>(null)
 const draftGeneration = ref(0)
 const productRecord = computed(() => selectedProduct(state))
@@ -1714,7 +1724,13 @@ async function saveProduct(): Promise<boolean> {
   const submittedTab = activeTab.value
   initBasics()
   const {originPrice,originCurrency}=draft.value.logistics
-  if(originPrice==null||originPrice===''||!originCurrency||!/^\d{1,9}(\.\d{1,4})?$/.test(String(originPrice))||Number(originPrice)<=0){productMessage.value='请填写正数货源价和货源币种，最多四位小数';return false}
+  if(originCurrency!=='CNY'||!/^\d{1,9}(\.\d{1,4})?$/.test(String(originPrice))||Number(originPrice)<=0){productMessage.value='请填写人民币货源价，须为正数且最多四位小数';return false}
+  const pkg=draft.value.logistics
+  for(const v of [pkg.originPriceTHB,pkg.priceTHB,pkg.priceCNY]){
+    if(v!=null&&v!==''&&(!/^(0|[1-9]\d{0,7})(\.\d{1,2})?$/.test(String(v))||Number(v)<=0)){
+      productMessage.value='双币补充价格须为正数，最多八位整数、两位小数';return false
+    }
+  }
   if(products.value.some(p=>p.id!==state.selected_key&&p.style_code===draft.value.style_code.trim())){productMessage.value='此款号已存在';return false}
   if(Object.keys(packageFields).some(k=>{const v=draft.value.logistics[k];return v!=null&&v!==''&&!(Number(v)>0&&Number(v)<=1000)})){productMessage.value='请检查包装尺寸';return false}
   if(Object.entries(priceRules.value).some(([key,rule])=>rule.mode!=='base'&&(!/^-?\d{1,10}(\.\d{1,4})?$/.test(rule.amount)||Number(amountFor(key))<=0))){productMessage.value='请检查套系价格，最终售价必须大于零';return false}
@@ -2295,18 +2311,19 @@ function variantDraftSummary(): string {
                   <input v-model="draft.name" placeholder="例如 儿童短袖" aria-label="商品名称" />
                   <small v-for="(error, index) in errorList('name')" :key="`name-${index}`" class="field-error">{{ error.message }}</small>
                 </label>
-                <label>
-                  <span>基准售价 <b>*</b></span>
-                  <input v-model="draft.price" placeholder="例如 199.00" inputmode="decimal" aria-label="价格" />
-                  <small v-for="(error, index) in errorList('price')" :key="`price-${index}`" class="field-error">{{ error.message }}</small>
+                <label><span>货源价 · CNY（入箱）<b>*</b></span><input v-model.trim="costCNY" inputmode="decimal" required aria-label="货源价 CNY" /></label>
+                <label><span>货源价 · THB（参考）</span>
+                  <input v-if="draft.logistics.originCurrency==='THB'" v-model.trim="draft.logistics.originPrice" inputmode="decimal" aria-label="货源价 THB" />
+                  <input v-else v-model.trim="draft.logistics.originPriceTHB" inputmode="decimal" aria-label="货源价 THB" placeholder="选填" />
                 </label>
+                <label v-if="draft.currency==='THB'"><span>税前售价 · CNY（参考）</span><input v-model.trim="draft.logistics.priceCNY" inputmode="decimal" aria-label="税前售价 CNY" placeholder="选填" /></label>
                 <label>
-                  <span>币种 <b>*</b></span>
-                  <select v-model="draft.currency" aria-label="币种"><option>THB</option><option>CNY</option><option v-if="!['THB','CNY'].includes(draft.currency)">{{draft.currency}}</option></select>
+                  <span>税前售价 · {{draft.currency}} {{draft.currency==='CNY'?'（参考）':'（入箱）'}}<b>*</b></span>
+                  <input v-model.trim="draft.price" inputmode="decimal" :aria-label="'税前售价 '+draft.currency" />
+                  <small v-for="(error, index) in errorList('price')" :key="`price-${index}`" class="field-error">{{ error.message }}</small>
                   <small v-for="(error, index) in errorList('currency')" :key="`currency-${index}`" class="field-error">{{ error.message }}</small>
                 </label>
-                <label><span>货源价 <b>*</b></span><input v-model="draft.logistics.originPrice" type="number" min="0" step="0.0001" required aria-label="货源价" /></label>
-                <label><span>货源币种 <b>*</b></span><select v-model="draft.logistics.originCurrency" required aria-label="货源币种"><option value="">请选择</option><option>CNY</option><option>THB</option></select></label>
+                <label v-if="draft.currency!=='THB'"><span>税前售价 · THB（入箱）</span><input v-model.trim="draft.logistics.priceTHB" inputmode="decimal" aria-label="税前售价 THB" placeholder="例如 88，可在发布稿补填" /></label>
               </div>
               <div class="form-grid package-fields">
                 <label>
@@ -3178,7 +3195,10 @@ function variantDraftSummary(): string {
 .basic-fields {display:flex;flex-wrap:wrap;gap:12px 14px;container-type:inline-size}
 .basic-fields .form-grid {flex:6 1 970px;min-width:0;grid-template-columns:repeat(6,minmax(0,1fr))}
 .basic-fields .package-fields {flex:4 1 642px;grid-template-columns:repeat(4,minmax(0,1fr))}
-@container (560px < width <= 820px) {.basic-fields .form-grid:not(.package-fields){grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container (560px < width <= 940px) {
+  .basic-fields .form-grid:not(.package-fields){grid-template-columns:repeat(4,minmax(0,1fr))}
+  .basic-fields .form-grid:first-of-type label:nth-child(-n+2){grid-column:span 2}
+}
 @container (max-width:560px) {.basic-fields .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .json-field {display:grid;gap:8px}.json-field textarea {width:100%;font-family:Consolas,'Courier New',monospace;line-height:1.45;resize:vertical}
 .material-picker {display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.material-choice {display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);cursor:pointer}.material-choice .asset-preview {aspect-ratio:1;background:#fff}.material-choice span {font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

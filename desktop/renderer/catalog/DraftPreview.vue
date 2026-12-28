@@ -131,7 +131,7 @@ onMounted(()=>drawer.value?.showModal())
     <template v-else-if="tab==='SKU 规格'">
      <label class="finder"><Search :size="16"/><input type="search" aria-label="搜索规格" placeholder="搜索颜色、尺码或 SKU" v-model="filter"/><small>{{skus.length}} / {{d.skus.length}}</small></label>
      <div class="scroll">
-      <table><thead><tr><th>颜色</th><th>尺码</th><th>生产 SKU</th><th>售价 ({{style.currency}})</th><th>库存</th></tr></thead>
+      <table><thead><tr><th>颜色</th><th>尺码</th><th>生产 SKU</th><th>税前售价 ({{style.currency==='CNY'?'THB':style.currency}})</th><th>库存</th></tr></thead>
        <tbody><tr v-for="s in skus" :key="s.sku"><td>{{s.color_code}}</td><td>{{s.size_code}}</td><td>{{s.sku}}</td><td>{{skuPrice(d,s)||'未定价'}}</td><td>{{d.overrides?.[s.sku]?.stock??meta.stock??'未设置'}}</td></tr></tbody>
       </table>
      </div>

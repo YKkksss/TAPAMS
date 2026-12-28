@@ -18,6 +18,7 @@ import (
 type DraftOverride struct {
 	OriginPrice string `json:"origin_price,omitempty"`
 	Price       string `json:"price,omitempty"`
+	PriceTHB    string `json:"price_thb,omitempty"`
 	Stock       *int   `json:"stock,omitempty"`
 }
 
@@ -68,6 +69,9 @@ func (r DraftRevision) valid() bool {
 	}
 	for _, v := range r.Overrides {
 		if v.OriginPrice != "" && (!listingAmount.MatchString(v.OriginPrice) || strings.Trim(v.OriginPrice, "0.") == "") {
+			return false
+		}
+		if v.PriceTHB != "" && !ValidTHB(v.PriceTHB) {
 			return false
 		}
 		if v.Price != "" && (!listingAmount.MatchString(v.Price) || strings.Trim(v.Price, "0.") == "") {
@@ -195,6 +199,7 @@ type DraftTarget struct {
 	Shop     uuid.UUID `json:"shop_id"`
 	Revision int       `json:"revision"`
 	Price    string    `json:"price,omitempty"`
+	PriceTHB string    `json:"price_thb,omitempty"`
 	Stock    *int      `json:"stock,omitempty"`
 	Rate     string    `json:"cny_thb_rate,omitempty"`
 	Expected string    `json:"expected_digest,omitempty"`
@@ -317,6 +322,9 @@ func (out *DraftAssessment) checkConfiguration(org uuid.UUID, shop ShopRow, raw 
 	add := func(code, path, message string) {
 		out.Reasons = append(out.Reasons, code)
 		out.Findings = append(out.Findings, DraftFinding{code, path, message})
+	}
+	if out.PriceTHB != "" && (!ValidTHB(out.PriceTHB) || out.Price != "" || out.Rate != "") {
+		add("PRICE_INVALID", "price_thb", "请单独填写泰铢税前售价，最多两位小数")
 	}
 	if out.Price != "" && (!listingAmount.MatchString(out.Price) || strings.Trim(out.Price, "0.") == "") {
 		add("PRICE_INVALID", "price", "本店售价无效")

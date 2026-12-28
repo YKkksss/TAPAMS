@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {RotateCcw,X} from '@lucide/vue'
-import type {Draft} from '../CompositionPage.vue'
+import type {Draft} from '../ProductDraftPage.vue'
+import {validTHB} from './listing'
 
 const props=defineProps<{draft:Draft;stock?:number}>()
 const d=props.draft
@@ -15,21 +16,23 @@ const rows=computed(()=>d.skus.filter(row=>
   &&row.sku.toLowerCase().includes(query.value.trim().toLowerCase())))
 watch([color,size,query],()=>{selected.value=[]})
 const all=computed(()=>!!rows.value.length&&rows.value.length===selected.value.length)
-const previous=ref<Record<string,{originPrice?:string;price?:string;stock?:number}>>()
+const previous=ref<Record<string,{originPrice?:string;price?:string;price_thb?:string;stock?:number}>>()
 const amount=/^[0-9]{1,10}(\.[0-9]{1,4})?$/
-type BatchField='originPrice'|'price'|'stock'
+type BatchField='originPrice'|'price'|'price_thb'|'stock'
 const batchDialog=ref<HTMLDialogElement>()
 const batchField=ref<BatchField>('price')
 const batchValue=ref<string|number>('')
 const batchScope=ref<'all'|'selected'>('all')
-const displayCurrency=computed(()=>batchField.value==='originPrice'?(style.logistics?.originCurrency||'未设币种'):style.currency)
-const fieldLabels={originPrice:'货源价格',price:'税前售价',stock:'库存'}
+const displayCurrency=computed(()=>batchField.value==='price_thb'?'THB':batchField.value==='originPrice'?(style.logistics?.originCurrency||'未设币种'):style.currency)
+const fieldLabels={originPrice:'货源价格',price:style.currency==='CNY'?'人民币参考价':'税前售价',price_thb:'税前售价',stock:'库存'}
+const fields=(Object.keys(fieldLabels) as BatchField[]).filter(k=>k!=='price_thb'||style.currency==='CNY')
 const batchLabel=computed(()=>fieldLabels[batchField.value])
 const batchTitle=computed(()=>'批量修改'+batchLabel.value)
 const batchKeys=computed(()=>batchScope.value==='selected'?selected.value:rows.value.map(row=>row.sku))
 const batchValid=computed(()=>{
   const value=String(batchValue.value).trim()
   if(batchField.value==='stock')return /^\d+$/.test(value)&&Number(value)>=0&&Number(value)<=99999999
+  if(batchField.value==='price_thb')return validTHB(value)
   return amount.test(value)&&Number(value)>0
 })
 function openBatch(field:BatchField){
@@ -45,7 +48,7 @@ function applyBatch(){
   for(const key of keys){
     const override=d.overrides[key]??(d.overrides[key]={})
     if(batchField.value==='originPrice')override.originPrice=String(batchValue.value).trim()
-    else if(batchField.value==='price')override.price=String(batchValue.value).trim()
+    else if(batchField.value!=='stock')override[batchField.value]=String(batchValue.value).trim()
     else override.stock=Number(batchValue.value)
   }
   batchDialog.value?.close()
@@ -57,6 +60,7 @@ function undo(){
     const target=d.overrides[key]??(d.overrides[key]={})
     delete target.originPrice
     delete target.price
+    delete target.price_thb
     delete target.stock
     Object.assign(target,before)
   }
@@ -78,15 +82,16 @@ function originPrice(sku:string){return d.overrides?.[sku]?.originPrice||String(
     <thead><tr>
      <th><input type="checkbox" aria-label="全选筛选结果" :checked="all" :indeterminate="!!selected.length&&!all" @change="selected=all?[]:rows.map(r=>r.sku)"/></th>
      <th>颜色</th><th>尺码</th>
-     <th v-for="(label,field) in fieldLabels" :key="field">{{label}} <button type="button" class="batch-link" @click="openBatch(field)">批量</button></th>
+     <th v-for="field in fields" :key="field">{{fieldLabels[field]}} <button type="button" class="batch-link" @click="openBatch(field)">批量</button></th>
      <th>平台 SKU</th>
     </tr></thead>
     <tbody @input="previous=undefined">
      <tr v-for="s in rows" :key="s.sku" :class="{picked:selected.includes(s.sku)}">
       <td><input type="checkbox" :aria-label="'选择 '+s.sku" :value="s.sku" v-model="selected"/></td>
       <td>{{s.color_code}}</td><td>{{s.size_code}}</td>
-      <td><span class="money"><span class="currency">{{style.logistics?.originCurrency||'未设币种'}}</span><span>{{originPrice(s.sku)}}</span></span></td>
+      <td><span class="money"><span class="currency">{{style.logistics?.originCurrency||'未设币种'}}</span><span>{{originPrice(s.sku)}}</span></span><small v-if="style.logistics?.originPriceTHB" class="cost-ref">商品参考 THB {{style.logistics.originPriceTHB}}</small></td>
       <td><span class="money"><span class="currency">{{style.currency}}</span><input inputmode="decimal" :aria-label="s.sku+' '+fieldLabels.price" :placeholder="String(style.price)" v-model.trim="draft.overrides[s.sku].price"/></span></td>
+      <td v-if="style.currency==='CNY'"><span class="money"><span class="currency">THB</span><input inputmode="decimal" :aria-label="s.sku+' 税前售价 THB'" :placeholder="String(style.logistics?.priceTHB||'待补填')" v-model.trim="draft.overrides[s.sku].price_thb"/></span></td>
       <td><input type="number" min="0" max="99999999" :aria-label="s.sku+' 库存'" :placeholder="String(props.stock??'未设置')" v-model.number="draft.overrides[s.sku].stock"/></td>
       <td>{{s.sku}}</td>
      </tr>
@@ -135,6 +140,7 @@ td:last-child{font-family:monospace}
 .batch-value{display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center;gap:12px}
 .money,.batch-input{display:inline-flex;align-items:center;gap:7px;min-width:0;min-height:36px;padding:0 9px;border:1px solid var(--line);border-radius:5px;background:var(--cockpit-input);font-variant-numeric:tabular-nums}
 .money{min-width:132px}
+.cost-ref{display:block;color:var(--muted);margin-top:3px}
 .currency{flex:none;border-right:1px solid var(--line);padding-right:7px;font-size:12px;line-height:1.2;color:var(--muted);font-weight:500}
 .money input,.batch-input input{flex:1;min-width:0;width:0;padding:7px 0;border:0;background:transparent;color:inherit;font:inherit;outline:none}
 .money:focus-within,.batch-input:focus-within{border-color:var(--accent);outline:1px solid var(--accent)}

@@ -44,7 +44,7 @@ try{
    if(location.search==='?compose')doc.shops[0].plan=doc.templates[0].shop
    if(location.search==='?plans')Object.assign(doc.shops[0],{plan:doc.templates[0].shop,inherit:['text','title']})
    const templates=[{name:'共用模板',set_key:'key',version_no:1,template_version_id:template,slots:['main','sku','detail'].map(kind=>({kind,slot_key:kind,base_asset_id:'base',color_code:'black',side:'front',regions:{placements:[{side:'front',x:0.3,y:0.3,width:0.4,height:0.4}]}}))}]
-   const product={id:crypto.randomUUID(),name:'短袖',style_code:'TEST',style_version_id:crypto.randomUUID(),templates,price:17.28,currency:'CNY',category_id:'91',weight_g:200,attributes:{product_detail:{title:'เสื้อใหม่',layout:[{kind:'p',runs:[{text:'ข้อมูลใหม่',bold:true}]},{kind:'template'}]}},logistics:{originCurrency:'CNY',originPrice:'12.00'},variants:[{color_code:'black',color_label:'黑',size_code:'100',garment_code:'TEST+black+100'}]}
+   const product={id:crypto.randomUUID(),name:'短袖',style_code:'TEST',style_version_id:crypto.randomUUID(),templates,price:17.28,currency:'CNY',category_id:'91',weight_g:200,attributes:{product_detail:{title:'เสื้อใหม่',layout:[{kind:'p',runs:[{text:'ข้อมูลใหม่',bold:true}]},{kind:'template'}]}},logistics:{originCurrency:'CNY',originPrice:'12.00',priceTHB:'88',originPriceTHB:'72'},variants:[{color_code:'black',color_label:'黑',size_code:'100',garment_code:'TEST+black+100'}]}
    const drafts=items.map(p=>({id:crypto.randomUUID(),revision:1,shop_product:{name:p.name,shop:p.shop,group,revision:1},title_th:p.title.replace('{print_code}','22'),description_th:p.description,print_code:'22',template_version_id:template,
     base:{name:p.name,style_code:'TEST',template_name:'共用模板',style:{price:17.28,currency:'CNY',weight_g:300,logistics:{originCurrency:'CNY',originPrice:15.28,packageLength:36,packageWidth:28,packageHeight:2},attributes:{miaoshou:{cid:p.cid},pending_tk:{cid:p.cid,version:2,stock:0,shop_ids:[p.shop],warehouses:{[p.shop]:p.warehouse},choices:{product:{},color:{attr:'100000',values:{}},size:{attr:'100007',values:{}}}}}}},
     skus:[{sku:'TEST+black+100+@22',color_code:'black',size_code:'100'}],images:['main','sku','detail'].map(kind=>({kind,transform:{},asset_id:crypto.randomUUID(),color_code:'black'}))}))
@@ -132,12 +132,15 @@ try{
  assert.equal(copied.layout[0].runs[0].bold,true)
  assert.equal(copied.layout[1].kind,'template')
  assert.equal(copied.cost,'12.00')
+ assert.equal(copied.priceTHB,'88.00')
+ assert.equal(copied.costTHB,'72.00')
  assert.equal(copied.weight,200)
  assert.equal(copied.warehouse,'')
  await page.goto(origin)
  await checkCategory(1230)
  await page.getByRole('button',{name:/示例店12/}).click()
- await page.getByLabel('税前售价').fill('19.50')
+ await page.getByLabel('税前售价 · CNY').fill('19.50')
+ await page.getByLabel('税前售价 · THB').fill('98')
  await page.getByRole('button',{name:'另存为模板'}).click()
  await page.getByRole('button',{name:'保存本款配置'}).click()
  await page.waitForFunction(()=>window.config)
@@ -153,6 +156,7 @@ try{
  assert.deepEqual(states,['ambiguous','b'.repeat(64),'b'.repeat(64),'missing','a'.repeat(64)])
  assert.equal(config.shops[0].price,'17.28')
  assert.equal(config.shops[1].price,'19.50')
+ assert.equal(config.shops[1].priceTHB,'98')
  assert.equal(config.templates[0].warehouse,'')
  assert.equal(config.templates[0].brand,'')
  await page.getByRole('button',{name:'复制为新方案'}).click()
@@ -180,7 +184,7 @@ try{
  await button('关联所选方案 · 1').click()
  assert.ok(await button('删除模板').isDisabled())
  await button('模板参数').click()
- await page.getByLabel('税前售价').fill('21.00')
+ await page.getByLabel('税前售价 · CNY').fill('21.00')
  await page.getByLabel('重量（克）').fill('280')
  await saveConfig(({shops,templates})=>{
   assert.equal(shops[0].plan,templates[0].shop)
@@ -275,6 +279,10 @@ try{
  await button('保存提示词').click()
  assert.deepEqual(await page.evaluate(()=>window.prompts),{cutout_prompt:'提取',variation_prompt:'裂变',title_prompt:'自定义标题规则'})
  await page.goto(origin+'?draft')
+ await page.locator('.draft-pick').first().waitFor()
+ assert.equal(await page.locator('.draft-shop').count(),2)
+ assert.equal(await page.locator('.shop-group').count(),0)
+ await page.getByLabel('全选当前结果').check()
  await page.getByText('核对并保存 2 份配置').click()
  await page.getByText(/已保存 2 \/ 2/).waitFor()
  const saved=await page.evaluate(()=>window.saved)
@@ -286,6 +294,6 @@ try{
  assert.equal(await page.locator('.matrix-cell input').count(),2)
  assert.equal((await page.evaluate(()=>window.calls)).includes('collectOne'),false)
  assert.deepEqual(errors,[])
- console.log('刊登配置、字段跟随与单店覆盖、删除保护、版本冲突、按模板选店、分组核对与跨店拦截通过')
+ console.log('刊登配置、字段跟随与单店覆盖、删除保护、版本冲突、按模板选店、平铺批量核对与跨店拦截通过')
 }catch(e){if(browser){const page=browser.contexts()[0]?.pages()[0];console.log((await page?.locator('body').innerText())?.slice(0,390))}throw e}
 finally{await browser?.close();await vite.close()}

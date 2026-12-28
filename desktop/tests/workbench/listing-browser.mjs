@@ -271,7 +271,9 @@ try{
   const fields=await page.locator('.basic-fields label').evaluateAll(labels=>labels.slice(-5).map(el=>({
     name:el.querySelector('span').textContent.trim().split(/[（ ]/)[0],top:el.getBoundingClientRect().top
   })))
-  assert.deepEqual(fields.map(f=>f.name),['货源币种','包裹实重','包装长','包装宽','包装高'])
+  assert.deepEqual(fields.map(f=>f.name),['税前售价','包裹实重','包装长','包装宽','包装高'])
+  assert.deepEqual(await page.locator('.basic-fields input').evaluateAll(rows=>rows.slice(2,6).map(el=>el.getAttribute('aria-label'))),
+   ['货源价 CNY','货源价 THB','税前售价 CNY','税前售价 THB'])
   assert.ok(fields.slice(width===2560?0:1).every(f=>f.top===fields[1].top))
  }
  assert.equal(await page.getByRole('button',{name:'发布配置',exact:true}).count(),0)

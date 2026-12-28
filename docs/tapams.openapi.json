@@ -2928,6 +2928,7 @@
                     "additionalProperties": {
                       "type": "object",
                       "properties": {
+                        "price_thb":{"type":"string","pattern":"^(0|[1-9][0-9]{0,7})(\\.[0-9]{1,2})?$","description":"人民币稿 SKU 独立泰铢税前售价，须大于零。"},
                         "origin_price": {
                           "type": "string"
                         },
@@ -3052,10 +3053,11 @@
                           "minimum": 0,
                           "maximum": 99999999
                         },
+                      "price_thb":{"type":"string","pattern":"^(0|[1-9][0-9]{0,7})(\\.[0-9]{1,2})?$","description":"本店税前售价 THB，正数，覆盖全部 SKU，与 price、cny_thb_rate 互斥。"},
                       "cny_thb_rate": {
                         "type": "string",
                         "pattern": "^[0-9]{1,3}(\\.[0-9]{1,6})?$",
-                        "description": "人民币税前售价必填，每元折合的泰铢数，须大于零并与预检一致。泰铢稿不传。"
+                        "description": "仅兼容无直接泰铢售价的历史人民币稿，不能与泰铢指定价同时使用。"
                       },
                       "expected_digest": {
                         "type": "string",
@@ -3146,7 +3148,8 @@
                         "revision"
                       ],
                       "properties": {
-                        "cny_thb_rate":{"type":"string","pattern":"^[0-9]{1,3}(\\.[0-9]{1,6})?$","description":"每元人民币折合的泰铢数，人民币稿必填正值，泰铢稿不传。随目标参与预检摘要。"},
+                        "price_thb":{"type":"string","pattern":"^(0|[1-9][0-9]{0,7})(\\.[0-9]{1,2})?$","description":"本店税前售价 THB，正数，覆盖全部 SKU，与 price、cny_thb_rate 互斥。"},
+                        "cny_thb_rate":{"type":"string","pattern":"^[0-9]{1,3}(\\.[0-9]{1,6})?$","description":"仅兼容无直接泰铢售价的历史人民币稿，不能与泰铢指定价同时使用。"},
                         "expected_digest":{"type":"string"},
                         "price":{"type":"string"},
                         "stock":{"type":"integer","minimum":0,"maximum":99999999},
@@ -10551,7 +10554,8 @@
           "cid":{"type":"string"},"attributes":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}}},
           "colors":{"type":"array","items":{"type":"string"}},"sizes":{"type":"array","items":{"type":"string"}},
           "warehouse":{"type":"string"},"brand":{"type":"string"},"cod":{"type":"boolean"},
-          "cost":{"type":"string","description":"货源价 CNY"},"price":{"type":"string","description":"税前售价 CNY"},
+          "cost":{"type":"string","description":"货源价 CNY"},"price":{"type":"string","description":"税前售价 CNY 参考"},
+          "costTHB":{"type":"string","description":"泰铢货源价，仅作参考"},"priceTHB":{"type":"string","description":"泰铢税前售价，留空则生成时沿用商品资料"},
           "stock":{"type":"integer","minimum":0,"maximum":99999999},"weight":{"type":"integer","description":"克"},
           "length":{"type":"integer"},"width":{"type":"integer"},"height":{"type":"integer"},
           "plan":{"type":"string","format":"uuid"},
@@ -12159,7 +12163,7 @@
           "logistics": {
             "type": "object",
             "additionalProperties": true,
-            "description": "妙手物流字段映射，按 FieldSpec 校验"
+            "description": "originPrice 为人民币货源价，originPriceTHB 为参考价。人民币款 priceTHB 为泰铢税前售价，历史泰铢款 priceCNY 为参考价。补充价格使用正数字符串，最多两位小数，可留空。"
           },
           "attributes": {
             "type": "object",

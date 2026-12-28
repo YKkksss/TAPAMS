@@ -57,7 +57,7 @@ type PreviewDraft={
  sku_covers?:Record<string,string>;chart_cover?:string;title_th:string;description_th:string;cover?:string;weight_g?:number;size_chart?:{asset_id?:string;rows:unknown[]}
  base:{style_code?:string;style:{attributes?:Data;logistics?:Data;weight_g:number;price:number;currency:string}}
  images:{kind:string;asset_id:string;slot_id?:string;color_code:string;transform:{fallback?:boolean;size_chart?:boolean}}[]
- product_detail?:{asset_ids:string[]};skus:DraftSKU[];overrides?:Record<string,{originPrice?:string;price?:string;stock?:number}>
+ product_detail?:{asset_ids:string[]};skus:DraftSKU[];overrides?:Record<string,{originPrice?:string;price?:string;price_thb?:string;stock?:number}>
 }
 export function verifyCertificate(file:Data,org:string,shop:string,cid:string,now=Date.now()){
  return !!org&&!!shop&&!!cid&&file.organization===org&&file.shop===shop&&file.cid===cid&&!!file.id&&
@@ -95,10 +95,13 @@ function asset(id:string){
  if(!/^[0-9a-f-]{36}$/i.test(id))throw Error('图片引用不合法')
  return 'asset:'+id
 }
-// 与服务端一致，覆盖价在最后一步按泰铢分四舍五入。
+export function validTHB(value:string){
+ return /^(0|[1-9]\d{0,7})(\.\d{1,2})?$/.test(value)&&Number(value)>0
+}
+// 旧客户端的折算路径只用于未设置泰铢价的历史稿。
 export function thaiPrice(amount:string,currency:string,rate:string){
  if(currency!=='THB'&&currency!=='CNY')throw Error('请确认税前售价使用 CNY 或 THB')
- if(currency==='CNY'&&(!/^\d{1,3}(\.\d{1,6})?$/.test(rate)||!(Number(rate)>0)))throw Error('请填写妙手人民币兑泰铢汇率')
+ if(currency==='CNY'&&(!/^\d{1,3}(\.\d{1,6})?$/.test(rate)||!(Number(rate)>0)))throw Error('请填写泰铢税前售价，可在本店直接补填')
  if(!/^\d{1,10}(\.\d{1,4})?$/.test(amount))throw Error('请核对税前售价')
  const scaled=(v:string,n:number)=>{const [a,b='']=v.split('.');return BigInt(a+b.padEnd(n,'0'))}
  const cents=(scaled(amount,4)*scaled(currency==='CNY'?rate:'1',6)+50000000n)/100000000n
@@ -106,7 +109,7 @@ export function thaiPrice(amount:string,currency:string,rate:string){
  return Number(cents)/100
 }
 
-export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;stock?:string},issues:string[],rate=''){
+export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;price_thb?:string;stock?:string},issues:string[],rate=''){
  const style=d.base.style,log=style.logistics||{}
  const shopKey=shop.external_shop_id,shopId=Number.isSafeInteger(Number(shopKey))?Number(shopKey):shopKey
  if(!validShop(shop))return
@@ -189,13 +192,18 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
    const manual=d.overrides?.[sku]
    const variant=d.skus.find(v=>v.sku===sku)
    const option=record(record(attrs.option_prices)[variant?.color_code||''])
-   const value = resolvePrice(String(style.price),option.price?String(option.price):undefined,manual?.price,local.price,style.currency)
+   const baseTHB=style.currency==='CNY'?String(log.priceTHB||''):''
+   const skuTHB=style.currency==='CNY'?manual?.price_thb:undefined
+   const direct=local.price_thb||skuTHB||baseTHB
+   if(direct&&(!validTHB(direct)||rate||local.price||!['CNY','THB'].includes(style.currency)))throw Error('请单独填写泰铢税前售价，最多两位小数')
+   const value = direct?resolvePrice(baseTHB,undefined,skuTHB,local.price_thb,'THB'):
+    resolvePrice(String(style.price),option.price?String(option.price):undefined,manual?.price,local.price,style.currency)
    if(meta.price_template_id&&!/^\d+(?:\.\d{1,2}0*)?$/.test(value.amount))throw Error('售价精度与定价模板不一致')
    sources[sku]=value
    const amount=value.amount
    const stock=local.stock?Number(local.stock):manual?.stock??Number(meta.stock)
    if(!/^\d{1,10}(\.\d{1,4})?$/.test(amount)||Number(amount)<=0||!Number.isSafeInteger(stock)||stock<0||stock>99999999||!!local.stock&&!/^\d+$/.test(local.stock))throw Error('请检查售价与库存')
-   row.price=thaiPrice(amount,style.currency,rate);row.priceIncludeVat=row.price;row.stock=stock
+   row.price=thaiPrice(amount,value.currency,rate);row.priceIncludeVat=row.price;row.stock=stock
     const originPrice=manual?.originPrice||String(log.originPrice||'')
     if(Number(originPrice)>0)row.originPrice=Number(originPrice)
    row.shopIdToWarehouseIdAndStockMap=warehouse?{[shopKey]:{[String(warehouse)]:String(stock)}}:{}

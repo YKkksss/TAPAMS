@@ -322,10 +322,12 @@ test('不同印花分别使用不同模板，按原位置合成、独立上传�
  const pixel=await sharp(img).extract({left:150,top:500,width:1,height:1}).raw().toBuffer()
  assert.ok(pixel[0]>245&&pixel[1]<10)
  const sku='DS01+black+100+@123'
- await exportDraft(dir,{...d,base:{name:'测试',style:{}},skus:[{sku}],product_detail:{title:'商品详情',description:'泰文详情',asset_ids:[detailAssetID]},size_chart:{rows:[{size:'100',chest:'60',length:'40'}]}},id=>files.get(id))
+ await exportDraft(dir,{...d,base:{name:'测试',style:{price:17.28,currency:'CNY',logistics:{originCurrency:'CNY',originPrice:'16',originPriceTHB:'77',priceTHB:'88'}}},skus:[{sku}],overrides:{[sku]:{price_thb:'90'}},product_detail:{title:'商品详情',description:'泰文详情',asset_ids:[detailAssetID]},size_chart:{rows:[{size:'100',chest:'60',length:'40'}]}},id=>files.get(id))
  const folder=path.join(dir,(await fs.readdir(dir))[0])
  const book=xlsx.read(await fs.readFile(path.join(folder,'product.xlsx')),{type:'buffer'})
- assert.equal(xlsx.utils.sheet_to_json(book.Sheets.SKU)[0].SKU,sku)
+ const saved=xlsx.utils.sheet_to_json(book.Sheets.SKU)[0]
+ assert.equal(saved.SKU,sku)
+ assert.deepEqual([saved.税前售价THB,saved.参考售价CNY,saved.货源价CNY,saved.参考货源价THB],['90',17.28,'16','77'])
  assert.equal(xlsx.utils.sheet_to_json(book.Sheets['图片']).length,4)
  assert.equal(xlsx.utils.sheet_to_json(book.Sheets['详情尺码']).length,3)
  assert.deepEqual(await fs.readFile(path.join(folder,'detail-1.png')),files.get(detailAssetID))

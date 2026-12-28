@@ -3,7 +3,7 @@ import {computed,defineAsyncComponent,onMounted,ref,watch} from 'vue'
 import {Copy,RefreshCw,Save,Store,Trash2,ArrowLeft} from '@lucide/vue'
 import type {Shop,Result,MiaoshouCategoryAttribute} from '../model'
 import {defaultChartAsset} from '../../workbench/composition-layout.mjs'
-import {productFields} from './catalogCopy'
+import {basePrices,productFields} from './catalogCopy'
 import {resolveReference} from './salesLibrary'
 const DetailEditor=defineAsyncComponent(()=>import('./DetailEditor.vue'))
 import type {DetailBlock} from './listing'
@@ -141,7 +141,7 @@ function create(from?:ShopProduct,asPlan=true){
  const p:ShopProduct={shop:id,name:asPlan?base.name+' · 模板 '+(doc.value.templates.length+1):label(id)+' · '+base.name,
   chart:'',description:String(record(base.attributes.product_detail).description||''),template:templates.value[0]?.template_version_id||'',
   cid:base.category_id==='pending'?'':base.category_id,attributes:{},colors:[...colors.value],sizes:[...sizes.value],
-  warehouse:'',brand:asPlan?'':'0',cod:false,cost:base.logistics.originCurrency==='CNY'?String(base.logistics.originPrice||''):'',price:base.currency==='CNY'?String(Number(base.price)||''):'',stock:0,
+  warehouse:'',brand:asPlan?'':'0',cod:false,...basePrices(base),stock:0,
   weight:base.weight_g,length:Number(base.logistics.packageLength||0),width:Number(base.logistics.packageWidth||0),height:Number(base.logistics.packageHeight||0)}
  if(from)copyFields(p,from,sectionsList)
  else Object.assign(p,productFields(base,materials.value,colors.value,sizes.value,templates.value.map(t=>t.template_version_id),p,['description']).values)
@@ -172,6 +172,7 @@ async function save(){
  }
  if(active.value?.sales_ref&&resolution.value?.problem){error.value=resolution.value.problem;return}
  const invalid=[...doc.value.shops,...doc.value.templates].find(p=>!p.name.trim()||!p.description.trim()||!/^\d+$/.test(p.cid)||!p.template||!p.colors.length||!p.sizes.length||
+  [p.priceTHB,p.costTHB].some(v=>v&&(!/^(0|[1-9]\d{0,7})(\.\d{1,2})?$/.test(v)||Number(v)<=0))||
   ![p.price,p.cost].every(v=>/^\d{1,8}(\.\d{1,2})?$/.test(v)&&Number(v)>0)||!Number.isInteger(p.stock)||p.stock<0||p.stock>99999999||
   [p.weight,p.length,p.width,p.height].some(v=>!Number.isInteger(v)||v<=0)||(!p.warehouse&&doc.value.shops.includes(p)))
  if(invalid){error.value=invalid.name+' 请补全名称、商品描述、类目、模板、规格、价格、库存和物流资料';return}
@@ -405,7 +406,7 @@ async function sample(){
         <input type="checkbox" v-model="batch" :value="schemeKey(p)" :aria-label="'关联 '+p.name"/>
         <span><b>{{label(p.shop)}}</b><small>{{p.name}} · {{planName(p)}}</small></span>
         <span :class="{warn:p.cid!==active.cid}">{{p.cid===active.cid?'同类目':'不同类目'}} · {{p.cid}} · {{p.weight}} g</span>
-        <span>{{p.colors.length}} 色 / {{p.sizes.length}} 码 · CNY {{p.price}}<small v-if="batch.includes(schemeKey(p))&&!customFields">跟随 {{matchingSections(p,active).length}} / {{sectionsList.length}} 组</small></span>
+        <span>{{p.colors.length}} 色 / {{p.sizes.length}} 码 · {{p.priceTHB||basePrices(product).priceTHB?'THB '+(p.priceTHB||basePrices(product).priceTHB):'参考 CNY '+p.price}}<small v-if="batch.includes(schemeKey(p))&&!customFields">跟随 {{matchingSections(p,active).length}} / {{sectionsList.length}} 组</small></span>
        </label>
        <small v-if="!available.length">没有可关联的方案</small>
       </div>
@@ -492,7 +493,9 @@ async function sample(){
     </fieldset>
     <fieldset v-if="!inherited('pricing')"><legend>价格与库存</legend><button class="copy" v-if="plans" @click="copyBase('pricing')">复制商品资料</button><div class="grid">
      <label>货源价格 · CNY<input v-model.trim="active.cost" inputmode="decimal"/></label>
-     <label>税前售价 · CNY<input v-model.trim="active.price" inputmode="decimal"/></label>
+     <label>货源价格 · THB（参考）<input v-model.trim="active.costTHB" inputmode="decimal" :placeholder="basePrices(product).costTHB||'选填'"/></label>
+     <label>税前售价 · CNY（参考）<input v-model.trim="active.price" inputmode="decimal"/></label>
+     <label>税前售价 · THB（入箱）<input v-model.trim="active.priceTHB" inputmode="decimal" :placeholder="basePrices(product).priceTHB?'沿用商品资料 '+basePrices(product).priceTHB:'可在发布稿补填'"/></label>
      <label>各 SKU 默认库存<input type="number" min="0" v-model.number="active.stock"/></label>
      <small v-if="active.stock===0" class="warn">默认库存为 0，请按实际可售量设置。</small>
     </div></fieldset>

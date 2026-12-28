@@ -718,7 +718,7 @@ function save(){
   <section>
     <h3><Package/>定价与配送 <small>妙手默认配送</small></h3>
     <div class="grid three">
-      <label>基准售价<strong>{{d.price}} {{d.currency}}</strong>货源价 {{d.logistics.originPrice??'未填'}} {{d.logistics.originCurrency}}</label>
+      <label>基准税前售价<strong>THB {{d.currency==='THB'?d.price:d.logistics.priceTHB||'待补填'}}</strong>货源价 {{d.logistics.originPrice??'未填'}} {{d.logistics.originCurrency}}</label>
       <label>每个 SKU 库存<input type="number" min="0" max="99999999" required v-model.number="form.stock"/></label>
       <label>包装 · {{d.weight_g}} g<strong>{{d.logistics.packageLength||'–'}} × {{d.logistics.packageWidth||'–'}} × {{d.logistics.packageHeight||'–'}} cm</strong></label>
       <label v-if="codAllowed" class="check"><input type="checkbox" v-model="form.cod"/>支持货到付款</label>
@@ -743,7 +743,7 @@ function save(){
       <button v-if="pricePage*20<priceTotal" type="button" :disabled="priceBusy" @click="pricing(pricePage+1)">更多模板</button>
       <small v-if="template">{{template.name}} · 汇率 {{template.exchangeRate??'未提供'}} · 折扣率 {{template.discount??'未提供'}}</small>
       <div class="line" v-if="template">
-        <span>当前售价 {{d.price}} {{d.currency}} · <template v-if="revision">{{ids.length}} 店 · </template>每规格库存 {{form.stock}}</span>
+        <span>定价参考 {{d.price}} {{d.currency}} · <template v-if="revision">{{ids.length}} 店 · </template>每规格库存 {{form.stock}}</span>
         <span v-if="trial">未扣费价差 {{trial}} {{d.currency}}</span>
         <label>库存来源<select v-model="inventorySource"><option value="">请选择</option><option value="per_shop">各店独立库存</option><option value="allocated">已按店分配</option></select></label>
         <button type="button" @click="applyPricing" :disabled="priceBusy||!!priceError||!inventorySource">确认参考依据</button>

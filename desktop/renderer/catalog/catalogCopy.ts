@@ -5,6 +5,17 @@ import {readBlocks} from './detail'
 import {flag,inheritProductChoices,record,type Choices} from './tk'
 import type {Section,ShopProduct} from './shopProducts'
 
+export function basePrices(base:ProductRecord){
+ const pkg=base.logistics
+ const amount=(v:unknown)=>Number(v)>0&&Number(Number(v).toFixed(2))===Number(v)?Number(v).toFixed(2):''
+ return {
+  cost:amount(pkg.originCurrency==='CNY'?pkg.originPrice:undefined),
+  price:amount(base.currency==='CNY'?base.price:pkg.priceCNY),
+  costTHB:amount(pkg.originPriceTHB)||undefined,
+  priceTHB:amount(base.currency==='THB'?base.price:pkg.priceTHB)||undefined
+ }
+}
+
 // 只取本款已保存资料，不复制店铺绑定、历史价格、远端图片或鉴权信息。
 export function productFields(base:ProductRecord,materials:ProductMaterial[],colors:string[],sizes:string[],templates:string[],target:ShopProduct,sections:(Section|'name')[]){
  const values:Partial<ShopProduct>={},missing:string[]=[]
@@ -44,9 +55,12 @@ export function productFields(base:ProductRecord,materials:ProductMaterial[],col
   else missing.push('销售规格')
  }
  if(sections.includes('pricing')){
-  if(Number(base.price)>0&&base.currency==='CNY'&&Number(Number(base.price).toFixed(2))===Number(base.price))values.price=Number(base.price).toFixed(2)
+  const prices=basePrices(base)
+  if(prices.price)values.price=prices.price
   else missing.push('人民币售价')
-  if(Number(pkg.originPrice)>0&&pkg.originCurrency==='CNY'&&Number(Number(pkg.originPrice).toFixed(2))===Number(pkg.originPrice))values.cost=Number(pkg.originPrice).toFixed(2)
+  if(prices.costTHB)values.costTHB=prices.costTHB
+  if(prices.priceTHB)values.priceTHB=prices.priceTHB
+  if(prices.cost)values.cost=prices.cost
   else missing.push('人民币货源价')
   if(meta.stock!=null&&Number.isInteger(Number(meta.stock))&&Number(meta.stock)>=0)values.stock=Number(meta.stock)
   else missing.push('默认库存')

@@ -5,7 +5,7 @@ export type ShopReference = {
 export type ShopProduct = {
   shop:string; name:string; template:string; chart:string; description:string; cid:string
   attributes:Record<string,string[]>; colors:string[]; sizes:string[]
-  warehouse:string; brand:string; cod:boolean; cost:string; price:string; stock:number
+  warehouse:string; brand:string; cod:boolean; cost:string; price:string; costTHB?:string; priceTHB?:string; stock:number
   weight:number; length:number; width:number; height:number
   plan?:string; inherit?:Section[]; source?:ShopReference; scheme?:string; sales_ref?:string; layout?:DetailBlock[]
 }
@@ -19,7 +19,7 @@ export const sections = {
 export type Section = keyof typeof sections
 export const fields:Record<Section,(keyof ShopProduct)[]> = {
   description:['description','layout'],category:['cid','attributes'],variants:['colors','sizes'],
-  images:['template','chart'],pricing:['cost','price','stock'],shipping:['weight','length','width','height','cod']
+  images:['template','chart'],pricing:['cost','price','costTHB','priceTHB','stock'],shipping:['weight','length','width','height','cod']
 }
 export const sectionsList=Object.keys(sections) as Section[]
 export function copyFields(to:ShopProduct,from:ShopProduct,keys:Section[]){

@@ -1,7 +1,7 @@
 import type {Draft} from '../ProductDraftPage.vue'
 import type {CollectBoxItem,Publication,Shop} from '../model'
 import {record, type DraftSKU} from './tk'
-import {resolvePrice} from './listing'
+import {resolvePrice,validTHB} from './listing'
 import {draftPair,draftPictures} from '../../workbench/composition-layout.mjs'
 
 export type Receipt=CollectBoxItem & {verified?:boolean}
@@ -22,6 +22,10 @@ export function draftEvents(receipts:Receipt[],publications:Publication[],shops:
 }
 
 export function skuPrice(d:Draft,row:DraftSKU){
+ if(d.base.style.currency==='CNY'){
+  const amount=d.overrides?.[row.sku]?.price_thb||String(d.base.style.logistics?.priceTHB||'')
+  return validTHB(amount)?amount:''
+ }
  const style=d.base.style
  const option=record(record(style.attributes?.option_prices)[row.color_code]).price
  try{return resolvePrice(String(style.price),option?String(option):undefined,d.overrides?.[row.sku]?.price,undefined,style.currency).amount}
@@ -29,9 +33,9 @@ export function skuPrice(d:Draft,row:DraftSKU){
 }
 export function priceRange(d:Draft){
  const prices=d.skus.map(s=>skuPrice(d,s))
- if(!prices.length||prices.includes(''))return '未定价'
+ if(!prices.length||prices.includes(''))return d.base.style.currency==='CNY'?'待补泰铢价':'未定价'
  const values=prices.map(Number),min=Math.min(...values),max=Math.max(...values)
- return (min===max?min:min+' ~ '+max)+' '+d.base.style.currency
+ return (min===max?min:min+' ~ '+max)+' '+(d.base.style.currency==='CNY'?'THB':d.base.style.currency)
 }
 export function draftChart(d:Draft){
  return d.chart_cover||d.images.find(i=>i.transform.size_chart)?.asset_id||d.size_chart?.asset_id

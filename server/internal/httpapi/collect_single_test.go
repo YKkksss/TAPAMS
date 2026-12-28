@@ -252,6 +252,34 @@ func TestBuildSinglePlanAllowsOtherStoreAndNonZeroStock(t *testing.T) {
 	if _, err := buildSinglePlan(d, cfg, target, 9001); err != errListingMoney {
 		t.Fatal("未核对汇率时不能提交")
 	}
+	d.Base.Style.Logistics.PriceTHB = "88"
+	for _, tc := range []struct {
+		sku, shop, rate string
+		want            float64
+	}{
+		{"", "", "", 88}, {"89.50", "", "", 89.50}, {"89", "90", "", 90},
+		{"0", "", "", 0}, {"", "88.001", "", 0}, {"", "", "5.1", 0},
+	} {
+		for _, sku := range d.Rows {
+			if d.Overrides == nil {
+				d.Overrides = map[string]db.DraftOverride{}
+			}
+			d.Overrides[sku.SKU] = db.DraftOverride{PriceTHB: tc.sku}
+		}
+		target.PriceTHB, target.Rate = tc.shop, tc.rate
+		got, err := buildSinglePlan(d, cfg, target, 9001)
+		if tc.want == 0 {
+			if err != errListingMoney {
+				t.Fatal("非法或冲突的泰铢价未被拒绝")
+			}
+			continue
+		}
+		row := got.item.SKUMap[";size-value;color-value;"]
+		if err != nil || row.Price != tc.want || row.PriceIncludeVAT != tc.want || row.OriginPrice != 17.28 {
+			t.Fatalf("泰铢售价或人民币货源价错误 %v %v", tc, err)
+		}
+	}
+	d.Base.Style.Logistics.PriceTHB, target.PriceTHB = "", ""
 	target.Price, target.Rate = "17.28", "5.099"
 	p, err := buildSinglePlan(d, cfg, target, 9001)
 	if err != nil {

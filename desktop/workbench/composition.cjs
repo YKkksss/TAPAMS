@@ -126,7 +126,16 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
  }
  signal?.throwIfAborted()
  const book=xlsx.utils.book_new()
- xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(draft.skus.map(v=>({稿号:draft.id,修订:draft.revision||1,重量克:draft.weight_g??draft.base.style.weight_g,类目:draft.settings?.category_id??draft.base.style.category_id,商品:draft.base.name,泰语标题:draft.title_th,描述:draft.description_th,颜色:v.color_code,尺码:v.size_code,SKU:v.sku,价格:draft.overrides?.[v.sku]?.price||draft.base.style.price,库存:draft.overrides?.[v.sku]?.stock??draft.settings?.attributes?.miaoshou_metadata?.stock??draft.base.style.attributes?.miaoshou_metadata?.stock,币种:draft.base.style.currency}))),'SKU')
+ const style=draft.base.style
+ function exportPrices(row){
+  const override=draft.overrides?.[row.sku]
+  const price=override?.price||style.attributes?.option_prices?.[row.color_code]?.price||style.price
+  return {价格:price,币种:style.currency,税前售价THB:style.currency==='THB'?price:override?.price_thb||style.logistics?.priceTHB||'',
+   参考售价CNY:style.currency==='CNY'?price:style.logistics?.priceCNY||'',
+   货源价CNY:style.logistics?.originCurrency==='CNY'?override?.origin_price||style.logistics.originPrice:'',
+   参考货源价THB:style.logistics?.originPriceTHB||''}
+ }
+ xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(draft.skus.map(v=>({稿号:draft.id,修订:draft.revision||1,重量克:draft.weight_g??draft.base.style.weight_g,类目:draft.settings?.category_id??draft.base.style.category_id,商品:draft.base.name,泰语标题:draft.title_th,描述:draft.description_th,颜色:v.color_code,尺码:v.size_code,SKU:v.sku,...exportPrices(v),库存:draft.overrides?.[v.sku]?.stock??draft.settings?.attributes?.miaoshou_metadata?.stock??style.attributes?.miaoshou_metadata?.stock}))),'SKU')
  xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet([...rows,...detailRows]),'图片')
  const codes=draftPair(draft)
  if(codes)xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet([
@@ -445,9 +454,9 @@ function createComposition(options,jobs,publish){
   if(!allowed('authorizeSubmission')||!allowed('confirmSources'))throw Error('denied')
    if(input.confirm!==true||!uuid.test(t?.draft_id)||!uuid.test(t?.shop_id)||!Number.isInteger(t.revision)||t.revision<1||
       !/^[0-9a-f]{64}$/.test(t.expected_digest)||t.stock!==undefined&&(!Number.isSafeInteger(t.stock)||t.stock<0||t.stock>99999999))throw Error('invalid')
-  const {draft_id,shop_id,revision,price,stock,expected_digest,cny_thb_rate}=t
+  const {draft_id,shop_id,revision,price,price_thb,stock,expected_digest,cny_thb_rate}=t
   const rate=cny_thb_rate===undefined?{}:{cny_thb_rate}
-  return api('/publication-drafts/collect-one','POST',{target:{draft_id,shop_id,revision,price,stock,expected_digest,...rate},confirm:true})
+  return api('/publication-drafts/collect-one','POST',{target:{draft_id,shop_id,revision,price,stock,expected_digest,...(price_thb===undefined?{}:{price_thb}),...rate},confirm:true})
  }
   if(input.op==='delete'){
    if(!allowed('confirmSources')||!uuid.test(input.id))throw Error('denied')

@@ -46,6 +46,7 @@ type singleDraft struct {
 			Logistics struct {
 				OriginPrice    json.Number
 				OriginCurrency string
+				PriceTHB       string
 			}
 			Attributes struct {
 				Materials []struct {
@@ -114,7 +115,7 @@ func (p singlePlan) pictures() []uuid.UUID {
 
 var listingMoney = regexp.MustCompile(`^[0-9]{1,10}(\.[0-9]{1,4})?$`)
 var listingRate = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,6})?$`)
-var errListingMoney = errors.New("请核对货源价币种 CNY 和税前售价币种，人民币售价需要填写妙手人民币兑泰铢汇率")
+var errListingMoney = errors.New("请核对人民币货源价，并填写有效的泰铢税前售价")
 
 // 泰国站采集箱的两项售价均用泰铢，货源价保留人民币。最终覆盖价只换算一次。
 func thaiPrice(amount, currency, rate string) (float64, error) {
@@ -401,7 +402,22 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 		if t.Stock != nil {
 			stock = *t.Stock
 		}
-		amount, e := thaiPrice(price, style.Currency, t.Rate)
+		// 泰铢单独定价，店铺覆盖优先于 SKU 和商品快照，禁止与旧汇率混用。
+		currency := style.Currency
+		direct := t.PriceTHB
+		if currency == "CNY" && direct == "" {
+			direct = manual.PriceTHB
+			if direct == "" {
+				direct = style.Logistics.PriceTHB
+			}
+		}
+		if direct != "" {
+			if !db.ValidTHB(direct) || t.Price != "" || t.Rate != "" || (currency != "THB" && currency != "CNY") {
+				return singlePlan{}, errListingMoney
+			}
+			price, currency = direct, "THB"
+		}
+		amount, e := thaiPrice(price, currency, t.Rate)
 		if e != nil {
 			return p, e
 		}

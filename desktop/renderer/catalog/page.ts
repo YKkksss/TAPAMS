@@ -339,9 +339,9 @@ export function emptyProductDraft(): ProductDraft {
     category_id: '',
     schema_version: LOCAL_FIELD_SPEC.schema_version,
     price: '',
-    currency: 'THB',
+    currency: 'CNY',
     weight_g: 180,
-    logistics: {},
+    logistics: {originCurrency:'CNY'},
     attributes: defaultAttributes(),
     variants: [{color_code: '', color_label: '', size_code: '', size_label: ''}],
   }

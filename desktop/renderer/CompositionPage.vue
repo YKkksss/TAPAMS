@@ -12,13 +12,13 @@ import AssetPreview from './AssetPreview.vue'
 import PrintStudio from './catalog/PrintStudio.vue'
 import type {Design,Profile} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
-type Style={category_id?:string;price?:number|string;id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
+type Style={category_id?:string;currency?:string;price?:number|string;id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
 type TemplateRegion={side?:string;placement?:Partial<Placement>;x?:number;y?:number;width?:number;height?:number;rotation_deg?:number}
 export type TemplateSlot={id?:string;slot_key:string;base_asset_id:string;color_code?:string;kind?:string;processing?:'print'|'original'|'pending';side?:string;regions?:TemplateRegion[]|{placements?:TemplateRegion[]}}
 export type Template={name:string;template_version_id:string;version_no:number;slots:TemplateSlot[]}
 type ProductDetail={title:string;description:string;asset_ids:string[]}
 type SizeChart={asset_id?:string;rows:{size:string;chest:string;length:string}[]}
-type Override={originPrice?:string;price?:string;stock?:number}
+type Override={originPrice?:string;price?:string;price_thb?:string;stock?:number}
 export type Draft={sku_covers?:Record<string,string>;chart_cover?:string;settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{slot_id:string;asset_id:string;kind:string;color_code:string;transform:{size_chart?:boolean;side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
 export type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
 export type RegionAdjustment={slot_key:string;region_index?:number;side:'front'|'back';color_code?:string;placement:Placement;source?:'default'|'manual'}
@@ -62,6 +62,11 @@ const variants=computed(()=>availableVariants.value.filter(v=>colors.value.inclu
 const active=computed(()=>props.profile.runtime.imports?.filter(j=>j.kind==='compose')||[])
 const storeMode=ref(false),shopDoc=ref<ShopCatalog>(),storeIds=ref<string[]>([])
 const listingPlan=ref('')
+function storePriceLabel(p:ShopProduct){
+ const base=product.value
+ const thb=p.priceTHB||(base?.currency==='THB'?base.price:base?.logistics?.priceTHB)
+ return thb?'THB '+thb:'待补泰铢价（参考 CNY '+p.price+'）'
+}
 const storeOptions=computed(()=>shopDoc.value?.shops.filter(p=>!listingPlan.value||(p.plan||'independent')===listingPlan.value)||[])
 const planLabel=(p:ShopProduct)=>shopDoc.value?.templates.find(t=>t.shop===p.plan)?.name||'独立维护'
 const chosen=computed(()=>shopDoc.value?.shops.filter(p=>storeIds.value.includes(schemeKey(p)))||[])
@@ -309,7 +314,7 @@ function submit(){
  <small v-if="!busy&&!shopDoc?.shops.length">请先在商品库的「刊登配置」配置适用店铺。</small>
  <small v-else-if="listingPlan&&!storeOptions.length">该选项下暂无可用方案，请在刊登配置中关联店铺。</small>
  <small v-if="shopDoc?.shops.some(p=>p.scheme)">同店每次选用一套方案，切换会替换本店选择。全选优先使用原方案。</small>
- <div class="store-options"><label v-for="p in storeOptions" :key="schemeKey(p)"><input type="checkbox" :checked="storeIds.includes(schemeKey(p))" :value="p.shop" @change="selectStore(p,($event.target as HTMLInputElement).checked)" :disabled="!!storeProblem(p)"/><span>{{p.name}}<small>{{storeProblem(p)||[planLabel(p),'类目 '+p.cid,templates.find(t=>t.template_version_id===p.template)?.name,p.colors.length+' 色',p.sizes.length+' 码','CNY '+p.price].join(' · ')}}</small></span></label></div>
+ <div class="store-options"><label v-for="p in storeOptions" :key="schemeKey(p)"><input type="checkbox" :checked="storeIds.includes(schemeKey(p))" :value="p.shop" @change="selectStore(p,($event.target as HTMLInputElement).checked)" :disabled="!!storeProblem(p)"/><span>{{p.name}}<small>{{storeProblem(p)||[planLabel(p),'类目 '+p.cid,templates.find(t=>t.template_version_id===p.template)?.name,p.colors.length+' 色',p.sizes.length+' 码',storePriceLabel(p)].join(' · ')}}</small></span></label></div>
  <small>各店沿用自己的类目、规格和文案。相同图片模板和颜色的子稿共享一次贴图。</small>
  </section>
  <section v-else class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div><div class="color-options"><label v-for="[code,label] in shades" :key="code" class="color-option"><input type="checkbox" v-model="colors" :value="code"><span class="color-swatch" :data-color="code"></span><span>{{label||code}}</span></label></div></section>

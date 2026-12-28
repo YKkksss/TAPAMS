@@ -7,10 +7,10 @@ contextBridge.exposeInMainWorld('pod', {
   register: data => ipcRenderer.invoke('pod:register',data),
   file: action => ipcRenderer.invoke('pod:file',action),
   source: (action,params) => {
-    if (!['choose','list','picture','detail','correct','confirm','extract','designs','copyCode','downloadPrints','reviewDesign','deleteDesign','retryDesign','policy','savePolicy','cancel','retry','clear','studio','composition'].includes(action)) throw Error('操作无效');
+    if (!['choose','list','manual','picture','detail','correct','confirm','extract','designs','copyCode','downloadPrints','reviewDesign','deleteDesign','retryDesign','policy','savePolicy','cancel','retry','clear','studio','composition'].includes(action)) throw Error('操作无效');
     return ipcRenderer.invoke('pod:source',{...params,action});
   },
-  drop: files => ipcRenderer.invoke('pod:source',{action:'drop',files:files.map(file=>webUtils.getPathForFile(file))}),
+  drop: (files,manual=false) => ipcRenderer.invoke('pod:source',{action:'drop',manual,files:files.map(file=>webUtils.getPathForFile(file))}),
   steps: id => ipcRenderer.invoke('pod:steps',id),
   assetPreview: id => ipcRenderer.invoke('pod:assetPreview',id),
   canvasPreview: id => ipcRenderer.invoke('pod:assetPreview',{canvas:id}),

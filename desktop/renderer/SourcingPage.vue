@@ -4,6 +4,7 @@ import {AlertCircle,ChartSpline,Check,RefreshCw,Sparkles,X,Save,SlidersHorizonta
 import type {Profile,EchoTikStrategy,EchoTikRun,EchoTikItem,TemuItem,MiaoshouBrowser} from './model'
 import {normalizeTemuItem} from './temu-response.js'
 import RemoteImagePreview from './RemoteImagePreview.vue'
+import ManualSources from './ManualSources.vue'
 
 const props=defineProps<{profile:Profile}>()
 
@@ -55,7 +56,7 @@ const echotikPage=ref(1)
 const temuPage=ref(1)
 const echotikTotal=ref(0)
 const temuTotal=ref(0)
-const sourceTab=ref<'echotik'|'temu'>('echotik')
+const sourceTab=ref<SourceKind|'manual'>('echotik')
 const canSaveStrategy=computed(()=>props.profile.permissions.includes('saveEchoTikStrategy'))
 const boardOptions=[['hot_sale','热销榜'],['hot_push','热推榜'],['new_candidate','新品榜']] as const
 const regionOptions=[
@@ -286,7 +287,7 @@ function setPageSize(value:number){
   if(sourceTab.value==='echotik')void loadCollection()
   else void loadTemu()
 }
-function switchSource(source:SourceKind){sourceTab.value=source}
+function switchSource(source:SourceKind|'manual'){sourceTab.value=source}
 async function openTemuSearch(){
   if(!temuBrowserKey.value){temuFeedback.value='请先在设置中绑定妙手浏览器。';return}
   const result=await window.pod.miaoshouBrowser('openTemu',{key:temuBrowserKey.value,keyword:temuKeyword.value})
@@ -374,13 +375,15 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer);if(temuAutomationTimer)clearI
 <template>
   <section class="sourcing-page">
     <header class="page-head">
-      <div><h1><ChartSpline/>选品中心</h1><p>按当前采集策略获取商品，并从商品图片中提取印花。</p></div>
+      <div><h1><ChartSpline/>选品中心</h1><p>{{sourceTab==='manual'?'上传带印花的服装图片，勾选后再提取印花。':'按当前采集策略获取商品，并从商品图片中提取印花。'}}</p></div>
       <div v-if="sourceTab==='echotik'" class="head-actions"><div class="link-form"><input v-model="linkURL" type="url" inputmode="url" placeholder="粘贴 TikTok 商品分享链接" aria-label="TikTok 商品分享链接" @keyup.enter="collectLink"><button class="primary" :disabled="linkBusy||busy" @click="collectLink"><RefreshCw/> {{linkBusy?'采集中…':'采集同行商品'}}</button></div><button class="primary" :disabled="busy" @click="startCollection"><RefreshCw/> {{busy?'采集中…':'开始采集'}}</button></div>
     </header>
     <div class="source-switcher" role="tablist" aria-label="采集来源">
       <button type="button" role="tab" :aria-selected="sourceTab==='echotik'" :class="{active:sourceTab==='echotik'}" @click="switchSource('echotik')">EchoTik 趋势采集</button>
       <button type="button" role="tab" :aria-selected="sourceTab==='temu'" :class="{active:sourceTab==='temu'}" @click="switchSource('temu')">Temu 妙手采集</button>
+      <button type="button" role="tab" :aria-selected="sourceTab==='manual'" :class="{active:sourceTab==='manual'}" @click="switchSource('manual')">自主上传</button>
     </div>
+    <ManualSources v-if="sourceTab==='manual'" :profile="profile"/>
     <section v-if="sourceTab==='temu'" class="temu-panel" aria-labelledby="temu-title">
       <div class="temu-panel-head"><div><h2 id="temu-title">Temu 妙手采集</h2><p>在绑定的独立 Chrome 中自动搜索商品、点击妙手插件并等待回执；完成后由服务器只读回收公共采集箱。</p></div><span class="temu-count">{{temuTotal}} 条已入库</span></div>
       <div class="temu-controls"><label class="temu-keyword-field">关键词<input v-model="temuKeyword" placeholder="短袖、卫衣" /></label><label class="temu-browser-field">浏览器<select v-model="temuBrowserKey"><option value="">选择妙手浏览器</option><option v-for="browser in temuBrowsers" :key="browser.key" :value="browser.key">{{browser.name}}</option></select></label><div class="temu-actions"><button class="primary" :disabled="temuBusy||['starting','running'].includes(temuAutomationJob?.state||'')" @click="startTemuRun"><RefreshCw/>{{temuBusy?'启动中…':'自动采集 Temu'}}</button><button v-if="['starting','running'].includes(temuAutomationJob?.state||'')" class="temu-secondary" @click="stopTemuRun">停止自动采集</button><button class="primary" :disabled="temuBusy||['starting','running'].includes(temuAutomationJob?.state||'')" @click="syncTemuCollection"><RefreshCw/>{{temuBusy?'核对中…':'获取公共采集箱数据'}}</button><button class="temu-secondary" :disabled="temuBusy" @click="openTemuSearch"><RefreshCw/>打开 Temu</button></div></div>
@@ -462,8 +465,8 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer);if(temuAutomationTimer)clearI
       <p v-if="strategyFeedback" class="strategy-feedback" :class="{error:strategyFeedback.includes('失败')||strategyFeedback.includes('权限')||strategyFeedback.includes('填写')}" role="status">{{strategyFeedback}}</p>
     </section>
 
-    <p v-if="error" class="notice danger" role="alert"><AlertCircle/> {{error}}</p>
-    <p v-if="message" class="notice success" role="status"><Check/> {{message}}</p>
+    <p v-if="error&&sourceTab!=='manual'" class="notice danger" role="alert"><AlertCircle/> {{error}}</p>
+    <p v-if="message&&sourceTab!=='manual'" class="notice success" role="status"><Check/> {{message}}</p>
     <p v-if="run&&sourceTab==='echotik'" class="run-status" role="status">本次任务：{{run.state==='queued'?'排队中':run.state==='running'?'进行中':run.state==='succeeded'?'已完成':run.state==='partial_failed'?'部分失败':'失败'}} · 新增 {{run.new_count}} · 跳过 {{run.skipped_count}} · 失败 {{run.failed_count}}<span v-if="run.last_error">· {{run.last_error}}</span></p>
 
     <section v-if="sourceTab==='echotik'" class="selection-panel">

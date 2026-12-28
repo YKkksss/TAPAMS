@@ -16,6 +16,7 @@ const labels:Record<string,string>={candidate:'待终审',draft:'待终审',appr
 const origins:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取',ai_extraction:'商品提取'}
 const printTypes:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取'}
 const title=(d:Design)=>d.label||'未命名印花'
+const originLabel=(d:Design)=>d.manual_upload?'自主上传提取':origins[d.origin]||'其他来源'
 const formatTime=(v:string)=>new Date(v).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
 const faces=(d:Design)=>d.faces.map(f=>({id:f.art_asset_id,label:f.side==='front'?'正面':'背面'}))
 const printGroup=ref('')
@@ -408,7 +409,7 @@ onUnmounted(()=>{
           </div>
         </template>
         <div class="metadata">
-          <span>{{origins[d.origin]||'其他来源'}}</span>
+          <span>{{originLabel(d)}}</span>
           <time :title="new Date(d.created_at).toLocaleString()">{{formatTime(d.created_at)}}</time>
         </div>
         <button v-if="numbered(d)" class="print-code" title="复制印花编号" aria-label="复制印花编号" @click="copyCode(d.print_code!)">
@@ -503,7 +504,7 @@ onUnmounted(()=>{
             </div>
             <dl>
               <dt>编号</dt><dd>{{inspected.print_code||'未发号'}}</dd>
-              <dt>来源</dt><dd>{{origins[inspected.origin]}}</dd>
+              <dt>来源</dt><dd>{{originLabel(inspected)}}</dd>
               <dt>入库时间</dt><dd>{{new Date(inspected.created_at).toLocaleString()}}</dd>
               <dt>版本</dt><dd>v{{inspected.version_no||1}}</dd>
             </dl>

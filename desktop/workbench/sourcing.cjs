@@ -12,8 +12,8 @@ function createSourcing(options) {
   const jobs=[], cache=new Map(), sources=new Map();
   let running=false, tick=0;
   function publish() {
-    update({imports:jobs.map(({key,name,state,progress,category,error,kind,printOnly,group})=>({
-      key,name,state,progress,category,error,kind,printGroup:printOnly?group:undefined
+    update({imports:jobs.map(({key,name,state,progress,category,error,kind,printOnly,manual,group})=>({
+      key,name,state,progress,category,error,kind,printGroup:printOnly?group:undefined,manualGroup:manual?group:undefined
     })),sourceTick:tick});
   }
   const composition=require('./composition.cjs').createComposition(options,jobs,publish);
@@ -26,13 +26,19 @@ function createSourcing(options) {
   async function upload(job) {
     job.controller=new AbortController();
     const cancel=AbortSignal.any([job.controller.signal,signal]);
+    async function finish(row,duplicate,opts) {
+      if(job.manual){
+        const result=await api('/sources/manual','POST',{items:[{id:row.id,revision:row.revision}]},opts);
+        duplicate=result.changed===0;
+      }else if(job.printOnly) await confirmUpload(row,opts);
+      job.category=row.category;
+      job.state=duplicate?'duplicate':'ready';
+    }
     const source={job,
       async exists(hash,opts) {
         const page=await api('/sources?sha256='+hash,'GET',undefined,opts);
         if (!page.items.length) return false;
-        if(job.printOnly) await confirmUpload(page.items[0],opts);
-        job.category=page.items[0].category;
-        job.state='duplicate';
+        await finish(page.items[0],true,opts);
         return true;
       },
       async complete(data,meta,opts) {
@@ -44,9 +50,7 @@ function createSourcing(options) {
         const result=await api('/sources/upload','POST',{
           group_id:job.group,asset_id:meta.id,name:job.name,...prediction
         },opts);
-        job.category=result.item.category;
-        if(job.printOnly) await confirmUpload(result.item,opts);
-        job.state=result.duplicate?'duplicate':'ready';
+        await finish(result.item,result.duplicate,opts);
         const thumb=preview(image,300);
         remember([meta.id,meta.sha256,meta.size_bytes].join(':'),thumb);
         if (disk) await disk.get({...meta,kind:'source'},'thumb',()=>Buffer.from(thumb));
@@ -200,6 +204,20 @@ function createSourcing(options) {
         return null;
       }
     }
+    if (action==='manual') {
+      if(input.op==='list' && allowed('listSources')){
+        const params=new URLSearchParams({page:String(input.page),limit:String(input.limit)});
+        return api('/sources/manual?'+params);
+      }
+      const extract=input.op==='extract';
+      if ((!extract&&input.op!=='remove') || !allowed(extract?'confirmSources':'createSource')) throw Error('denied');
+      if (!Array.isArray(input.items)||!input.items.length||input.items.length>(extract?20:100)) throw Error('input');
+      const items=input.items.map(({id,revision})=>{
+        if(!uuid.test(id)||!Number.isSafeInteger(revision)||revision<1) throw Error('input');
+        return {id,revision};
+      });
+      return api('/sources/manual/'+input.op,'POST',extract?{items,allow_duplicate:input.allow_duplicate===true}:{items});
+    }
     if (action==='list') {
       const params=new URLSearchParams({limit:'40'});
       if (input.category) params.set('category',input.category);
@@ -249,10 +267,10 @@ function createSourcing(options) {
       if (files.length>100 || files.length+imports.filter(j=>!['ready','duplicate'].includes(j.state)).length>200) return 'limit';
       for (let n=imports.length+files.length;n>200;n--) jobs.splice(jobs.findIndex(j=>['ready','duplicate'].includes(j.state)),1);
       const group=randomUUID();
-      if(input.printOnly)printGroup=group;
+      if(input.printOnly||input.manual)printGroup=group;
       for (const file of files) {
         const valid=path.isAbsolute(file)&&/\.(png|jpe?g)$/i.test(file);
-        jobs.push({key:randomUUID(),group,kind:'upload',printOnly:input.printOnly===true,name:path.basename(file),path:file,
+        jobs.push({key:randomUUID(),group,kind:'upload',manual:input.manual===true,printOnly:input.printOnly===true,name:path.basename(file),path:file,
           state:valid?'queued':'invalid',progress:0,error:valid?'':'仅支持 PNG、JPEG'});
       }
     } else if (action==='clear') {

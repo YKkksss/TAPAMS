@@ -1,0 +1,206 @@
+<script setup lang="ts">
+import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
+import {CloudUpload, RefreshCw, Sparkles, Trash2, X} from '@lucide/vue'
+import AssetPreview from './AssetPreview.vue'
+import type {Profile} from './model'
+
+type Row = {id:string;revision:number;name:string;asset_id:string;added_at:string;active:boolean;extracted:boolean;failed:boolean}
+const props=defineProps<{profile:Profile}>()
+const mayUpload=computed(()=>props.profile.permissions.includes('createSource'))
+const mayExtract=computed(()=>props.profile.permissions.includes('confirmSources'))
+const rows=ref<Row[]>([]), selected=ref(new Map<string,Row>())
+const total=ref(0), page=ref(1), limit=ref(20), flat=ref(false)
+const pages=computed(()=>Math.max(1,Math.ceil(total.value/limit.value)))
+const loading=ref(false), busy=ref(false), picking=ref(false), dragging=ref(false)
+const error=ref(''), loadError=ref(''), notice=ref('')
+const viewer=ref<HTMLDialogElement>(), preview=ref<Row>()
+const selectable=computed(()=>rows.value.filter(row=>!row.active))
+const all=computed(()=>selectable.value.length>0&&selectable.value.every(row=>selected.value.has(row.id)))
+const group=ref('')
+const uploads=computed(()=>(props.profile.runtime.imports||[]).filter(job=>job.manualGroup))
+const jobs=computed(()=>uploads.value.filter(job=>job.manualGroup===(group.value||uploads.value.at(-1)?.manualGroup)))
+const completed=computed(()=>jobs.value.filter(job=>job.state==='ready').length)
+const duplicates=computed(()=>jobs.value.filter(job=>job.state==='duplicate').length)
+const failed=computed(()=>jobs.value.filter(job=>['invalid','failed','cancelled'].includes(job.state)))
+const pending=computed(()=>jobs.value.length-completed.value-duplicates.value-failed.value.length)
+const status=(row:Row)=>row.active?'提取中':row.extracted?'已提取':row.failed?'提取失败':'待提取'
+const date=(value:string)=>new Date(value).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
+let disposed=false, request=0, poll:ReturnType<typeof setTimeout>|undefined
+async function load(target=page.value) {
+  const run=++request
+  clearTimeout(poll)
+  loading.value=true
+  loadError.value=''
+  try {
+    const result=await window.pod.source<{items:Row[];total:number}>('manual',{op:'list',page:target,limit:limit.value})
+    if(disposed||run!==request)return
+    if(!result.ok){loadError.value=result.detail||'无法加载自主上传图片，请刷新重试。';return}
+    total.value=result.value.total
+    if(target>pages.value){await load(pages.value);return}
+    page.value=target
+    rows.value=result.value.items
+    for(const row of rows.value)if(selected.value.has(row.id))toggle(row,!row.active)
+  }catch{if(run===request)loadError.value='无法加载自主上传图片，请刷新重试。'}
+  finally{
+    if(run===request&&!disposed){
+      loading.value=false
+      if(rows.value.some(row=>row.active)&&!loadError.value)poll=setTimeout(()=>void load(),6000)
+    }
+  }
+}
+onMounted(()=>void load())
+onUnmounted(()=>{disposed=true;clearTimeout(poll)})
+watch([pending,completed,duplicates,()=>props.profile.runtime.sourceTick],()=>{
+  if(!pending.value && (completed.value||duplicates.value))void load(1)
+})
+function toggle(row:Row,checked:boolean){
+  if(checked)selected.value.set(row.id,row)
+  else selected.value.delete(row.id)
+}
+function toggleAll(){
+  const checked=!all.value
+  for(const row of selectable.value)toggle(row,checked)
+}
+function open(row:Row){
+  preview.value=row
+  viewer.value?.showModal()
+}
+async function upload(files?:File[]){
+  dragging.value=false
+  if(picking.value||!mayUpload.value||files?.length===0)return
+  picking.value=true
+  error.value=notice.value=''
+  try{
+    const result=files?await window.pod.drop(files,true):await window.pod.source<string|null>('choose',{manual:true})
+    if(!result.ok)error.value=result.detail||'上传失败，请重试。'
+    else if(result.value==='limit')error.value='一次最多上传 100 张，队列最多容纳 200 项。'
+    else if(result.value)group.value=result.value
+  }catch{error.value='无法读取文件，请重新选择图片。'}
+  finally{picking.value=false}
+}
+async function change(op:'extract'|'remove',items=[...selected.value.values()]){
+  if(busy.value||!items.length)return
+  error.value=notice.value=''
+  const extract=op==='extract'
+  if(items.length>(extract?20:100)){error.value=extract?'每次最多提取 20 张图片。':'每次最多移除 100 张图片。';return}
+  if(!extract&&!window.confirm('从自主上传中移除这 '+items.length+' 张图片？已提取的印花和关联原图会保留。'))return
+  const confirmRepeat=()=>window.confirm('所选图片中有已提取的图片，再次提取会重新运行 AI。确定继续吗？')
+  const repeat=extract&&items.some(row=>row.extracted)
+  if(repeat&&!confirmRepeat())return
+  busy.value=true
+  try{
+    const submit=(allow_duplicate:boolean)=>window.pod.source<{changed:number}>('manual',{
+      op,items:items.map(({id,revision})=>({id,revision})),allow_duplicate
+    })
+    let result=await submit(repeat)
+    if(!result.ok&&extract&&!repeat&&result.code==='EXTRACTION_ALREADY_SUCCEEDED'&&confirmRepeat())result=await submit(true)
+    if(!result.ok){
+      error.value=result.detail||'操作未确认，请刷新并核对任务中心。'
+    }else{
+      for(const row of items)selected.value.delete(row.id)
+      notice.value=extract?'已提交 '+result.value.changed+' 张图片，请到任务中心查看进度。':'已从自主上传移除 '+result.value.changed+' 张图片。'
+      viewer.value?.close()
+    }
+  }catch{error.value='操作未确认，请先核对任务中心。'}
+  finally{busy.value=false;if(!disposed)void load()}
+}
+</script>
+
+<template>
+  <section class="manual" aria-label="自主上传图片">
+    <div v-if="mayUpload" class="drop" :class="{dragging}" @dragover.prevent="dragging=true" @dragleave.self="dragging=false" @drop.prevent="upload(Array.from($event.dataTransfer?.files||[]))">
+      <CloudUpload :size="26"/>
+      <div><h3>拖拽商品图到这里</h3><p>支持 JPG、PNG，单次最多 100 张。上传后手动选择图片提取印花。</p></div>
+      <button class="primary" :disabled="picking" @click="upload()">选择图片上传</button>
+    </div>
+    <div v-if="jobs.length" class="progress" role="status">
+      本次上传 {{jobs.length}} 张 · 新增 {{completed}} 张 · 重复 {{duplicates}} 张
+      <span v-if="pending"> · 处理中 {{pending}} 张</span>
+      <details v-if="failed.length"><summary>未完成 {{failed.length}} 张，查看原因</summary>
+        <p v-for="job in failed" :key="job.key">{{job.name}} · {{job.error||'已取消'}}</p>
+        <p>可在任务中心重试或重新选择文件上传。</p>
+      </details>
+    </div>
+    <div class="panel">
+      <header>
+        <h2>上传图片 <small>共 {{total}} 张</small></h2>
+        <button title="刷新自主上传" aria-label="刷新自主上传" :disabled="loading" @click="load()"><RefreshCw :size="15"/></button>
+        <div class="modes"><button :aria-pressed="!flat" @click="flat=false">卡片展示</button><button :aria-pressed="flat" @click="flat=true">平铺展示</button></div>
+        <button v-if="mayExtract" class="primary" :disabled="busy||!selected.size" @click="change('extract')"><Sparkles :size="16"/>提取所选图片印花{{selected.size?'（'+selected.size+'）':''}}</button>
+      </header>
+      <div class="toolbar" v-if="rows.length||selected.size">
+        <label><input type="checkbox" :checked="all" :disabled="busy||!selectable.length" @change="toggleAll">全选本页</label>
+        <span>已选 {{selected.size}} 张</span>
+        <button v-if="selected.size" :disabled="busy" @click="selected.clear()">清空选择</button>
+        <button v-if="mayUpload&&selected.size" class="remove" :disabled="busy" @click="change('remove')"><Trash2 :size="14"/>批量移除</button>
+      </div>
+      <p v-if="loadError||error" role="alert">{{loadError||error}}</p>
+      <p v-if="notice" role="status">{{notice}}</p>
+      <div v-if="!rows.length&&!loadError" class="empty">{{loading?'正在加载图片…':'暂无自主上传的图片'}}</div>
+      <div class="grid" :class="{flat}">
+        <article v-for="row in rows" :key="row.id" :class="{selected:selected.has(row.id)}">
+          <div class="picture">
+            <AssetPreview :id="row.asset_id" :alt="row.name"/>
+            <button class="open" :aria-label="'预览 '+row.name" @click="open(row)"></button>
+            <input type="checkbox" :aria-label="'选择 '+row.name" :disabled="row.active||busy" :checked="selected.has(row.id)" @change="toggle(row,!selected.has(row.id))">
+            <button class="trash" v-if="mayUpload" :disabled="busy||row.active" :aria-label="'移除 '+row.name" title="从自主上传移除" @click="change('remove',[row])"><Trash2 :size="15"/></button>
+          </div>
+          <div class="caption"><strong :title="row.name">{{row.name}}</strong>
+            <div><span :class="{done:row.extracted,failed:row.failed&&!row.extracted&&!row.active}">{{status(row)}}</span><time v-if="!flat">{{date(row.added_at)}}</time></div>
+          </div>
+        </article>
+      </div>
+      <footer v-if="total">
+        第 {{page}} / {{pages}} 页
+        <button :disabled="loading||page<=1" @click="load(page-1)">上一页</button>
+        <button :disabled="loading||page>=pages" @click="load(page+1)">下一页</button>
+        <select aria-label="每页图片数" v-model.number="limit" @change="load(1)"><option v-for="n in [20,50,100]" :key="n" :value="n">{{n}} 张 / 页</option></select>
+      </footer>
+    </div>
+    <dialog ref="viewer" @close="preview=undefined" @click.self="viewer?.close()">
+      <template v-if="preview">
+        <header><strong>{{preview.name}}</strong><button aria-label="关闭预览" @click="viewer?.close()"><X :size="18"/></button></header>
+        <AssetPreview :id="preview.asset_id" :alt="preview.name" original/>
+        <footer><span>{{status(preview)}}</span><button :disabled="preview.active||busy" @click="toggle(preview,!selected.has(preview.id));viewer?.close()">{{selected.has(preview.id)?'取消选择':'选择这张图片'}}</button></footer>
+      </template>
+    </dialog>
+  </section>
+</template>
+
+<style scoped>
+.manual{display:grid;gap:14px;min-width:0}
+.drop,.panel,dialog{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;color:inherit;min-width:0}
+.drop,header,footer,.modes,.toolbar,label{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.drop{border-style:dashed;gap:16px}
+.drop>svg,.done,.progress,[role=status]{color:var(--accent)}
+.drop.dragging,.selected{background:color-mix(in srgb,var(--accent) 9%,var(--panel));border-color:var(--accent)}
+h2,h3,p{margin:0} h2{font-size:17px} h3{font-size:15px}
+small,.toolbar,footer,.drop p,.progress{font-size:13px;color:var(--muted);font-weight:400}
+.drop p{margin-top:4px} .drop button,.modes,header strong+button{margin-left:auto}
+header{border-bottom:1px solid var(--line);padding-bottom:14px}
+.toolbar{padding-top:12px}
+button,select{border-radius:6px;padding:7px 10px;color:inherit;background:var(--cockpit-input);border:1px solid var(--line)}
+button.primary{background:var(--accent);color:#081b16;font-weight:600}
+button[aria-pressed=true],button:hover:not(:disabled){border-color:var(--accent)}
+[role=alert],.failed,.remove,summary{color:var(--cockpit-danger)}
+p[role]{margin-top:12px} summary{cursor:pointer}
+input{accent-color:var(--accent);width:17px;height:17px;margin:0;cursor:pointer}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:14px;margin-top:15px}
+.grid.flat{grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:10px}
+article{min-width:0;overflow:hidden;border-radius:8px;background:var(--cockpit-input);border:1px solid var(--line)}
+.picture{position:relative;aspect-ratio:1}
+.open{position:absolute;inset:0;width:100%;background:transparent;border:0;cursor:zoom-in}
+.open:hover:not(:disabled){background:transparent}
+.picture input,.trash{position:absolute;top:9px;left:9px}
+.trash{left:auto;right:8px;padding:5px;opacity:0}
+article:hover .trash,.trash:focus-visible{opacity:1}
+.caption{padding:10px;display:grid;gap:6px;font-size:13px}
+strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.caption div{display:flex;flex-wrap:wrap;gap:4px;justify-content:space-between;color:var(--muted);font-size:12px}
+.empty{text-align:center;color:var(--muted);padding:60px 0}
+footer{justify-content:flex-end;margin-top:16px}
+dialog{width:min(82vh,88vw);color:var(--cockpit-text)}
+dialog::backdrop{background:#000a;backdrop-filter:blur(5px)}
+dialog .asset-preview{margin-top:12px;aspect-ratio:auto;height:65vh}
+dialog strong{max-width:85%}
+</style>

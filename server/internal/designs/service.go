@@ -59,6 +59,7 @@ type Item struct {
 	SourceID        uuid.UUID         `json:"source_id"`
 	SourceIDs       []uuid.UUID       `json:"source_ids,omitempty"`
 	Origin          string            `json:"origin"`
+	ManualUpload    bool              `json:"manual_upload,omitempty"`
 	Label           string            `json:"label,omitempty"`
 	VersionID       uuid.UUID         `json:"version_id"`
 	VersionNo       int32             `json:"version_no"`
@@ -203,6 +204,21 @@ func (s *Service) List(ctx context.Context, sc *identity.Scope, state string) ([
 			}
 		}
 		items[idx].Faces = append(items[idx].Faces, Face{ID: uuid.UUID(row.FaceID.Bytes), Side: row.Side, ArtAssetID: uuid.UUID(row.ArtAssetID.Bytes), ArtAsset: meta, ReferenceImageID: uuid.UUID(row.ReferenceImageID.Bytes), Placement: row.Placement, Quality: row.Quality, DownloadURL: url})
+	}
+	var extracted []uuid.UUID
+	for _, item := range items {
+		if item.Origin == "extracted" {
+			extracted = append(extracted, item.SourceID)
+		}
+	}
+	if len(extracted) > 0 {
+		manual, err := sc.Queries().ManualDesignSources(ctx, sc.OrganizationID(), extracted)
+		if err != nil {
+			return nil, err
+		}
+		for i := range items {
+			items[i].ManualUpload = manual[items[i].SourceID]
+		}
 	}
 	return items, nil
 }

@@ -2,7 +2,7 @@ export type FileAction = 'choose'|'retry'|'cancel'|'download'
 export type ImageCacheAction='stats'|'limit'|'clear'|'choose'|'reset'|'resetUnavailable'
 export type ImageCacheStats={used:number;limit:number;count:number;available:boolean;directory:string;custom:boolean;moved?:boolean;leftovers?:boolean;unreachable?:boolean}
 export type Runtime = {
-  imports?:{key:string;name:string;progress:number;state:string;category?:Category;kind?:'upload'|'extract'|'download'|'compose'|'export';error?:string;printGroup?:string}[]
+  imports?:{key:string;name:string;progress:number;state:string;category?:Category;kind?:'upload'|'extract'|'download'|'compose'|'export';error?:string;printGroup?:string;manualGroup?:string}[]
   sourceTick?:number
   events:'connecting'|'online'|'offline'|'disabled'
   task:'idle'|'running'|'interrupted'; progress:number; device?:string; lastSeen?:string
@@ -64,6 +64,7 @@ export type Source={
   intents:{id:string;route:'extract'|'generate'|'direct';count:number;side:'front'|'back';partner_id:string|null;confirmed_by?:string}[]
 }
 export type Design={
+  manual_upload?:boolean
   id:string; source_id:string; source_ids?:string[]; origin:string; label?:string; version_id:string; version_no:number
   face_mode:'front'|'back'|'pair'; state:'candidate'|'approved'|'rejected'|'draft'; created_at:string
   faces:{id:string;side:'front'|'back';art_asset_id:string;reference_image_id?:string;art_asset?:{sha256:string;state:string;size_bytes:number};placement?:Record<string,unknown>;quality?:Record<string,unknown>}[]
@@ -98,7 +99,7 @@ declare global {
       logout():Promise<Result<null>>
       file(action:FileAction):Promise<Result<null>>
       source<T>(action:string,params?:object):Promise<Result<T>>
-      drop(files:File[]):Promise<Result<string|null>>
+      drop(files:File[],manual?:boolean):Promise<Result<string|null>>
       steps(id:string):Promise<Result<Steps>>
       assetPreview(id:string):Promise<Result<string>>
       canvasPreview(id:string):Promise<Result<string>>

@@ -18,6 +18,10 @@ import (
 func registerSources(r *gin.Engine, service *identity.Service) {
 	group := r.Group("/api/v1/sources")
 	group.GET("", sourceHandler(service, "listSources"))
+	group.GET("/manual", sourceHandler(service, "listManual"))
+	group.POST("/manual", sourceHandler(service, "addManual"))
+	group.POST("/manual/remove", sourceHandler(service, "removeManual"))
+	group.POST("/manual/extract", sourceHandler(service, "extractManual"))
 	group.GET("/:id", sourceHandler(service, "getSource"))
 	group.POST("/upload", sourceHandler(service, "createSource"))
 	group.POST("/classify", sourceHandler(service, "correctSources"))
@@ -32,12 +36,30 @@ func sourceHandler(service *identity.Service, op string) gin.HandlerFunc {
 		_, token, _ := strings.Cut(c.GetHeader("Authorization"), " ")
 		var data any
 		permission := op
-		if op == "extractAI" {
+		switch op {
+		case "listManual":
+			permission = "listSources"
+		case "addManual", "removeManual":
+			permission = "createSource"
+		case "extractAI", "extractManual":
 			permission = "confirmSources"
 		}
 		err := service.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), permission, func(sc *identity.Scope) error {
 			var err error
 			switch op {
+			case "listManual":
+				page, e := strconv.Atoi(c.DefaultQuery("page", "1"))
+				limit, le := strconv.Atoi(c.DefaultQuery("limit", "20"))
+				if e != nil || le != nil {
+					return identity.ErrInput
+				}
+				data, err = sourcing.ListManual(ctx, sc, page, limit)
+			case "addManual", "removeManual", "extractManual":
+				var in sourcing.ManualRequest
+				if decodeAssetJSON(c, &in) != nil {
+					return identity.ErrInput
+				}
+				data, err = sourcing.ChangeManual(ctx, sc, op, in)
 			case "listSources":
 				limit, e := strconv.ParseInt(c.DefaultQuery("limit", "40"), 10, 32)
 				if e != nil {
@@ -100,6 +122,8 @@ func sourceHandler(service *identity.Service, op string) gin.HandlerFunc {
 			fail(c, 409, "SOURCE_CONFLICT", "素材已变更或未完成核验", "refresh")
 		case errors.Is(err, creative.ErrExtractionInProgress):
 			fail(c, 409, "EXTRACTION_IN_PROGRESS", "当前商品已有抠图任务进行中，请等本次任务结束后再进行抠图操作。", "wait")
+		case errors.Is(err, creative.ErrExtractionAlreadySucceeded):
+			fail(c, 409, "EXTRACTION_ALREADY_SUCCEEDED", "所选图片中有已成功提取的图片，是否确认再次提取？", "confirm")
 		default:
 			fail(c, 503, "UPSTREAM_UNAVAILABLE", "服务暂不可用", "wait")
 		}

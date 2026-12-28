@@ -500,6 +500,57 @@ try {
   await page.getByRole('button', {name: '取消', exact: true}).click()
   await page.getByText('女童模特2-正背同框').first().waitFor()
 
+  // 6. 多部位和长文件名不能挤出调整按钮，主图和轮播图的操作栏始终对齐。
+  await page.evaluate(() => {
+    const {style, templates} = window.stateMock
+    const materials = style.attributes.product_materials
+    const parts = ['前胸大图','左胸小标','右胸小标','前下摆','左前下摆','右前下摆','左袖','右袖']
+    const regions = parts.map(part => ({...templates[0].slots[0].regions[0], part}))
+    templates[0].slots = materials.map((asset, index) => ({
+      slot_key: 'image-' + index, sort_no: index, base_asset_id: asset.asset_id, regions,
+      ...(index === 3 ? {kind: 'sku', color_code: 'white'} : {kind: 'main'}),
+    }))
+    window.stateMock.syncDoneCount = 0
+    window.mountCatalog(true)
+  })
+  await page.waitForFunction(() => window.stateMock.syncDoneCount > 0)
+  await page.getByRole('button', {name: '图片与模板'}).click()
+  await page.locator('.set-card', {hasText: 'set-open'}).getByRole('button', {name: '编辑模板'}).click()
+  const cards = page.locator('.template-image-card')
+  const badge = cards.first().locator('.slot-region-badge')
+  assert.equal(await badge.innerText(), '8 个区域')
+  assert.match(await badge.getAttribute('title'), /右前下摆.*右袖/)
+  for (const width of [2560, 1440, 1024]) {
+    await page.setViewportSize({width, height: 900})
+    const overflow = await page.locator('.template-image-card, .sku-image-card').evaluateAll(nodes => nodes.map(card => {
+      const bounds = card.getBoundingClientRect()
+      const controls = [...card.querySelectorAll('button,select')]
+      const buttons = [...card.querySelectorAll('.template-image-card-actions button')]
+      return controls.some(el => {
+        const box = el.getBoundingClientRect()
+        return box.left < bounds.left || box.right > bounds.right || box.height > 42 || el.scrollWidth > el.clientWidth + 1
+      }) || new Set(buttons.map(el => el.getBoundingClientRect().top)).size > 1
+    }))
+    assert.deepEqual(overflow, [false, false, false, false], `宽度 ${width} 时卡片操作溢出或换行`)
+  }
+  assert.ok(await page.getByRole('button', {name: '上移展示图 1'}).isDisabled())
+  assert.ok(await page.getByRole('button', {name: '下移展示图 3'}).isDisabled())
+  const firstAsset = cards.first().locator('select')
+  const third = await cards.last().locator('select').inputValue()
+  await cards.last().getByRole('button', {name: '设主图'}).click()
+  assert.equal(await firstAsset.inputValue(), third)
+  await page.getByRole('button', {name: '下移展示图 1'}).click()
+  assert.equal(await cards.nth(1).locator('select').inputValue(), third)
+  await page.getByRole('button', {name: '上移展示图 2'}).click()
+  assert.equal(await firstAsset.inputValue(), third)
+  await cards.first().getByRole('button', {name: '更换'}).click()
+  await page.locator('.template-picker-card').getByText('白色', {exact: true}).click()
+  await page.getByRole('button', {name: '添加到模板'}).click()
+  assert.equal(await firstAsset.inputValue(), await page.evaluate(() => window.stateMock.style.attributes.product_materials[3].asset_id))
+  await page.getByRole('button', {name: '移除展示图 1'}).click()
+  assert.equal(await cards.count(), 2)
+  assert.equal(await cards.first().locator('.cover-badge').innerText(), '主图')
+
   assert.equal(errors.length, 0)
   console.log('region scheme browser test ok')
 } finally {

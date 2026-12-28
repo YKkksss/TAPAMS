@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {defineAsyncComponent,computed,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
-import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload,FileText,Ruler,ChevronDown,Copy,MoreHorizontal} from '@lucide/vue'
+import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload,FileText,Ruler,ChevronDown,Copy,MoreHorizontal,ArrowLeft,ArrowRight,Star} from '@lucide/vue'
 import TkPublish from './catalog/TkPublish.vue'
 import {defaultChartAsset} from '../workbench/composition-layout.mjs'
 import {record} from './catalog/tk'
@@ -733,6 +733,10 @@ function miniRegionStyle(placement: Placement, color: string): Record<string, st
 
 function slotRegionSummary(regions: readonly TemplateRegionIn[]): string {
   return summarizeRegionSides(regions).label
+}
+
+function slotRegionLabel(regions: readonly TemplateRegionIn[]): string {
+  return regions.length > 2 ? `${regions.length} 个区域` : slotRegionSummary(regions)
 }
 
 function openRegionSchemeDialog(scheme: PrintRegionScheme | null, preferredSampleAssetId = ''): void {
@@ -2699,9 +2703,9 @@ function variantDraftSummary(): string {
                    <div class="template-section-actions"><button type="button" @click="openTemplateAssetPicker('main')"><Layers :size="15"/>从素材库添加</button><button type="button" @click="openTemplateImagePicker('main')"><Upload :size="15"/>上传模板图片</button></div>
                  </header>
                  <div v-if="slotsForKind('main').length" class="template-image-grid">
-                   <article v-for="entry in slotsForKind('main')" :key="entry.slot.slot_key" class="template-image-card">
+                   <article v-for="(entry, position) in slotsForKind('main')" :key="entry.slot.slot_key" class="template-image-card">
                      <div class="template-image-preview" :style="{backgroundColor: shadowItem(entry.slot.base_asset_id)?.color || '#25384a'}">
-                       <AssetPreview v-if="entry.slot.base_asset_id && !isLocalBaseAsset(entry.slot.base_asset_id)" :id="entry.slot.base_asset_id" :alt="`展示图 ${slotPosition('main', entry.index)}`" />
+                       <AssetPreview v-if="entry.slot.base_asset_id && !isLocalBaseAsset(entry.slot.base_asset_id)" :id="entry.slot.base_asset_id" :alt="`展示图 ${position + 1}`" />
                        <span v-else>{{ shadowItem(entry.slot.base_asset_id)?.label || '请选择图片' }}</span>
                        <span
                          v-for="{region, index: rIdx, color} in regionFrames(entry.slot.regions)"
@@ -2709,22 +2713,35 @@ function variantDraftSummary(): string {
                          class="card-region-overlay"
                          :style="miniRegionStyle(region.placement, color)"
                        />
-                       <b>{{ slotPosition('main', entry.index) === 1 ? '主图' : `轮播 ${slotPosition('main', entry.index)}` }}</b>
+                       <b v-if="position === 0" class="cover-badge"><Star aria-hidden="true" fill="currentColor"/>主图</b>
+                       <b v-else>轮播 {{ position + 1 }}</b>
                      </div>
                      <div class="template-image-card-body">
-                       <strong>展示图 {{ slotPosition('main', entry.index) }}</strong>
+                       <div class="template-image-title">
+                         <strong>展示图 {{ position + 1 }}</strong>
+                         <button v-if="position > 0" type="button" :title="`将展示图 ${position + 1} 设为主图`" @click="promote(entry.index)">
+                           <Star aria-hidden="true"/>设主图
+                         </button>
+                       </div>
                        <small>{{ materialDisplayName(entry.slot.base_asset_id, entry.slot.base_asset_id ? '当前模板图片' : '尚未选择素材') }}</small>
                        <div class="slot-region-bar">
-                         <span class="slot-region-badge">{{ slotRegionSummary(entry.slot.regions) }}</span>
+                         <span class="slot-region-badge" :title="slotRegionSummary(entry.slot.regions)">{{ slotRegionLabel(entry.slot.regions) }}</span>
                          <button type="button" class="slot-region-edit-btn" :disabled="activeFrozen" @click="openSlotRegionDialog(entry.index)">调整区域</button>
                        </div>
-                       <select v-model="entry.slot.base_asset_id" :aria-label="`展示图 ${slotPosition('main', entry.index)} 素材`" @change="onTemplateSlotAssetChange(entry.index)">
+                       <select v-model="entry.slot.base_asset_id" :aria-label="`展示图 ${position + 1} 素材`" @change="onTemplateSlotAssetChange(entry.index)">
                          <option value="">请选择素材</option>
                          <option v-if="entry.slot.base_asset_id && !materialForAsset(entry.slot.base_asset_id)" :value="entry.slot.base_asset_id">当前模板图片</option>
                          <option v-for="asset in productMaterials" :key="asset.asset_id" :value="asset.asset_id">{{ displayFileName(asset.file_name) }}</option>
                        </select>
                      </div>
-                     <div class="template-image-card-actions"><button type="button" v-if="slotPosition('main',entry.index)>1" @click="promote(entry.index)">设主图</button><button type="button" @click="openTemplateAssetPicker('main', entry.index)"><Pencil :size="14"/>更换</button><button type="button" class="icon-button" title="上移" :aria-label="`上移展示图 ${slotPosition('main', entry.index)}`" :disabled="slotPosition('main', entry.index)===1" @click="moveSlotWithinKind(entry.index,-1)">↑</button><button type="button" class="icon-button" title="下移" :aria-label="`下移展示图 ${slotPosition('main', entry.index)}`" :disabled="slotPosition('main', entry.index)===slotsForKind('main').length" @click="moveSlotWithinKind(entry.index,1)">↓</button><button type="button" class="icon-button danger-button" title="移除" :aria-label="`移除展示图 ${slotPosition('main', entry.index)}`" @click="removeSlot(entry.index)"><Trash2 :size="14"/></button></div>
+                     <div class="template-image-card-actions">
+                       <button type="button" @click="openTemplateAssetPicker('main', entry.index)"><Pencil aria-hidden="true"/>更换</button>
+                       <div class="template-image-order">
+                         <button type="button" title="前移" :aria-label="`上移展示图 ${position + 1}`" :disabled="position === 0" @click="moveSlotWithinKind(entry.index, -1)"><ArrowLeft/></button>
+                         <button type="button" title="后移" :aria-label="`下移展示图 ${position + 1}`" :disabled="position === slotsForKind('main').length - 1" @click="moveSlotWithinKind(entry.index, 1)"><ArrowRight/></button>
+                       </div>
+                       <button type="button" class="danger-button" title="移除" :aria-label="`移除展示图 ${position + 1}`" @click="removeSlot(entry.index)"><Trash2/></button>
+                     </div>
                    </article>
                  </div>
                  <div v-else class="template-section-empty"><Layers :size="20"/><span>还没有展示图片</span><small>从本商品素材中选择，或上传一张新的模板图片。</small></div>
@@ -2751,7 +2768,7 @@ function variantDraftSummary(): string {
                        <strong>{{ colorLabel(entry.slot.color_code) }}</strong>
                        <small>{{ materialDisplayName(entry.slot.base_asset_id, '尚未绑定选色图') }}</small>
                        <div class="slot-region-bar">
-                         <span class="slot-region-badge">{{ slotRegionSummary(entry.slot.regions) }}</span>
+                         <span class="slot-region-badge" :title="slotRegionSummary(entry.slot.regions)">{{ slotRegionLabel(entry.slot.regions) }}</span>
                          <button type="button" class="slot-region-edit-btn" :disabled="activeFrozen" @click="openSlotRegionDialog(entry.index)">调整区域</button>
                        </div>
                        <select :value="entry.slot.color_code || ''" :aria-label="`SKU 图 ${entry.index + 1} 颜色`" @change="setSlotColor(entry.index, $event)">
@@ -3251,7 +3268,34 @@ function variantDraftSummary(): string {
 .template-builder-intro{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:16px 0;padding:14px 16px;border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));border-radius:8px;background:color-mix(in srgb,var(--accent) 6%,var(--panel))}.template-builder-intro strong{display:block;font-size:14px}.template-builder-intro small{display:block;margin-top:4px;color:var(--muted)}.template-builder-count{white-space:nowrap;color:var(--accent);font-size:12px;border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:999px;padding:5px 9px}
 .legacy-template-editor{display:none}
 .template-builder-section{margin-top:14px;padding:16px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}.template-builder-section-head{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:14px}.template-builder-section-head>div:first-child{display:flex;align-items:flex-start;gap:10px}.template-section-index{display:grid;place-items:center;width:28px;height:28px;border-radius:7px;background:var(--accent);color:#071015;font-size:11px;font-weight:700}.template-builder-section h3{margin:0;font-size:15px}.template-builder-section-head small{display:block;margin-top:4px;color:var(--muted)}.template-section-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.template-section-actions button{display:inline-flex;align-items:center;gap:6px;padding:7px 10px;font-size:12px}
-.template-image-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}.template-image-card{overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}.template-image-preview{position:relative;display:grid;place-items:center;aspect-ratio:1;overflow:hidden;color:var(--muted);font-size:12px}.template-image-preview>.asset-preview,.sku-image-preview>.asset-preview,.detail-image-preview>.asset-preview{position:absolute;inset:0}.template-image-preview>b{position:absolute;left:8px;top:8px;padding:4px 7px;border-radius:999px;background:rgba(7,16,21,.78);color:#fff;font-size:11px}.template-image-card-body{display:grid;gap:5px;padding:10px}.template-image-card-body strong{font-size:13px}.template-image-card-body small,.sku-image-content small,.detail-image-content small{overflow:hidden;color:var(--muted);text-overflow:ellipsis;white-space:nowrap}.template-image-card-body select,.sku-image-content select,.detail-image-content select{width:100%;min-width:0}.template-image-card-actions{display:flex;align-items:center;gap:5px;padding:0 10px 10px}.template-image-card-actions>button:first-child,.text-button{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:transparent;color:var(--cockpit-text);font-size:12px}.template-image-card-actions>button:first-child:hover,.text-button:hover{border-color:var(--accent);color:var(--accent)}.template-image-card-actions .icon-button{width:30px;height:30px;padding:5px}.template-section-empty{display:grid;place-items:center;gap:6px;min-height:130px;padding:18px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);text-align:center}.template-section-empty span{color:var(--cockpit-text);font-size:13px}.template-section-empty small{font-size:12px}
+.template-image-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+.template-image-card {display:flex;flex-direction:column;min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}
+.template-image-preview {position:relative;display:grid;place-items:center;aspect-ratio:1;overflow:hidden;color:var(--muted);font-size:12px}
+.template-image-preview>.asset-preview,.sku-image-preview>.asset-preview,.detail-image-preview>.asset-preview {position:absolute;inset:0}
+.template-image-preview>b {position:absolute;left:8px;top:8px;display:flex;align-items:center;gap:4px;padding:4px 8px;border-radius:6px;background:rgba(7,16,21,.78);color:#fff;font-size:11px}
+.template-image-preview>.cover-badge {background:var(--accent);color:var(--cockpit-bg)}
+.template-image-preview>.cover-badge svg {width:12px;height:12px}
+.template-image-card-body {display:grid;grid-template-columns:minmax(0,1fr);gap:5px;padding:8px 10px 10px}
+.template-image-title {display:flex;align-items:center;justify-content:space-between;min-height:26px;font-size:13px}
+.template-image-title button {gap:4px;white-space:nowrap;height:26px;padding:0 5px;border:0;border-radius:5px;color:var(--accent);background:transparent;font-size:12px}
+.template-image-title button svg {width:14px;height:14px}
+.template-image-card-body small,.sku-image-content small,.detail-image-content small {overflow:hidden;color:var(--muted);text-overflow:ellipsis;white-space:nowrap}
+.template-image-card-body select,.sku-image-content select,.detail-image-content select {width:100%;min-width:0}
+.template-image-card-body select {height:34px;padding:0 7px;font-size:12px;text-overflow:ellipsis}
+.template-image-card-actions {display:grid;grid-template-columns:1fr 64px 32px;gap:6px;margin-top:auto;padding:0 10px 10px}
+.template-image-card-actions button {height:32px;gap:5px;padding:0;white-space:nowrap;border-radius:6px;font-size:12px;color:var(--cockpit-text)}
+.template-image-card-actions svg {width:15px;height:15px}
+.template-image-card-actions .danger-button {color:var(--muted)}
+.template-image-order {display:grid;grid-template-columns:1fr 1fr}
+.template-image-order button:first-child {border-radius:6px 0 0 6px}
+.template-image-order button:last-child {border-radius:0 6px 6px 0;margin-left:-1px}
+.template-image-order button:disabled {opacity:1;color:color-mix(in srgb,var(--muted) 38%,transparent)}
+.template-image-order button:is(:hover,:focus-visible) {z-index:1}
+.template-image-title button:hover,.template-image-card-actions button:enabled:hover {color:var(--accent);background:var(--soft);border-color:var(--accent)}
+.template-image-card-actions .danger-button:enabled:hover {color:var(--cockpit-danger);border-color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 10%,transparent)}
+.text-button {display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:transparent;color:var(--cockpit-text);font-size:12px}
+.text-button:hover {border-color:var(--accent);color:var(--accent)}
+.template-section-empty{display:grid;place-items:center;gap:6px;min-height:130px;padding:18px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);text-align:center}.template-section-empty span{color:var(--cockpit-text);font-size:13px}.template-section-empty small{font-size:12px}
 .sku-image-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}.sku-image-card{display:grid;grid-template-columns:82px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}.sku-image-preview{position:relative;display:grid;place-items:center;aspect-ratio:1;overflow:hidden;border-radius:6px;color:var(--muted);font-size:11px}.sku-image-content{display:grid;gap:5px;min-width:0}.sku-image-content strong{font-size:13px}.text-button{justify-self:start;padding:4px 0;border:0}.sku-image-card>.icon-button{width:28px;height:28px;padding:5px}
 .detail-image-list{display:grid;gap:9px}.detail-image-row{display:grid;grid-template-columns:76px minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}.detail-image-preview{position:relative;display:grid;place-items:center;aspect-ratio:1;overflow:hidden;border-radius:6px;color:var(--muted);font-size:11px}.detail-image-content{display:grid;gap:5px;min-width:0}.detail-image-content strong{font-size:13px}.detail-image-row>button:not(.icon-button){display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:transparent;color:var(--cockpit-text);font-size:12px}.detail-image-row>button:not(.icon-button):hover{border-color:var(--accent);color:var(--accent)}.advanced-template-settings{margin-top:14px;border:1px dashed var(--line);border-radius:8px;background:color-mix(in srgb,var(--cockpit-input) 55%,transparent)}.advanced-template-settings summary{cursor:pointer;padding:11px 13px;color:var(--muted);font-size:12px}.advanced-template-body{padding:0 13px 13px}.advanced-slot-row{padding:12px 0;border-top:1px solid var(--line)}.advanced-slot-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.advanced-slot-head>div{display:flex;align-items:center;gap:6px}.advanced-slot-fields{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:10px;margin:10px 0}.advanced-slot-fields label{display:grid;gap:5px}.advanced-slot-fields span{color:var(--muted);font-size:11px}.advanced-region-list{display:grid;gap:8px}
 .material-dialog-backdrop{z-index:20}.template-picker-dialog{width:min(760px,calc(100vw - 32px));max-height:min(760px,calc(100vh - 40px));display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:0 22px 70px rgba(0,0,0,.35)}.template-picker-body{overflow:auto;padding:16px}.template-picker-help{margin:0 0 14px;color:var(--muted);font-size:13px}.template-picker-controls{display:flex;align-items:center;gap:10px;margin-bottom:14px}.template-picker-controls label{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}.template-picker-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.template-picker-card{position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input);color:var(--cockpit-text);text-align:left}.template-picker-card:hover,.template-picker-card.selected{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--cockpit-input))}.template-picker-card strong,.template-picker-card small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.template-picker-card small{color:var(--muted);font-size:11px}.template-picker-preview{position:relative;display:block;width:100%;aspect-ratio:1;overflow:hidden;border-radius:6px;background:#25384a}.template-picker-preview>.asset-preview{position:absolute;inset:0}.template-picker-check{position:absolute;z-index:1;right:10px;top:10px;display:grid;place-items:center;width:22px;height:22px;border:1px solid var(--line);border-radius:50%;background:var(--panel);color:var(--accent)}.template-picker-selected{color:var(--muted);font-size:12px}.template-upload-dropzone{display:grid;place-items:center;gap:8px;width:100%;min-height:170px;border:1px dashed color-mix(in srgb,var(--accent) 55%,var(--line));border-radius:8px;background:color-mix(in srgb,var(--accent) 5%,var(--cockpit-input));color:var(--cockpit-text);cursor:pointer}.template-upload-dropzone:hover:not(:disabled){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-input))}.template-upload-dropzone small{color:var(--muted)}.template-upload-file-list{display:grid;gap:6px;margin-top:12px}.template-upload-file{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);font-size:12px}.template-upload-file span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.template-upload-file small{margin-left:auto;color:var(--muted)}.template-upload-toggle{display:flex;align-items:flex-start;gap:8px;margin-top:14px;padding:11px 12px;border:1px solid var(--line);border-radius:7px;background:var(--cockpit-input);font-size:13px}.template-upload-toggle>input{flex:0 0 auto;margin-top:2px}.template-upload-toggle>span{display:grid;gap:3px;min-width:0}.template-upload-toggle>span strong{font-weight:600;color:var(--cockpit-text)}.template-upload-toggle>span small{color:var(--muted);font-size:11px}
@@ -3278,8 +3322,8 @@ function variantDraftSummary(): string {
 .card-region-overlay{position:absolute;box-sizing:border-box;border:1.5px dashed var(--frame-color);background:color-mix(in srgb,var(--frame-color) 18%,transparent);pointer-events:none;z-index:2}
 .scheme-pill{display:block;width:100%;margin-top:6px;padding:4px 7px;border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:6px;background:var(--soft);color:var(--accent);font-size:11px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
 .scheme-pill:hover{filter:brightness(1.08)}
-.slot-region-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:2px 0}
-.slot-region-badge{font-size:11px;color:var(--accent);background:var(--soft);border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));border-radius:999px;padding:2px 7px;white-space:nowrap}
+.slot-region-bar{display:flex;align-items:center;justify-content:space-between;min-width:0;gap:6px;margin:2px 0}
+.slot-region-badge{overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--accent);background:var(--soft);border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));border-radius:999px;padding:2px 7px;white-space:nowrap}
 .slot-region-edit-btn{padding:3px 7px!important;font-size:11px!important;border-radius:5px;border:1px solid var(--line);background:transparent;color:var(--cockpit-text);white-space:nowrap}
 .slot-region-edit-btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
 </style>

@@ -23,6 +23,7 @@ try{
   if(url!==origin+'test.js')return route.continue()
   return route.fulfill({contentType:'text/javascript',body:`
    import {createApp} from '/vue-lib.js'
+   import '/style.css'
    import Drafts from '/ProductDraftPage.vue'
    import Compose from '/CompositionPage.vue'
    import Products from '/catalog/ShopProducts.vue'
@@ -31,8 +32,9 @@ try{
    const shops=['11','12'].map(id=>({id:crypto.randomUUID(),external_shop_id:id,name:'示例店'+id,site:'TH',enabled:true,provider:'miaoshou',platform:'tk',auth_state:'active'}))
    const group=crypto.randomUUID(),template=crypto.randomUUID()
    const items=shops.map(({name,external_shop_id:shop},i)=>({name,shop,template,chart:'',title:'เสื้อยืดแขนสั้นสำหรับเด็กผู้ชาย {print_code}',description:'คำอธิบาย',cid:String(91+i),colors:['black'],sizes:['100'],price:'17.28',cost:'15.28',stock:0,brand:'0',warehouse:'9'+shop,weight:300,length:36,width:28,height:2,cod:false,attributes:{}}))
-   const categories=items.map(p=>({cid:p.cid,name:'类别'+p.cid,path:p.cid,disabled:false,parents:[]}))
+   const categories=items.map(p=>({cid:p.cid,name:'类别'+p.cid,path:'儿童时尚 / 女童服装 / 上衣 / 女童 T 恤',disabled:false,parents:[]}))
    const doc={revision:1,templates:[],shops:items}
+   if(location.search==='?plans')doc.templates.push({...items[0],shop:crypto.randomUUID(),name:'女童短袖 · 样板 1',warehouse:'',brand:''})
    const templates=[{name:'共用模板',set_key:'key',version_no:1,template_version_id:template,slots:['main','sku','detail'].map(kind=>({kind,slot_key:kind,base_asset_id:'base',color_code:'black',side:'front',regions:{placements:[{side:'front',x:0.3,y:0.3,width:0.4,height:0.4}]}}))}]
    const product={id:crypto.randomUUID(),name:'短袖',style_code:'TEST',style_version_id:crypto.randomUUID(),templates,price:17.28,attributes:{},logistics:{},variants:[{color_code:'black',color_label:'黑',size_code:'100',garment_code:'TEST+black+100'}]}
    const drafts=items.map(p=>({id:crypto.randomUUID(),revision:1,shop_product:{name:p.name,shop:p.shop,group,revision:1},title_th:p.title.replace('{print_code}','22'),description_th:p.description,print_code:'22',template_version_id:template,
@@ -48,7 +50,8 @@ try{
     miaoshouTkBrands:async()=>data({brandList:[]}),
     miaoshouCategoryMetadata:async({shop_ids,cid})=>{
      const shop=shop_ids[0]
-     return data({categoryMetadata:{categoryProductAttrList:[],categorySaleAttrList:[{attrId:'100000',name:'สี'},{attrId:'100007',name:'ขนาด'}]},
+     const attrs=[{attrId:'1',attributeNameAlias:'材质',name:'วัสดุ',values:[]},{attrId:'2',attributeNameAlias:'袖型',name:'ประเภทของแขนเสื้อ',values:[]}]
+     return data({categoryMetadata:{categoryProductAttrList:attrs,categorySaleAttrList:[{attrId:'100000',name:'สี'},{attrId:'100007',name:'ขนาด'}]},
        shopSales:{[shop]:{shop,style:'TEST',cid:String(cid),colors:{black:{id:'a'+shop,name:'สีดำ'}},sizes:{100:{id:'b'+shop,name:'100'}},keys:[';a'+shop+';b'+shop+';']}}})
     },
     source:async(action,v)=>{
@@ -65,10 +68,31 @@ try{
    const profile={permissions:['confirmSources','manageCatalog'],runtime:{},username:'test'}
    if(location.search==='?draft')createApp(Drafts,{profile}).mount('#app')
    else if(location.search==='?compose')createApp(Compose,{profile,initial:[design.version_id]}).mount('#app')
-   else createApp(Products,{product,mode:'shops',categories,loading:false}).mount('#app')
+   else createApp(Products,{product,mode:location.search==='?plans'?'plans':'shops',categories,loading:false}).mount('#app')
   `})
  })
+ // 工作台侧栏会挤占实际表单宽度，同一窗口内分别验证宽、窄容器。
+ async function checkCategory(width){
+  await page.locator('#app').evaluate((app,w)=>{app.style.width=w+'px'},width)
+  const picker=page.getByLabel('商品类目',{exact:true})
+  const refresh=page.getByRole('button',{name:'刷新类目',exact:true})
+  await picker.waitFor()
+  const a=await picker.boundingBox(),b=await refresh.boundingBox()
+  assert.ok(a.width>240&&a.height<90,'类目路径应横向显示 '+JSON.stringify(a))
+  if(width>440)assert.ok(a.x+a.width<=b.x&&Math.abs(a.y+a.height-b.y-b.height)<1,'刷新按钮应在右侧与选择框对齐')
+  else assert.ok(a.y+a.height<=b.y,'窄窗口刷新按钮应在选择框下方')
+  assert.ok(await page.locator('#app').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'表单不能横向溢出')
+  await picker.click()
+  const menu=page.getByRole('dialog',{name:'选择商品类目'})
+  await menu.waitFor()
+  assert.ok((await menu.boundingBox()).width>230,'下拉菜单应有足够宽度')
+  await page.keyboard.press('Escape')
+  await menu.waitFor({state:'hidden'})
+ }
+ await page.goto(origin+'?plans')
+ for(const width of [1330,780,360])await checkCategory(width)
  await page.goto(origin)
+ await checkCategory(1230)
  await page.getByRole('button',{name:/示例店12/}).click()
  await page.getByLabel('税前售价').fill('19.50')
  await page.getByRole('button',{name:'另存为模板'}).click()

@@ -207,7 +207,7 @@ async function sample(){
     <small v-if="!rows.length">{{plans?'可在店铺商品中将现有资料另存为模板。':'请选择店铺并新增本款配置。'}}</small>
    </div>
   </aside>
-  <div class="content">
+  <div class="listing-editor">
    <fieldset v-if="batch.length&&!plans"><legend>批量关联 · {{batch.length}} 家</legend>
     <div class="line"><select v-model="bind"><option value="">选择刊登模板</option><option v-for="t in doc.templates" :key="t.shop" :value="t.shop">{{t.name}}</option></select><button @click="applyBatch" :disabled="!bind||!selectedSections.length">应用所选字段</button></div>
     <div class="line"><label v-for="k in sectionsList" :key="k"><input type="checkbox" :value="k" v-model="selectedSections"/>{{sections[k]}}</label></div>
@@ -237,7 +237,10 @@ async function sample(){
       <p>{{active.source.title}}</p><small>{{active.source.notes}}</small></template>
     </details>
     <fieldset :disabled="inherited('category')"><legend>类目与产品属性</legend>
-     <div class="line"><CategoryCascader :options="categories" :selected="category" :loading="loading" @select="setCategory"/><button @click="$emit('reload')">刷新类目</button></div>
+     <div class="category-row">
+      <CategoryCascader :options="categories" :selected="category" :loading="loading" @select="setCategory"/>
+      <button type="button" @click="$emit('reload')">刷新类目</button>
+     </div>
      <p v-if="active.source?.review?.length" class="warn">原样板缺少有效 ID，未自动填入。请核对 {{active.source.review.join('、')}}</p>
      <div class="grid">
       <ProductAttribute v-for="a in meta" :key="active.shop+':'+a.attrId" :field="{...a,isCustomized:false}" :required="flag(a.isMandatory)" :ids="active.attributes[a.attrId]||[]" :custom="[]"
@@ -276,12 +279,14 @@ async function sample(){
 </section>
 </template>
 <style scoped>
-.shop-products{padding:18px 0;min-width:0}
+.shop-products{padding:18px 0;min-width:0;container-type:inline-size}
 .toolbar,.line,.entry,.toolbar h2,button,.line label,.check{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
 .toolbar h2{font-size:17px;margin:0 0 6px}.toolbar>div,.line>strong{margin-right:auto}
 small{display:block;color:var(--muted);line-height:1.65;overflow-wrap:anywhere}
 .work{display:grid;grid-template-columns:clamp(185px,20%,260px) minmax(0,1fr);gap:20px;margin-top:18px}
-aside,.content,fieldset,label{display:grid;min-width:0;align-content:start;gap:10px}
+aside,.listing-editor,fieldset,label{display:grid;min-width:0;align-content:start;gap:10px}
+.category-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}
+.category-row>button{min-height:37px;padding-block:6px;white-space:nowrap}
 aside{position:sticky;top:12px;align-self:start}
 .directory{max-height:60vh;overflow:auto}.entry{flex-wrap:nowrap;border-bottom:1px solid var(--line);padding:4px 8px;border-radius:5px}
 .entry button{display:grid;text-align:left;flex:1;gap:3px;border:0;background:none;overflow-wrap:anywhere;min-width:0;justify-items:start}
@@ -294,5 +299,6 @@ input:not([type=checkbox]),textarea,select{min-width:0;width:100%;border:1px sol
 button{padding:8px 11px;border-radius:6px;border:1px solid var(--line);background:transparent;color:inherit;cursor:pointer}
 button.primary{background:var(--accent);color:#0c1b18}.warn{color:#e4a74a}[role=alert]{color:#e16452}
 :disabled{opacity:.65}button:disabled{cursor:default}
-@media(max-width:960px){.grid,.work{grid-template-columns:1fr}aside{position:static}.directory{max-height:190px}}
+@container(max-width:740px){.grid,.work{grid-template-columns:minmax(0,1fr)}aside{position:static}.directory{max-height:190px}}
+@container(max-width:440px){.category-row{grid-template-columns:minmax(0,1fr)}.category-row>button{justify-self:end}}
 </style>

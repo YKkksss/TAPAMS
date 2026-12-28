@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"strconv"
 	"time"
 )
 
@@ -51,9 +52,10 @@ func (q *Queries) UploadedVersion(ctx context.Context, p RecordIntentParams) (uu
 
 // 创作中心以批次保存提交参数，一个步骤对应同一参考版本的一个完整候选。
 type CreativeFace struct {
-	Side      string     `json:"side"`
-	Asset     uuid.UUID  `json:"art_asset_id"`
-	Reference *uuid.UUID `json:"reference_image_id,omitempty"`
+	Region    *PrintRegion `json:"region,omitempty"`
+	Side      string       `json:"side"`
+	Asset     uuid.UUID    `json:"art_asset_id"`
+	Reference *uuid.UUID   `json:"reference_image_id,omitempty"`
 	// Placement 仅用于读取历史记录；新抠图和新裂变由商品模板可印区决定，不再写入。
 	Placement json.RawMessage `json:"placement,omitempty"`
 	Quality   json.RawMessage `json:"quality,omitempty"`
@@ -98,9 +100,10 @@ type CreativeJob struct {
 func (q *Queries) CreativeReference(ctx context.Context, org, id uuid.UUID) (CreativeInput, error) {
 	var r CreativeInput
 	err := q.db.QueryRow(ctx, `SELECT v.id,d.source_id,coalesce(d.label,'印花'),v.face_mode,
- jsonb_agg(jsonb_build_object('side',f.side,'art_asset_id',f.art_asset_id,'reference_image_id',f.reference_image_id,'placement',f.placement,'quality',f.quality) ORDER BY f.side DESC)
+ jsonb_agg(jsonb_build_object('region',jsonb_build_object('part',coalesce(pr.part,CASE WHEN f.side='back' THEN '后背大图' ELSE '前胸大图' END),'link_group',pr.link_group,'position',pr.position,'revision',coalesce(pr.row_version,0)),'side',f.side,'art_asset_id',f.art_asset_id,'reference_image_id',f.reference_image_id,'placement',f.placement,'quality',f.quality) ORDER BY f.side DESC)
  FROM app.design_versions v JOIN app.designs d ON d.org_id=v.org_id AND d.id=v.design_id
  JOIN app.design_faces f ON f.org_id=v.org_id AND f.design_version_id=v.id
+ LEFT JOIN app.print_regions pr ON pr.org_id=f.org_id AND pr.face_id=f.id
  JOIN app.assets a ON a.org_id=f.org_id AND a.id=f.art_asset_id AND a.state='ready'
  WHERE v.org_id=$1 AND v.id=$2 AND v.state NOT IN ('rejected','retired') AND d.archived_at IS NULL
  GROUP BY v.id,d.id`, org, id).Scan(&r.Version, &r.Source, &r.Label, &r.Mode, &r.Faces)
@@ -260,14 +263,18 @@ func nullableID(id uuid.UUID) *uuid.UUID {
 	}
 	return &id
 }
-func (q *Queries) CreativeControl(ctx context.Context, org, batch uuid.UUID, retry bool) error {
+func (q *Queries) CreativeControl(ctx context.Context, org, batch uuid.UUID, retry bool, only ...uuid.UUID) error {
+	var step uuid.UUID
+	if retry && len(only) > 0 {
+		step = only[0]
+	}
 	from, to := "waiting_external", "cancelled"
 	if retry {
 		from, to = "failed", "waiting_external"
 	}
 	tag, err := q.db.Exec(ctx, `UPDATE app.steps SET state=$3,last_error=NULL,result=NULL,run_after=now(),updated_at=now(),row_version=row_version+1
- WHERE org_id=$1 AND batch_id=$2 AND state=$4
-   AND ((kind='generate' AND step_key LIKE 'studio:%') OR (kind='extract' AND step_key LIKE 'analysis:%'))`, org, batch, to, from)
+ WHERE org_id=$1 AND batch_id=$2 AND state=$4 AND ($5::uuid IS NULL OR id=$5)
+   AND ((kind='generate' AND step_key LIKE 'studio:%') OR (kind='extract' AND step_key LIKE 'analysis:%'))`, org, batch, to, from, nullableID(step))
 	if err != nil {
 		return err
 	}
@@ -405,15 +412,13 @@ func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uu
 	if err = q.db.QueryRow(ctx, `SELECT selection->>'mode'='extract' FROM app.batches WHERE org_id=$1 AND id=$2`, org, batch).Scan(&extracted); err != nil {
 		return uuid.Nil, err
 	}
-	// 每次采纳都创建自己的来源记录。印花位置由模板可印区决定，结果不再携带
-	// 原印花的坐标、定位快照或绑定 ID；原印花删除/归档后不影响它。
+	// 采纳创建独立来源。父版本仅用于追溯，关联组用于同套选择，生产位置由模板决定。
 	source := uuid.New()
 	metadata := []byte(`{"origin":"studio"}`)
 	if extracted {
 		metadata = []byte(`{"origin":"ai_extraction"}`)
 	} else {
 		metadata = []byte(`{"origin":"studio","placement_mode":"template_region"}`)
-		in.Version = nil
 	}
 	_, err = q.db.Exec(ctx, `INSERT INTO app.source_items(id,org_id,channel,source_key,batch_id,route,captured_at,metadata,category) VALUES($1,$2,'upload',$3,$4,'generate',now(),$5::jsonb,'print')`, source, org, "studio:"+step.String(), batch, metadata)
 	if err != nil {
@@ -438,6 +443,9 @@ func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uu
 	for _, f := range out.Faces {
 		reference := f.Reference
 		quality := map[string]interface{}{"batch_id": batch, "slot": in.Slot}
+		if !extracted && in.Version != nil {
+			quality["parent_version_id"] = in.Version.String()
+		}
 		if in.PairGroupID != nil && *in.PairGroupID != uuid.Nil {
 			quality["pair_group_id"] = in.PairGroupID.String()
 			quality["variant_no"] = in.Slot
@@ -445,9 +453,28 @@ func (q *Queries) AdoptCreative(ctx context.Context, org, member, batch, step uu
 		if !extracted {
 			reference = nil
 		}
+		faceID := uuid.New()
 		_, err = q.db.Exec(ctx, `INSERT INTO app.design_faces(id,org_id,design_version_id,side,art_asset_id,reference_image_id,placement,quality)
-		VALUES($1,$2,$3,$4,$5,$6,NULL,$7)`, uuid.New(), org, version, f.Side, f.Asset, reference, quality)
+		VALUES($1,$2,$3,$4,$5,$6,NULL,$7)`, faceID, org, version, f.Side, f.Asset, reference, quality)
 		if err != nil {
+			return uuid.Nil, err
+		}
+		part := DefaultPart(f.Side)
+		var position json.RawMessage
+		if f.Region != nil && PartSide(f.Region.Part) != "" {
+			part = f.Region.Part
+			position = f.Region.Position
+		}
+		gid := in.PairGroupID
+		if !extracted && gid != nil && in.VariantNo == 0 {
+			// 部署前已排队的旧任务仍带有源组 ID，按其批次和槽位匹配历史回填规则。
+			var legacy uuid.UUID
+			if err = q.db.QueryRow(ctx, `SELECT md5($1::text||':'||$2::text||':'||$3::text)::uuid`, batch.String(), gid.String(), strconv.Itoa(in.Slot)).Scan(&legacy); err != nil {
+				return uuid.Nil, err
+			}
+			gid = &legacy
+		}
+		if _, err = q.db.Exec(ctx, `INSERT INTO app.print_regions(org_id,face_id,part,link_group,position) VALUES($1,$2,$3,$4,NULLIF($5::jsonb,'null'::jsonb))`, org, faceID, part, gid, position); err != nil {
 			return uuid.Nil, err
 		}
 	}

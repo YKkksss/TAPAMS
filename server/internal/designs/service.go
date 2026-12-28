@@ -44,6 +44,7 @@ type CreateInput struct {
 }
 
 type Face struct {
+	Region           db.PrintRegion  `json:"region"`
 	ArtAsset         *assets.Asset   `json:"art_asset,omitempty"`
 	ID               uuid.UUID       `json:"id"`
 	Side             string          `json:"side"`
@@ -71,6 +72,20 @@ type Item struct {
 	ReviewDecision  string            `json:"review_decision,omitempty"`
 	ReviewReason    string            `json:"review_reason,omitempty"`
 	InspectionState map[string]string `json:"inspection_state,omitempty"`
+}
+
+// UpdateInput 是印花中心详情弹窗允许修改的资料。正反面成套印花仍保持 pair。
+type RegionEdit struct {
+	Box      []int     `json:"box,omitempty"`
+	Face     uuid.UUID `json:"face_id"`
+	Part     string    `json:"part"`
+	Revision int64     `json:"revision"`
+	Unlink   bool      `json:"unlink,omitempty"`
+}
+type UpdateInput struct {
+	Regions  []RegionEdit `json:"regions,omitempty"`
+	Label    string       `json:"label"`
+	FaceMode string       `json:"face_mode"`
 }
 
 func (s *Service) Create(ctx context.Context, sc *identity.Scope, in CreateInput) (Item, error) {
@@ -135,7 +150,7 @@ func (s *Service) Create(ctx context.Context, sc *identity.Scope, in CreateInput
 		if faceErr != nil {
 			return Item{}, faceErr
 		}
-		out.Faces = append(out.Faces, Face{ID: uuid.UUID(face.ID.Bytes), Side: face.Side, ArtAssetID: uuid.UUID(face.ArtAssetID.Bytes), ReferenceImageID: uuid.UUID(face.ReferenceImageID.Bytes), Placement: face.Placement, Quality: face.Quality})
+		out.Faces = append(out.Faces, Face{Region: db.PrintRegion{Part: db.DefaultPart(input.Side)}, ID: uuid.UUID(face.ID.Bytes), Side: face.Side, ArtAssetID: uuid.UUID(face.ArtAssetID.Bytes), ReferenceImageID: uuid.UUID(face.ReferenceImageID.Bytes), Placement: face.Placement, Quality: face.Quality})
 	}
 	if err := sc.Audit(ctx, "design.create", "design", out.ID, []byte(`{"origin":"extracted"}`)); err != nil {
 		return Item{}, err
@@ -205,6 +220,26 @@ func (s *Service) List(ctx context.Context, sc *identity.Scope, state string) ([
 		}
 		items[idx].Faces = append(items[idx].Faces, Face{ID: uuid.UUID(row.FaceID.Bytes), Side: row.Side, ArtAssetID: uuid.UUID(row.ArtAssetID.Bytes), ArtAsset: meta, ReferenceImageID: uuid.UUID(row.ReferenceImageID.Bytes), Placement: row.Placement, Quality: row.Quality, DownloadURL: url})
 	}
+	// 按组织批量读取，旧上传印面可在首次编辑时补充部位。
+	var ids []uuid.UUID
+	for _, item := range items {
+		for _, face := range item.Faces {
+			ids = append(ids, face.ID)
+		}
+	}
+	regions, err := sc.Queries().PrintRegions(ctx, sc.OrganizationID(), ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		for i, f := range item.Faces {
+			r, ok := regions[f.ID]
+			if !ok {
+				r.Part = db.DefaultPart(f.Side)
+			}
+			item.Faces[i].Region = r
+		}
+	}
 	var extracted []uuid.UUID
 	for _, item := range items {
 		if item.Origin == "extracted" {
@@ -239,6 +274,77 @@ func (s *Service) Review(ctx context.Context, sc *identity.Scope, versionID uuid
 		return Item{}, err
 	}
 	return Item{VersionID: uuid.UUID(row.ID.Bytes), State: state}, nil
+}
+
+// Update 修改印花名称，并在候选稿阶段修正单面印花的正背面识别结果。
+// 已审核或已冻结版本仍允许改名称，但禁止修改面别，避免影响已关联的发布稿。
+func (s *Service) Update(ctx context.Context, sc *identity.Scope, versionID uuid.UUID, in UpdateInput) (Item, error) {
+	var out Item
+	label := strings.TrimSpace(in.Label)
+	if versionID == uuid.Nil || label == "" || len([]rune(label)) > 255 ||
+		(in.FaceMode != "front" && in.FaceMode != "back" && in.FaceMode != "pair") {
+		return out, ErrInvalid
+	}
+	org := pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}
+	state, err := sc.Queries().GetDesignEditState(ctx, org, pgtype.UUID{Bytes: versionID, Valid: true})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, ErrMissing
+	}
+	if err != nil {
+		return out, err
+	}
+	if state.State == "retired" {
+		return out, ErrMissing
+	}
+	if state.FaceMode == "pair" || in.FaceMode == "pair" {
+		if state.FaceMode != in.FaceMode || state.FaceCount != 2 {
+			return out, ErrConflict
+		}
+	} else if state.FaceCount != 1 {
+		return out, ErrConflict
+	} else if (state.FaceMode != in.FaceMode || state.FaceSide != in.FaceMode) && (state.State != "draft" || state.Frozen) {
+		return out, ErrConflict
+	}
+	if state.Label.String != label {
+		if err := sc.Queries().UpdateDesignLabel(ctx, org, state.DesignID, label); err != nil {
+			return out, err
+		}
+	}
+	if state.FaceMode != in.FaceMode {
+		if err := sc.Queries().UpdateDesignVersionFaceMode(ctx, org, state.VersionID, in.FaceMode); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return out, ErrConflict
+			}
+			return out, err
+		}
+	}
+	if state.FaceMode != "pair" && state.FaceSide != in.FaceMode {
+		if err := sc.Queries().UpdateDesignFaceSide(ctx, org, state.VersionID, in.FaceMode); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return out, ErrConflict
+			}
+			return out, err
+		}
+	}
+	if len(in.Regions) > int(state.FaceCount) {
+		return out, ErrInvalid
+	}
+	for _, r := range in.Regions {
+		if r.Face == uuid.Nil || db.PartSide(r.Part) == "" || r.Revision < 0 || r.Box != nil && !db.ValidPrintBox(r.Box) {
+			return out, ErrInvalid
+		}
+		if err = sc.Queries().EditPrintRegion(ctx, sc.OrganizationID(), versionID, r.Face, r.Part, r.Unlink, r.Revision, r.Box); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return out, ErrConflict
+			}
+			return out, err
+		}
+	}
+	changes, _ := json.Marshal(in)
+	if err := sc.Audit(ctx, "design.update", "design_version", versionID, changes); err != nil {
+		return out, err
+	}
+	return Item{ID: uuid.UUID(state.DesignID.Bytes), VersionID: versionID, Label: label, FaceMode: in.FaceMode, State: state.State}, nil
 }
 
 // Retire 隐藏印花版本但保留审核、编号和发布历史，避免物理删除破坏外键关联。

@@ -2641,6 +2641,16 @@
       }
     },
     "/designs/{version_id}": {
+      "patch": {
+        "tags": ["印花与二创"],
+        "summary": "修改印花名称和面别",
+        "description": "可编辑名称、默认部位、已有定位框并解除关联。已审核或冻结版本保留原印面、编号和历史稿。过期 revision 返回 409。",
+        "operationId": "updateLocalDesign",
+        "x-actor": "运营",
+        "parameters": [{"name":"version_id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["label","face_mode"],"properties":{"regions":{"type":"array","maxItems":2,"items":{"$ref":"#/components/schemas/PrintRegionEdit"}},"label":{"type":"string","minLength":1,"maxLength":255},"face_mode":{"type":"string","enum":["front","back","pair"]}}}}}},
+        "responses": {"200":{"description":"印花资料已更新","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LocalDesign"}}}},"400":{"$ref":"#/components/responses/Error400"},"403":{"$ref":"#/components/responses/Error403"},"404":{"$ref":"#/components/responses/Error404"},"409":{"$ref":"#/components/responses/Error409"},"503":{"$ref":"#/components/responses/Error503"}}
+      },
       "delete": {
         "tags": ["印花与二创"],
         "summary": "隐藏印花版本",
@@ -3516,6 +3526,7 @@
         ],
         "summary": "仅重试失败候选",
         "operationId": "retryGeneration",
+        "requestBody": {"required":false,"description":"不带请求体时重试本批失败项。指定 step_id 仅重试该项，保留原组次，结果待核对的项不得重发。","content":{"application/json":{"schema":{"type":"object","required":["step_id"],"properties":{"step_id":{"type":"string","format":"uuid"}}}}}},
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -11019,6 +11030,8 @@
               "label": {
                 "type": "string"
               },
+              "variant_no": {"type":"integer","minimum":1},
+              "pair_group_id": {"type":"string","format":"uuid","description":"当前批次与同源组的同一裂变组次使用相同键"},
               "slot": {
                 "type": "integer"
               },
@@ -11030,6 +11043,7 @@
                 "items": {
                   "type": "object",
                   "properties": {
+                    "region": {"$ref":"#/components/schemas/PrintRegion"},
                     "side": {
                       "type": "string"
                     },
@@ -11068,6 +11082,7 @@
                 "items": {
                   "type": "object",
                   "properties": {
+                    "region": {"$ref":"#/components/schemas/PrintRegion"},
                     "side": {
                       "type": "string"
                     },
@@ -14712,6 +14727,10 @@
           }
         }
       },
+      "PrintPart": {"type":"string","enum":["前胸大图","左胸小标","右胸小标","前下摆","左前下摆","右前下摆","后背大图","后领小标","左袖","右袖"],"description":"左右一律按穿着者视角"},
+      "PrintBox": {"type":"array","minItems":4,"maxItems":4,"items":{"type":"integer","minimum":0,"maximum":1000},"description":"相对整张参考图的左、上、右、下边界，千分位整数，左小于右且上小于下"},
+      "PrintRegion": {"type":"object","required":["part","revision"],"properties":{"part":{"$ref":"#/components/schemas/PrintPart"},"link_group":{"type":"string","format":"uuid","description":"同源或同套的关联键，与印花编号、审核状态无关"},"revision":{"type":"integer","minimum":0},"position":{"type":"object","nullable":true,"properties":{"box":{"$ref":"#/components/schemas/PrintBox"},"garment_box":{"$ref":"#/components/schemas/PrintBox"},"source_size":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},"where":{"type":"string"},"motif":{"type":"string"},"side":{"type":"string","enum":["front","back"]},"skipped":{"type":"array","nullable":true,"items":{"type":"string"}}}}}},
+      "PrintRegionEdit": {"type":"object","additionalProperties":false,"required":["face_id","part","revision"],"properties":{"face_id":{"type":"string","format":"uuid"},"part":{"$ref":"#/components/schemas/PrintPart"},"revision":{"type":"integer","minimum":0,"description":"印面部位的当前版本，旧记录未创建时为 0"},"unlink":{"type":"boolean","description":"仅将当前印面移出关联组"},"box":{"$ref":"#/components/schemas/PrintBox"}}},
       "LocalDesign": {
         "type": "object",
         "required": ["id","source_id","version_id","face_mode","state","faces"],
@@ -14727,7 +14746,7 @@
           "face_mode": {"type":"string","enum":["front","back","pair"]},
           "state": {"type":"string","enum":["candidate","approved","rejected"]},
           "created_at": {"type":"string","format":"date-time"},
-          "faces": {"type":"array","items":{"type":"object","required":["id","side","art_asset_id"],"properties":{"id":{"type":"string","format":"uuid"},"side":{"type":"string","enum":["front","back"]},"art_asset_id":{"type":"string","format":"uuid"},"art_asset":{"$ref":"#/components/schemas/Asset"},"download_url":{"type":"string","format":"uri"},"quality":{"type":"object"}}}}
+          "faces": {"type":"array","items":{"type":"object","required":["id","side","art_asset_id"],"properties":{"id":{"type":"string","format":"uuid"},"side":{"type":"string","enum":["front","back"]},"art_asset_id":{"type":"string","format":"uuid"},"art_asset":{"$ref":"#/components/schemas/Asset"},"download_url":{"type":"string","format":"uri"},"region":{"$ref":"#/components/schemas/PrintRegion"},"quality":{"type":"object"}}}}
         }
       },
       "LocalDesignCreate": {

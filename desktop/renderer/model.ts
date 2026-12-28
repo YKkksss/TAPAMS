@@ -69,11 +69,13 @@ export type Source={
   uploaded_by?:string;corrected_by?:string
   intents:{id:string;route:'extract'|'generate'|'direct';count:number;side:'front'|'back';partner_id:string|null;confirmed_by?:string}[]
 }
+export type PrintPosition={box:number[];garment_box?:number[];source_size:number[];side:string;where:string;motif:string;skipped?:string[]}
+export type PrintRegion={part:string;revision:number;link_group?:string;position?:PrintPosition}
 export type Design={
   manual_upload?:boolean
   id:string; source_id:string; source_ids?:string[]; origin:string; label?:string; version_id:string; version_no:number
   face_mode:'front'|'back'|'pair'; state:'candidate'|'approved'|'rejected'|'draft'; created_at:string
-  faces:{id:string;side:'front'|'back';art_asset_id:string;reference_image_id?:string;art_asset?:{sha256:string;state:string;size_bytes:number};placement?:Record<string,unknown>;quality?:Record<string,unknown>}[]
+  faces:{id:string;side:'front'|'back';region?:PrintRegion;art_asset_id:string;reference_image_id?:string;art_asset?:{sha256:string;state:string;size_bytes:number};placement?:Record<string,unknown>;quality?:Record<string,unknown>}[]
   print_code?:string; review_decision?:string; review_reason?:string; inspection_state?:Record<string,string>
 }
 export type Appearance = {theme:'dark'|'light'; accent:'ocean'|'emerald'|'violet'; material:boolean; motion:boolean}

@@ -20,6 +20,7 @@ func registerDesigns(r *gin.Engine, identityService *identity.Service, designSer
 	group.GET("", designHandler(identityService, designService, complianceService, "list"))
 	group.POST("", designHandler(identityService, designService, complianceService, "create"))
 	group.POST("/pair", designHandler(identityService, designService, complianceService, "pair"))
+	group.PATCH("/:id", designHandler(identityService, designService, complianceService, "update"))
 	group.DELETE("/:id", designHandler(identityService, designService, complianceService, "delete"))
 	group.POST("/:id/review", designHandler(identityService, designService, complianceService, "review"))
 }
@@ -35,7 +36,7 @@ func designHandler(identityService *identity.Service, designService *designs.Ser
 		}
 		requestID := c.Writer.Header().Get("X-Request-ID")
 		var output any
-		err := identityService.Authorized(ctx, token, requestID, map[string]string{"list": "listSources", "create": "confirmSources", "pair": "confirmSources", "delete": "confirmSources", "review": "confirmSources"}[op], func(sc *identity.Scope) error {
+		err := identityService.Authorized(ctx, token, requestID, map[string]string{"list": "listSources", "create": "confirmSources", "pair": "confirmSources", "update": "confirmSources", "delete": "confirmSources", "review": "confirmSources"}[op], func(sc *identity.Scope) error {
 			switch op {
 			case "list":
 				var e error
@@ -66,6 +67,17 @@ func designHandler(identityService *identity.Service, designService *designs.Ser
 				if e == nil {
 					output = gin.H{"id": id, "retired": true}
 				}
+				return e
+			case "update":
+				id, e := uuid.Parse(c.Param("id"))
+				if e != nil || id == uuid.Nil {
+					return identity.ErrInput
+				}
+				var in designs.UpdateInput
+				if decodeAssetJSON(c, &in) != nil {
+					return identity.ErrInput
+				}
+				output, e = designService.Update(ctx, sc, id, in)
 				return e
 			case "review":
 				id, e := uuid.Parse(c.Param("id"))

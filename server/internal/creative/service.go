@@ -39,10 +39,11 @@ type Settings struct {
 }
 
 // ExtractionPanel 描述一张独立抠图参考图及其正面/背面。
-// 印花位置由商品模板的可印区决定，抠图结果不再携带来源商品图坐标。
+// 原图框仅用于校对和追溯；贴图仍使用模板可印区。
 type ExtractionPanel struct {
-	Asset uuid.UUID
-	Side  string
+	Region *db.PrintRegion
+	Asset  uuid.UUID
+	Side   string
 }
 
 func (s Settings) valid() bool {
@@ -139,13 +140,7 @@ func create(ctx context.Context, sc *identity.Scope, s Settings, requestKey stri
 		}
 		inputs = append(inputs, ref)
 	}
-	var slots []db.CreativeInput
-	for _, r := range inputs {
-		for i := 1; i <= s.Count; i++ {
-			r.Slot = i
-			slots = append(slots, r)
-		}
-	}
+	slots := variationSlots(inputs, s.Count, s.Mode == "variation")
 	raw, err := json.Marshal(s)
 	if err != nil {
 		return uuid.Nil, err
@@ -160,9 +155,7 @@ func create(ctx context.Context, sc *identity.Scope, s Settings, requestKey stri
 	return id, sc.Audit(ctx, "generation.create", "batch", id, info)
 }
 
-// bindPairedVariationGroups 将同时选择的正反面印花绑定到同一套裂变组，
-// 但不把两个面合并到同一个云端步骤。每个面仍是单图请求，避免图片编辑
-// 接口的双面连续提交出现无回执或参数错误；采纳后可按组和槽位配对。
+// 先按同源关联筛选本次实际选择的成员，允许多个同面的独立部位。
 func bindPairedVariationGroups(inputs []db.CreativeInput) []db.CreativeInput {
 	if len(inputs) < 2 {
 		return inputs
@@ -177,7 +170,7 @@ func bindPairedVariationGroups(inputs []db.CreativeInput) []db.CreativeInput {
 		}
 	}
 	for group, indexes := range groups {
-		if len(indexes) != 2 || inputs[indexes[0]].Mode == inputs[indexes[1]].Mode {
+		if len(indexes) < 2 {
 			continue
 		}
 		groupID, err := uuid.Parse(group)
@@ -195,6 +188,12 @@ func creativePairGroup(input db.CreativeInput) string {
 	if input.PairGroupID != nil && *input.PairGroupID != uuid.Nil {
 		return input.PairGroupID.String()
 	}
+	if len(input.Faces) == 1 && input.Faces[0].Region != nil {
+		if id := input.Faces[0].Region.Group; id != nil && *id != uuid.Nil {
+			return id.String()
+		}
+		return "" // 已显式解除关联的印花不能再按来源回连。
+	}
 	if len(input.Faces) != 1 || len(input.Faces[0].Quality) == 0 {
 		return ""
 	}
@@ -202,7 +201,7 @@ func creativePairGroup(input db.CreativeInput) string {
 	if json.Unmarshal(input.Faces[0].Quality, &quality) != nil {
 		return ""
 	}
-	for _, key := range []string{"pair_group_id", "batch_id"} {
+	for _, key := range []string{"pair_group_id"} {
 		if value, ok := quality[key].(string); ok {
 			if parsed, err := uuid.Parse(value); err == nil {
 				return parsed.String()
@@ -210,6 +209,44 @@ func creativePairGroup(input db.CreativeInput) string {
 		}
 	}
 	return ""
+}
+
+// 关联在付费请求入队前确定。每次调用都新建映射，完成顺序、审核、重试均不参与配组。
+func variationSlots(inputs []db.CreativeInput, count int, variation bool) []db.CreativeInput {
+	type key struct {
+		source uuid.UUID
+		number int
+	}
+	groups := make(map[key]uuid.UUID)
+	slots := make([]db.CreativeInput, 0, len(inputs)*count)
+	for _, r := range inputs {
+		original := r.PairGroupID
+		for i := 1; i <= count; i++ {
+			r.Slot = i
+			if variation {
+				r.VariantNo = i
+				r.Faces = append([]db.CreativeFace(nil), r.Faces...)
+				if original != nil {
+					k := key{*original, i}
+					id, exists := groups[k]
+					if !exists {
+						id = uuid.New()
+						groups[k] = id
+					}
+					r.PairGroupID = &id
+				}
+				for n, f := range r.Faces {
+					if f.Region != nil {
+						r.Faces[n].Region = &db.PrintRegion{Part: f.Region.Part, Group: r.PairGroupID, Position: f.Region.Position}
+					}
+					// 避免把源组的旧配对键和生产快照带进新一轮裂变。
+					r.Faces[n].Quality = nil
+				}
+			}
+			slots = append(slots, r)
+		}
+	}
+	return slots
 }
 
 // CreateExtraction 创建独立的 AI 抠图批次。它与创作中心共用同一队列、凭据和
@@ -229,7 +266,7 @@ func CreateExtraction(ctx context.Context, sc *identity.Scope, source, asset uui
 // CreateExtractionBatch 为同一张来源图片创建一个抠图批次。正反面拼图会在同一批次
 // 中创建两个独立步骤，状态中心可以分别展示，同时只做一次商品级的处理中/成功校验。
 func CreateExtractionBatch(ctx context.Context, sc *identity.Scope, source, refImageID uuid.UUID, productID string, allowDuplicate bool, panels []ExtractionPanel) (uuid.UUID, error) {
-	if source == uuid.Nil || refImageID == uuid.Nil || strings.TrimSpace(productID) == "" || len(panels) < 1 || len(panels) > 4 {
+	if source == uuid.Nil || refImageID == uuid.Nil || strings.TrimSpace(productID) == "" || len(panels) < 1 || len(panels) > len(db.PrintParts) {
 		return uuid.Nil, Invalid
 	}
 	org, member := sc.OrganizationID(), sc.Account().Member
@@ -260,14 +297,14 @@ func CreateExtractionBatch(ctx context.Context, sc *identity.Scope, source, refI
 	digest := sha256.Sum256(raw)
 	id := uuid.New()
 	inputs := make([]db.CreativeInput, 0, len(panels))
-	for _, panel := range panels {
+	for i, panel := range panels {
 		if panel.Asset == uuid.Nil || (panel.Side != "front" && panel.Side != "back") {
 			return uuid.Nil, Invalid
 		}
 		inputs = append(inputs, db.CreativeInput{
-			Label: "AI 抠图",
+			Label: "AI 抠图", Slot: i + 1, PairGroupID: &id,
 			Mode:  panel.Side,
-			Faces: []db.CreativeFace{{Side: panel.Side, Asset: panel.Asset, Reference: &refImageID}},
+			Faces: []db.CreativeFace{{Side: panel.Side, Asset: panel.Asset, Reference: &refImageID, Region: panel.Region}},
 		})
 	}
 	// 使用源素材做幂等键，重复点击不会重复创建任务。

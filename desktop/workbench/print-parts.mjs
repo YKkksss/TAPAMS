@@ -6,6 +6,26 @@ export const presets=[
  ['左前下摆','front'],['右前下摆','front'],
  ['后背大图','back'],['后领小标','back'],['左袖','front'],['右袖','front']
 ].map(([part,side])=>({part,side}))
+export const facePart=face=>face.region?.part||defaultPart(face.side)
+export const designParts=design=>design.faces.map(facePart).join('、')
+// 有明确的部位记录时，以服务器的关联组为准。解除关联后禁止通过旧来源重新连回。
+export function linkGroup(design){
+ if(!design||design.faces.length!==1||productionParts(design))return ''
+ const f=design.faces[0],q=f.quality||{}
+ if(f.region)return f.region.link_group||''
+ if(q.paired_from_version_id)return ''
+ if(design.origin==='generated')return q.pair_group_id&&q.batch_id&&q.variant_no?[q.batch_id,q.pair_group_id,q.variant_no].join(':'):''
+ return design.origin==='extracted'?(q.pair_group_id||q.batch_id||''):''
+}
+export function linkedPrints(designs,selected){
+ const ids=new Set(selected.map(d=>d.version_id))
+ const groups=new Set(selected.map(linkGroup).filter(Boolean))
+ return designs.filter(d=>!ids.has(d.version_id)&&d.state!=='rejected'&&groups.has(linkGroup(d)))
+}
+export function needsPartPicker(template,design){
+ if(productionParts(design)||!design.pendingPair&&design.faces.some(f=>f.quality?.paired_from_version_id))return false
+ return namedTemplate(template)||design.faces.some(f=>facePart(f)!==defaultPart(f.side))
+}
 export function validPart(part){
  return typeof part==='string'&&part.length>0&&part===part.trim()&&Array.from(part).length<=24&&!/[\u0000-\u001f\u007f-\u009f]/u.test(part)
 }
@@ -36,13 +56,37 @@ export function sourceFaces(design){
   art_asset_id:f.art_asset_id
  }))
 }
-export function initialParts(template,design){
+export function initialParts(template,design,historical=false){
  const available=printParts(template)
- return sourceFaces(design).flatMap(({source_side,version_id})=>{
+ return sourceFaces(design).flatMap(({source_side,version_id},index)=>{
   const candidates=available.filter(p=>p.side===source_side)
-  const p=candidates.find(p=>p.part===defaultPart(source_side))||(candidates.length===1?candidates[0]:undefined)
+  const saved=historical?undefined:design.faces[index].region?.part
+  const p=saved?available.find(row=>row.part===saved):candidates.find(p=>p.part===defaultPart(source_side))||(candidates.length===1?candidates[0]:undefined)
   return p?[{...p,version_id,source_side}]:[]
  })
+}
+// 批量套用时，关联图跟着目标组走，找不到唯一对应项就跳过整组。
+export function matchingChoices(choices,from,to,designs){
+ const original=sourceFaces(from),target=sourceFaces(to)
+ const members=linkedPrints(designs,[to])
+ const result=[]
+ for(const choice of choices){
+  const main=original.some(f=>f.version_id===choice.version_id&&f.source_side===choice.source_side)
+  const item=designs.find(d=>d.version_id===choice.version_id)
+  let face
+  if(main)face=target.find(f=>f.source_side===choice.source_side)
+  else if(item&&linkGroup(from)&&linkGroup(item)===linkGroup(from)){
+   const matches=members.filter(d=>facePart(d.faces[0])===facePart(item.faces[0]))
+   if(matches.length!==1)return
+   face=sourceFaces(matches[0])[0]
+  }else{
+   result.push({...choice})
+   continue
+  }
+  if(!face)return
+  result.push({...choice,version_id:face.version_id,source_side:face.source_side})
+ }
+ return result
 }
 export function productionParts(design){
  const parts=design?.faces?.[0]?.quality?.print_parts
@@ -54,9 +98,11 @@ export function needsPartCode(choices,design){
 }
 export function partProblem(choices,design){
  if(!choices.length)return '请选择要贴图的部位'
+ // 单部位仅作为组合入口，可以换掉或取消。历史双面配对仍要求原有两面都参与。
+ if(design.faces.length===1&&!design.pendingPair)return ''
  for(const f of sourceFaces(design)){
   if(!choices.some(p=>p.version_id===f.version_id&&p.source_side===f.source_side))
-   return '请给'+(f.source_side==='front'?'正面':'背面')+'印花 '+f.print_code+' 选择一个部位'
+   return '请给印花 '+f.print_code+'（'+designParts(design)+'）选择可用部位'
  }
  return ''
 }
@@ -69,7 +115,7 @@ export function bindParts(template,design,choices,designs,preview=false){
   if(!available.some(p=>p.part===part&&p.side===side))throw Error('parts')
   const src=designs.find(d=>d.version_id===version_id)
   if(!src||src.state!=='approved'||src.review_decision!=='approve'||!/^\d+$/.test(src.print_code)||
-    !['uploaded','generated'].includes(src.origin)||productionParts(src)||src.faces.some(f=>f.quality?.paired_from_version_id))throw Error('approval')
+    !['uploaded','generated','extracted'].includes(src.origin)||productionParts(src)||src.faces.some(f=>f.quality?.paired_from_version_id))throw Error('approval')
   const face=src.faces.find(f=>f.side===source_side)
   if(!face?.art_asset_id)throw Error('approval')
   return {part,side,version_id,source_side,art_asset_id:face.art_asset_id,print_code:src.print_code}

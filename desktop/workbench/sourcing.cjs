@@ -292,6 +292,7 @@ function createSourcing(options) {
       return designs;
     }
     if (action==='reviewDesign' && uuid.test(id) && allowed('confirmSources')) return api('/designs/'+id+'/review','POST',input.body);
+    if (action==='updateDesign' && uuid.test(id) && allowed('confirmSources')) return api('/designs/'+id,'PATCH',input.body);
     if (action==='deleteDesign' && uuid.test(id) && allowed('confirmSources')) return api('/designs/'+id,'DELETE');
     if (action==='policy' && allowed('confirmSources')) return api('/compliance/policy');
     if (action==='savePolicy' && allowed('confirmSources')) return api('/compliance/policy','PUT',input.body);

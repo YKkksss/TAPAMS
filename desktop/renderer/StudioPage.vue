@@ -3,10 +3,12 @@ import {computed,onMounted,onUnmounted,ref} from 'vue'
 import {Sparkles,Images,FolderOpen,History,Download,RotateCcw,X,Check,Plus,RefreshCw} from '@lucide/vue'
 import type {Design} from './model'
 import AssetPreview from './AssetPreview.vue'
+import RelatedPrintDialog from './RelatedPrintDialog.vue'
+import {linkedPrints,designParts,facePart} from '../workbench/print-parts.mjs'
 import {states} from './taskLabels'
 
-type Face={side:string;art_asset_id:string}
-type Step={id:string;state:string;error?:string;checking?:boolean;can_recheck?:boolean;provider_request_id?:string;input:{slot:number;label:string;faces:Face[];face_mode:string};result?:{faces:Face[];version_id?:string;elapsed_ms:number;cost_micros:number}}
+type Face={side:'front'|'back';art_asset_id:string;region?:Design['faces'][number]['region']}
+type Step={id:string;state:string;error?:string;checking?:boolean;can_recheck?:boolean;provider_request_id?:string;input:{slot:number;variant_no?:number;pair_group_id?:string;label:string;faces:Face[];face_mode:string};result?:{faces:Face[];version_id?:string;elapsed_ms:number;cost_micros:number}}
 type Settings={model:string;mode:'free'|'trial'|'variation';versions:string[]|null;reference:string[]|null;count:number;prompt:string;negative:string;style:string;strength:number;width:number;height:number;transparent:boolean;seed:number}
 const model=ref('gpt-image-2')
 const paid=true
@@ -22,9 +24,11 @@ const prompt=ref(''),negative=ref(''),style=ref('保持原风格'),size=ref('102
 const seed=ref(0),strength=ref(60),transparent=ref(true),busy=ref(false),error=ref(''),notice=ref('')
 const picker=ref<HTMLDialogElement>(),search=ref(''),more=ref(false)
 const references=computed(()=>selected.value.map(id=>designs.value.find(d=>d.version_id===id)).filter((d):d is Design=>!!d))
-const options=computed(()=>designs.value.filter(d=>d.state!=='rejected' && (!search.value || [d.label,d.print_code].some(t=>t?.includes(search.value)))))
+const options=computed(()=>designs.value.filter(d=>d.state!=='rejected' && (!search.value || [d.label,d.print_code,designParts(d)].some(t=>t?.includes(search.value)))))
 const total=computed(()=>count.value*Math.max(1,files.value.length||references.value.reduce((n,d)=>n+d.faces.length,0)))
 const ready=computed(()=>!busy.value && selected.value.length===references.value.length && (tab.value==='free'?!!prompt.value.trim():!!(selected.value.length||files.value.length)))
+const orderedSteps=computed(()=>[...(current.value?.steps||[])].sort((a,b)=>
+ (a.input.variant_no||0)-(b.input.variant_no||0)||(a.input.pair_group_id||'').localeCompare(b.input.pair_group_id||'')))
 const completed=(j:Job)=>j.steps.filter(s=>s.state==='succeeded').length
 const available=computed(()=>current.value?.steps.filter(s=>s.result&&!s.result.version_id).map(s=>s.id)||[])
 const labels:Record<string,string>={...states,waiting_external:'排队中',created:'排队中',running:'生成中'}
@@ -98,11 +102,34 @@ function switchTab(t:Tab){
  else files.value=[]
  count.value=t==='free'?1:5
 }
+const linked=ref<{current:Design[];items:Design[];previous:string[]}>()
+function confirmLinks(ids:string[]){
+ if(!linked.value)return
+ selected.value=[...linked.value.current.map(d=>d.version_id),...ids]
+ if(selected.value.length>1)tab.value='batch'
+ linked.value=undefined
+ if(tab.value==='single')picker.value?.close()
+}
+function cancelLinks(){
+ if(linked.value)selected.value=linked.value.previous
+ linked.value=undefined
+}
 function pick(id:string){
  files.value=[]
  if(selected.value.includes(id))selected.value=selected.value.filter(v=>v!==id)
- else if(tab.value==='batch'){if(selected.value.length<20)selected.value.push(id)}
- else {selected.value=[id];picker.value?.close()}
+ else {
+   const previous=[...selected.value]
+   if(tab.value==='batch'){
+     if(selected.value.length>=20)return
+     selected.value.push(id)
+   }else selected.value=[id]
+   if(tab.value!=='free'){
+     const current=references.value
+     const items=linkedPrints(designs.value,current.filter(d=>d.version_id===id)).filter(d=>!selected.value.includes(d.version_id))
+     if(items.length){linked.value={items,current,previous};return}
+   }
+   if(tab.value!=='batch')picker.value?.close()
+ }
 }
 function local(){
  void run(async()=>{
@@ -126,7 +153,7 @@ function submit(trial=false){
 function control(op:string,steps?:string[]){
  void run(async()=>{
  if(op==='retry'&&!window.confirm('将重新提交失败项到算舟，可能产生费用。确认继续？'))return
- await api(op,{id:current.value?.id,body:steps?{steps:[...steps]}:undefined})
+ await api(op,{id:current.value?.id,body:steps?(op==='retry'?{step_id:steps[0]}:{steps:[...steps]}):undefined})
  await refresh()
  })
 }
@@ -142,8 +169,14 @@ function reuse(s:Settings){
 function again(step:Step){
  if(!step.result)return
  switchTab('single')
- selected.value=step.result.version_id?[step.result.version_id]:[]
- files.value=selected.value.length?[]:step.result.faces.map(f=>f.art_asset_id)
+ selected.value=[]
+ const id=step.result.version_id
+ if(!id){files.value=step.result.faces.map(f=>f.art_asset_id);return}
+ void run(async()=>{
+  await loadDesigns()
+  if(!designs.value.some(d=>d.version_id===id&&d.state!=='rejected'))throw Error('此印花不可用，请在印花中心核对审核状态。')
+  pick(id)
+ })
 }
 function download(id:string){
  void run(async()=>{if(await api('download',{id}))notice.value='原图已保存'})
@@ -179,12 +212,12 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer)})
     <button v-if="tab!=='batch'&&files.length<2" type="button" :disabled="busy" @click="local"><FolderOpen :size="16"/>{{files.length?'添加背面':'本地'}}</button>
    </div>
    <div class="refs">
-    <div v-for="d in references" :key="d.version_id" :title="d.label"><AssetPreview v-for="f in d.faces" :key="f.id" :id="f.art_asset_id" :alt="f.side==='front'?'正面':'背面'"/><button type="button" title="移除参考印花" @click="pick(d.version_id)"><X :size="14"/></button></div>
+    <div v-for="d in references" :key="d.version_id" :title="d.label"><AssetPreview v-for="f in d.faces" :key="f.id" :id="f.art_asset_id" :alt="facePart(f)"/><button type="button" title="移除参考印花" @click="pick(d.version_id)"><X :size="14"/></button></div>
     <div v-for="(id,i) in files" :key="id"><AssetPreview :id="id" alt="本地参考"/><button type="button" title="移除参考图" @click="files.splice(i,1)"><X :size="14"/></button></div>
    </div>
    <label>创作提示词<textarea v-model.trim="prompt" rows="4" maxlength="1500" :placeholder="tab==='free'?'描述图案、主题、配色和构图':'保留主题与关键元素，变化配色与构图'"/></label>
    <div class="line"><label>风格<select v-model="style"><option>保持原风格</option><option>复古印刷</option><option>街头涂鸦</option><option>极简线稿</option><option>手绘插画</option></select></label>
-    <label>每组数量<input v-model.number="count" type="number" :min="tab==='free'?1:5" max="10" required></label></div>
+    <label>每个印花生成组数<input v-model.number="count" type="number" :min="tab==='free'?1:5" max="10" required></label></div>
    <label>输出尺寸<select v-model="size"><option value="1024x1024">1:1 · 1024 × 1024</option><option value="1024x1536">2:3 · 1024 × 1536</option><option value="1536x1024">3:2 · 1536 × 1024</option></select></label>
    <label v-if="references.length||files.length">参考强度 {{strength}}%<input v-model.number="strength" type="range" min="0" max="100"></label>
    <label class="toggle"><input type="checkbox" v-model="transparent">透明背景 PNG</label>
@@ -198,7 +231,7 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer)})
   <section class="results">
    <div v-if="!current" class="empty"><Images :size="42"/><strong>暂无生成结果</strong><button @click="switchTab('history')"><History :size="16"/>查看生成历史</button></div>
    <template v-else>
-    <div class="line"><b>{{status(current)}}</b><small>完整 {{completed(current)}} / {{current.steps.length}} 组 · 已入库 {{current.steps.filter(s=>s.result?.version_id).length}}</small>
+    <div class="line"><b>{{status(current)}}</b><small>完成 {{completed(current)}} / {{current.steps.length}} 项 · 已入库 {{current.steps.filter(s=>s.result?.version_id).length}}</small>
      <button title="刷新工作台进度" @click="refresh"><RefreshCw :size="16"/></button>
      <button v-if="current.steps.some(s=>s.can_recheck)" :disabled="busy" title="只查询已有结果，不重新生成" @click="control('recheck')"><RefreshCw :size="14"/>回查算舟结果</button>
      <button v-if="current.steps.some(s=>s.state==='waiting_external')" :disabled="busy" @click="control('cancel')">取消排队</button>
@@ -209,12 +242,12 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer)})
     <p v-if="current.settings.prompt">{{current.settings.prompt}}</p>
     <div v-if="available.length" class="line"><button @click="chosen=chosen.length?[]:available">{{chosen.length?'取消选择':'全选未入库'}}</button><button class="primary" :disabled="!chosen.length||busy" @click="control('adopt',chosen)"><Plus :size="16"/>加入印花中心（{{chosen.length}}）</button></div>
     <div class="gallery">
-     <article v-for="s in current.steps" :key="s.id">
-      <div class="line"><input v-if="s.result&&!s.result.version_id" v-model="chosen" type="checkbox" :value="s.id" aria-label="选择结果"><strong>{{s.input.label}} · {{s.input.slot}}</strong></div>
+     <article v-for="s in orderedSteps" :key="s.id">
+      <div class="line"><input v-if="s.result&&!s.result.version_id" v-model="chosen" type="checkbox" :value="s.id" aria-label="选择结果"><strong>{{s.input.variant_no?'第 '+s.input.variant_no+' 组 · '+s.input.faces.map(facePart).join('、'):s.input.label}}</strong></div>
       <template v-if="s.result">
        <div class="faces"><figure v-for="f in s.result.faces" :key="f.side">
         <AssetPreview :id="f.art_asset_id" alt="生成结果"/>
-        <figcaption>{{f.side==='front'?'正面':'背面'}}<button title="下载原图" @click="download(f.art_asset_id)"><Download :size="15"/></button></figcaption>
+        <figcaption>{{facePart(f)}}<button title="下载原图" @click="download(f.art_asset_id)"><Download :size="15"/></button></figcaption>
        </figure></div>
        <details v-if="s.input.faces.length"><summary>原图对比</summary><div class="faces"><AssetPreview v-for="f in s.input.faces" :key="f.side" :id="f.art_asset_id" alt="原图"/></div></details>
        <div class="line"><small>{{(s.result.elapsed_ms/1000).toFixed(2)}} 秒</small><button @click="again(s)">继续二创</button>
@@ -222,6 +255,7 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer)})
       </template>
       <template v-else>
        <p>{{stepText(s)}}</p>
+        <button v-if="s.state==='failed'" :disabled="busy" @click="control('retry',[s.id])">仅重试此项</button>
        <small v-if="s.provider_request_id" style="overflow-wrap:anywhere">算舟回执号：{{s.provider_request_id}}</small>
       </template>
      </article>
@@ -229,10 +263,12 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer)})
    </template>
   </section>
  </div>
+ <RelatedPrintDialog v-if="linked" mode="variation" :items="linked.items" :current="linked.current" @confirm="confirmLinks" @cancel="cancelLinks"/>
  <dialog ref="picker">
   <div class="line"><b>选择印花</b><input type="search" placeholder="印花名称或编号" v-model="search"><button title="关闭" @click="picker?.close()"><X :size="16"/></button></div>
   <div class="gallery"><article v-for="d in options" :key="d.version_id">
    <div class="faces"><AssetPreview v-for="f in d.faces" :key="f.id" :id="f.art_asset_id" alt="参考印花"/></div>
+   <small>{{designParts(d)}}</small>
    <button :aria-pressed="selected.includes(d.version_id)" @click="pick(d.version_id)"><Check v-if="selected.includes(d.version_id)" :size="15"/>{{d.print_code||d.label||'未编号印花'}}</button>
   </article></div>
   <p v-if="!options.length">没有匹配的参考印花</p>

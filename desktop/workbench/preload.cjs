@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld('pod', {
   register: data => ipcRenderer.invoke('pod:register',data),
   file: action => ipcRenderer.invoke('pod:file',action),
   source: (action,params) => {
-    if (!['choose','list','manual','picture','detail','correct','confirm','extract','designs','copyCode','downloadPrints','reviewDesign','deleteDesign','retryDesign','policy','savePolicy','cancel','retry','clear','studio','composition'].includes(action)) throw Error('操作无效');
+    if (!['choose','list','manual','picture','detail','correct','confirm','extract','designs','copyCode','downloadPrints','reviewDesign','updateDesign','deleteDesign','retryDesign','policy','savePolicy','cancel','retry','clear','studio','composition'].includes(action)) throw Error('操作无效');
     return ipcRenderer.invoke('pod:source',{...params,action});
   },
   drop: (files,manual=false,plan) => ipcRenderer.invoke('pod:source',{action:'drop',manual,plan,files:files.map(file=>webUtils.getPathForFile(file))}),

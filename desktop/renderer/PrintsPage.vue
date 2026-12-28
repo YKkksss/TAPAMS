@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
-import {UploadCloud,Image as Picture,RefreshCw,X,RotateCcw,Check,Copy,Download,Search,LayoutGrid,List,Layers,Sparkles,Ellipsis,GitBranch,ArrowUpLeft,Info,ZoomIn,ZoomOut,ShieldCheck,CheckCheck,Trash2} from '@lucide/vue'
+import {UploadCloud,Image as Picture,RefreshCw,X,RotateCcw,Check,Copy,Download,Search,LayoutGrid,List,Layers,Sparkles,Ellipsis,GitBranch,ArrowUpLeft,Info,ZoomIn,ZoomOut,ShieldCheck,CheckCheck,Trash2,Save} from '@lucide/vue'
 import type {Batch,Design,Profile} from './model'
 import MediaCard from './MediaCard.vue'
+import AssetPreview from './AssetPreview.vue'
+import RelatedPrintDialog from './RelatedPrintDialog.vue'
+import {presets,facePart,designParts,linkGroup,linkedPrints} from '../workbench/print-parts.mjs'
 import {FileSpreadsheet} from '@lucide/vue'
 
 const props=defineProps<{profile:Profile;batches:Batch[]}>()
@@ -18,7 +21,7 @@ const printTypes:Record<string,string>={uploaded:'本地上传',generated:'AI �
 const title=(d:Design)=>d.label||'未命名印花'
 const originLabel=(d:Design)=>d.manual_upload?'自主上传提取':origins[d.origin]||'其他来源'
 const formatTime=(v:string)=>new Date(v).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
-const faces=(d:Design)=>d.faces.map(f=>({id:f.art_asset_id,label:f.side==='front'?'正面':'背面'}))
+const faces=(d:Design)=>d.faces.map(f=>({id:f.art_asset_id,label:facePart(f)}))
 const printGroup=ref('')
 const uploadStatus=computed(()=>{
   const group=jobs.value.filter(j=>j.printGroup===printGroup.value)
@@ -56,8 +59,8 @@ const filtered=computed(()=>{
   const text=query.value.trim().toLowerCase()
   return designs.value.filter(d=>(!origin.value||d.origin===origin.value)
     && (!lineage.value||d.version_id===lineage.value||parentOf(d)===lineage.value)
-    && (!faceFilter.value||d.face_mode===faceFilter.value)
-    && (!text||d.print_code?.includes(text)||title(d).toLowerCase().includes(text)))
+    && (!faceFilter.value||d.face_mode===faceFilter.value||d.faces.some(f=>facePart(f)===faceFilter.value))
+    && (!text||d.print_code?.includes(text)||title(d).toLowerCase().includes(text)||designParts(d).includes(text)))
 })
 const visibleDesigns=computed(()=>{
   const result=filtered.value.filter(d=>!designState.value||d.state===designState.value)
@@ -94,41 +97,35 @@ const composableSelection=computed(()=>selected.value.filter(canCompose).map(d=>
 const canVary=computed(()=>variations.value.length>0&&variations.value.length<=20)
 const available=computed(()=>visibleDesigns.value.filter(d=>d.state!=='rejected'))
 const selectionLimit=100
-const variationDialog=ref<HTMLDialogElement>(),variationIds=ref<string[]>([]),variationRelated=ref<Design[]>([])
-function pairGroup(item:Design):string {
-  const quality=item.faces[0]?.quality
-  const value=quality?.pair_group_id||quality?.batch_id
-  return typeof value==='string'?value:''
+const variation=ref<{current:Design[];related:Design[];fast:boolean}>()
+const groupMembers=computed(()=>{
+  const groups=new Map<string,Design[]>()
+  for(const item of designs.value){
+    const id=linkGroup(item)
+    if(!id||item.state==='rejected')continue
+    const members=groups.get(id)||[]
+    members.push(item)
+    groups.set(id,members)
+  }
+  return groups
+})
+function relatedDesigns(item:Design){
+  return (groupMembers.value.get(linkGroup(item))||[]).filter(d=>d.version_id!==item.version_id)
 }
-function referenceImage(item:Design):string {
-  const face=item.faces.find(value=>value.reference_image_id)
-  const value=face?.reference_image_id
-  return typeof value==='string'?value:''
+function requestVariation(ids:string[],fast=false){
+  const current=designs.value.filter(d=>ids.includes(d.version_id)&&d.state!=='rejected')
+  const related=linkedPrints(designs.value,current)
+  if(related.length){variation.value={current,related,fast};return}
+  if(fast)void quick(ids)
+  else emit('create',ids)
 }
-function relatedDesigns(item:Design):Design[] {
-  const group=pairGroup(item)
-  const reference=referenceImage(item)
-  if((!group&&!reference) || (item.face_mode!=='front'&&item.face_mode!=='back'))return []
-  return designs.value.filter(candidate=>candidate.version_id!==item.version_id
-    && ((group&&pairGroup(candidate)===group)
-      || (!group&&reference&&referenceImage(candidate)===reference))
-    && candidate.face_mode!==item.face_mode
-    && candidate.state!=='rejected')
-}
-function requestVariation(ids:string[]) {
-  const unique=[...new Set(ids)]
-  const selectedItems=unique.map(id=>designs.value.find(item=>item.version_id===id)).filter((item):item is Design=>!!item)
-  const related=selectedItems.flatMap(item=>relatedDesigns(item)).filter(item=>!unique.includes(item.version_id))
-  if(!related.length){ emit('create',unique); return }
-  variationIds.value=unique
-  variationRelated.value=[...new Map(related.map(item=>[item.version_id,item])).values()]
-  variationDialog.value?.showModal()
-}
-function closeVariationDialog(){variationDialog.value?.close();variationIds.value=[];variationRelated.value=[]}
-function confirmVariation(withRelated:boolean){
-  const ids=withRelated?[...variationIds.value,...variationRelated.value.map(item=>item.version_id)]:variationIds.value
-  closeVariationDialog()
-  emit('create',[...new Set(ids)])
+function confirmVariation(ids:string[]){
+  const pending=variation.value
+  if(!pending)return
+  variation.value=undefined
+  const versions=[...pending.current.map(d=>d.version_id),...ids]
+  if(pending.fast)void quick(versions)
+  else emit('create',versions)
 }
 function chooseAll(items:Design[]){
   chosen.value=items.slice(0,selectionLimit).map(d=>d.version_id)
@@ -170,14 +167,13 @@ const compliancePolicy=ref({check_enabled:true,ip_enabled:false,ip_configured:fa
 const rejectDialog=ref<HTMLDialogElement>(), rejectTarget=ref<Design>()
 const rejectReason=ref(''), rejectError=ref(''), reviewing=ref(false)
 let lastQuick='',quickKey=''
-async function quick(){
-  const versions=[...variations.value]
-  if(!canVary.value||saving.value)return
+async function quick(versions:string[]){
+  if(!versions.length||versions.length>20||saving.value)return
   saving.value=true
   error.value=''
   if(lastQuick!==versions.join()){lastQuick=versions.join();quickKey=crypto.randomUUID()}
   try{
-    if(!window.confirm('将使用算舟真实生成 5 组印花，可能产生费用。确认继续？'))return
+    if(!window.confirm('将使用算舟生成 5 组，共 '+designs.value.filter(d=>versions.includes(d.version_id)).reduce((n,d)=>n+d.faces.length*5,0)+' 张印花，可能产生费用。确认继续？'))return
     const result=await source<{id:string}>('studio',{op:'create',body:{mode:'variation',request_key:quickKey,model:'gpt-image-2',versions,count:5,width:1024,height:1024,transparent:true,strength:60,style:'保持原风格'}})
     if(result.ok)emit('batch',result.value.id)
     else error.value='提交未确认，请先核对生成历史。'
@@ -286,13 +282,32 @@ async function uploadPrint(){
 }
 const detail=ref<HTMLDialogElement>(),inspected=ref<Design>()
 const side=ref(0),zoom=ref(false),original=ref(''),imageError=ref(false)
+const editLabel=ref(''),editFaceMode=ref<'front'|'back'|'pair'>('front'),detailSaving=ref(false),detailError=ref('')
+const editParts=ref<string[]>([]),unlink=ref(false)
+const editBoxes=ref<number[][]>([])
 const currentFace=computed(()=>inspected.value?.faces[side.value])
+const relativeSize=computed(()=>{
+  const garment=currentFace.value?.region?.position?.garment_box, box=editBoxes.value[side.value]
+  if(!garment||garment.length!==4||!box?.length)return ''
+  const percent=(i:number)=>Math.round(100*(box[i+2]-box[i])/(garment[i+2]-garment[i]))
+  return '约占参考衣服宽度 '+percent(0)+'%，高度 '+percent(1)+'%'
+})
+function resetRegions(d:Design){
+  editParts.value=d.faces.map(facePart)
+  editBoxes.value=d.faces.map(f=>[...f.region?.position?.box||[]])
+  unlink.value=false
+}
 const children=computed(()=>designs.value.filter(d=>parentOf(d)===inspected.value?.version_id))
 const parent=computed(()=>inspected.value&&designs.value.find(d=>d.version_id===parentOf(inspected.value!)))
+const canEditFace=computed(()=>!!inspected.value&&['candidate','draft'].includes(inspected.value.state)&&inspected.value.face_mode!=='pair')
 let request=0
 function open(d:Design,index=0){
   inspected.value=d
   side.value=index
+  editLabel.value=d.label||''
+  resetRegions(d)
+  editFaceMode.value=d.face_mode
+  detailError.value=''
   menu.value=''
   if(!detail.value?.open)detail.value?.showModal()
   void loadOriginal()
@@ -308,10 +323,54 @@ async function loadOriginal(){
   if(result.ok)original.value=result.value
   else imageError.value=true
 }
+function describeDetailError(code:string){
+  return ({
+    INVALID_ARGUMENT:'印花名称不能为空且不能超过 255 个字符。',
+    input:'印花名称不能为空且不能超过 255 个字符。',
+    FORBIDDEN:'当前账号没有修改印花资料的权限。',
+    denied:'当前账号没有修改印花资料的权限。',
+    NOT_FOUND:'印花版本不存在或已被删除，请刷新印花库。',
+    DESIGN_CONFLICT:'印花已更新或当前面别已锁定，请刷新后修改默认部位。'
+  } as Record<string,string>)[code]||'保存印花资料失败，请稍后重试。'
+}
+async function saveDetail(){
+  if(!inspected.value||detailSaving.value)return
+  const label=editLabel.value.trim()
+  if(!label){detailError.value='印花名称不能为空';return}
+  detailSaving.value=true
+  detailError.value=''
+  try{
+    const regions=inspected.value.faces.flatMap((f,i)=>{
+      const box=editBoxes.value[i]
+      const moved=box.some((v,k)=>v!==f.region?.position?.box[k])
+      return editParts.value[i]!==facePart(f)||unlink.value||moved?[{
+        face_id:f.id,part:editParts.value[i],revision:f.region?.revision??0,unlink:unlink.value,...(moved?{box}:{})
+      }]:[]
+    })
+    if(regions.some(({box:b})=>b&&(b.some(v=>!Number.isInteger(v)||v<0||v>1000)||b[0]>=b[2]||b[1]>=b[3]))){
+      detailError.value='定位框需填写 0 到 1000 的整数，左边小于右边，上边小于下边。'
+      return
+    }
+    const reply=await source('updateDesign',{id:inspected.value.version_id,body:{label,face_mode:canEditFace.value?editFaceMode.value:inspected.value.face_mode,regions}})
+    if(!reply.ok){detailError.value=describeDetailError(reply.code||reply.error);return}
+    message.value='印花资料已保存'
+    await loadDesigns()
+    const latest=designs.value.find(item=>item.version_id===inspected.value?.version_id)
+    if(latest){
+      inspected.value=latest
+      editLabel.value=latest.label||''
+      editFaceMode.value=latest.face_mode
+      resetRegions(latest)
+      side.value=Math.min(side.value,Math.max(0,latest.faces.length-1))
+      await loadOriginal()
+    }
+  }finally{detailSaving.value=false}
+}
 function closeDetail(){
   request++
   inspected.value=undefined
   original.value=''
+  detailError.value=''
 }
 function dismiss(event:Event){
   if(!(event.target instanceof Element&&event.target.closest('.more')))menu.value=''
@@ -350,7 +409,7 @@ onUnmounted(()=>{
       <label class="filter-select"><span>印花类型</span><select v-model="origin" aria-label="印花类型"><option value="">全部</option><option v-for="(label,key) in printTypes" :key="key" :value="key">{{label}}</option></select></label>
       <label class="filter-select"><span>审核状态</span><select v-model="designState" aria-label="审核状态"><option value="">全部</option><option value="candidate">待终审</option><option value="approved">已通过</option><option value="rejected">已驳回</option></select></label>
       <select v-model="faceFilter" aria-label="印花面别">
-        <option value="">全部面别</option><option value="front">仅正面</option><option value="back">仅背面</option><option value="pair">正背双面</option>
+        <option value="">全部部位</option><option v-for="p in presets" :key="p.part" :value="p.part">{{p.part}}</option><option value="front">仅正面</option><option value="back">仅背面</option><option value="pair">正背双面</option>
       </select>
       <select v-model="order" aria-label="印花排序">
         <option value="recent">最新入库</option><option value="asc">编号升序</option><option value="desc">编号降序</option>
@@ -367,7 +426,7 @@ onUnmounted(()=>{
     <div v-if="chosen.length" class="row batch">
       <strong>已选 {{chosen.length}} 套</strong>
       <button :disabled="!canVary" @click="requestVariation(variations)"><Sparkles/>批量裂变{{canVary?'':'（最多 20 套）'}}</button>
-      <button v-if="canVary" :disabled="saving" @click="quick">快速裂变 · 每款 5 组</button>
+      <button v-if="canVary" :disabled="saving" @click="requestVariation(variations,true)">快速裂变 · 每款 5 组</button>
        <button :disabled="!composableSelection.length" @click="emit('compose',composableSelection)"><Layers/>组合贴图（{{composableSelection.length}}）</button>
       <button v-if="canDownload" :disabled="!numberedSelection.length||picking||download?.state==='downloading'" @click="savePrints(numberedSelection)"><Download/>下载原图（{{numberedSelection.length}}）</button>
       <button v-if="canDownload" :disabled="picking||download?.state==='downloading'" @click="exportDialog?.showModal()"><FileSpreadsheet/>批量导出印花数据</button>
@@ -410,6 +469,7 @@ onUnmounted(()=>{
         </template>
         <div class="metadata">
           <span>{{originLabel(d)}}</span>
+          <button v-if="relatedDesigns(d).length" class="linked-count" @click.stop="open(d)">关联 {{relatedDesigns(d).length}}</button>
           <time :title="new Date(d.created_at).toLocaleString()">{{formatTime(d.created_at)}}</time>
         </div>
         <button v-if="numbered(d)" class="print-code" title="复制印花编号" aria-label="复制印花编号" @click="copyCode(d.print_code!)">
@@ -453,22 +513,7 @@ onUnmounted(()=>{
           <button type="button" class="primary" :disabled="!selected.length||picking" @click="exportPrintData">导出</button>
         </div>
       </dialog>
-      <dialog ref="variationDialog" class="variation-dialog" aria-labelledby="variation-title" @cancel="closeVariationDialog" @close="variationIds=[];variationRelated=[]">
-        <div class="row title">
-          <h2 id="variation-title">发现关联印花</h2>
-          <button type="button" aria-label="关闭" @click="closeVariationDialog"><X :size="16"/></button>
-        </div>
-        <p class="variation-lead">当前印花有关联的{{variationRelated.map(item=>item.face_mode==='back'?'背面':'正面').join('、')}}印花。</p>
-        <p class="variation-note">一起裂变会为每个生成套数同时创建正面和背面，并保持为同一套系；仅当前印花裂变则不会影响关联印花。</p>
-        <div class="variation-preview">
-          <span v-for="item in variationRelated" :key="item.version_id" class="badge approved">{{item.face_mode==='back'?'背面':'正面'}} · {{title(item)}}</span>
-        </div>
-        <div class="design-actions">
-          <button type="button" @click="closeVariationDialog">取消</button>
-          <button type="button" class="outline" @click="confirmVariation(false)">仅当前印花裂变</button>
-          <button type="button" class="primary" @click="confirmVariation(true)">一起裂变</button>
-        </div>
-      </dialog>
+      <RelatedPrintDialog v-if="variation" mode="variation" :items="variation.related" :current="variation.current" @cancel="variation=undefined" @confirm="confirmVariation"/>
       <dialog ref="rejectDialog" class="reject-dialog" aria-labelledby="reject-title" @cancel="reviewing && $event.preventDefault()" @close="rejectTarget=undefined">
         <form @submit.prevent="rejectTarget && reviewDesign(rejectTarget,'reject')">
           <div class="row title">
@@ -496,6 +541,32 @@ onUnmounted(()=>{
           </div>
           <div class="facts">
             <h3>{{title(inspected)}}</h3>
+            <div class="detail-edit">
+              <label class="detail-field">印花名称<input v-model="editLabel" maxlength="255" :disabled="detailSaving" required></label>
+              <label class="detail-field" v-if="currentFace&&!currentFace.quality?.print_parts&&!currentFace.quality?.paired_from_version_id">默认印花部位
+                <select v-model="editParts[side]" :disabled="detailSaving">
+                  <option v-for="p in presets" :key="p.part" :value="p.part">{{p.part}}</option>
+                </select>
+              </label>
+              <details v-if="currentFace?.region?.position" class="position-editor">
+                <summary>参考图定位 · {{currentFace.region.position.where}} {{relativeSize}}</summary>
+                <small>原图千分位，左上角为 0。纠正仅更新位置记录，保留已抠出的图片。</small>
+                <div><label v-for="(edge,i) in ['左','上','右','下']" :key="edge">{{edge}}
+                  <input type="number" min="0" max="1000" v-model.number="editBoxes[side][i]" :disabled="detailSaving">
+                </label></div>
+              </details>
+              <small v-if="currentFace?.region?.position?.skipped?.length" class="detail-note">未自动提取 · {{currentFace.region.position.skipped.join('、')}}</small>
+              <label v-if="canEditFace" class="detail-field">原图面别
+                <select v-model="editFaceMode" :disabled="detailSaving||!canEditFace">
+                  <option value="front">正面</option>
+                  <option value="back">背面</option>
+                  <option v-if="inspected.face_mode==='pair'" value="pair">正反面成套</option>
+                </select>
+              </label>
+              <small class="detail-note" v-if="!canEditFace">原图面别已保留，默认部位调整只用于后续操作。</small>
+              <p v-if="detailError" class="detail-error" role="alert">{{detailError}}</p>
+              <button class="primary" :disabled="detailSaving" @click="saveDetail"><Save/>{{detailSaving?'保存中…':'保存印花资料'}}</button>
+            </div>
             <div class="row">
               <div class="segment">
                 <button v-for="(face,i) in faces(inspected)" :key="face.id" :aria-pressed="side===i" @click="side=i;loadOriginal()">{{face.label}}</button>
@@ -516,10 +587,17 @@ onUnmounted(()=>{
               <dt>文字检测</dt><dd>{{inspectionText(inspected.inspection_state?.text)}}</dd>
               <dt>专业 IP</dt><dd>{{inspectionText(inspected.inspection_state?.professional_ip)}}</dd>
             </dl>
-            <h4><GitBranch/>关联印花</h4>
+            <h4><GitBranch/>关联印花 · {{relatedDesigns(inspected).length}}</h4>
+            <div class="linked-list" v-if="relatedDesigns(inspected).length">
+              <button v-for="other in relatedDesigns(inspected)" :key="other.version_id" @click="open(other)">
+                <AssetPreview :id="other.faces[0].art_asset_id" :alt="designParts(other)"/>
+                <span>{{designParts(other)}} · {{other.print_code||'未发号'}}</span>
+              </button>
+            </div>
+            <label v-if="linkGroup(inspected)" class="unlink"><input type="checkbox" v-model="unlink" :disabled="detailSaving">保存时将当前印花移出关联组</label>
             <button v-if="parent" @click="open(parent)">来源 · {{title(parent)}}</button>
             <button v-if="children.length" @click="relatives(inspected.version_id)">查看 {{children.length}} 套衍生印花</button>
-            <small v-if="!parent&&!children.length">暂无关联印花</small>
+            <small v-if="!parent&&!children.length&&!relatedDesigns(inspected).length">暂无关联印花</small>
             <div class="detail-actions">
               <button v-if="inspected.state!=='rejected'" class="primary" :disabled="deleting" @click="createVariation(inspected)"><Sparkles/>印花裂变</button>
               <button class="danger-button" :disabled="deleting" @click="deleteDesign(inspected)"><Trash2/>删除印花</button>
@@ -611,6 +689,12 @@ dialog::backdrop {background:#0009;backdrop-filter:blur(5px)}
 .zoom img {width:auto;height:auto;max-width:none;max-height:none;cursor:zoom-out}
 .facts {min-width:0;overflow-wrap:anywhere}
 .facts h3 {margin:0 0 12px;font-size:16px}
+.detail-edit {display:grid;gap:9px;padding:12px;border:1px solid var(--line);border-radius:6px;background:color-mix(in srgb,var(--cockpit-input) 72%,transparent)}
+.detail-field {display:grid;gap:5px;color:var(--muted);font-size:12px}
+.detail-field input,.detail-field select {width:100%;box-sizing:border-box;height:35px;padding:0 9px;border:1px solid var(--line);border-radius:5px;background:var(--cockpit-bg);color:var(--text);font:inherit}
+.detail-field input:focus,.detail-field select:focus {outline:1px solid var(--accent)}
+.detail-note {line-height:1.5}
+.detail-error {margin:0;color:var(--cockpit-danger);line-height:1.5}
 .facts dl {margin-top:14px;grid-template-columns:76px 1fr;gap:10px}
 .facts dt,.facts small {color:var(--muted)}
 .facts h4 {border-top:1px solid var(--line);margin:16px 0 8px;padding-top:14px}
@@ -627,4 +711,15 @@ dialog::backdrop {background:#0009;backdrop-filter:blur(5px)}
  .canvas:not(.zoom) img {max-height:40vh}
  .design-card :deep(.card-actions) {flex-wrap:wrap}
 }
+.linked-list{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(105px,1fr))}
+.linked-list button{display:grid;justify-items:center;gap:5px;height:auto;padding:6px;font-size:12px}
+.linked-list button>:first-child{width:70px;height:66px;overflow:hidden}
+.linked-list :deep(img){max-height:66px;max-width:70px;object-fit:contain}
+.position-editor{font-size:12px;line-height:1.7}
+.position-editor summary{cursor:pointer;color:var(--accent)}
+.position-editor div{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.position-editor input{width:100%;min-width:0;box-sizing:border-box}
+.unlink,.linked-count{color:var(--accent);font-size:12px}
+.unlink{display:flex;align-items:center;gap:6px;margin:10px 0}
+.library .linked-count{padding:1px 4px;min-height:0;height:auto;white-space:nowrap}
 </style>

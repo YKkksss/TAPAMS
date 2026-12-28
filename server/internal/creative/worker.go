@@ -244,6 +244,9 @@ func execute(parent context.Context, pool *pgxpool.Pool, store *storage.Store, p
 				return Invalid
 			}
 			alphaBBox, visible, alpha := transparentBounds(img)
+			if s.Mode == "extract" && !alpha {
+				return errors.New("抠图结果没有透明背景，请检查后单独重试")
+			}
 			if !visible || alphaBBox[2] <= 0 || alphaBBox[3] <= 0 || alphaBBox[2]*alphaBBox[3] < 0.0001 {
 				return Invalid
 			}

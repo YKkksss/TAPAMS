@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed} from 'vue'
-import {printParts,sourceFaces,needsPartCode,initialParts,type PrintPart,type SourceFace,type PartChoice} from '../../workbench/print-parts.mjs'
+import {facePart,defaultPart,printParts,sourceFaces,needsPartCode,initialParts,type PrintPart,type SourceFace,type PartChoice} from '../../workbench/print-parts.mjs'
 import type {Template} from '../CompositionPage.vue'
 import type {Design} from '../model'
 import AssetPreview from '../AssetPreview.vue'
@@ -14,6 +14,14 @@ const sources=computed(()=>{
  const defaults=new Set(primary.value.map(key))
  return [...primary.value,...props.prints.flatMap(sourceFaces).filter(f=>!defaults.has(key(f)))]
 })
+const sourceLabels=computed(()=>{
+ const labels=new Map<string,string>()
+ for(const d of props.prints)for(const f of d.faces)labels.set(d.version_id+':'+f.side,facePart(f))
+ return labels
+})
+function sourceLabel(face:SourceFace){
+ return sourceLabels.value.get(key(face))||defaultPart(face.source_side)
+}
 function chosen(p:PrintPart){
  const c=props.choices.find(c=>c.part===p.part)
  return c&&sources.value.find(f=>key(f)===key(c))
@@ -40,7 +48,7 @@ function select(p:PrintPart,event:Event){
     <template v-if="chosen(p)">
      <AssetPreview :id="chosen(p)!.art_asset_id" :alt="p.part"/>
      <select :value="key(chosen(p)!)" :aria-label="p.part+'的印花'" @change="select(p,$event)">
-      <option v-for="(face,i) in sources" :key="key(face)" :value="key(face)">{{i<primary.length?'当前 · ':''}}{{face.print_code}} · {{face.source_side==='front'?'正面':'背面'}}</option>
+      <option v-for="(face,i) in sources" :key="key(face)" :value="key(face)">{{i<primary.length?'当前 · ':''}}{{face.print_code}} · {{sourceLabel(face)}}</option>
      </select>
     </template>
    </div>

@@ -16,7 +16,6 @@ import (
 	"image/png"
 	"strconv"
 	"strings"
-	"time"
 
 	_ "github.com/gen2brain/avif"
 	"github.com/google/uuid"
@@ -26,6 +25,7 @@ import (
 
 	"tapams/server/internal/assets"
 	"tapams/server/internal/creative"
+	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
 	"tapams/server/internal/suanzhou"
 )
@@ -35,21 +35,27 @@ var (
 	errExtractionNeedsReview    = errors.New("抠图前置图片需要人工确认")
 )
 
-const extractionAnalysisPrompt = `你是服装印花图片分析器。请分析这张商品图片，为后续自动抠图提供结构化数据。
-只返回 JSON，不要返回 Markdown、解释文字或代码围栏。
-字段要求：layout 只能是 single、front_back、unknown；panels 是展示区域数组。
-每个 panel 只需要包含 surface（front、back、unknown 之一）和 confidence（0 到 1）。不要返回任何坐标、bbox、位置、比例或贴图区域字段。
-如果图片左右同时展示正面和背面，layout 返回 front_back，并按图片从左到右返回 front、back 两个 panel；不要把两面的印花合并。
-系统会在 front_back 时按左右两半固定拆分原图，模板可印区负责后续贴图位置和大小。
-如果无法可靠判断，请返回 unknown 或降低 confidence，不要猜测。
-JSON 示例：{"layout":"single","panels":[{"surface":"front","confidence":0.95}]}`
+var extractionAnalysisPrompt = `你是服装印花图片分析器。只关注目标商品外衣本身的可印布面。先定位每件衣服的正背和真实边界，再只在各自布面内寻找印花，衣服以外不要识别或转录。忽略角标、品牌栏、广告字、面料特写、包装袋、吊牌、领口内标、拉链及内搭。叠加在衣服上的海报水印不属于衣服。判断是否跨过边界、折痕或跨越前后两件衣服、是否与画面边缘排版一致。勿因文字或商标就排除真实印花。分清穿着者的左右：正面图的画面右侧为穿着者左侧，背面相反。正反面可能叠放，不能假定固定左右顺序或对半裁切。按` + strings.Join(db.PrintParts[:], "、") + `这十个部位逐一检查。胸口中央横排字也归前胸大图并写明胸前中央。穿着者左下摆必须标成左前下摆，右下摆标成右前下摆，居中才用前下摆。袖子按穿着者左右命名，side 填实际可见的面。竖排文字跨越袖口或与海报边缘对齐时标疑似。小图标也要检查。一个部位内紧邻的字、图案、星星等装饰属于同一组，分开的胸标和下摆要分组。同一图案出现在两处需要分别记录。看不清、疑似水印或外贴图案请列为疑似，禁止补全不可见信息、禁止猜厘米。返回简洁 JSON，无 markdown。{"layout":"single|front_back|unknown","panels":[{"surface":"front|back","confidence":0.95,"box":[x1,y1,x2,y2]}],"prints":[{"part":"十个部位之一","side":"front|back","where":"穿着者视角的简短中文位置","motif":"图案可见内容，不超过25字","box":[x1,y1,x2,y2],"state":"确定|疑似","reason":"15字内说明"}],"excluded":["覆盖服装的疑似干扰项和简要原因"]}。panels 的 box 是衣服外框，prints 的 box 是每个完整印花的紧致外接矩形，含边缘小装饰，不能包整件衣服。以整个原图左上角为(0,0)，右下角为(1000,1000)，x向右、y向下。`
+
+type detectedPrint struct {
+	Part   string `json:"part"`
+	Side   string `json:"side"`
+	Where  string `json:"where"`
+	Motif  string `json:"motif"`
+	Box    []int  `json:"box"`
+	State  string `json:"state"`
+	Reason string `json:"reason"`
+}
 
 type extractionAnalysis struct {
-	Layout string          `json:"layout"`
-	Panels []analysisPanel `json:"panels"`
+	Prints   []detectedPrint `json:"prints"`
+	Excluded []string        `json:"excluded,omitempty"`
+	Layout   string          `json:"layout"`
+	Panels   []analysisPanel `json:"panels"`
 }
 
 type analysisPanel struct {
+	Box        []int   `json:"box,omitempty"`
 	Surface    string  `json:"surface"`
 	Confidence float64 `json:"confidence"`
 }
@@ -63,35 +69,24 @@ func analyzeExtractionImage(ctx context.Context, sc *identity.Scope, data []byte
 		return extractionAnalysis{}, fmt.Errorf("%w：分析图片超过通用 AI 的 12MB 限制", errExtractionAnalysisFailed)
 	}
 	encoded := base64.StdEncoding.EncodeToString(data)
-	var lastErr error
-	for attempt := 0; attempt < 2; attempt++ {
-		result, err := client.Chat(ctx, suanzhou.ChatRequest{
-			Prompt:       extractionAnalysisPrompt,
-			ImageDataURL: "data:" + mimeType + ";base64," + encoded,
-			MaxTokens:    1800,
-			Temperature:  0.1,
-		})
-		if err != nil {
-			lastErr = err
-		} else {
-			var analysis extractionAnalysis
-			if err := json.Unmarshal([]byte(extractJSON(result.Content)), &analysis); err != nil {
-				lastErr = errors.New("通用 AI 返回的分析结果不是有效 JSON")
-			} else if err := validateExtractionAnalysis(analysis); err != nil {
-				return extractionAnalysis{}, fmt.Errorf("%w：%v", errExtractionNeedsReview, err)
-			} else {
-				return analysis, nil
-			}
-		}
-		if attempt == 0 {
-			select {
-			case <-ctx.Done():
-				return extractionAnalysis{}, fmt.Errorf("%w：%v", errExtractionAnalysisFailed, ctx.Err())
-			case <-time.After(350 * time.Millisecond):
-			}
-		}
+	result, err := client.Chat(ctx, suanzhou.ChatRequest{
+		Prompt:       extractionAnalysisPrompt,
+		ImageDataURL: "data:" + mimeType + ";base64," + encoded,
+		MaxTokens:    4000,
+		Temperature:  0.1,
+	})
+	// 付费请求结果未知时不自动重发，保留任务供人工复核。
+	if err != nil {
+		return extractionAnalysis{}, fmt.Errorf("%w：%v", errExtractionAnalysisFailed, err)
 	}
-	return extractionAnalysis{}, fmt.Errorf("%w：%v", errExtractionAnalysisFailed, lastErr)
+	var analysis extractionAnalysis
+	if err := json.Unmarshal([]byte(extractJSON(result.Content)), &analysis); err != nil {
+		return extractionAnalysis{}, fmt.Errorf("%w：通用 AI 返回的分析结果不是有效 JSON", errExtractionAnalysisFailed)
+	}
+	if err := validateExtractionAnalysis(analysis); err != nil {
+		return extractionAnalysis{}, fmt.Errorf("%w：%v", errExtractionNeedsReview, err)
+	}
+	return analysis, nil
 }
 
 func extractJSON(value string) string {
@@ -110,7 +105,7 @@ func validateExtractionAnalysis(value extractionAnalysis) error {
 	if value.Layout != "single" && value.Layout != "front_back" && value.Layout != "unknown" {
 		return fmt.Errorf("layout 无效：%s", value.Layout)
 	}
-	if len(value.Panels) == 0 {
+	if len(value.Panels) == 0 || len(value.Panels) > 2 {
 		return errors.New("没有识别到衣服展示区域")
 	}
 	if value.Layout == "front_back" && len(value.Panels) < 2 {
@@ -121,6 +116,9 @@ func validateExtractionAnalysis(value extractionAnalysis) error {
 	}
 	surfaces := map[string]bool{}
 	for i, panel := range value.Panels {
+		if len(panel.Box) > 0 && !validPrintBox(panel.Box) {
+			return errors.New("衣服外框无效")
+		}
 		if panel.Confidence < 0 || panel.Confidence > 1 {
 			return fmt.Errorf("第 %d 个区域置信度无效", i+1)
 		}
@@ -164,17 +162,61 @@ func normalizeExtractionImage(data []byte) ([]byte, int, int, error) {
 	return encoded.Bytes(), img.Bounds().Dx(), img.Bounds().Dy(), nil
 }
 
-func normalizedSurface(value string) string {
-	switch value {
-	case "front", "back", "sleeve":
-		return value
-	default:
-		return "unknown"
+func validPrintBox(b []int) bool { return db.ValidPrintBox(b) }
+
+// 防止海报边角广告被误报为确定印花。允许袖口和下摆超过估算衣框少许。
+func insideGarment(box, garment []int) bool {
+	if !validPrintBox(box) || !validPrintBox(garment) {
+		return false
 	}
+	w := max(0, min(box[2], garment[2])-max(box[0], garment[0]))
+	h := max(0, min(box[3], garment[3])-max(box[1], garment[1]))
+	return 5*w*h >= 4*(box[2]-box[0])*(box[3]-box[1])
 }
 
-// prepareExtractionPanels 分析原图，并在识别到正反面拼图时本地裁剪为独立参考图。
-// 单面图复用原始 asset，避免一次额外编码造成清晰度损失。
+// 可疑水印不触发付费抠图。局部异常不影响其余可用部位，原始候选均留在分析记录中。
+func checkedPrints(a extractionAnalysis) (valid []detectedPrint, skipped []string) {
+	if a.Layout == "unknown" || len(a.Prints) > 20 {
+		return nil, []string{"无法确认衣服或候选数量异常"}
+	}
+	garments := map[string][]int{}
+	for _, panel := range a.Panels {
+		garments[panel.Surface] = panel.Box
+	}
+	seen := map[string]bool{}
+	for _, p := range a.Prints {
+		side := db.PartSide(p.Part)
+		if side == "" || !insideGarment(p.Box, garments[p.Side]) || (side != p.Side && p.Part != "左袖" && p.Part != "右袖") || p.State != "确定" || len([]rune(p.Motif)) > 100 || seen[p.Part] {
+			skipped = append(skipped, p.Part+"（疑似、重复或位置无效）")
+			continue
+		}
+		seen[p.Part] = true
+		valid = append(valid, p)
+	}
+	return
+}
+
+// 原图只解码一次。四周留出少量上下文，保留靠边的文字和细线。
+func cropPrint(img image.Image, box []int) ([]byte, error) {
+	if !validPrintBox(box) {
+		return nil, errors.New("印花定位框无效")
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	padx, pady := max(2, (box[2]-box[0])*w/12000), max(2, (box[3]-box[1])*h/12000)
+	rect := image.Rect(box[0]*w/1000-padx, box[1]*h/1000-pady, (box[2]*w+999)/1000+padx, (box[3]*h+999)/1000+pady).Add(b.Min).Intersect(b)
+	if rect.Empty() {
+		return nil, errors.New("印花区域为空")
+	}
+	region := image.NewNRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
+	draw.Draw(region, region.Bounds(), img, rect.Min, draw.Src)
+	var output bytes.Buffer
+	if err := png.Encode(&output, region); err != nil {
+		return nil, err
+	}
+	return output.Bytes(), nil
+}
+
 func prepareExtractionPanels(ctx context.Context, sc *identity.Scope, assetService *assets.Service, source uuid.UUID, originalAsset uuid.UUID, data []byte, mimeType string, productID string) ([]creative.ExtractionPanel, error) {
 	analysis, err := analyzeExtractionImage(ctx, sc, data, mimeType)
 	if err != nil {
@@ -191,48 +233,53 @@ func prepareExtractionPanels(ctx context.Context, sc *identity.Scope, assetServi
 		return nil, fmt.Errorf("%w：分析结果无法保存", errExtractionAnalysisFailed)
 	}
 	width, height := imageDimensions(data)
-	if err := sc.Queries().SaveExtractionAnalysis(ctx, sc.OrganizationID(), source, originalAsset, productID, analysis.Layout, "succeeded", encoded, "", "suanzhou-general", extractionPromptVersion, width, height); err != nil {
+	prints, skipped := checkedPrints(analysis)
+	status := "succeeded"
+	note := strings.Join(skipped, "、")
+	if len(prints) == 0 || len(skipped) > 0 {
+		status = "needs_review"
+	}
+	if len(prints) == 0 && note == "" {
+		note = "未定位到可确认的印花，请核对参考图"
+	}
+	if err := sc.Queries().SaveExtractionAnalysis(ctx, sc.OrganizationID(), source, originalAsset, productID, analysis.Layout, status, encoded, note, "suanzhou-general", extractionPromptVersion, width, height); err != nil {
 		return nil, fmt.Errorf("抠图分析记录保存失败：%w", err)
 	}
-	if analysis.Layout == "unknown" || len(analysis.Panels) == 0 {
-		return nil, fmt.Errorf("%w：无法确认图片中的衣服展示区域", errExtractionNeedsReview)
+	if len(prints) == 0 {
+		return nil, fmt.Errorf("%w：%s", errExtractionNeedsReview, note)
 	}
-	if (analysis.Layout == "front_back" || analysis.Layout == "multi_panel") && len(analysis.Panels) < 2 {
-		return nil, fmt.Errorf("%w：正反面展示区域不完整", errExtractionNeedsReview)
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
 	}
-	if analysis.Layout == "single" && len(analysis.Panels) > 1 {
-		analysis.Panels = analysis.Panels[:1]
-	}
-	panels := make([]creative.ExtractionPanel, 0, len(analysis.Panels))
-	for index, panel := range analysis.Panels {
-		surface := normalizedSurface(panel.Surface)
-		if surface == "unknown" {
-			if analysis.Layout == "single" {
-				surface = "front"
-			} else {
-				return nil, fmt.Errorf("%w：第 %d 个区域无法确认是正面还是背面", errExtractionNeedsReview, index+1)
+	panels := make([]creative.ExtractionPanel, 0, len(prints))
+	for index, p := range prints {
+		crop, err := cropPrint(img, p.Box)
+		if err != nil {
+			return nil, fmt.Errorf("%w：%s裁剪失败：%v", errExtractionNeedsReview, p.Part, err)
+		}
+		hash := sha256Hex(crop)
+		key := "source-panel:" + source.String() + ":" + strconv.Itoa(index) + ":" + hash[:24]
+		asset, err := ensureExtractionAsset(ctx, sc, assetService, assets.UploadRequest{Kind: "source", MimeType: "image/png", SizeBytes: int64(len(crop)), SHA256: hash}, key, crop)
+		if err != nil {
+			return nil, err
+		}
+		var clothing []int
+		for _, panel := range analysis.Panels {
+			if panel.Surface == p.Side {
+				clothing = panel.Box
 			}
 		}
-		assetID := originalAsset
-		if len(analysis.Panels) > 1 {
-			crop, err := cropPanel(data, index, len(analysis.Panels))
-			if err != nil {
-				return nil, fmt.Errorf("%w：第 %d 个展示区域裁剪失败：%v", errExtractionNeedsReview, index+1, err)
-			}
-			hash := sha256Hex(crop)
-			panelKey := "source-panel:" + source.String() + ":" + strconv.Itoa(index) + ":" + hash[:24]
-			completed, err := ensureExtractionAsset(ctx, sc, assetService, assets.UploadRequest{Kind: "source", MimeType: "image/png", SizeBytes: int64(len(crop)), SHA256: hash}, panelKey, crop)
-			if err != nil {
-				return nil, err
-			}
-			assetID = completed.ID
+		pos, err := json.Marshal(map[string]interface{}{"box": p.Box, "garment_box": clothing, "source_size": []int{width, height}, "side": p.Side, "where": p.Where, "motif": p.Motif, "skipped": skipped})
+		if err != nil {
+			return nil, err
 		}
-		panels = append(panels, creative.ExtractionPanel{Asset: assetID, Side: surface})
+		panels = append(panels, creative.ExtractionPanel{Asset: asset.ID, Side: p.Side, Region: &db.PrintRegion{Part: p.Part, Position: pos}})
 	}
 	return panels, nil
 }
 
-const extractionPromptVersion = "garment-layout-v3-template-regions"
+const extractionPromptVersion = "garment-parts-b10-v1"
 
 func imageDimensions(data []byte) (int, int) {
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
@@ -240,35 +287,6 @@ func imageDimensions(data []byte) (int, int) {
 		return 0, 0
 	}
 	return config.Width, config.Height
-}
-
-// cropPanel 按固定的左右等分拆分正反面商品图，不使用 AI 返回的坐标。
-func cropPanel(data []byte, index, total int) ([]byte, error) {
-	if total != 2 || index < 0 || index >= total {
-		return nil, errors.New("双面图片拆分参数无效")
-	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	bounds := img.Bounds()
-	width := bounds.Dx() / total
-	x0 := index * width
-	x1 := (index + 1) * width
-	if index == total-1 {
-		x1 = bounds.Dx()
-	}
-	y0, y1 := 0, bounds.Dy()
-	if x1 <= x0 || y1 <= y0 {
-		return nil, errors.New("裁剪区域为空")
-	}
-	region := image.NewRGBA(image.Rect(0, 0, x1-x0, y1-y0))
-	draw.Draw(region, region.Bounds(), img, image.Point{X: x0 + bounds.Min.X, Y: y0 + bounds.Min.Y}, draw.Src)
-	var output bytes.Buffer
-	if err := png.Encode(&output, region); err != nil {
-		return nil, err
-	}
-	return output.Bytes(), nil
 }
 
 func sha256Hex(data []byte) string {

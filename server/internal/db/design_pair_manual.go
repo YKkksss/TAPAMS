@@ -33,7 +33,7 @@ func (q *Queries) lockFaceSource(ctx context.Context, org, version pgtype.UUID, 
 		JOIN app.reviews r ON r.org_id=v.org_id AND r.id=p.review_id AND r.design_version_id=v.id
 		WHERE v.org_id=$1 AND v.id=$2 AND (v.face_mode=$3 OR ($4 AND v.face_mode='pair')) AND v.state='approved'
 		AND NOT (f.quality ? 'print_parts' OR f.quality ? 'paired_from_version_id')
-		AND d.archived_at IS NULL AND d.origin IN ('uploaded','generated') AND r.decision='approve'
+		AND d.archived_at IS NULL AND d.origin IN ('uploaded','generated','extracted') AND r.decision='approve'
 		AND p.retired_at IS NULL AND a.state='ready' AND jsonb_typeof(f.quality)='object'
 		AND (a.kind='print_art' OR (a.kind='source' AND EXISTS(SELECT 1 FROM app.source_images si
 			WHERE si.org_id=f.org_id AND si.id=f.reference_image_id AND si.asset_id=a.id)))

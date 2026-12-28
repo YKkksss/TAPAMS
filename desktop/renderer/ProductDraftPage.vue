@@ -51,7 +51,7 @@ const draftShopSelections=ref<Record<string,string[]>>({})
 const search=ref(''),draftFilter=ref('全部状态')
 const draftPublications=(draft:Draft)=>publicationRows.value.filter(row=>row.product_id===draft.id)
 const printOriginLabels:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取',ai_extraction:'商品提取'}
-const composableDesign=(design:Design):boolean=>['uploaded','generated'].includes(design.origin)
+const composableDesign=(design:Design):boolean=>['uploaded','generated','extracted'].includes(design.origin)
 const failedImages=ref(new Set<string>()),historyMissing=ref(true)
 function imageAvailability(id:string,ready:boolean){
  if(ready)failedImages.value.delete(id)

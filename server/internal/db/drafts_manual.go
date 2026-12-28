@@ -101,7 +101,7 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
  JOIN app.design_versions v ON v.org_id=pc.org_id AND v.id=pc.design_version_id
  JOIN app.designs d ON d.org_id=v.org_id AND d.id=v.design_id
  WHERE s.org_id=$1 AND sv.id=$2 AND tv.id=$3 AND s.archived_at IS NULL AND ts.archived_at IS NULL
-  AND pricing.amount>0 AND pc.retired_at IS NULL AND v.state='approved' AND d.origin IN ('uploaded','generated') FOR SHARE OF sv,tv,pc,v`, org, d.Style, d.Template, d.Design, d.Code).Scan(&printID, &styleID, &mode, &snapshot)
+  AND pricing.amount>0 AND pc.retired_at IS NULL AND v.state='approved' AND d.origin IN ('uploaded','generated','extracted') FOR SHARE OF sv,tv,pc,v`, org, d.Style, d.Template, d.Design, d.Code).Scan(&printID, &styleID, &mode, &snapshot)
 	if e != nil {
 		return e
 	}
@@ -304,6 +304,6 @@ func (q *Queries) ListingTitleFacts(ctx context.Context, org, style, design uuid
  JOIN app.print_codes pc ON pc.org_id=v.org_id AND pc.design_version_id=v.id
  JOIN app.reviews r ON r.org_id=v.org_id AND r.id=pc.review_id AND r.design_version_id=v.id
  WHERE sv.org_id=$1 AND sv.id=$2 AND s.archived_at IS NULL AND d.archived_at IS NULL
- AND d.origin IN ('uploaded','generated') AND pc.retired_at IS NULL AND v.state='approved' AND r.decision='approve'`, org, style, design, category).Scan(&facts)
+ AND d.origin IN ('uploaded','generated','extracted') AND pc.retired_at IS NULL AND v.state='approved' AND r.decision='approve'`, org, style, design, category).Scan(&facts)
 	return facts, err
 }

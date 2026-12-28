@@ -10,8 +10,9 @@ import {compositionProgressKey,createCompositionProgress} from './compositionPro
 import {Layers,RefreshCw,Image,Link2,Unlink,Plus,X} from '@lucide/vue'
 import {pairDesign,shopPlan,plan} from '../workbench/composition-layout.mjs'
 import AssetPreview from './AssetPreview.vue'
+import RelatedPrintDialog from './RelatedPrintDialog.vue'
 import PrintPartPicker from './catalog/PrintPartPicker.vue'
-import {bindParts,partKey,partProblem,printParts,namedTemplate,sourceFaces,initialParts,needsPartCode,type PartChoice} from '../workbench/print-parts.mjs'
+import {bindParts,partKey,partProblem,linkGroup,linkedPrints,designParts,needsPartPicker,printParts,namedTemplate,matchingChoices,initialParts,needsPartCode,type PartChoice} from '../workbench/print-parts.mjs'
 import PrintStudio from './catalog/PrintStudio.vue'
 import type {Design,Profile,Shop} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
@@ -32,7 +33,7 @@ const emit=defineEmits<{consumed:[]}>()
 const busy=ref(false),notice=ref(''),error=ref('')
 const products=ref<Style[]>([]),styleID=ref(''),templates=ref<Template[]>([]),prints=ref<Design[]>([])
 const printName=(p:Design)=>p.label?.trim()||'未命名印花'
-const composableDesign=(design:Design):boolean=>['uploaded','generated'].includes(design.origin)
+const composableDesign=(design:Design):boolean=>['uploaded','generated','extracted'].includes(design.origin)
 const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([])
 const focus=ref(''),positions=ref<Record<string,RegionAdjustment[]>>({})
 const links=ref<Record<string,string>>({})
@@ -116,7 +117,7 @@ const pairs=computed<Pair[]>(()=>groups.value.flatMap(({source:d,back,preview})=
  const key=preview.version_id+':'+t.template_version_id
  const garment=product.value?.name||''
  const noun=/裤/.test(garment)?'กางเกง':/长袖/.test(garment)?'เสื้อแขนยาว':/短袖/.test(garment)?'เสื้อแขนสั้น':'เสื้อผ้า'
- const parts=namedTemplate(t)?partChoices.value[key]??initialParts(t,preview):undefined
+ const parts=needsPartPicker(t,preview)||partChoices.value[key]?partChoices.value[key]??initialParts(t,preview):undefined
  const code=back||parts&&needsPartCode(parts,preview)?'{print_code}':d.print_code||''
  const frontKey=d.version_id+':'+t.template_version_id,backKey=back?.version_id+':'+t.template_version_id
  return {key,parts,code:d.print_code||'',label:back?preview.label||'双面':d.print_code||'',design:d.version_id,back:back?.version_id,template:t.template_version_id,name:t.name,
@@ -189,18 +190,14 @@ const others=computed(()=>pairs.value.filter(p=>p.key!==item.value?.key&&p.templ
  groups.value.find(g=>g.source.version_id===p.design)?.preview.face_mode===group.value?.preview.face_mode))
 function applyParts(){
  if(!item.value?.parts||!group.value)return
- const faces=sourceFaces(group.value.preview)
+ let skipped=0
  for(const p of others.value){
   const g=groups.value.find(g=>g.source.version_id===p.design)
-  if(!g)continue
-  // 跟随主印花替换，单独指定的副图保持不变。
-  const next=sourceFaces(g.preview)
-  partChoices.value[p.key]=item.value.parts.map(c=>{
-   const linked=faces.some(f=>f.version_id===c.version_id&&f.source_side===c.source_side)
-   return linked?{...c,version_id:next.find(f=>f.source_side===c.source_side)!.version_id}:{...c}
-  })
+  const next=g&&matchingChoices(item.value.parts,group.value.preview,g.preview,prints.value)
+  if(!next){skipped++;continue}
+  partChoices.value[p.key]=next
  }
- notice.value='已同步到同模板的 '+others.value.length+' 组印花'
+ notice.value='已同步到同模板的 '+(others.value.length-skipped)+' 组印花'+(skipped?'，另 '+skipped+' 组缺少唯一对应的已审核关联图，已跳过。':'')
 }
 const currentFaces=computed(()=>({
  front:group.value?.source.face_mode==='front'?group.value.source:undefined,
@@ -236,6 +233,57 @@ function replace(side:Side,id?:string){
  if(id&&other)link(side==='front'?id:other,side==='back'?id:other)
  else focus.value=(id||other)+':'+template
 }
+// 每一款的每个关联组只自动询问一次，多店套图共用选择，缺失部位由模板逐个核对。
+const allDesigns=ref<Design[]>([])
+const answered=ref(new Set<string>())
+const pendingLinks=ref<{key:string;source:Design;items:Design[];blocked:Record<string,string>}>()
+watch(styleID,()=>{answered.value=new Set();pendingLinks.value=undefined})
+function askLinks(pair:Pair,manual=false){
+ const source=byId.value.get(pair.design)
+ const template=templates.value.find(t=>t.template_version_id===pair.template)
+ if(!source||!template||pair.back||!linkGroup(source)||pendingLinks.value)return
+ const items=linkedPrints(allDesigns.value,[source])
+ if(!items.length)return
+ const blocked:Record<string,string>={}
+ const occupied=new Set((pair.parts??initialParts(template,source)).map(c=>c.part))
+ for(const d of items){
+  const part=initialParts(template,d)[0]
+  if(!byId.value.has(d.version_id))blocked[d.version_id]='待审核或未发号'
+  else if(!part)blocked[d.version_id]='模板未配置此部位'
+  else if(occupied.has(part.part))blocked[d.version_id]='该部位已选图'
+  else occupied.add(part.part)
+ }
+ const token=linkGroup(source)+':'+pair.template
+ if(!manual&&answered.value.has(token))return
+ answered.value.add(token)
+ pendingLinks.value={key:pair.key,source,items,blocked}
+}
+function useLinks(ids:string[]){
+ const pending=pendingLinks.value
+ pendingLinks.value=undefined
+ if(!pending||!ids.length)return
+ const pair=pairs.value.find(p=>p.key===pending.key)
+ const template=templates.value.find(t=>t.template_version_id===pair?.template)
+ if(!pair||!template)return
+ const choices=[...(pair.parts??initialParts(template,pending.source))]
+ for(const id of ids){
+  const d=byId.value.get(id)
+  if(!d||pending.blocked[id]||linkGroup(d)!==linkGroup(pending.source))continue
+  const choice=initialParts(template,d)[0]
+  if(choice&&!choices.some(c=>c.part===choice.part))choices.push(choice)
+ }
+ partChoices.value[pair.key]=choices
+ focus.value=pair.key
+}
+watch([()=>pairs.value.map(p=>p.key).join('|'),busy,pendingLinks],()=>{
+ if(busy.value||pendingLinks.value||!art.value.length)return
+ // 全选时不连续弹窗，每个组合仍可手动查看关联。
+ if(art.value.length===prints.value.length&&art.value.length>1)return
+ for(const pair of pairs.value){
+   askLinks(pair)
+   if(pendingLinks.value)break
+ }
+},{flush:'post'})
 const selectedTemplate=computed(()=>templates.value.find(t=>t.template_version_id===item.value?.template))
 const colorLabels=computed(()=>new Map(shades.value))
 watch([()=>group.value?.source.version_id,()=>item.value?.template],()=>{picking.value=undefined})
@@ -301,9 +349,10 @@ async function load(){
  const r=await window.pod.catalog('listStyles',{})
  if(!r.ok||!Array.isArray(r.value))throw Error('无法读取基础商品')
  products.value=r.value as Style[]
- const a=await window.pod.source<Design[]>('designs',{state:'approved'})
+ const a=await window.pod.source<Design[]>('designs',{})
  if(!a.ok)throw Error('无法读取印花')
-  const approved=a.value.filter(p=>p.state==='approved'&&p.print_code&&p.review_decision==='approve')
+  allDesigns.value=a.value
+  const approved=a.value.filter(p=>p.state==='approved'&&/^\d+$/.test(p.print_code||'')&&p.review_decision==='approve')
   prints.value=approved.filter(composableDesign)
  for(const [key,choices] of Object.entries(partChoices.value)){
   if(choices.some(c=>!byId.value.has(c.version_id)))delete partChoices.value[key]
@@ -409,7 +458,7 @@ async function submit(){
    <AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/>
    <span class="print-meta">
     <input type="checkbox" :value="p.version_id" v-model="art">
-    <b>{{p.print_code}}</b><em>{{sideNames[p.face_mode]}}</em>
+    <b>{{p.print_code}}</b><em>{{designParts(p)}}</em>
    </span>
    <small class="print-name">{{printName(p)}}</small>
   </label>
@@ -419,7 +468,7 @@ async function submit(){
   <div class="tiles print-tiles">
    <button v-for="p in choices" :key="p.version_id" type="button" @click="replace(p.face_mode==='front'?'front':'back',p.version_id)">
     <AssetPreview :id="p.faces[0].art_asset_id" alt="印花"/>
-    <span class="print-meta"><b>{{p.print_code}}</b><em>{{sideNames[p.face_mode]}}</em></span>
+    <span class="print-meta"><b>{{p.print_code}}</b><em>{{designParts(p)}}</em></span>
     <small class="print-name">{{printName(p)}}</small>
    </button>
   </div>
@@ -456,11 +505,13 @@ async function submit(){
   <small v-if="conflicts.get(p.key)" class="limit-note" style="grid-column:2">{{conflicts.get(p.key)}}</small>
  </div></div>
  </section>
+ <button v-if="item&&!item.back&&group&&linkedPrints(allDesigns,[group.source]).length" @click="askLinks(item,true)">查看关联印花 · {{linkedPrints(allDesigns,[group.source]).length}}</button>
  <PrintPartPicker v-if="item?.parts&&selectedTemplate&&group" :key="item.key" :choices="item.parts" :template="selectedTemplate" :design="group.preview" :prints="prints" :other-count="others.length" @change="partChoices[item.key]=$event" @apply="applyParts"/>
  </div>
  <PrintStudio v-if="item&&selectedDesign&&selectedTemplate" :key="item.key" :edit="item" :design="selectedDesign" :template="selectedTemplate" :colors="storeMode?[...new Set(chosen.filter(p=>p.template===item?.template).flatMap(p=>p.colors))]:colors" :labels="colorLabels"/>
  <div v-else class="empty-preview"><Image :size="38"/>{{!product?'请选择基础商品':!art.length?'请选择印花':'请选择模板套系'}}</div>
  </div>
+ <RelatedPrintDialog v-if="pendingLinks" mode="compose" :items="pendingLinks.items" :current="[pendingLinks.source]" :blocked="pendingLinks.blocked" @confirm="useLinks" @cancel="pendingLinks=undefined"/>
  <div class="composition-actions">
   <span>{{groups.length}} 组印花 · {{storeMode?chosen.length+' 家店':sets.length+' 套模板'}} <b>已选 {{draftCount}} 份</b></span>
   <small v-if="included.length>100" class="blocked">单批最多 100 份</small>

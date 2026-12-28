@@ -239,7 +239,7 @@ func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
 	err := q.db.QueryRow(ctx, `SELECT
  coalesce((SELECT max((b.selection->>'previous')::int+1) FROM app.batches b
  WHERE b.org_id=$1 AND b.request_key LIKE 'revision:'||p.id::text||':%'),1),
- p.state='draft' AND p.frozen_at IS NULL AND pc.retired_at IS NULL AND dv.state='approved' AND r.decision='approve' AND d.origin IN ('uploaded','generated'),
+ p.state='draft' AND p.frozen_at IS NULL AND pc.retired_at IS NULL AND dv.state='approved' AND r.decision='approve' AND d.origin IN ('uploaded','generated','extracted'),
 			EXISTS(SELECT 1 FROM app.product_skus ps WHERE ps.org_id=$1 AND ps.product_id=p.id)
  AND NOT EXISTS(SELECT 1 FROM app.product_images i LEFT JOIN app.assets a ON a.org_id=i.org_id AND a.id=coalesce((rev.selection->'images'->(i.sort_no::int)->>'asset_id')::uuid,i.asset_id)
 			 WHERE i.org_id=$1 AND i.product_id=p.id AND (i.kind NOT IN ('main','sku','detail') OR a.id IS NULL OR a.state<>'ready' OR a.kind<>i.kind OR a.size_bytes>=2000000 OR

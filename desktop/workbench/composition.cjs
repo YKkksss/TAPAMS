@@ -6,7 +6,7 @@ const path=require('node:path')
 const {createFiles}=require('./files.cjs')
 const {uuid}=require('./executor.cjs')
 
-const {bindParts,partKey,draftParts,productionParts,sourceFaces,namedTemplate,initialParts,needsPartCode}=require('./print-parts.mjs')
+const {bindParts,partKey,draftParts,productionParts,sourceFaces,namedTemplate,needsPartPicker,initialParts,needsPartCode}=require('./print-parts.mjs')
 const {clamp,layout,partLayers,plan,shopPlan,pairDesign,productionPair,draftPair,draftPictures,defaultChartAsset,newPictureOrder,ordered,insertAssets}=require('./composition-layout.mjs')
 const IMAGE_LIMIT=2_000_000
 const RETRY_TARGET=1_900_000
@@ -437,10 +437,10 @@ function createComposition(options,jobs,publish){
   const templates=await api('/styles/'+style.style_id+'/templates')
   const slot=templates.find(t=>t.template_version_id===draft.template_version_id)?.slots.find(s=>s.id===old.slot_id)
   const designs=await api('/designs?state=approved')
-  const design=designs.find(d=>d.version_id===draft.version_id&&d.print_code===draft.print_code&&['uploaded','generated'].includes(d.origin))
+  const design=designs.find(d=>d.version_id===draft.version_id&&d.print_code===draft.print_code&&['uploaded','generated','extracted'].includes(d.origin))
   if(!design||!slot||slot.processing==='original'||style.attributes?.product_materials?.some(m=>m.asset_id===slot.base_asset_id&&(m.kind==='size'||m.processing==='original')))throw Error('invalid')
   const template=templates.find(t=>t.template_version_id===draft.template_version_id)
-  const parts=productionParts(design)??(namedTemplate(template)?initialParts(template,design).map(p=>({
+  const parts=productionParts(design)??(namedTemplate(template)?initialParts(template,design,true).map(p=>({
    ...p,...sourceFaces(design).find(f=>f.source_side===p.source_side)
   })):undefined)
   const transforms=parts?partLayers(slot,parts,{...adjust,original:false},[],old.color_code):
@@ -565,7 +565,7 @@ function createComposition(options,jobs,publish){
  let design=designs.find(d=>d.version_id===pair.design)
  let template=templates.find(t=>t.template_version_id===pair.template)
  if(!design||!template)throw Error('invalid')
- if(design.origin&&!['uploaded','generated'].includes(design.origin))throw Error('denied')
+ if(design.origin&&!['uploaded','generated','extracted'].includes(design.origin))throw Error('denied')
  if(pair.back){
   if(input.op==='create'&&input.confirmPair!==true)throw Error('invalid')
   try{design=pairDesign(design,designs.find(d=>d.version_id===pair.back))}
@@ -579,7 +579,7 @@ function createComposition(options,jobs,publish){
  let bindings
  const frozen=productionParts(design)
  if(frozen&&pair.parts!==undefined)return {error:'parts'}
- if(!frozen&&(!productionPair(design)||design.pendingPair)&&(pair.parts!==undefined||namedTemplate(template))){
+ if(!frozen&&(!productionPair(design)||design.pendingPair)&&(pair.parts!==undefined||needsPartPicker(template,design))){
   try{
    const choices=pair.parts??initialParts(template,design)
    design=bindParts(template,design,choices,designs)

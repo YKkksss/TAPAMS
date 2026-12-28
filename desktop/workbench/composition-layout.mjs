@@ -42,7 +42,7 @@ export function draftPair(draft){
 }
 export function pairDesign(front,back){
  const valid=(d,side)=>d?.face_mode===side&&d.state==='approved'&&d.review_decision==='approve'&&
-  ['uploaded','generated'].includes(d.origin)&&/^\d+$/.test(d.print_code)&&d.faces.length===1&&d.faces[0].side===side
+  ['uploaded','generated','extracted'].includes(d.origin)&&/^\d+$/.test(d.print_code)&&d.faces.length===1&&d.faces[0].side===side
  if(!valid(front,'front')||!valid(back,'back')||front.version_id===back.version_id)throw Error('approval')
  // 仅供本机排版，实际版本和编号在用户确认时由服务端返回。
  return {...front,face_mode:'pair',version_id:front.version_id+'+'+back.version_id,print_code:undefined,

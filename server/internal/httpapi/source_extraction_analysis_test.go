@@ -16,7 +16,7 @@ import (
 	"tapams/server/internal/db"
 )
 
-func TestValidateExtractionAnalysisOnlyRequiresLayoutAndSurface(t *testing.T) {
+func TestValidateExtractionPanelLayout(t *testing.T) {
 	value := extractionAnalysis{Layout: "front_back", Panels: []analysisPanel{
 		{Surface: "front", Confidence: 0.9},
 		{Surface: "back", Confidence: 0.9},
@@ -73,7 +73,7 @@ func TestCropPanelReturnsOnlyRequestedRegion(t *testing.T) {
 	if err := png.Encode(&encoded, input); err != nil {
 		t.Fatal(err)
 	}
-	output, err := cropPanel(encoded.Bytes(), 1, 2)
+	output, err := cropPrint(input, []int{500, 0, 1000, 1000})
 	if err != nil {
 		t.Fatal(err)
 	}

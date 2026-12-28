@@ -118,7 +118,20 @@ func registerCreative(r *gin.Engine, service *identity.Service) {
 						}
 					}
 				default:
-					if err := q.CreativeControl(ctx, org, id, op == "retry"); err != nil {
+					var step uuid.UUID
+					if op == "retry" && c.Request.ContentLength != 0 {
+						var body struct {
+							Step *uuid.UUID `json:"step_id"`
+						}
+						if decodeAssetJSON(c, &body) != nil {
+							return creative.Invalid
+						}
+						if body.Step == nil || *body.Step == uuid.Nil {
+							return creative.Invalid
+						}
+						step = *body.Step
+					}
+					if err := q.CreativeControl(ctx, org, id, op == "retry", step); err != nil {
 						return err
 					}
 					if err := creative.Refresh(ctx, q, org, id); err != nil {

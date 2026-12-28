@@ -335,7 +335,7 @@ onUnmounted(()=>{
 <template>
   <section class="library" @keydown.esc="menu=''">
     <div class="row top">
-      <button class="primary" @click="uploadPrint"><UploadCloud/>上传印花或衣服图片</button>
+      <button class="primary" @click="uploadPrint"><UploadCloud/>上传印花</button>
       <button class="outline" :disabled="!available.length" @click="chooseAll(available)"><CheckCheck/>{{available.length>100?'选前 100 套':'全选'}}</button>
       <button v-if="canDownload" :disabled="!eligible.length" @click="chooseAll(eligible)">全选已编号</button>
       <a v-if="generating.length" href="#/inbox">AI 生成中 · {{generating.length}} 批</a>

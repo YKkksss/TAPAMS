@@ -49,6 +49,15 @@ export function pairDesign(front,back){
    ...d.faces[0],quality:{...d.faces[0].quality,paired_from_version_id:d.version_id,paired_from_print_code:d.print_code}
   }))}
 }
+// 多色店铺子稿不能把一张无颜色的通用主图当成不同颜色的选色图。
+export function shopPlan(template,design,colors,adjust,adjustments=[]){
+ const items=plan(template,design,colors,adjust,adjustments)
+ if(colors.length>1){
+  const missing=items.filter(i=>i.kind==='sku'&&i.transform.fallback&&!i.slot.color_code).map(i=>i.color)
+  if(missing.length)throw Object.assign(Error('coverage'),{missing:[...new Set(missing)].map(color=>color+' 选色图')})
+ }
+ return items
+}
 export function plan(template,design,colors,adjust,adjustments=[],preview=false){
  if(design.state!=='approved'||(!design.pendingPair&&!/^\d+$/.test(design.print_code))||!design.faces.length)throw Error('approval')
  const images=[]

@@ -46,11 +46,15 @@ try{
     const ok=value=>({ok:true,value})
     window.sends=[]
     window.pod={catalog:async()=>ok([]),shops:async()=>ok(shops),assetPreview:async()=>({ok:false}),
-      publications:async op=>ok(op==='collectBoxList'?{items:window.sends.length?[{id:'1',state:'created',verified:true,published:false,shop_id:shop.id,draft_id:draft.id}]:[]}:[]),
+      publications:async op=>{
+        if(op!=='collectBoxList')return ok([])
+        if(location.hash==='#cny'&&!window.sends.length)return ok([{id:'1',state:'failed',row_version:3,shop_id:shop.id,draft_id:draft.id}])
+        return ok(window.sends.map(({target:t},i)=>({id:String(i+1),row_version:5,state:window.stopAt===i+1?'uncertain':'created',verified:window.stopAt!==i+1,published:false,detail_id:String(i+1),shop_id:t.shop_id,draft_id:t.draft_id})))
+      },
       source:async(_,v)=>{
         if(v.op==='list')return ok([draft,{...draft,id:'second-draft',print_code:'2',title_th:draft.title_th+' สอง',skus:[{...draft.skus[0],sku:'DS+BK+100+@2'}]}])
         if(v.op==='preflight')return ok(v.targets.map(t=>({...t,collect_only:!window.legacy,reasons:[],digest:'a'.repeat(64)})))
-        if(v.op==='collectOne'){window.sends.push(v);if(window.sends.length===window.stopAt)return ok({state:'uncertain',message:'等待核实'});return ok({message:'采集箱已创建并核验',verified:true,state:'created',detail_id:'1',published:false})}
+        if(v.op==='collectOne'){window.sends.push(v);if(location.hash==='#cny'&&window.sends.length===1)throw Error('模拟超时');if(window.sends.length===window.stopAt)return ok({state:'uncertain',message:'等待核实'});return ok({message:'采集箱已创建并核验',verified:true,state:'created',detail_id:'1',published:false})}
         return ok([])
       }}
     createApp(Page,{profile:{username:'test',permissions:['authorizeSubmission','confirmSources'],runtime:{}}}).mount('#app')

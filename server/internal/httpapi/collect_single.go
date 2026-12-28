@@ -488,6 +488,31 @@ func loadSinglePlan(ctx context.Context, sc *identity.Scope, assessment db.Draft
 	return plan, nil
 }
 
+// 逐张转存，避免短时间连续写入。结果未知时留存已取得的图片编号，不重发。
+func transferPictures(ctx context.Context, sources map[uuid.UUID]string, interval time.Duration, upload func(context.Context, string) (m.PictureReceipt, error)) (map[uuid.UUID]m.PictureReceipt, map[uuid.UUID]string, error) {
+	pictures := make(map[uuid.UUID]m.PictureReceipt)
+	ids := make(map[uuid.UUID]string)
+	for id, link := range sources {
+		if len(ids) > 0 {
+			select {
+			case <-ctx.Done():
+				return pictures, ids, ctx.Err()
+			case <-time.After(interval):
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return pictures, ids, err
+		}
+		picture, err := upload(ctx, link)
+		if err != nil {
+			return pictures, ids, err
+		}
+		pictures[id] = picture
+		ids[id] = strconv.FormatInt(picture.ID, 10)
+	}
+	return pictures, ids, nil
+}
+
 func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsService *assets.Service, cache tkCache) {
 	r.POST("/api/v1/publication-drafts/collect-one", func(c *gin.Context) {
 		var input struct {
@@ -592,20 +617,15 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 			writeCollectBoxError(c, err)
 			return
 		}
-		ids := map[uuid.UUID]string{}
-		pictures := map[uuid.UUID]m.PictureReceipt{}
+		pictures, ids, err := transferPictures(ctx, sources, 1100*time.Millisecond, client.UploadProductPicture)
 		var detailID int64
-		state, message := "uncertain", "图片转存结果待核实"
-		verified := false
-		for id, link := range sources {
-			var picture m.PictureReceipt
-			picture, err = client.UploadProductPicture(ctx, link)
-			if err != nil {
-				break
+		state, message := "uncertain", "图片转存已确认 "+strconv.Itoa(len(ids))+"/"+strconv.Itoa(len(sources))+" 张，未发起商品创建，请先核实图片空间"
+		if err != nil {
+			if detail := m.UnavailableDetail(err); detail != "" {
+				message += " · " + detail
 			}
-			pictures[id] = picture
-			ids[id] = strconv.FormatInt(picture.ID, 10)
 		}
+		verified := false
 		if err == nil {
 			message = "图片已转存，授权或规则需复核，未发起商品创建"
 			err = auth(func(sc *identity.Scope) error {

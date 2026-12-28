@@ -3,7 +3,7 @@ import {record,validShop,saleLookupKey,previousSales,type DraftSKU} from './cata
 import {compositionIssue,previewListing,titleCandidates,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
 import {productionPair,draftPictures} from '../workbench/composition-layout.mjs'
-import {computed,nextTick,onMounted,provide,ref,watch} from 'vue'
+import {computed,nextTick,onMounted,onUnmounted,provide,ref,watch} from 'vue'
 import {Layers,Download,RefreshCw,Image,RotateCcw,Search,Store,CheckSquare,Trash2,Ellipsis,Eye,Pencil,SlidersHorizontal,X} from '@lucide/vue'
 import DraftPreview from './catalog/DraftPreview.vue'
 import {draftEvents,overview,priceRange as range} from './catalog/draftOverview'
@@ -223,7 +223,7 @@ async function load(){
    const publicationReply=await window.pod.publications('list',{})
    if(publicationReply.ok&&Array.isArray(publicationReply.value))publicationRows.value=publicationReply.value as Publication[]
    const collectBoxReply=await window.pod.publications('collectBoxList',{})
-   if(collectBoxReply.ok){const value=collectBoxReply.value as {items?:CollectBoxItem[]};collectBoxItems.value=Array.isArray(value.items)?value.items:[]}
+   if(collectBoxReply.ok)collectBoxItems.value=collectRows(collectBoxReply.value)
    historyMissing.value=!publicationReply.ok||!collectBoxReply.ok
   return
  }
@@ -367,6 +367,38 @@ const readyToCollect=computed(()=>targets.value.length>0&&targets.value.length==
   const r=assessments.value[t.key]
   return t.shop&&validShop(t.shop)&&!t.issues.length&&r?.collect_only===true&&r.digest&&!r.reasons.length
  }))
+type RecordedBox=CollectBoxItem&{verified?:boolean}
+function collectRows(value:unknown):RecordedBox[]{
+ const rows=Array.isArray(value)?value:record(value).items
+ return Array.isArray(rows)?rows:[]
+}
+let closed=false
+onUnmounted(()=>{closed=true})
+// 网关可能比图片转存先超时。只读本次稿件和店铺的新增回执，禁止重发创建请求。
+async function collectWithReceipt(target:ReturnType<typeof targetPayload>){
+ const known=new Map(collectBoxItems.value.map(r=>[r.id,r]))
+ const deadline=Date.now()+205000
+ try{
+  return await api<{state:string;message:string;detail_id?:string;verified:boolean;published:boolean}>('collectOne',{target,confirm:true})
+ }catch(error){
+  while(!closed&&Date.now()<deadline){
+   const reply=await window.pod.publications('collectBoxList',{draft_id:target.draft_id})
+   if(!reply.ok)throw error
+   const matches=collectRows(reply.value).filter(row=>{
+    if(row.draft_id!==target.draft_id||row.shop_id!==target.shop_id)return false
+    const prior=known.get(row.id)
+    // 已核实失败的任务重试时复用原记录，只有递增版本才属于新一次请求。
+    return !prior||(prior.state==='failed'&&prior.row_version!==undefined&&row.row_version!==undefined&&row.row_version>prior.row_version)
+   })
+   if(matches.length!==1)throw error
+   const row=matches[0]
+   if(row.state!=='submitting')return {...row,message:row.last_error}
+   notice.value='正在核对原采集箱任务的图片和创建回执，请勿重复提交'
+   await new Promise(resolve=>setTimeout(resolve,3000))
+  }
+  throw error
+ }
+}
 async function collectSelected(){
  if(!readyToCollect.value)return
  const batch=targets.value.map(t=>({label:t.draft.print_code+' · '+t.shop?.name+' · '+t.thb,target:targetPayload(t,assessments.value[t.key].digest)}))
@@ -377,7 +409,8 @@ async function collectSelected(){
  try{
   for(const {target,label} of batch){
    notice.value='正在创建并回读 '+(done+1)+' / '+batch.length+' · '+label
-   const r=await api<{state:string;message:string;detail_id?:string;verified:boolean;published:boolean}>('collectOne',{target,confirm:true})
+   if(closed)return
+   const r=await collectWithReceipt(target)
    if(r.state!=='created'||!r.verified||!r.detail_id||r.published!==false){
     error.value=label+' · '+(r.message||'回执不完整')+(r.detail_id?' · 详情编号 '+r.detail_id:'')
     break
@@ -392,7 +425,7 @@ async function collectSelected(){
   submitting.value=false
   notice.value='采集箱已创建并核验 '+done+' / '+batch.length+(done===batch.length?'，未上架':'，已停止，另有 '+(batch.length-done-1)+' 条未发送')
   const reply=await window.pod.publications('collectBoxList',{}).catch(()=>undefined)
-  if(reply?.ok)collectBoxItems.value=(reply.value as {items?:CollectBoxItem[]}).items||[]
+  if(reply?.ok)collectBoxItems.value=collectRows(reply.value)
   else error.value+=' 创建记录刷新失败，请先核实结果。'
  }
 }

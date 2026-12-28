@@ -5,7 +5,7 @@ import {compositionIssue,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
 import {computed,onMounted,ref,watch} from 'vue'
 import {Layers,RefreshCw,Image,Link2,Unlink,Plus,X} from '@lucide/vue'
-import {pairDesign} from '../workbench/composition-layout.mjs'
+import {pairDesign,shopPlan} from '../workbench/composition-layout.mjs'
 import AssetPreview from './AssetPreview.vue'
 import PrintStudio from './catalog/PrintStudio.vue'
 import type {Design,Profile} from './model'
@@ -115,6 +115,17 @@ const composeWarning=computed(()=>{
  for(const p of chosen.value){
   const problem=storeProblem(p)||compositionIssue(availableVariants.value.filter(v=>p.colors.includes(v.color_code)&&p.sizes.includes(v.size_code)),pairs.value.filter(t=>t.template===p.template),p.price,{})
   if(problem)return p.name+' · '+problem
+  const template=templates.value.find(t=>t.template_version_id===p.template)
+  if(!template)continue
+  for(const pair of pairs.value.filter(t=>t.template===p.template)){
+   const design=groups.value.find(g=>g.source.version_id===pair.design)?.preview
+   if(!design)continue
+   try{shopPlan(template,design,p.colors,pair.adjust,pair.adjustments)}
+   catch(error){
+    const missing=error instanceof Error&&'missing' in error&&Array.isArray(error.missing)?error.missing.join('、'):'对应面别的可印区域'
+    return p.name+' · '+pair.label+' · '+template.name+' 缺少'+missing+'，请更换印花或模板。'
+   }
+  }
  }
  return ''
 })

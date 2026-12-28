@@ -5,7 +5,7 @@ const path=require('node:path')
 const {createFiles}=require('./files.cjs')
 const {uuid}=require('./executor.cjs')
 
-const {clamp,layout,plan,pairDesign,productionPair,draftPair,draftPictures,defaultChartAsset}=require('./composition-layout.mjs')
+const {clamp,layout,plan,shopPlan,pairDesign,productionPair,draftPair,draftPictures,defaultChartAsset}=require('./composition-layout.mjs')
 const IMAGE_LIMIT=2_000_000
 const RETRY_TARGET=1_900_000
 const MAX_QUALITY=94
@@ -484,7 +484,7 @@ function createComposition(options,jobs,publish){
    return {...slot,processing:material?.kind==='size'?'original':material?.processing||slot.processing||(slot.kind==='detail'?'original':'print'),side:material?.side||slot.side}
  })}
  let items
-   try{items=plan(template,design,scoped?pair.colors:colors,pair.adjust||adjust,pair.adjustments||input.adjustments||[])}catch(error){return {error:'coverage',missing:Array.isArray(error?.missing)?error.missing:[]}}
+   try{items=(scoped?shopPlan:plan)(template,design,scoped?pair.colors:colors,pair.adjust||adjust,pair.adjustments||input.adjustments||[])}catch(error){return {error:'coverage',missing:Array.isArray(error?.missing)?error.missing:[]}}
  if(input.op==='preview'){
  const item=items.find(i=>i.color===input.color&&(i.face.side===input.side||i.back?.side===input.side))||items[0]
  const data=await renderItem(item,signal)

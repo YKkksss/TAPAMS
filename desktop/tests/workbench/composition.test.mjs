@@ -7,7 +7,7 @@ import os from 'node:os'
 import sharp from 'sharp'
 import xlsx from 'xlsx'
 import {plan,render,createComposition,exportDraft} from '../../workbench/composition.cjs'
-import {defaultChartAsset} from '../../workbench/composition-layout.mjs'
+import {defaultChartAsset,shopPlan} from '../../workbench/composition-layout.mjs'
 import {createSourcing} from '../../workbench/sourcing.cjs'
 
 test('唯一尺码图随稿带入，尊重明确选择和取消，不猜测多张候选',()=>{
@@ -78,6 +78,16 @@ test('无颜色通用模板区域可覆盖未配置 SKU 图的颜色',()=>{
  const items=plan({...templates[0],slots:[genericMain]},designs[0],['apricot'],adjust)
  assert.equal(items.some(item=>item.kind==='sku'&&item.color==='apricot'),true)
  assert.equal(items.find(item=>item.kind==='sku'&&item.color==='apricot')?.transform.fallback,true)
+})
+
+test('店铺子稿禁止用同一通用主图代替多色选色图，保留逐色复用和手动模式',()=>{
+ const generic={...slot,kind:'main',color_code:undefined,slot_key:'main-1'}
+ const template={...templates[0],slots:[generic]}
+ const colors=['black','apricot']
+ assert.equal(plan(template,designs[0],colors,adjust).filter(i=>i.kind==='sku').length,2)
+ assert.throws(()=>shopPlan(template,designs[0],colors,adjust),{message:'coverage',missing:['black 选色图','apricot 选色图']})
+ const slots=colors.map(color_code=>({...generic,color_code}))
+ assert.equal(shopPlan({...template,slots},designs[0],colors,adjust).filter(i=>i.kind==='sku').length,2)
 })
 
 test('模板默认逐区值不覆盖整体微调，手动逐区值仍然生效',()=>{

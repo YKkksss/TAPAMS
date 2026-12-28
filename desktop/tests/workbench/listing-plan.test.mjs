@@ -108,6 +108,11 @@ test('单店草稿预览保留 0 库存、消除跨店数据、转义图文与�
  assert.equal(i.version,1)
  assert.equal(i.shopIds[0],1)
  assert.equal(previewListing(d,{...shop,enabled:false},{},[]),undefined)
+ const reused=['BK','WH'].map(color_code=>({...images[1],slot_id:'same',asset_id:randomUUID(),color_code,transform:{fallback:true}}))
+ const warnings=[]
+ previewListing({...d,images:[images[0],...reused,images[2],images[3]]},shop,{},warnings)
+ assert.ok(warnings.some(w=>w.includes('备用选色图')))
+ assert.ok(!issues.some(w=>w.includes('备用选色图')))
  assert.doesNotMatch(source('../../renderer/CompositionPage.vue'),/publications\('(collectBox|matrix)'/)
 })
 test('同面多区域独立微调，长详情不强制方形',async()=>{

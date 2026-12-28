@@ -126,6 +126,9 @@ func (c Client) UploadProductPicture(ctx context.Context, source string) (Pictur
 		return PictureReceipt{}, errMediaDenied
 	}
 	if err := c.doSignedJSON(ctx, "/open/v1/product/picture/picture_space/upload_picture_link", PictureRequest{URL: source, Scene: "product"}, &result); err != nil {
+		if detail := UnavailableDetail(err); detail != "" {
+			return PictureReceipt{}, errors.Join(errMediaUnknown, err)
+		}
 		return PictureReceipt{}, errMediaUnknown
 	}
 	p := result.Data

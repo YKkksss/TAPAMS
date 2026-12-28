@@ -70,7 +70,7 @@ type PreviewDraft={
  picture_layout?:{main:string[];detail:string[]}
  sku_covers?:Record<string,string>;chart_cover?:string;title_th:string;description_th:string;cover?:string;weight_g?:number;size_chart?:{asset_id?:string;rows:unknown[]}
  base:{style_code?:string;style:{attributes?:Data;logistics?:Data;weight_g:number;price:number;currency:string}}
- images:{kind:string;asset_id:string;color_code:string;transform:{fallback?:boolean;size_chart?:boolean}}[]
+ images:{kind:string;asset_id:string;slot_id?:string;color_code:string;transform:{fallback?:boolean;size_chart?:boolean}}[]
  product_detail?:{asset_ids:string[]};skus:DraftSKU[];overrides?:Record<string,{originPrice?:string;price?:string;stock?:number}>
 }
 export function verifyCertificate(file:Data,org:string,shop:string,cid:string,now=Date.now()){
@@ -124,6 +124,19 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
  const style=d.base.style,log=style.logistics||{}
  const shopKey=shop.external_shop_id,shopId=Number.isSafeInteger(Number(shopKey))?Number(shopKey):shopKey
  if(!validShop(shop))return
+ // 旧稿可能为同一图位生成多个资产编号，按实际选用的图位检查跨色复用。
+ const reused=new Map<string,string>()
+ for(const image of d.images){
+  if(image.kind!=='sku'||!image.slot_id||!image.transform.fallback)continue
+  const selected=d.sku_covers?.[image.color_code]
+  if(selected&&selected!==image.asset_id)continue
+  const prior=reused.get(image.slot_id)
+  if(prior&&prior!==image.color_code){
+   issues.push('多个颜色复用了同一张备用选色图，请补齐对应颜色的图位后重新贴图')
+   break
+  }
+  reused.set(image.slot_id,image.color_code)
+ }
  let attrs:Data
  try{attrs=shopListingAttributes(style.attributes||{},shopKey,d.base.style_code||'',d.skus)}
  catch(e){issues.push(e instanceof Error?e.message:'请核对本店销售规格');return}

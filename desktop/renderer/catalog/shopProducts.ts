@@ -77,7 +77,8 @@ export async function shopCatalog(style:string,document?:ShopCatalog){
   return r.value
 }
 export function variantProblem(p:ShopProduct,variants:{color_code:string;size_code:string}[],templates:{template_version_id:string}[]){
-  if(!templates.some(t=>t.template_version_id===p.template))return '图片模板已变更，请重新选择'
+  if(!p.template)return '请选择图片模板'
+  if(!templates.some(t=>t.template_version_id===p.template))return '原图片模板不可用，请在「图片与销售规格」中更换'
   const rows=variants.filter(v=>p.colors.includes(v.color_code)&&p.sizes.includes(v.size_code))
   if(!rows.length||new Set(rows.map(r=>r.color_code)).size!==p.colors.length||new Set(rows.map(r=>r.size_code)).size!==p.sizes.length)return '所选颜色或尺码已不可用'
   return ''

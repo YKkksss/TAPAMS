@@ -196,7 +196,9 @@ func TestPublicationDraft(t *testing.T) {
 	a := ShopProduct{Shop: "11", Warehouse: "111", Brand: "0", Name: "示例", Template: id, CID: "123", Description: "ข้อมูล", Colors: []string{"black"}, Sizes: []string{"100"}, Price: "18", Cost: "12", Weight: 300, Length: 30, Width: 20, Height: 1}
 	b := a
 	b.Shop, b.Warehouse = "12", "112"
-	catalog, e := q.AppendShopCatalog(ctx, id, id, id, ShopCatalog{Shops: []ShopProduct{a, b}, Templates: []ShopProduct{}})
+	plan := a
+	plan.Shop, plan.Brand, plan.Warehouse = uuid.NewString(), "", ""
+	catalog, e := q.AppendShopCatalog(ctx, id, id, id, ShopCatalog{Shops: []ShopProduct{a, b}, Templates: []ShopProduct{plan}})
 	if e != nil {
 		t.Fatal("保存刊登配置", e)
 	}
@@ -244,5 +246,88 @@ func TestPublicationDraft(t *testing.T) {
 	d.ID, d.Images[0].Transform = uuid.New(), d.Images[1].Transform
 	if err = q.SaveDraft(ctx, id, id, d); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("双面稿缺少实贴图应拦截", err)
+	}
+
+	// 原位更新、换底图、移除图位都不能改动已出稿内容，旧客户端的并发保存也不能覆盖新值。
+	before, err := q.DraftPage(ctx, id, shared.ID, 1, 1, 0)
+	if err != nil || len(before) != 1 {
+		t.Fatal("读取既有发布稿", err)
+	}
+	replacement, _ := json.Marshal([]map[string]interface{}{
+		{"slot_key": "a", "kind": "main", "sort_no": 0, "base_asset_id": foreign, "regions": []string{}},
+		{"slot_key": "b", "kind": "detail", "sort_no": 1, "base_asset_id": id, "regions": []string{}},
+	})
+	set, err := q.CatalogOverwriteTemplate(ctx, org, org, "test", "新名称", 1, 1, replacement)
+	if err != nil || set.RowVersion != 2 || set.Name != "新名称" {
+		t.Fatal("原位更新套图", err, set)
+	}
+	slots, err := q.CatalogListTemplateSlots(ctx, org, org)
+	if err != nil || len(slots) != 2 || slots[0].SlotKey != "a" || slots[0].ID == org || slots[0].BaseAssetID.Bytes != foreign {
+		t.Fatal("换底图不能覆盖旧稿引用", err, slots)
+	}
+	if _, err = q.CatalogOverwriteTemplate(ctx, org, org, "test", "过期", 1, 1, replacement); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("并发写入应被拒绝", err)
+	}
+	original, _ := json.Marshal([]map[string]interface{}{
+		{"slot_key": "a", "kind": "sku", "sort_no": 0, "base_asset_id": id, "regions": []string{}},
+	})
+	if _, err = q.CatalogOverwriteTemplate(ctx, org, org, "test", "再更新", 2, 1, original); err != nil {
+		t.Fatal("再次保存", err)
+	}
+	slots, err = q.CatalogListTemplateSlots(ctx, org, org)
+	if err != nil || len(slots) != 1 || slots[0].ID != org {
+		t.Fatal("移除图位后只应展示当前内容", err)
+	}
+	versions, err := q.CatalogListTemplateVersions(ctx, org, org)
+	if err != nil || len(versions) != 1 || versions[0].ID != org {
+		t.Fatal("保存不应产生新模板版本", err)
+	}
+	after, err := q.DraftPage(ctx, id, shared.ID, 1, 1, 0)
+	if err != nil || len(after) != 1 || string(after[0]) != string(before[0]) {
+		t.Fatal("原发布稿不应变化", err)
+	}
+	// 模拟旧数据，验证两家店铺和公共模板一起自动归到原套图，且无需重新保存配置。
+	currentID := uuid.New()
+	if _, err = q.CatalogCreateTemplateVersion(ctx, AppTemplateVersion{ID: pgtype.UUID{Bytes: currentID, Valid: true}, OrgID: org, SetID: org, VersionNo: 2, LayoutSchema: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, revision := range []int{0, catalog.Revision} {
+		doc, err := q.ShopCatalog(ctx, id, id, revision)
+		if err != nil || doc.Revision != catalog.Revision || len(doc.Shops) != 2 || doc.Shops[0].Template != currentID || doc.Shops[1].Template != currentID || doc.Shops[1].Warehouse != b.Warehouse || len(doc.Templates) != 1 || doc.Templates[0].Template != currentID {
+			t.Fatal("旧绑定应自动使用同套图当前内容", err)
+		}
+	}
+	// 一次性接入原来已冻结的旧数据，其后的保存始终使用同一条可写记录。
+	if _, err = tx.Exec(ctx, "UPDATE app.template_versions SET frozen_at=now() WHERE id=$1", currentID); err != nil {
+		t.Fatal(err)
+	}
+	for i := int64(3); i <= 4; i++ {
+		if _, err = q.CatalogOverwriteTemplate(ctx, org, org, "test", "兼容旧数据", i, 1, original); err != nil {
+			t.Fatal(err)
+		}
+	}
+	versions, err = q.CatalogListTemplateVersions(ctx, org, org)
+	if err != nil || len(versions) != 3 || !versions[1].FrozenAt.Valid || versions[2].FrozenAt.Valid {
+		t.Fatal("旧冻结记录只能接入一次", err)
+	}
+	live := uuid.UUID(versions[2].ID.Bytes)
+	fresh := shared
+	fresh.ID, fresh.Template = uuid.New(), live
+	fresh.Images = append([]DraftImage(nil), shared.Images...)
+	slots, err = q.CatalogListTemplateSlots(ctx, org, versions[2].ID)
+	if err != nil || len(slots) != 1 {
+		t.Fatal("旧套图接入后图位异常", err)
+	}
+	for i := range fresh.Images {
+		fresh.Images[i].Slot = uuid.UUID(slots[0].ID.Bytes)
+	}
+	if err = q.SaveDraft(ctx, id, id, fresh); err != nil {
+		t.Fatal("老店铺配置使用新图位生成共享稿", err)
+	}
+	if err = q.CatalogArchiveTemplateSet(ctx, org, org); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = q.CatalogOverwriteTemplate(ctx, org, org, "test", "误覆盖", 5, 1, original); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("不允许更新已删除模板", err)
 	}
 }

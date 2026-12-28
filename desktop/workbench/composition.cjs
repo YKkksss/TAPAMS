@@ -163,7 +163,7 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
 function createComposition(options,jobs,publish){
  const {api,signal,dialogs,allowed,disk}=options
  let running=false
- // 按商品归集在用的印花。保留模板版本号，不能仅凭模板名称判定为同一套。
+ // 按商品归集在用的印花。按同一套图当前的编号比对，避免同名模板被误判。
  async function templateUsage(style,version){
   const usage=new Map()
   function add(code,template,name){
@@ -184,7 +184,7 @@ function createComposition(options,jobs,publish){
    if(!Array.isArray(rows))throw Error('invalid')
    for(const row of rows){
     if(style&&row.base?.style?.style_id===style||version&&row.style_version_id===version){
-     add(row.print_code,row.template_version_id,row.base?.template_name)
+     add(row.print_code,row.current_template_id||row.template_version_id,row.base?.template_name)
     }
    }
    if(rows.length<100)break
@@ -436,11 +436,11 @@ function createComposition(options,jobs,publish){
   const style=draft.base.style
   if(!uuid.test(style.style_id))throw Error('invalid')
   const templates=await api('/styles/'+style.style_id+'/templates')
-  const slot=templates.find(t=>t.template_version_id===draft.template_version_id)?.slots.find(s=>s.id===old.slot_id)
+  const template=templates.find(t=>t.template_version_id===(draft.current_template_id||draft.template_version_id))
+  const slot=template?.slots.find(s=>s.id===old.slot_id)
   const designs=await api('/designs?state=approved')
   const design=designs.find(d=>d.version_id===draft.version_id&&d.print_code===draft.print_code&&['uploaded','generated','extracted'].includes(d.origin))
   if(!design||!slot||slot.processing==='original'||style.attributes?.product_materials?.some(m=>m.asset_id===slot.base_asset_id&&(m.kind==='size'||m.processing==='original')))throw Error('invalid')
-  const template=templates.find(t=>t.template_version_id===draft.template_version_id)
   const parts=productionParts(design)??(namedTemplate(template)?initialParts(template,design,true).map(p=>({
    ...p,...sourceFaces(design).find(f=>f.source_side===p.source_side)
   })):undefined)
@@ -567,7 +567,8 @@ function createComposition(options,jobs,publish){
  for(const pair of pairs){
  let design=designs.find(d=>d.version_id===pair.design)
  let template=templates.find(t=>t.template_version_id===pair.template)
- if(!design||!template)throw Error('invalid')
+ if(!design)throw Error('invalid')
+ if(!template)return {error:'stale'}
  if(design.origin&&!['uploaded','generated','extracted'].includes(design.origin))throw Error('denied')
  if(pair.back){
   if(input.op==='create'&&input.confirmPair!==true)throw Error('invalid')

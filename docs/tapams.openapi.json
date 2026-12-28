@@ -5309,7 +5309,7 @@
           "商品库与视觉模板"
         ],
         "summary": "查款式所属模板套系",
-        "description": "列出当前可用版本，区分主图、颜色 SKU 图和详情图。 操作身份：登录成员。",
+        "description": "每套图片模板只列出一条当前配置，区分主图、颜色 SKU 图和详情图。 操作身份：登录成员。",
         "operationId": "listTemplates",
         "x-actor": "登录成员",
         "parameters": [
@@ -5371,7 +5371,7 @@
           "商品库与视觉模板"
         ],
         "summary": "新增模板套系",
-        "description": "按正背面和颜色声明区域，slot_key 在本版内唯一。 操作身份：运营。",
+        "description": "需要不同布局时新建独立套图，slot_key 在本套图内唯一。 操作身份：运营。",
         "operationId": "createTemplate",
         "x-actor": "运营",
         "parameters": [
@@ -5447,22 +5447,13 @@
         "tags": [
           "商品库与视觉模板"
         ],
-        "summary": "查模板版本",
-        "description": "路径为套系 ID，历史记录通过 template_version_id 查看。 操作身份：登录成员。",
+        "summary": "读取图片模板",
+        "description": "按套系 ID 读取当前模板。 操作身份：登录成员。",
         "operationId": "getTemplate",
         "x-actor": "登录成员",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
-          },
-          {
-            "name": "template_version_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
           }
         ],
         "responses": {
@@ -5512,8 +5503,8 @@
         "tags": [
           "商品库与视觉模板"
         ],
-        "summary": "修订模板",
-        "description": "全量提交；创建新模板版本，不覆盖既有套图。 操作身份：运营。",
+        "summary": "保存图片模板",
+        "description": "按套系原位覆盖名称、图位、顺序和可印区，传入 row_version 可防止并发覆盖。已有发布稿成图不变。 操作身份：运营。",
         "operationId": "saveTemplate",
         "x-actor": "运营",
         "parameters": [
@@ -5650,61 +5641,6 @@
           },
           "429": {
             "$ref": "#/components/responses/Error429"
-          },
-          "503": {
-            "$ref": "#/components/responses/Error503"
-          },
-          "default": {
-            "$ref": "#/components/responses/Errordefault"
-          }
-        }
-      }
-    },
-    "/templates/{id}/freeze": {
-      "post": {
-        "tags": [
-          "商品库与视觉模板"
-        ],
-        "summary": "冻结模板当前版本",
-        "description": "幂等冻结模板套系当前版本，后续编辑必须另存新版本。 操作身份：运营。",
-        "operationId": "freezeTemplate",
-        "x-actor": "运营",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "headers": {
-              "X-Request-ID": {
-                "description": "当前请求的追踪标识",
-                "schema": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Template"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Error404"
-          },
-          "409": {
-            "$ref": "#/components/responses/Error409"
           },
           "503": {
             "$ref": "#/components/responses/Error503"
@@ -10579,7 +10515,7 @@
             "runs":{"type":"array","nullable":true,"items":{"type":"object","properties":{"text":{"type":"string"},"bold":{"type":"boolean"},"italic":{"type":"boolean"},"underline":{"type":"boolean"}}}}
           }}},
           "name":{"type":"string","maxLength":120},
-          "template":{"type":"string","format":"uuid","description":"图片模板版本"},
+          "template":{"type":"string","format":"uuid","description":"图片模板绑定编号。旧编号按同商品同套图解析到当前配置。"},
           "chart":{"type":"string","description":"尺码图素材编号，空值沿用商品库"},
           "title":{"type":"string","maxLength":255,"deprecated":true,"description":"仅兼容旧配置，新发布稿独立生成标题"},"description":{"type":"string","maxLength":10000},
           "cid":{"type":"string"},"attributes":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}}},
@@ -10833,6 +10769,7 @@
             ],
             "properties": {
               "revision": {"type": "integer", "minimum": 1},
+              "current_template_id":{"type":"string","format":"uuid","readOnly":true,"description":"原稿所属套图的当前绑定编号，用于匹配店铺。原稿的 template_version_id 与成图保持不变。"},
               "settings": {"$ref":"#/components/schemas/DraftSettings"},
               "cover": {"type": "string", "format": "uuid"},
               "picture_layout":{"$ref":"#/components/schemas/DraftPictureLayout"},
@@ -12741,9 +12678,12 @@
         "required": [
           "set_key",
           "name",
+          "layout_schema",
           "slots"
         ],
         "properties": {
+          "row_version": {"type":"integer","minimum":1,"description":"编辑时带回当前值以检测并发修改。"},
+          "layout_schema": {"type":"integer","minimum":1},
           "set_key": {
             "type": "string",
             "minLength": 1
@@ -12775,6 +12715,8 @@
           "row_version"
         ],
         "properties": {
+          "layout_schema": {"type":"integer","minimum":1},
+          "frozen": {"type":"boolean","deprecated":true,"description":"旧数据的只读标记，不影响保存。"},
           "id": {
             "type": "string",
             "minLength": 1,

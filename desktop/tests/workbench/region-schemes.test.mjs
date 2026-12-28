@@ -7,7 +7,7 @@ import {
   regionFrames,
   removeSchemeFromMaterials,
   resolveMaterialRegions,
-  syncUnfrozenTemplateSlots,
+  syncTemplateSlots,
   validateRegionScheme,
 } from '../../renderer/catalog/region-schemes.ts'
 import {presets} from '../../workbench/print-parts.mjs'
@@ -123,7 +123,7 @@ test('手动选择素材后批量绑定与解除绑定', () => {
   assert.equal(cleaned.some((item) => item.region_scheme_id === 'scheme-pose-1'), false)
 })
 
-test('未冻结模板按绑定底图同步区域，未绑定槽位保持不变', () => {
+test('图片模板按绑定底图同步区域，未绑定槽位保持不变', () => {
   const slots = [
     {
       slot_key: 'main-1',
@@ -144,7 +144,7 @@ test('未冻结模板按绑定底图同步区域，未绑定槽位保持不变',
     {side: 'front', placement: {x: 0.2, y: 0.25, width: 0.35, height: 0.38, rotation_deg: 0}},
     {side: 'back', placement: {x: 0.58, y: 0.25, width: 0.32, height: 0.38, rotation_deg: 0}},
   ]
-  const synced = syncUnfrozenTemplateSlots(slots, new Set(['a-white-1']), nextRegions)
+  const synced = syncTemplateSlots(slots, new Set(['a-white-1']), nextRegions)
   assert.equal(synced.changed, true)
   assert.equal(synced.slots[0].regions.length, 2)
   assert.equal(synced.slots[0].regions[1].side, 'back')
@@ -152,6 +152,6 @@ test('未冻结模板按绑定底图同步区域，未绑定槽位保持不变',
   assert.equal(synced.slots[1].regions[0].placement.x, 0.2)
 
   // 幂等：再次同步相同区域返回 changed=false
-  const again = syncUnfrozenTemplateSlots(synced.slots, new Set(['a-white-1']), nextRegions)
+  const again = syncTemplateSlots(synced.slots, new Set(['a-white-1']), nextRegions)
   assert.equal(again.changed, false)
 })

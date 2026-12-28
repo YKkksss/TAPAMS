@@ -5,6 +5,10 @@ package db
 
 import (
 	"context"
+	"encoding/json"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -209,11 +213,11 @@ type CatalogSlotRow struct {
 }
 
 func (q *Queries) CatalogListTemplateSlots(ctx context.Context, org, versionID pgtype.UUID) ([]CatalogSlotRow, error) {
-	rows, err := q.db.Query(ctx, `SELECT s.id,s.org_id,s.template_version_id,s.slot_key,s.kind,s.color_code,s.sort_no,s.base_asset_id,s.regions,s.created_at,s.updated_at,s.row_version,
+	rows, err := q.db.Query(ctx, `SELECT s.id,s.org_id,s.template_version_id,split_part(s.slot_key,'@',1),s.kind,s.color_code,s.sort_no,s.base_asset_id,s.regions,s.created_at,s.updated_at,s.row_version,
 		jsonb_build_object('id',a.id,'kind',a.kind,'state',a.state,'sha256',encode(a.sha256,'hex'),
 			'size_bytes',a.size_bytes,'mime_type',a.mime_type,'width_px',a.width_px,'height_px',a.height_px)
 		FROM app.template_slots s JOIN app.assets a ON a.org_id=s.org_id AND a.id=s.base_asset_id
-		WHERE s.org_id=$1 AND s.template_version_id=$2 ORDER BY s.sort_no,s.id`, org, versionID)
+		WHERE s.org_id=$1 AND s.template_version_id=$2 AND s.sort_no>=0 ORDER BY s.sort_no,s.id`, org, versionID)
 	if err != nil {
 		return nil, err
 	}
@@ -228,6 +232,80 @@ func (q *Queries) CatalogListTemplateSlots(ctx context.Context, org, versionID p
 	}
 	return result, rows.Err()
 }
+
+// CatalogOverwriteTemplate 在请求事务内先锁定套图，再整体替换图位。row_version 仅用于防止并发覆盖。
+func (q *Queries) CatalogOverwriteTemplate(ctx context.Context, org, id pgtype.UUID, key, name string, expected int64, layout int32, slots json.RawMessage) (AppTemplateSet, error) {
+	var set AppTemplateSet
+	err := q.db.QueryRow(ctx, `UPDATE app.template_sets SET name=$4,updated_at=clock_timestamp(),row_version=row_version+1
+		WHERE org_id=$1 AND id=$2 AND set_key=$3 AND archived_at IS NULL AND ($5::bigint=0 OR row_version=$5)
+		RETURNING id,org_id,style_id,set_key,name,archived_at,created_at,updated_at,row_version`, org, id, key, name, expected).
+		Scan(&set.ID, &set.OrgID, &set.StyleID, &set.SetKey, &set.Name, &set.ArchivedAt, &set.CreatedAt, &set.UpdatedAt, &set.RowVersion)
+	if err != nil {
+		return set, err
+	}
+	current, err := q.CatalogGetLatestTemplateVersion(ctx, org, id)
+	if err != nil {
+		return set, err
+	}
+	if current.FrozenAt.Valid {
+		// 旧客户端冻结的数据由数据库保护。首次编辑时接入可写记录，以后始终原位更新。
+		current, err = q.CatalogCreateTemplateVersion(ctx, AppTemplateVersion{ID: pgtype.UUID{Bytes: uuid.New(), Valid: true}, OrgID: org, SetID: id, VersionNo: current.VersionNo + 1, LayoutSchema: layout})
+	} else {
+		tag, e := q.db.Exec(ctx, `UPDATE app.template_versions SET layout_schema=$3,updated_at=clock_timestamp(),row_version=row_version+1
+			WHERE org_id=$1 AND id=$2 AND frozen_at IS NULL`, org, current.ID, layout)
+		err = e
+		if err == nil && tag.RowsAffected() != 1 {
+			err = pgx.ErrNoRows
+		}
+	}
+	if err != nil {
+		return set, err
+	}
+	// 已出稿的底图还用于识别模特图等类型。换底图时保留其外键，内部用输入不允许的 @ 区分，
+	// 对外仍为原图位名。移除的图位用负序号停用，既不能再选，也不会删除已有成图。
+	_, err = q.db.Exec(ctx, `WITH incoming AS (
+		SELECT x.*, CASE WHEN prior.base_asset_id<>x.base_asset_id AND EXISTS (
+			SELECT 1 FROM app.product_images i WHERE i.org_id=$1 AND i.slot_id=prior.id
+		) THEN x.slot_key||'@'||x.base_asset_id::text ELSE x.slot_key END AS storage_key
+		FROM jsonb_to_recordset($3::jsonb) AS x(slot_key text,kind text,color_code text,sort_no integer,base_asset_id uuid,regions jsonb)
+		LEFT JOIN app.template_slots prior ON prior.org_id=$1 AND prior.template_version_id=$2 AND prior.slot_key=x.slot_key
+	), removed AS (
+		UPDATE app.template_slots s SET sort_no=-1,regions='[]'::jsonb,updated_at=clock_timestamp(),row_version=row_version+1
+		WHERE s.org_id=$1 AND s.template_version_id=$2 AND s.sort_no>=0
+		AND NOT EXISTS (SELECT 1 FROM incoming x WHERE x.storage_key=s.slot_key)
+	)
+	INSERT INTO app.template_slots AS s (id,org_id,template_version_id,slot_key,kind,color_code,sort_no,base_asset_id,regions)
+	SELECT gen_random_uuid(),$1,$2,storage_key,kind,color_code,sort_no,base_asset_id,regions FROM incoming
+	ON CONFLICT (org_id,template_version_id,slot_key) DO UPDATE SET kind=excluded.kind,color_code=excluded.color_code,
+	sort_no=excluded.sort_no,base_asset_id=excluded.base_asset_id,regions=excluded.regions,
+	updated_at=clock_timestamp(),row_version=s.row_version+1`, org, current.ID, slots)
+	return set, err
+}
+
+type TemplateBinding struct {
+	Previous, Current uuid.UUID
+}
+
+// 旧方案只存了当时的图片编号，按同组织、同商品、同套图归并。新编号优先用于恢复套系价。
+func (q *Queries) CatalogTemplateBindings(ctx context.Context, org, style uuid.UUID) ([]TemplateBinding, error) {
+	rows, err := q.db.Query(ctx, `SELECT v.id,first_value(v.id) OVER (PARTITION BY v.set_id ORDER BY v.version_no DESC)
+		FROM app.template_sets t JOIN app.template_versions v ON v.org_id=t.org_id AND v.set_id=t.id
+		WHERE t.org_id=$1 AND t.style_id=$2 AND t.archived_at IS NULL ORDER BY v.version_no DESC`, org, style)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []TemplateBinding
+	for rows.Next() {
+		var pair TemplateBinding
+		if err = rows.Scan(&pair.Previous, &pair.Current); err != nil {
+			return nil, err
+		}
+		result = append(result, pair)
+	}
+	return result, rows.Err()
+}
+
 func (q *Queries) CatalogCreateTemplateSet(ctx context.Context, v AppTemplateSet) (AppTemplateSet, error) {
 	var out AppTemplateSet
 	err := q.db.QueryRow(ctx, `INSERT INTO app.template_sets(id,org_id,style_id,set_key,name) VALUES($1,$2,$3,$4,$5) RETURNING id,org_id,style_id,set_key,name,archived_at,created_at,updated_at,row_version`, v.ID, v.OrgID, v.StyleID, v.SetKey, v.Name).Scan(&out.ID, &out.OrgID, &out.StyleID, &out.SetKey, &out.Name, &out.ArchivedAt, &out.CreatedAt, &out.UpdatedAt, &out.RowVersion)
@@ -245,31 +323,5 @@ func (q *Queries) CatalogCreateTemplateSlot(ctx context.Context, v AppTemplateSl
 }
 func (q *Queries) CatalogArchiveTemplateSet(ctx context.Context, org, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, `UPDATE app.template_sets SET archived_at=clock_timestamp(),updated_at=clock_timestamp(),row_version=row_version+1 WHERE org_id=$1 AND id=$2 AND archived_at IS NULL`, org, id)
-	return err
-}
-
-// CatalogFreezeTemplateVersion 冻结模板套系当前版本；重复冻结保持幂等。
-func (q *Queries) CatalogFreezeTemplateVersion(ctx context.Context, org, setID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, `
-		UPDATE app.template_versions
-		SET frozen_at=coalesce(frozen_at,clock_timestamp()),updated_at=clock_timestamp(),row_version=row_version+1
-		WHERE org_id=$1 AND id=(
-			SELECT id FROM app.template_versions
-			WHERE org_id=$1 AND set_id=$2
-			ORDER BY version_no DESC LIMIT 1
-		)`, org, setID)
-	return err
-}
-
-// CatalogUnfreezeTemplateVersion 解除模板套系当前版本的冻结状态。
-func (q *Queries) CatalogUnfreezeTemplateVersion(ctx context.Context, org, setID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, `
-		UPDATE app.template_versions
-		SET frozen_at=NULL,updated_at=clock_timestamp(),row_version=row_version+1
-		WHERE org_id=$1 AND id=(
-			SELECT id FROM app.template_versions
-			WHERE org_id=$1 AND set_id=$2
-			ORDER BY version_no DESC LIMIT 1
-		)`, org, setID)
 	return err
 }

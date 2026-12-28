@@ -30,7 +30,7 @@ type ProductDetail={title:string;description:string;asset_ids:string[]}
 type SizeChart={asset_id?:string;rows:{size:string;chest:string;length:string}[]}
 type Override={originPrice?:string;price?:string;price_thb?:string;stock?:number}
 import type {ShopLink} from './catalog/shopProducts'
-export type Draft={picture_order?:import('../workbench/composition-layout.mjs').PictureOrder;shop_product?:ShopLink;picture_layout?:{main:string[];detail:string[]};square_details?:string[];picture_types?:Record<string,string>;sku_covers?:Record<string,string>;chart_cover?:string;settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{slot_id:string;asset_id:string;kind:string;color_code:string;transform:{size_chart?:boolean;original?:boolean;placements?:{side:string}[];side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
+export type Draft={current_template_id?:string;picture_order?:import('../workbench/composition-layout.mjs').PictureOrder;shop_product?:ShopLink;picture_layout?:{main:string[];detail:string[]};square_details?:string[];picture_types?:Record<string,string>;sku_covers?:Record<string,string>;chart_cover?:string;settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{slot_id:string;asset_id:string;kind:string;color_code:string;transform:{size_chart?:boolean;original?:boolean;placements?:{side:string}[];side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
 export type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
 export type RegionAdjustment={slot_key:string;region_index?:number;side:'front'|'back';color_code?:string;placement:Placement;source?:'default'|'manual'}
 export type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number};adjustments:RegionAdjustment[]}
@@ -378,7 +378,7 @@ const targets=computed(()=>publishDrafts.value.flatMap(draft=>(draftShopSelectio
  const codes=new Set(draft.skus.map(s=>s.sku))
  const matches=others.filter(o=>o.skus.some(s=>codes.has(s.sku)))
  const display=(d:Draft)=>JSON.stringify(draftPictures(d).filter(i=>i.kind==='main').map(i=>[i.asset_id===d.cover,i.slot_id||i.asset_id,i.color_code,i.transform]))
- if(matches.some(o=>o.template_version_id===draft.template_version_id||display(o)===display(draft)))issues.push('同店生产码和展示图重复，请取消一份')
+ if(matches.some(o=>(o.current_template_id||o.template_version_id)===(draft.current_template_id||draft.template_version_id)||display(o)===display(draft)))issues.push('同店生产码和展示图重复，请取消一份')
  else if(matches.length)issues.push('同生产码不同展示图，请核对：'+matches.map(o=>o.base.template_name).join('、'))
  const current=shop?cell(draft,shop).current:undefined
  const shared={...effectiveDraft(draft),images:draftPictures(draft)}
@@ -830,12 +830,13 @@ async function revise(d:Draft){
  if(!style||!prints.value.some(p=>p.version_id===d.version_id))throw Error('商品版本或印花已不可用，原稿仍可导出。')
  styleID.value=style.id
  await choose()
- const template=templates.value.find(t=>t.template_version_id===d.template_version_id)
+ const templateID=d.current_template_id||d.template_version_id
+ const template=templates.value.find(t=>t.template_version_id===templateID)
  if(!template||
-   d.colors.some(c=>!shades.value.some(([code])=>code===c)))throw Error('模板版本或颜色已变更，请重新组合。')
- const key=d.version_id+':'+d.template_version_id
+   d.colors.some(c=>!shades.value.some(([code])=>code===c)))throw Error('原图片模板或颜色已不可用，请重新组合。')
+ const key=d.version_id+':'+templateID
  edits.value[key]={title:d.title_th,description:d.description_th,adjust:{original:false,x:0,y:0,scale:100},adjustments:restoreLayers(d,template)}
- art.value=[d.version_id];sets.value=[d.template_version_id];colors.value=[...d.colors];focus.value=key
+ art.value=[d.version_id];sets.value=[templateID];colors.value=[...d.colors];focus.value=key
  history.value=false
  notice.value='已载入原稿参数，再次生成将保留原稿并创建新稿。'
 }
@@ -927,7 +928,7 @@ async function revise(d:Draft){
     <b>{{productLabel(d)}} · {{pair?'组合 ':''}}{{d.print_code}}</b>
     <small v-if="draftParts(d).length" class="source-codes">{{draftParts(d).map(p=>p.part+' '+p.print_code).join(' · ')}}</small>
     <small v-else-if="pair" class="source-codes">正面 {{pair.front}} · 背面 {{pair.back}}</small>
-    <small>{{d.base.template_name}} · v{{d.base.template_version}}</small>
+    <small>{{d.base.template_name}}</small>
    </button>
   </div>
   <span class="draft-shop" :title="defaultShops(d).map(id=>shops.find(s=>s.external_shop_id===id)?.name||id).join('、')">

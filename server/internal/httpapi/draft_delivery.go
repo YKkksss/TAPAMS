@@ -37,7 +37,11 @@ func deliveryFits(d singleDraft, p db.ShopProduct) bool {
 	if d.Settings != nil {
 		cid = d.Settings.Category
 	}
-	if cid == "" || cid != p.CID || d.Template != p.Template || len(d.Rows) == 0 {
+	template := d.CurrentTemplate
+	if template == uuid.Nil {
+		template = d.Template
+	}
+	if cid == "" || cid != p.CID || template != p.Template || len(d.Rows) == 0 {
 		return false
 	}
 	if p.Chart != "" && d.Chart != uuid.Nil && p.Chart != d.Chart.String() {

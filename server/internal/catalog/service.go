@@ -2,6 +2,7 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -243,6 +244,10 @@ func styleOutput(ctx context.Context, q *db.Queries, row db.AppStyle) (Style, er
 	if err != nil {
 		return Style{}, err
 	}
+	v.Attributes, err = currentTemplatePrices(ctx, q, uuidOf(row.OrgID), uuidOf(row.ID), v.Attributes)
+	if err != nil {
+		return Style{}, err
+	}
 	out := Style{ID: uuidOf(row.ID), StyleCode: row.StyleCode, Name: row.Name, VersionID: uuidOf(v.ID), VersionNo: v.VersionNo, Platform: v.Platform, Site: v.Site, CategoryID: v.CategoryID, Price: numericString(v.Price), Currency: v.Currency, WeightG: v.WeightG, Logistics: v.Logistics, Attributes: v.Attributes, SchemaVersion: v.SchemaVersion, Archived: row.ArchivedAt.Valid, RowVersion: row.RowVersion, Variants: make([]Variant, 0, len(variants))}
 	for _, item := range variants {
 		out.Variants = append(out.Variants, Variant{ID: uuidOf(item.ID), ColorCode: item.ColorCode, ColorLabel: item.ColorLabel, SizeCode: item.SizeCode, SizeLabel: item.SizeLabel, GarmentCode: item.GarmentCode, RowVersion: item.RowVersion})
@@ -321,6 +326,10 @@ func (s *Service) CopyStyle(ctx context.Context, sc *identity.Scope, sourceID uu
 		}
 	}
 	attrs, err := cloneStyleAttributes(latest.Attributes, copyTemplates)
+	if err != nil {
+		return Style{}, err
+	}
+	attrs, err = currentTemplatePrices(ctx, sc.Queries(), sc.OrganizationID(), sourceID, attrs)
 	if err != nil {
 		return Style{}, err
 	}
@@ -472,6 +481,35 @@ func cloneStyleLogistics(raw json.RawMessage) (json.RawMessage, error) {
 	// 仓库归属跟随店铺配置，不应把源商品的妙手仓库 ID 带到新商品。
 	delete(logistics, "tk_warehouses")
 	return json.Marshal(logistics)
+}
+
+// 套系价和刊登方案使用同一归属关系。同套图有多条旧价格时取最近设置的一条。
+func currentTemplatePrices(ctx context.Context, q *db.Queries, org, style uuid.UUID, raw json.RawMessage) (json.RawMessage, error) {
+	if !bytes.Contains(raw, []byte(`"template_prices"`)) {
+		return raw, nil
+	}
+	var attrs, prices map[string]json.RawMessage
+	if json.Unmarshal(raw, &attrs) != nil || json.Unmarshal(attrs["template_prices"], &prices) != nil || len(prices) == 0 {
+		return raw, nil
+	}
+	bindings, err := q.CatalogTemplateBindings(ctx, org, style)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range bindings {
+		from, to := b.Previous.String(), b.Current.String()
+		if rule, ok := prices[from]; ok && from != to {
+			if _, exists := prices[to]; !exists {
+				prices[to] = rule
+			}
+			delete(prices, from)
+		}
+	}
+	attrs["template_prices"], err = json.Marshal(prices)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(attrs)
 }
 
 func remapTemplatePriceRules(raw json.RawMessage, versions map[string]string) (json.RawMessage, error) {
@@ -846,7 +884,8 @@ func validateTemplate(in TemplateWrite) error {
 	}
 	seen := map[string]bool{}
 	for _, slot := range in.Slots {
-		if !codePart.MatchString(strings.TrimSpace(slot.SlotKey)) || slot.Kind != "main" && slot.Kind != "sku" && slot.Kind != "detail" || slot.SortNo < 0 || slot.BaseAssetID == uuid.Nil || seen[slot.SlotKey] {
+		slot.SlotKey = strings.TrimSpace(slot.SlotKey)
+		if !codePart.MatchString(slot.SlotKey) || slot.Kind != "main" && slot.Kind != "sku" && slot.Kind != "detail" || slot.SortNo < 0 || slot.BaseAssetID == uuid.Nil || seen[slot.SlotKey] {
 			return ErrInvalid
 		}
 		seen[slot.SlotKey] = true
@@ -876,6 +915,7 @@ func validateTemplate(in TemplateWrite) error {
 }
 
 type TemplateWrite struct {
+	RowVersion   int64       `json:"row_version,omitempty"`
 	SetKey       string      `json:"set_key"`
 	Name         string      `json:"name"`
 	LayoutSchema int32       `json:"layout_schema"`
@@ -926,89 +966,35 @@ func (s *Service) ArchiveTemplate(ctx context.Context, sc *identity.Scope, id uu
 	return sc.Audit(ctx, "catalog.template.archive", "template_set", id, nil)
 }
 
-// FreezeTemplate 冻结模板套系当前版本，后续编辑必须另存新版本。
-func (s *Service) FreezeTemplate(ctx context.Context, sc *identity.Scope, id uuid.UUID) (Template, error) {
-	if id == uuid.Nil {
-		return Template{}, ErrInvalid
-	}
-	org := pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}
-	set, err := sc.Queries().CatalogGetTemplateSet(ctx, org, pgtype.UUID{Bytes: id, Valid: true})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Template{}, ErrMissing
-	}
-	if err != nil {
-		return Template{}, err
-	}
-	if set.ArchivedAt.Valid {
-		return Template{}, ErrConflict
-	}
-	if err := sc.Queries().CatalogFreezeTemplateVersion(ctx, org, set.ID); err != nil {
-		return Template{}, err
-	}
-	if err := sc.Audit(ctx, "catalog.template.freeze", "template_set", id, nil); err != nil {
-		return Template{}, err
-	}
-	return templateOutput(ctx, sc.Queries(), set)
-}
-
-// UnfreezeTemplate 解除模板套系当前版本冻结，允许继续编辑当前版本。
-func (s *Service) UnfreezeTemplate(ctx context.Context, sc *identity.Scope, id uuid.UUID) (Template, error) {
-	if id == uuid.Nil {
-		return Template{}, ErrInvalid
-	}
-	org := pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}
-	set, err := sc.Queries().CatalogGetTemplateSet(ctx, org, pgtype.UUID{Bytes: id, Valid: true})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Template{}, ErrMissing
-	}
-	if err != nil {
-		return Template{}, err
-	}
-	if set.ArchivedAt.Valid {
-		return Template{}, ErrConflict
-	}
-	if err := sc.Queries().CatalogUnfreezeTemplateVersion(ctx, org, set.ID); err != nil {
-		return Template{}, err
-	}
-	if err := sc.Audit(ctx, "catalog.template.unfreeze", "template_set", id, nil); err != nil {
-		return Template{}, err
-	}
-	return templateOutput(ctx, sc.Queries(), set)
-}
 func (s *Service) SaveTemplate(ctx context.Context, sc *identity.Scope, id uuid.UUID, in TemplateWrite) (Template, error) {
-	if id == uuid.Nil || validateTemplate(in) != nil {
+	if id == uuid.Nil || in.RowVersion < 0 || validateTemplate(in) != nil {
+		return Template{}, ErrInvalid
+	}
+	for i := range in.Slots {
+		slot := &in.Slots[i]
+		slot.SlotKey = strings.TrimSpace(slot.SlotKey)
+		if slot.ColorCode != nil {
+			color := strings.TrimSpace(*slot.ColorCode)
+			slot.ColorCode = &color
+		}
+		if len(slot.Regions) == 0 {
+			slot.Regions = json.RawMessage(`{"placements":[]}`)
+		}
+	}
+	slots, e := json.Marshal(in.Slots)
+	if e != nil {
 		return Template{}, ErrInvalid
 	}
 	org := pgtype.UUID{Bytes: sc.OrganizationID(), Valid: true}
-	set, e := sc.Queries().CatalogGetTemplateSet(ctx, org, pgtype.UUID{Bytes: id, Valid: true})
+	set, e := sc.Queries().CatalogOverwriteTemplate(ctx, org, pgtype.UUID{Bytes: id, Valid: true},
+		strings.TrimSpace(in.SetKey), strings.TrimSpace(in.Name), in.RowVersion, in.LayoutSchema, slots)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return Template{}, ErrMissing
-	}
-	if e != nil {
-		return Template{}, e
-	}
-	if set.ArchivedAt.Valid {
 		return Template{}, ErrConflict
 	}
-	latest, e := sc.Queries().CatalogGetLatestTemplateVersion(ctx, org, set.ID)
 	if e != nil {
 		return Template{}, e
 	}
-	version, e := sc.Queries().CatalogCreateTemplateVersion(ctx, db.AppTemplateVersion{ID: pgtype.UUID{Bytes: uuid.New(), Valid: true}, OrgID: org, SetID: set.ID, VersionNo: latest.VersionNo + 1, LayoutSchema: in.LayoutSchema})
-	if e != nil {
-		return Template{}, e
-	}
-	for _, slot := range in.Slots {
-		regions, _ := textJSON(slot.Regions, `{"placements":[]}`)
-		color := pgtype.Text{}
-		if slot.ColorCode != nil {
-			color = pgtype.Text{String: strings.TrimSpace(*slot.ColorCode), Valid: true}
-		}
-		if _, e = sc.Queries().CatalogCreateTemplateSlot(ctx, db.AppTemplateSlot{ID: pgtype.UUID{Bytes: uuid.New(), Valid: true}, OrgID: org, TemplateVersionID: version.ID, SlotKey: strings.TrimSpace(slot.SlotKey), Kind: slot.Kind, ColorCode: color, SortNo: slot.SortNo, BaseAssetID: pgtype.UUID{Bytes: slot.BaseAssetID, Valid: true}, Regions: regions}); e != nil {
-			return Template{}, e
-		}
-	}
-	if e = sc.Audit(ctx, "catalog.template.version.create", "template_set", id, nil); e != nil {
+	if e = sc.Audit(ctx, "catalog.template.update", "template_set", id, nil); e != nil {
 		return Template{}, e
 	}
 	return templateOutput(ctx, sc.Queries(), set)

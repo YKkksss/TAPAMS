@@ -285,11 +285,10 @@ sequenceDiagram
 | 查款式和有效规格<br>`getStyle` | `GET /styles/{id}` | 登录成员 | `style_version_id?` | 200 `Style` | 默认当前资料；指定版本时返回该版快照。 |
 | 修订款式与规格<br>`updateStyle` | `PUT /styles/{id}` | 运营 · K · V | Body `StyleWrite`，最多 5 MiB | 200 `Style` | 全量新版本，不改已投产款号。移除的规格只停用，不丢历史。 |
 | 归档款式<br>`archiveStyle` | `DELETE /styles/{id}` | 运营 · K · V | 无 | 204 | 停用新选择，不改已发布商品和工厂编码。 |
-| 查款式所属模板套系<br>`listTemplates` | `GET /styles/{id}/templates` | 登录成员 · 分页 | 无 | 200 `TemplatePage` | 列出当前可用版本，区分主图、颜色 SKU 图和详情图。 |
-| 新增模板套系<br>`createTemplate` | `POST /styles/{id}/templates` | 运营 · K | Body `TemplateWrite` | 201 `Template` | 按正背面和颜色声明区域，slot_key 在本版内唯一。 |
-| 查模板版本<br>`getTemplate` | `GET /templates/{id}` | 登录成员 | `template_version_id?` | 200 `Template` | 路径为套系 ID，历史记录通过 template_version_id 查看。 |
-| 修订模板<br>`saveTemplate` | `PUT /templates/{id}` | 运营 · K · V | Body `TemplateWrite` | 200 `Template` | 全量提交；创建新模板版本，不覆盖既有套图。 |
-| 冻结模板当前版本<br>`freezeTemplate` | `POST /templates/{id}/freeze` | 运营 · K · V | 无 | 200 `Template` | 幂等冻结当前版本；冻结后编辑必须另存新版本。 |
+| 查款式所属模板套系<br>`listTemplates` | `GET /styles/{id}/templates` | 登录成员 | 无 | 200 `Template[]` | 每套图片模板只列出当前配置。 |
+| 新增模板套系<br>`createTemplate` | `POST /styles/{id}/templates` | 运营 · K | Body `TemplateWrite` | 201 `Template` | 需要另一种布局时另建一套模板，slot_key 在本套内唯一。 |
+| 读取图片模板<br>`getTemplate` | `GET /templates/{id}` | 登录成员 | 无 | 200 `Template` | 按套系 ID 读取当前内容。 |
+| 保存图片模板<br>`saveTemplate` | `PUT /templates/{id}` | 运营 · K · V | Body `TemplateWrite` | 200 `Template` | 带回 `row_version` 防止并发覆盖，原位更新名称和全部图位。店铺方案、公共模板、套系价和新贴图跟随同套图。查询发布稿时 `current_template_id` 供匹配店铺，原有稿件的编号与成图保持不变。旧冻结和解冻接口已停用。 |
 | 归档模板<br>`archiveTemplate` | `DELETE /templates/{id}` | 运营 · K · V | 无 | 204 | 不影响历史成图及发布记录。 |
 | 查询发布稿<br>`listReleaseDrafts` | `GET /release-drafts` | 登录成员 · 分页 | `style_id?`、`state?`、`draft_no?` | 200 `ReleaseDraftPage` | V1.6 的发布稿由商品、已审核印花和一套模板组成；每个“印花 × 模板”组合独立列出。契约已登记，服务端路由仍待实现。 |
 | 读取发布稿<br>`getReleaseDraft` | `GET /release-drafts/{id}` | 登录成员 | 无 | 200 `ReleaseDraft` | 返回内部稿号、商品/印花/模板版本、图片、泰语标题、生产 SKU 和可选店铺矩阵状态；不能用 SKU 代替稿号。契约已登记，服务端路由仍待实现。 |

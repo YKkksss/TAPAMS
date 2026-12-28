@@ -5,7 +5,7 @@
  * - 在 1 张代表素材上框定 1~N 个归一化 [0, 1] 印花区域，每个区域显式标明正面(front)或背面(back)；
  * - 通过批量绑定将同一方案复用到不同颜色的同款素材；
  * - 模板套系选入素材时自动继承该素材绑定的方案区域，同时保留单槽位独立微调能力；
- * - 更新方案时仅按需同步未冻结模板，已冻结版本保持不可变。
+ * - 可同步更新使用这些底图的套图，保留已生成的发布稿。
  */
 import type {
   Placement,
@@ -300,10 +300,9 @@ function regionsEqual(a: readonly TemplateRegionIn[], b: readonly TemplateRegion
 }
 
 /**
- * 按绑定底图集合同步未冻结模板的槽位可印区域（跳过无印花的 detail 槽位除非原本有区或绑定底图）。
- * 调用方须确保仅对 `!template.frozen` 的模板执行同步。
+ * 按绑定底图集合同步图片模板的槽位可印区域（跳过无印花的 detail 槽位除非原本有区或绑定底图）。
  */
-export function syncUnfrozenTemplateSlots(
+export function syncTemplateSlots(
   slots: readonly TemplateSlotIn[],
   boundAssetIds: ReadonlySet<string>,
   regions: readonly TemplateRegionIn[],

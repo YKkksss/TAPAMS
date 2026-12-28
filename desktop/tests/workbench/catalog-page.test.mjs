@@ -24,7 +24,6 @@ import {
   deriveProductMaterialsFromTemplates,
   draftFromProduct,
   editDraftColor,
-  freezeTemplateVersion,
   listTemplateSets,
   loadCatalogState,
   mergeProductMaterials,
@@ -332,7 +331,6 @@ test('AC03 新增模板套系：默认不预设面别，由维护者确认正面
   const sets = listTemplateSets(product, rules)
   assert.equal(sets.length, 1)
   assert.equal(sets[0].latest.version_no, 1)
-  assert.equal(sets[0].frozen, false)
 })
 
 test('AC03 槽位重复、底图缺失、可印区越界/缺面、SKU 缺色阻止模板保存', () => {
@@ -602,7 +600,7 @@ test('原位保存只递增行版本时也同步区域，保留已改名草稿�
   assert.equal(state.template_drafts[second.key].version_conflict, true)
 })
 
-test('AC03 可编辑版本更新后冻结，冻结版本直接修改被阻止，另存新版本保留旧版本', () => {
+test('AC03 套图原位更新，兼容旧冻结标志，保留绑定且不增加版本', () => {
   const {state, product} = savedProductState()
   const initial = openTemplateEditor(state, rules, product.id, null)
   addTemplateRegion(initial.draft, 0)
@@ -623,39 +621,14 @@ test('AC03 可编辑版本更新后冻结，冻结版本直接修改被阻止，
   assert.equal(product.templates.length, 1)
   assert.equal(v1.template_version_id, overwritten.template.template_version_id)
 
-  const frozen = listTemplateSets(product, rules)[0]
-  assert.equal(frozen.frozen, false)
-  const freezeResult = freezeTemplateVersion(state, rules, product.id, 'set-1', deterministicOptions())
-  assert.equal(freezeResult.ok, true)
-  assert.equal(product.frozen_templates[overwritten.template.template_version_id], true)
-  assert.equal(listTemplateSets(product, rules)[0].frozen, true)
-  const frozenSnapshot = JSON.stringify(product.templates.find(item => item.template_version_id === overwritten.template.template_version_id))
-
-  edit.draft.name = '冻结后修改'
-  const blocked = saveTemplateDraft(state, rules, deterministicOptions())
-  assert.equal(blocked.ok, false)
-  assert.equal(blocked.action, 'blocked_frozen')
-  assert.equal(blocked.errors.some(error => error.code === 'FROZEN_VERSION'), true)
-  assert.equal(product.templates.length, 1, '冻结版本直接保存不得覆盖或新增')
-  assert.equal(product.templates[0].name, '主图模板更新')
-  assert.equal(edit.draft.name, '冻结后修改', '失败不改变草稿')
-  assert.equal(JSON.stringify(product.templates.find(item => item.template_version_id === overwritten.template.template_version_id)), frozenSnapshot)
-
-  const savedNew = saveTemplateDraft(state, rules, {...deterministicOptions(), mode: 'save_as_new'})
-  assert.equal(savedNew.ok, true, JSON.stringify(savedNew))
-  assert.equal(savedNew.action, 'create_version')
-  assert.equal(savedNew.template.version_no, 2)
-  assert.equal(savedNew.template.row_version, 1)
-  assert.equal(savedNew.template.template_version_id !== overwritten.template.template_version_id, true)
-  assert.equal(product.templates.length, 2)
-  assert.equal(product.frozen_templates[savedNew.template.template_version_id], false)
-  const sets = listTemplateSets(product, rules)
-  assert.equal(sets.length, 1)
-  assert.equal(sets[0].latest.version_no, 2)
-  assert.equal(sets[0].frozen, false)
-  assert.deepEqual(sets[0].versions.map(item => item.version_no), [1, 2])
-  assert.equal(sets[0].versions[0].name, '主图模板更新')
-  assert.equal(JSON.stringify(product.templates.find(item => item.template_version_id === overwritten.template.template_version_id)), frozenSnapshot)
+  product.frozen_templates[v1.template_version_id] = true
+  edit.draft.name = '第二次修改'
+  const again = saveTemplateDraft(state, rules, deterministicOptions())
+  assert.equal(again.action, 'overwrite')
+  assert.equal(again.template.template_version_id, v1.template_version_id)
+  assert.equal(again.template.row_version, 3)
+  assert.equal(product.templates.length, 1)
+  assert.equal(listTemplateSets(product, rules)[0].latest.name, '第二次修改')
 })
 
 test('AC03 版本过期触发重新加载，不覆盖当前模板，重新加载后恢复基准', () => {
@@ -772,19 +745,19 @@ test('AC01/AC04 页面接线与边界：App 导航、CatalogPage 复用规则并
   ])
   assert.deepEqual(sorted.map(item => item.style_code), ['DS01', 'LM03', 'JRLM', 'BS02', 'FS05', 'TT02'])
   assert.deepEqual(sortCatalogProducts([{style_code: 'X1', name: '新品A'}, {style_code: 'X2', name: '新品B'}]).map(item => item.style_code), ['X1', 'X2'])
-  for (const text of ['新建商品', '商品库', '模板与版本', '新增模板套系', '保存模板', '另存新版本', '冻结当前版本', '已冻结', '取消编辑', '类目属性']) {
+  for (const text of ['新建商品', '商品库', '图片与模板', '新增模板套系', '保存模板', '取消编辑', '类目属性']) {
     assert.ok(pageVue.includes(text), `CatalogPage 缺少界面入口：${text}`)
   }
   for (const rule of ['validateStyleBase', 'switchStyleContext', 'resolveSelectedVariants', 'precheckFields', 'validateTemplateWrite', 'decideTemplateEdit']) {
     assert.ok(pageVue.includes(rule), `CatalogPage 未接入规则：${rule}`)
   }
-  for (const helper of ['loadCatalogState', 'saveCatalogState', 'saveProductDraft', 'saveTemplateDraft', 'freezeTemplateVersion']) {
+  for (const helper of ['loadCatalogState', 'saveCatalogState', 'saveProductDraft', 'saveTemplateDraft']) {
     assert.ok(pageVue.includes(helper), `CatalogPage 未调用页面逻辑：${helper}`)
   }
   assert.ok(pageVue.includes('window.localStorage'))
   assert.match(pageVue, /window\.pod\.catalog/)
   assert.match(pageVue, /catalog\('saveTemplate'/)
-  assert.match(pageVue, /catalog\('freezeTemplate'/)
+  assert.doesNotMatch(pageVue, /冻结当前版本|另存新版本|catalog\('freezeTemplate'|set\.latest\.version_no/)
   assert.doesNotMatch(pageVue, /structuredClone\(/, 'Vue reactive 代理不能使用 structuredClone，需用 plainIpcValue')
   assert.match(pageVue, /function templatePayload\([\s\S]*?return plainIpcValue\(/)
   assert.match(pageVue, /class="template-editor inline-template-editor" novalidate/)

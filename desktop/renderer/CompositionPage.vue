@@ -7,7 +7,7 @@ import {groupSchemes,shopCatalog,schemeKey,variantProblem,type ShopCatalog,type 
 import {validShop,record,normalizeAttributes,appliesTH,type DraftSKU} from './catalog/tk'
 import {compositionIssue,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
-import {computed,inject,nextTick,onMounted,ref,watch} from 'vue'
+import {computed,inject,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {compositionProgressKey,createCompositionProgress} from './compositionProgress'
 import {Layers,RefreshCw,Image,Link2,Unlink,Plus} from '@lucide/vue'
 import {pairDesign,shopPlan,plan} from '../workbench/composition-layout.mjs'
@@ -21,7 +21,7 @@ type Variant={color_code:string;color_label:string;size_code:string;garment_code
 type Style={category_id?:string;currency?:string;price?:number|string;id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
 type TemplateRegion={part?:string;side?:string;placement?:Partial<Placement>;x?:number;y?:number;width?:number;height?:number;rotation_deg?:number}
 export type TemplateSlot={id?:string;slot_key:string;base_asset_id:string;color_code?:string;kind?:string;processing?:'print'|'original'|'pending';side?:string;regions?:TemplateRegion[]|{placements?:TemplateRegion[]}}
-export type Template={name:string;template_version_id:string;version_no:number;slots:TemplateSlot[]}
+export type Template={id?:string;name:string;template_version_id:string;row_version?:number;slots:TemplateSlot[]}
 type ProductDetail={title:string;description:string;asset_ids:string[]}
 type SizeChart={asset_id?:string;rows:{size:string;chest:string;length:string}[]}
 type Override={originPrice?:string;price?:string;price_thb?:string;stock?:number}
@@ -159,7 +159,7 @@ const composeWarning=computed(()=>{
   if(!p.parts)continue
   const source=groups.value.find(g=>g.source.version_id===p.design)?.preview
   const t=templates.value.find(t=>t.template_version_id===p.template)
-  if(!source||!t)return '模板或印花已变化，请重新选择'
+  if(!source||!t)return '当前图片模板或印花不可用，请检查商品库和印花中心'
   const problem=partProblem(p.parts,source)
   if(problem)return p.name+' · '+problem
   const key=p.template+':'+partKey(p.parts)
@@ -349,12 +349,14 @@ async function run(fn:()=>Promise<void>){
  try{await fn()}catch(e){error.value=e instanceof Error?e.message:'操作失败'}finally{busy.value=false}
 }
 let chooseToken=0
-async function choose(){
+async function choose(keep=false){
  const token=++chooseToken
  const selectedStyleID=styleID.value
- templates.value=[];sets.value=[];usage.value=[];positions.value={};focus.value='';picking.value=undefined
- shopQuery.value='';preferred.value={};stores.value=[];storeIds.value=[];shopDoc.value=undefined;storeMode.value=false
- colors.value=shades.value.map(s=>s[0])
+ if(!keep){
+  templates.value=[];sets.value=[];usage.value=[];positions.value={};focus.value='';picking.value=undefined
+  shopQuery.value='';preferred.value={};stores.value=[];storeIds.value=[];shopDoc.value=undefined;storeMode.value=false
+  colors.value=shades.value.map(s=>s[0])
+ }
  if(!selectedStyleID)return
  const [r,owners]=await Promise.all([
   window.pod.catalog('listTemplates',{id:selectedStyleID}),
@@ -364,13 +366,44 @@ async function choose(){
  if(!r.ok||!Array.isArray(r.value))throw Error('无法读取商品模板')
  if(!Array.isArray(owners))throw Error('无法核对印花已用模板，请刷新重试。')
  usage.value=owners
+ const previous=templates.value
+ applyTemplates(r.value as Template[])
+ if(keep){
+  // 刷新套图时保留已选店铺、印花和模板，只移除确实不存在的选择。
+  const keys=new Map(previous.map(t=>[t.template_version_id,t.id]))
+  sets.value=sets.value.flatMap(id=>{
+   const current=templates.value.find(t=>t.template_version_id===id||t.id&&t.id===keys.get(id))
+   return current?[current.template_version_id]:[]
+  })
+  colors.value=colors.value.filter(code=>shades.value.some(([v])=>v===code))
+  if(storeMode.value){
+   shopDoc.value=undefined
+   await changeMode(true)
+  }else shopDoc.value=undefined
+ }else sets.value=templates.value.slice(0,1).map(t=>t.template_version_id)
+}
+function applyTemplates(list:Template[]){
   const materials=Array.isArray(product.value?.attributes?.product_materials)?product.value?.attributes?.product_materials as Array<Record<string,unknown>>:[]
   const modes=new Map(materials.filter(item=>typeof item.asset_id==='string').map(item=>[String(item.asset_id),item.kind==='size'?'original':item.processing==='original'||item.processing==='print'?item.processing:'pending']))
   const sides=new Map(materials.filter(item=>typeof item.asset_id==='string').map(item=>[String(item.asset_id),typeof item.side==='string'?item.side:'unknown']))
-  templates.value=(r.value as Template[]).map(template=>({...template,slots:template.slots.map(slot=>({...slot,side:sides.get(slot.base_asset_id)||slot.side,processing:(modes.get(slot.base_asset_id)||slot.processing||(slot.kind==='detail'?'original':'print')) as Template['slots'][number]['processing']}))}))
- sets.value=templates.value.slice(0,1).map(t=>t.template_version_id)
+  templates.value=list.map(template=>({...template,slots:template.slots.map(slot=>({...slot,side:sides.get(slot.base_asset_id)||slot.side,processing:(modes.get(slot.base_asset_id)||slot.processing||(slot.kind==='detail'?'original':'print')) as Template['slots'][number]['processing']}))}))
+}
+// 其他窗口保存后，回到工作台就刷新预览，避免用户为同一套图重新选店。
+async function refreshTemplates(){
+ if(busy.value||!styleID.value||!templates.value.length)return
+ const token=++chooseToken
+ const reply=await window.pod.catalog('listTemplates',{id:styleID.value})
+ if(token!==chooseToken||busy.value||!reply.ok||!Array.isArray(reply.value))return
+ const list=reply.value as Template[]
+ const current=new Map(templates.value.map(t=>[t.template_version_id,t.row_version]))
+ if(list.length!==current.size||list.some(t=>!current.has(t.template_version_id))){
+  await run(load)
+ }else if(list.some(t=>current.get(t.template_version_id)!==t.row_version)){
+  applyTemplates(list)
+ }
 }
 async function load(){
+ const previous=styleID.value
  const r=await window.pod.catalog('listStyles',{})
  if(!r.ok||!Array.isArray(r.value))throw Error('无法读取基础商品')
  products.value=r.value as Style[]
@@ -386,9 +419,11 @@ async function load(){
  if(valid.length!==art.value.length)notice.value='部分印花已不可用，已从选择中移除。'
  art.value=valid
   if(!product.value)styleID.value=products.value.length===1?products.value[0]?.id||'':''
- await choose()
+ await choose(!!previous&&previous===styleID.value&&templates.value.length>0)
 }
-onMounted(()=>{emit('consumed');void run(load)})
+function onFocus(){void refreshTemplates().catch(()=>{error.value='图片模板暂时无法刷新，已保留当前选择。'})}
+onMounted(()=>{emit('consumed');void run(load);window.addEventListener('focus',onFocus)})
+onUnmounted(()=>{chooseToken++;window.removeEventListener('focus',onFocus)})
 const feedback=inject(compositionProgressKey,()=>createCompositionProgress(()=>active.value),true)
 const selection=computed(()=>JSON.stringify([styleID.value,storeMode.value?storeIds.value:[],activeColors.value,included.value.map(p=>[p.design,p.back,p.template,p.parts,p.adjustments])]))
 const generating=computed(()=>{
@@ -431,7 +466,10 @@ async function submit(){
    ...(storeMode.value?{stores:storeIds.value,catalogRevision:shopDoc.value?.revision}:{}),
    pairs:rows,confirmPair:rows.some(r=>r.back||r.parts?.length),colors:activeColors.value,includeIds:true,adjust:rows[0].adjust,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart,
    shufflePictures:shufflePictures.value,generateTitle,category,titleProfile:generateTitle&&!storeMode.value?titleProfile:undefined},generateTitle?ids:undefined)
-  if(output.error==='stale')throw Error('店铺配置或图片模板已变化，请刷新商品后重新选择。')
+  if(output.error==='stale'){
+   await load()
+   throw Error('已刷新商品和店铺配置，请核对预览后再次生成。')
+  }
   if(output.error==='parts')throw Error('部位或印花已变化，请重新选择部位和印花。')
   if(output.error==='pair')throw Error('印花组合未能确认，请检查审核状态或连接后重试。相同组合会复用编号。')
   if(output.error==='duplicate')throw Error('已选择相同的双面款和模板，请取消重复组合。')

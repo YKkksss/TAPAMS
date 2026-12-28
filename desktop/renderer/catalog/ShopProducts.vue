@@ -179,7 +179,7 @@ async function save(){
   if(!p.name.trim())missing.push('名称')
   if(!p.description.trim())missing.push('商品描述')
   if(!/^[1-9]\d*$/.test(p.cid))missing.push('商品类目')
-  if(!p.template)missing.push('图片模板')
+  if(!templates.value.some(t=>t.template_version_id===p.template))missing.push('「图片与销售规格」中的图片模板')
   if(!p.colors.length||!p.sizes.length)missing.push('颜色和尺码')
   const validPrice=(v:string)=>/^(0|[1-9]\d{0,7})(\.\d{1,2})?$/.test(v)&&Number(v)>0
   if(![p.price,p.cost].every(validPrice))missing.push('人民币价格')
@@ -452,7 +452,7 @@ async function sample(){
     </fieldset>
     <fieldset><legend>图片与销售规格 · {{count}} SKU</legend>
      <button class="copy" @click="copyBase('images','variants')">复制商品资料</button>
-     <label>图片模板<select v-model="active.template"><option value="">请选择模板</option><option v-for="t in templates" :key="t.template_version_id" :value="t.template_version_id">{{t.name}} · v{{t.version_no}}</option></select></label>
+     <label>图片模板 · 自动跟随更新<select v-model="active.template"><option value="">请选择模板</option><option v-for="t in templates" :key="t.template_version_id" :value="t.template_version_id">{{t.name}}</option></select></label>
      <label>尺码图<select v-model="active.chart"><option value="">沿用本款尺码图</option><option v-for="c in charts" :key="String(c.asset_id)" :value="String(c.asset_id)">{{c.file_name||'尺码图'}}</option></select></label>
      <div class="line"><b>颜色</b><label v-for="c in colors" :key="c"><input type="checkbox" v-model="active.colors" :value="c" @change="delete active.sales_ref"/>{{c}}</label></div>
      <div class="line"><b>尺码</b><label v-for="s in sizes" :key="s"><input type="checkbox" v-model="active.sizes" :value="s" @change="delete active.sales_ref"/>{{s}}</label></div>

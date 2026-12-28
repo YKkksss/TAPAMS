@@ -81,7 +81,7 @@ onMounted(()=>drawer.value?.showModal())
     <div><h2>{{d.base.name}} · {{row.pair?'组合 ':''}}{{d.print_code}}</h2>
      <small v-if="draftParts(d).length">{{draftParts(d).map(p=>p.part+' '+p.print_code).join(' · ')}}</small>
      <small v-else-if="row.pair">正面 {{row.pair.front}} · 背面 {{row.pair.back}}</small>
-     <small>{{d.base.template_name}} · v{{d.base.template_version}}　{{row.colors}} 色 / {{d.skus.length}} SKU</small>
+     <small>{{d.base.template_name}}　{{row.colors}} 色 / {{d.skus.length}} SKU</small>
     </div>
     <div><b>{{row.price}}</b><small>{{row.status}}</small></div>
    </div>

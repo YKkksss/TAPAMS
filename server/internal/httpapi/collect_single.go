@@ -24,6 +24,8 @@ import (
 // 单稿发布快照。目标店铺、类目和销售属性均来自发布稿已核对配置，服务端不猜测妙手编号。
 type singleDraft struct {
 	db.Draft
+	CurrentTemplate uuid.UUID `json:"current_template_id"`
+
 	Layout    *db.PictureLayout           `json:"picture_layout"`
 	Cover     uuid.UUID                   `json:"cover"`
 	Chart     uuid.UUID                   `json:"chart_cover"`

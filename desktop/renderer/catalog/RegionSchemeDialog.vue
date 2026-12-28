@@ -16,7 +16,7 @@ import {
 export type SchemeSavePayload = {
   scheme: PrintRegionScheme
   boundAssetIds: string[]
-  syncUnfrozenTemplates: boolean
+  syncTemplates: boolean
 }
 
 type RegionHandle = 'move' | 'rotate' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
@@ -58,7 +58,7 @@ const props = withDefaults(
     schemes: PrintRegionScheme[]
     knownRegions: TemplateRegionIn[]
     initialBoundAssetIds?: string[]
-    unfrozenTemplateCount?: number
+    templateCount?: number
     saving?: boolean
     error?: string
   }>(),
@@ -71,7 +71,7 @@ const props = withDefaults(
     slotSchemeRegions: () => [],
     slotSchemeName: '',
     initialBoundAssetIds: () => [],
-    unfrozenTemplateCount: 0,
+    templateCount: 0,
     saving: false,
     error: '',
   },
@@ -152,7 +152,7 @@ function assignPart(region:TemplateRegionIn,event:Event){
 const boundIds = ref<string[]>([])
 const materialFilter = ref<'all' | 'model' | 'blank' | 'detail'>('all')
 const materialSearch = ref('')
-const syncUnfrozenTemplates = ref(true)
+const syncTemplates = ref(true)
 const localError = ref('')
 const canvasEl = ref<HTMLElement | null>(null)
 const regionList = ref<HTMLElement | null>(null)
@@ -218,7 +218,7 @@ function initState(): void {
   newName.value = ''
   newSide.value = 'front'
   extra.value=[]
-  syncUnfrozenTemplates.value = props.unfrozenTemplateCount > 0
+  syncTemplates.value = props.templateCount > 0
 
   if (props.mode === 'slot') {
     draft.id = 'slot-override'
@@ -555,7 +555,7 @@ function submitDialog(): void {
   emit('save-scheme', {
     scheme: nextScheme,
     boundAssetIds: Array.from(new Set(boundIds.value)),
-    syncUnfrozenTemplates: syncUnfrozenTemplates.value,
+    syncTemplates: syncTemplates.value,
   })
 }
 </script>
@@ -891,9 +891,9 @@ function submitDialog(): void {
 
       <footer class="scheme-foot">
         <div class="scheme-foot-left">
-          <label v-if="isSchemeMode && unfrozenTemplateCount > 0" class="sync-checkbox">
-            <input v-model="syncUnfrozenTemplates" type="checkbox" />
-            <span>同步更新 {{ unfrozenTemplateCount }} 个未冻结模板中已绑定底图的可印区域（已冻结版本不受影响）</span>
+          <label v-if="isSchemeMode && templateCount > 0" class="sync-checkbox">
+            <input v-model="syncTemplates" type="checkbox" />
+            <span>同步更新使用这些底图的图片模板，已有发布稿保持不变</span>
           </label>
           <span v-if="displayError" class="scheme-error" role="alert">{{ displayError }}</span>
         </div>

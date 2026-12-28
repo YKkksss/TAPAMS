@@ -207,6 +207,9 @@ try {
   // 1. 失败边界：未填方案名点击保存应拦截提示
   const fileTitle = '光板平铺-白色.v2'
   assert.equal(await page.locator('.asset-library-card strong').last().innerText(), fileTitle)
+  const editingSet = page.locator('.set-card', {hasText: 'set-open'})
+  await editingSet.getByRole('button', {name: '编辑模板'}).click()
+  await editingSet.getByLabel('模板名称').fill('同步时保留的本地改名')
   await page.getByRole('button', {name: '新建可印区域方案'}).click()
   const selected = page.locator('.bind-card[aria-pressed="true"]')
   await page.getByText('已选 0 张', {exact: true}).waitFor()
@@ -222,7 +225,7 @@ try {
   await page.getByRole('button', {name: '保存方案并应用'}).click()
   await page.getByText('请填写可印区域方案名称').waitFor()
 
-  // 2. 正常流程：创建「正面+背面」多区域方案，手动选择同姿势图，并同步未冻结模板
+  // 2. 正常流程：创建「正面+背面」多区域方案，手动选择同姿势图，并同步所有关联模板
   await page.getByLabel('方案名称').fill('女童模特2-正背同框')
   const canvas=page.getByTestId('region-scheme-canvas')
   const choosePart=name=>page.locator('.part-options button').filter({has:page.getByText(name,{exact:true})}).click()
@@ -245,10 +248,10 @@ try {
   assert.equal(await page.locator('.region-row').count(),0)
   assert.equal(await showAll.isDisabled(),true)
   await draw('前胸大图',.1,.1,.3,.4)
-  await page.getByLabel('区域 1 X').fill('0.12')
-  await page.getByLabel('区域 1 Y').fill('0.24')
-  await page.getByLabel('区域 1 宽').fill('0.3')
-  await page.getByLabel('区域 1 高').fill('0.36')
+  await page.getByLabel('区域 1 X', {exact: true}).fill('0.12')
+  await page.getByLabel('区域 1 Y', {exact: true}).fill('0.24')
+  await page.getByLabel('区域 1 宽', {exact: true}).fill('0.3')
+  await page.getByLabel('区域 1 高', {exact: true}).fill('0.36')
 
   // 从上方拖到右侧，绕中心旋转 90°，不改变位置和尺寸。
   const center=async locator=>{
@@ -263,7 +266,7 @@ try {
   await page.mouse.down()
   await page.mouse.move(pivot.x+90,pivot.y,{steps:8})
   await page.mouse.up()
-  assert.equal(await page.getByLabel('区域 1 旋转').inputValue(),'90')
+  assert.equal(await page.getByLabel('区域 1 旋转', {exact: true}).inputValue(),'90')
   for(const [key,n] of Object.entries({X:.12,Y:.24,宽:.3,高:.36})){
     assert.equal(Number(await page.getByLabel('区域 1 '+key,{exact:true}).inputValue()),n)
   }
@@ -273,7 +276,7 @@ try {
   await page.mouse.move(east.x,east.y)
   await page.mouse.down()
   await page.mouse.move(east.x,east.y+20,{steps:4})
-  assert.ok(Number(await page.getByLabel('区域 1 宽').inputValue())>.3)
+  assert.ok(Number(await page.getByLabel('区域 1 宽', {exact: true}).inputValue())>.3)
   assert.ok(Math.abs((await center(canvas.locator('.h-w'))).y-west.y)<1)
   await page.mouse.move(east.x,east.y)
   await page.mouse.up()
@@ -298,7 +301,7 @@ try {
   await page.mouse.move(edgePivot.x+100,edgePivot.y)
   assert.equal(await page.locator('.edge-warning').isVisible(),true)
   await page.mouse.up()
-  assert.equal(await page.getByLabel('区域 2 旋转').inputValue(),'0')
+  assert.equal(await page.getByLabel('区域 2 旋转', {exact: true}).inputValue(),'0')
   await page.getByLabel('删除当前框').click()
 
   await draw('前下摆',.4,.78,.17,.1)
@@ -332,13 +335,13 @@ try {
   await page.locator('.part-create button').click()
   assert.equal(await page.locator('.region-row').count(),1)
   await draw('口袋上方',.17,.29,.1,.1)
-  assert.equal(await page.getByLabel('区域 2 部位').inputValue(),'口袋上方')
+  assert.equal(await page.getByLabel('区域 2 部位', {exact: true}).inputValue(),'口袋上方')
   await page.getByLabel('删除区域 2').click()
   await draw('后背大图',.5,.25,.25,.3)
-  await page.getByLabel('区域 2 X').fill('0.56')
-  await page.getByLabel('区域 2 Y').fill('0.22')
-  await page.getByLabel('区域 2 宽').fill('0.3')
-  await page.getByLabel('区域 2 高').fill('0.38')
+  await page.getByLabel('区域 2 X', {exact: true}).fill('0.56')
+  await page.getByLabel('区域 2 Y', {exact: true}).fill('0.22')
+  await page.getByLabel('区域 2 宽', {exact: true}).fill('0.3')
+  await page.getByLabel('区域 2 高', {exact: true}).fill('0.38')
 
   assert.equal(await selected.count(), 0)
   assert.deepEqual(await page.locator('.bind-quick-actions button').allTextContents(), ['全选当前筛选', '仅保留参照图'])
@@ -380,7 +383,7 @@ try {
   await showAll.click()
   await hideAll.click()
   await page.getByRole('button', {name: '保存方案并应用'}).click()
-  await page.getByText('已保存可印区域方案「女童模特2-正背同框」，绑定 3 张素材，已同步更新 1 套未冻结模板。').waitFor()
+  await editingSet.getByText('已保存可印区域方案「女童模特2-正背同框」，绑定 3 张素材，已同步更新 2 套图片模板。').waitFor()
 
   const stateAfterSave = await page.evaluate(() => ({
     materialsCalls: window.stateMock.savedMaterialsCalls,
@@ -391,14 +394,23 @@ try {
   assert.equal(stateAfterSave.materialsCalls[0].print_region_schemes.length, 1)
   assert.equal(stateAfterSave.materialsCalls[0].print_region_schemes[0].regions.length, 2)
   assert.equal(stateAfterSave.materialsCalls[0].print_region_schemes[0].regions[0].placement.rotation_deg,90)
-  // 只有未冻结的 set-open 被更新，已冻结的 set-frozen 绝对没有被触碰
-  assert.equal(stateAfterSave.savedTemplateCalls.length, 1)
-  assert.equal(stateAfterSave.savedTemplateCalls[0].set_key, 'set-open')
+  // 旧冻结标志不再阻止同一底图的区域同步。
+  assert.equal(stateAfterSave.savedTemplateCalls.length, 2)
+  assert.equal(stateAfterSave.savedTemplateCalls[0].row_version, 1)
+  assert.deepEqual(stateAfterSave.savedTemplateCalls.map(t=>t.set_key).sort(), ['set-frozen','set-open'])
   assert.deepEqual(stateAfterSave.savedTemplateCalls[0].slots[0].regions.map(r=>r.part),['前胸大图','后背大图'])
   assert.equal(stateAfterSave.savedTemplateCalls[0].slots[0].regions[1].side, 'back')
   const frozenTpl = stateAfterSave.templates.find(t => t.set_key === 'set-frozen')
-  assert.equal(frozenTpl.slots[0].regions.length, 1)
-  assert.equal(frozenTpl.slots[0].regions[0].placement.x, 0.1)
+  assert.deepEqual(frozenTpl.slots[0].regions, stateAfterSave.savedTemplateCalls[0].slots[0].regions)
+  assert.equal(await page.getByRole('button',{name:/冻结|另存新版本/}).count(), 0)
+  assert.equal(await editingSet.getByLabel('模板名称').inputValue(), '同步时保留的本地改名')
+  assert.equal(await editingSet.locator('.warning-summary').count(), 0)
+  await page.waitForFunction(() => {
+    const state = JSON.parse(localStorage.getItem('tapams.p06.catalog.v1'))
+    const draft = state.template_drafts[state.products[0].id + '::set-open']
+    return draft?.base.row_version === 2 && draft.slots[0].regions.length === 2
+  })
+  await editingSet.getByRole('button', {name: '取消编辑'}).click()
 
   // 验证本商品素材卡片直接叠加了虚线预览框（3 张绑定素材 × 2 区域 = 6 个预览框）
   const materialCardOverlays = await page.locator('.asset-library-card .card-region-overlay').count()
@@ -590,16 +602,15 @@ try {
   await templateName.fill('本机改名')
   await page.evaluate(() => {
     const mock = window.stateMock
-    mock.templates[0].version_no++
-    mock.templates[0].template_version_id = crypto.randomUUID()
+    mock.templates[0].row_version++
     mock.syncDoneCount = 0
     window.mountCatalog()
   })
   await page.waitForFunction(() => window.stateMock.syncDoneCount > 0)
   await openSet.getByRole('button', {name: '编辑模板'}).click()
   const conflict = openSet.locator('.warning-summary')
-  assert.match(await conflict.innerText(), /草稿 v20.*更新至 v21/)
-  const reload = conflict.getByRole('button', {name: '重新加载最新版本'})
+  assert.match(await conflict.innerText(), /编辑期间模板已在其他地方更新/)
+  const reload = conflict.getByRole('button', {name: '重新载入模板'})
   page.once('dialog', dialog => dialog.dismiss())
   await reload.click()
   assert.equal(await templateName.inputValue(), '本机改名')

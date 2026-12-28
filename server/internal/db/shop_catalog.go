@@ -130,8 +130,30 @@ func (q *Queries) ShopCatalog(ctx context.Context, org, style uuid.UUID, revisio
 	if err != nil {
 		return out, err
 	}
-	err = json.Unmarshal(raw, &out)
-	return out, err
+	if err = json.Unmarshal(raw, &out); err != nil {
+		return out, err
+	}
+	// 读取现有配置和生成发布稿走同一条解析路径，不重写旧批次或手动调整各店资料。
+	return out, q.resolveShopTemplates(ctx, org, style, &out)
+}
+
+func (q *Queries) resolveShopTemplates(ctx context.Context, org, style uuid.UUID, c *ShopCatalog) error {
+	bindings, err := q.CatalogTemplateBindings(ctx, org, style)
+	if err != nil {
+		return err
+	}
+	current := make(map[uuid.UUID]uuid.UUID, len(bindings))
+	for _, b := range bindings {
+		current[b.Previous] = b.Current
+	}
+	for _, list := range [][]ShopProduct{c.Templates, c.Shops} {
+		for i := range list {
+			if id, ok := current[list[i].Template]; ok {
+				list[i].Template = id
+			}
+		}
+	}
+	return nil
 }
 
 var shopNumber = regexp.MustCompile("^[1-9][0-9]{0,19}$")
@@ -255,6 +277,9 @@ func (q *Queries) AppendShopCatalog(ctx context.Context, org, member, style uuid
 	if !c.resolve() {
 		return c, pgx.ErrNoRows
 	}
+	if err := q.resolveShopTemplates(ctx, org, style, &c); err != nil {
+		return c, err
+	}
 	prior, err := q.ShopCatalog(ctx, org, style, 0)
 	if err != nil {
 		return c, err
@@ -278,7 +303,7 @@ func (q *Queries) AppendShopCatalog(ctx context.Context, org, member, style uuid
  FROM app.styles s WHERE s.org_id=$1 AND s.id=$6 AND s.archived_at IS NULL
  AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(($5::jsonb->'shops') || ($5::jsonb->'templates')) x
  WHERE NOT EXISTS (SELECT 1 FROM app.template_sets ts JOIN app.template_versions tv ON tv.org_id=ts.org_id AND tv.set_id=ts.id
- WHERE ts.org_id=s.org_id AND ts.style_id=s.id AND tv.id=(x->>'template')::uuid))
+ WHERE ts.org_id=s.org_id AND ts.style_id=s.id AND ts.archived_at IS NULL AND tv.id=(x->>'template')::uuid))
  ON CONFLICT(org_id,request_key) DO NOTHING`, org, catalogPrefix(style)+strconv.Itoa(c.Revision), sum[:], member, raw, style)
 	if err == nil && tag.RowsAffected() != 1 {
 		err = pgx.ErrNoRows

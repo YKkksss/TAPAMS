@@ -211,8 +211,8 @@ erDiagram
 | `style_versions` | `style_id→styles`、`version_no int`、`platform text`、`site text`、`category_id text`、`price numeric(18,4)`、`currency text`、`weight_g int`、`logistics jsonb`、`attributes jsonb`、`schema_version text`、`frozen_at timestamptz?` | `U(style_id,version_no)`。价格非负、重量正数。冻结时按平台、站点、类目和规则版本逐项核对妙手必填字段；新规则不回写旧版本 |
 | `variants` | `style_id→styles`、`color_code text`、`color_label text`、`size_code text`、`size_label text`、`garment_code text`、`archived_at timestamptz?` | `U(style_id,color_code,size_code)`、`U(garment_code)`。只记录实际组合。保存时按款式、颜色和尺码编码复用规格 ID；移除时停用，重新加入时恢复原记录。未变化的规格不重写。服装编码例如 `DS01+black+100` |
 | `template_sets` | `style_id→styles`、`set_key text`、`name text`、`archived_at timestamptz?` | `U(style_id,set_key)`。一款多套视觉模板；区别于妙手上架字段模板 |
-| `template_versions` | `set_id→template_sets`、`version_no int`、`layout_schema int`、`frozen_at timestamptz?` | `U(set_id,version_no)`。修改底图、顺序或贴图区域必须生成新版本 |
-| `template_slots` | `template_version_id→template_versions`、`slot_key text`、`kind text`、`color_code text?`、`sort_no int`、`base_asset_id→assets`、`regions jsonb` | `U(template_version_id,slot_key)`。用途 `main / sku / detail`。区域数组逐项声明正背面、边界和变换，支持一张底图放多个区域 |
+| `template_versions` | `set_id→template_sets`、`version_no int`、`layout_schema int`、`frozen_at timestamptz?` | `U(set_id,version_no)`。每套仅使用一条当前配置并原位覆盖，套系行号防止并发写入。旧编号按同组织同款同套图解析。旧冻结行受触发器保护，首次编辑时接入可写记录，保留原稿外键 |
+| `template_slots` | `template_version_id→template_versions`、`slot_key text`、`kind text`、`color_code text?`、`sort_no int`、`base_asset_id→assets`、`regions jsonb` | `U(template_version_id,slot_key)`。用途 `main / sku / detail`。区域数组支持多部位。负序号停用，已有发布稿引用的图位更换底图时使用内部 `@底图编号` 后缀，读取时还原图位键 |
 | `title_rules` | `rule_key text`、`version_no int`、`locale text`、`phrases jsonb`、`patterns jsonb`、`restrictions jsonb` | `U(rule_key,version_no)`，只追加。记录泰语词库、组合句式、禁词和长度规则，用程序生成，不调用外部 AI |
 
 ### 7.2 商品、发布稿与生产规格

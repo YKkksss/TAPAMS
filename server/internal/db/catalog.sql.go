@@ -648,10 +648,10 @@ func (q *Queries) ListTemplateSets(ctx context.Context, arg ListTemplateSetsPara
 }
 
 const listTemplateSlots = `-- name: ListTemplateSlots :many
-SELECT id, org_id, template_version_id, slot_key, kind, color_code, sort_no,
+SELECT id, org_id, template_version_id, split_part(slot_key,'@',1)::text AS slot_key, kind, color_code, sort_no,
        base_asset_id, regions, created_at, updated_at, row_version
 FROM app.template_slots
-WHERE org_id = $1 AND template_version_id = $2
+WHERE org_id = $1 AND template_version_id = $2 AND sort_no >= 0
 ORDER BY sort_no, id
 `
 

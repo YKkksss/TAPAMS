@@ -1,6 +1,5 @@
 /**
- * P06 商品模板版本编辑决策：按冻结 OpenAPI Template 字段核对归属、最新版本、
- * 编辑起始 row_version、冻结与生产引用状态，并给出纯函数保存决策。
+ * 图片模板按套系原位更新，保存前检查款式归属和并发编辑。
  * 不生成服务端 ID，不修改输入，不执行存储或网络动作。
  */
 
@@ -8,7 +7,6 @@ import {validPart} from '../../workbench/print-parts.mjs'
 
 export type TemplateSide = 'front' | 'back'
 export type TemplateSlotKind = 'main' | 'sku' | 'detail'
-export type TemplateProductState = 'draft' | 'rendering' | 'ready' | 'frozen' | 'retired'
 
 export type TemplatePlacement = {
   x: number
@@ -61,13 +59,6 @@ export type Template = {
   row_version: number
 }
 
-/** 引用模板版本的商品/发布稿字段子集（冻结 OpenAPI Product / ReleaseDraft）。 */
-export type TemplateUsageReference = {
-  id: string
-  template_version_id: string
-  state: TemplateProductState
-}
-
 /** 用户开始编辑时从当前最新 Template 抓取的基准。 */
 export type TemplateEditBase = {
   style_id: string
@@ -84,12 +75,8 @@ export type TemplateEditInput = {
   set_key: string
   /** 打开编辑时抓取的最新 Template 基准，含 row_version。 */
   base: TemplateEditBase
-  /** 当前服务端返回的模板版本列表，可包含历史版本与同一商品的其他套系。 */
+  /** 当前商品的套图列表，兼容早期本地缓存中的重复记录。 */
   templates: Template[]
-  /** 当前最新版本是否冻结：true=已冻结，false=未冻结，缺省/null/'unknown'=状态不明。 */
-  frozen?: boolean | 'unknown' | null
-  /** 引用模板版本的商品或发布稿；空数组=确认无引用，缺省/null=状态不明。 */
-  references?: TemplateUsageReference[] | null
   /** 用户编辑后的完整模板内容（TemplateWrite）。 */
   draft: TemplateWriteDraft
 }
@@ -103,7 +90,6 @@ export type TemplateEditIssueCode =
   | 'TEMPLATE_NOT_FOUND'
   | 'AMBIGUOUS_VERSION'
   | 'STALE_VERSION'
-  | 'UNKNOWN_STATUS'
 
 export type TemplateEditIssue = {
   /** 可定位字段路径，如 base.row_version、templates[1].style_id、draft.slots[0].regions[0].placement.x */
@@ -123,14 +109,12 @@ export type TemplateVersionSummary = {
   row_version: number
 }
 
-export type TemplateEditAction = 'overwrite' | 'create_version' | 'reload' | 'reject'
-export type TemplateEditReason = 'editable' | 'frozen' | 'referenced' | 'frozen_and_referenced'
+export type TemplateEditAction = 'overwrite' | 'reload' | 'reject'
 
 export type TemplateEditDecision =
   | {
       ok: true
-      action: 'overwrite' | 'create_version'
-      reason: TemplateEditReason
+      action: 'overwrite'
       style_id: string
       set_key: string
       /** 目标套系 ID（现有 Template.id）。 */
@@ -142,10 +126,6 @@ export type TemplateEditDecision =
       start_row_version: number
       /** 当前最新 row_version，供提交时做并发版本依据。 */
       expected_row_version: number
-      /** 当前最新版本冻结状态；null 表示状态不明但不影响已确认的另存决定。 */
-      frozen: boolean | null
-      /** 引用当前最新版本的生产记录 ID；null 表示引用状态不明，空数组表示明确无引用。 */
-      referenced_product_ids: string[] | null
       /** 用户提交内容的深拷贝，不含服务端生成的 ID、版本号或行版本。 */
       draft: TemplateWriteDraft
     }
@@ -170,8 +150,6 @@ const EDIT_INPUT_KEYS: ReadonlySet<string> = new Set([
   'set_key',
   'base',
   'templates',
-  'frozen',
-  'references',
   'draft',
 ])
 const BASE_KEYS: ReadonlySet<string> = new Set([
@@ -191,7 +169,6 @@ const TEMPLATE_KEYS: ReadonlySet<string> = new Set([
   'version_no',
   'row_version',
 ])
-const REFERENCE_KEYS: ReadonlySet<string> = new Set(['id', 'template_version_id', 'state'])
 const DRAFT_KEYS: ReadonlySet<string> = new Set(['set_key', 'name', 'slots'])
 const SLOT_KEYS: ReadonlySet<string> = new Set([
   'slot_key',
@@ -347,32 +324,6 @@ function readSide(
   }
   if (value === 'front' || value === 'back') return value
   errors.push({path, code: 'INVALID_INPUT', message: '可印面别必须是 front 或 back'})
-  return null
-}
-
-function readProductState(
-  value: unknown,
-  path: string,
-  errors: TemplateEditIssue[],
-): TemplateProductState | null {
-  if (value === undefined) {
-    errors.push({path, code: 'REQUIRED', message: '引用状态不能为空'})
-    return null
-  }
-  if (
-    value === 'draft'
-    || value === 'rendering'
-    || value === 'ready'
-    || value === 'frozen'
-    || value === 'retired'
-  ) {
-    return value
-  }
-  errors.push({
-    path,
-    code: 'INVALID_INPUT',
-    message: '引用状态必须是 draft、rendering、ready、frozen 或 retired',
-  })
   return null
 }
 
@@ -638,31 +589,6 @@ function readTemplate(
   }
 }
 
-function readReference(
-  raw: unknown,
-  path: string,
-  errors: TemplateEditIssue[],
-): TemplateUsageReference | null {
-  if (!isRecord(raw)) {
-    errors.push({path, code: 'INVALID_INPUT', message: '生产引用必须是对象'})
-    return null
-  }
-  let ok = pushUnknownFields(raw, REFERENCE_KEYS, path, errors)
-  const id = readRequiredString(own(raw, 'id'), `${path}.id`, '引用记录 ID', errors)
-  if (id === null) ok = false
-  const templateVersionId = readRequiredString(
-    own(raw, 'template_version_id'),
-    `${path}.template_version_id`,
-    '引用模板版本 ID',
-    errors,
-  )
-  if (templateVersionId === null) ok = false
-  const state = readProductState(own(raw, 'state'), `${path}.state`, errors)
-  if (state === null) ok = false
-  if (!ok || id === null || templateVersionId === null || state === null) return null
-  return {id, template_version_id: templateVersionId, state}
-}
-
 function summarize(template: Template): TemplateVersionSummary {
   return {
     template_id: template.id,
@@ -712,8 +638,6 @@ export function pickLatestTemplateVersion(
  * 对商品详情模板编辑给出纯函数决策：
  * - 核对目标款式/套系归属与当前最新版本；
  * - 起始 row_version 或版本已过期时返回 reload，禁止覆盖；
- * - 已冻结或被生产引用时仅返回 create_version（另存新版本），绝不覆盖；
- * - 冻结或引用状态不明且没有已确认的另存理由时返回 reload，禁止直接覆盖；
  * - 返回的草稿是用户输入的深拷贝，不生成任何服务端 ID 或版本号。
  */
 export function decideTemplateEdit(input: unknown): TemplateEditDecision {
@@ -854,36 +778,6 @@ export function decideTemplateEdit(input: unknown): TemplateEditDecision {
     }
   }
 
-  let frozenKnown: boolean | null = null
-  const rawFrozen = own(input, 'frozen')
-  if (rawFrozen !== undefined && rawFrozen !== null && rawFrozen !== 'unknown') {
-    if (rawFrozen === true || rawFrozen === false) frozenKnown = rawFrozen
-    else {
-      errors.push({
-        path: 'frozen',
-        code: 'INVALID_INPUT',
-        message: '冻结状态必须是 true、false 或 "unknown"',
-      })
-    }
-  }
-
-  let parsedReferences: TemplateUsageReference[] | null = null
-  const rawReferences = own(input, 'references')
-  if (rawReferences !== undefined && rawReferences !== null) {
-    if (!Array.isArray(rawReferences)) {
-      errors.push({path: 'references', code: 'INVALID_INPUT', message: '生产引用列表必须是数组'})
-    } else {
-      const references: TemplateUsageReference[] = []
-      let referencesOk = true
-      for (let index = 0; index < rawReferences.length; index += 1) {
-        const reference = readReference(rawReferences[index], `references[${index}]`, errors)
-        if (reference === null) referencesOk = false
-        else references.push(reference)
-      }
-      if (referencesOk) parsedReferences = references
-    }
-  }
-
   let draftClone: TemplateWriteDraft | null = null
   const rawDraft = own(input, 'draft')
   if (rawDraft === undefined) {
@@ -930,91 +824,17 @@ export function decideTemplateEdit(input: unknown): TemplateEditDecision {
     }
   }
 
-  const current = summarize(latest)
-  const staleErrors: TemplateEditIssue[] = []
-  if (base.row_version !== latest.row_version) {
-    staleErrors.push({
-      path: 'base.row_version',
-      code: 'STALE_VERSION',
-      message: `模板已过期：开始编辑时 row_version 为 ${base.row_version}，当前最新为 ${latest.row_version}，请重新加载最新版本，禁止直接覆盖`,
-    })
-  }
-  if (base.template_version_id !== latest.template_version_id) {
-    staleErrors.push({
-      path: 'base.template_version_id',
-      code: 'STALE_VERSION',
-      message: `模板版本已变化：开始编辑时为 ${base.template_version_id}，当前最新为 ${latest.template_version_id}，请重新加载最新版本`,
-    })
-  }
-  if (base.version_no !== latest.version_no) {
-    staleErrors.push({
-      path: 'base.version_no',
-      code: 'STALE_VERSION',
-      message: `模板版本号已变化：开始编辑时为 ${base.version_no}，当前最新为 ${latest.version_no}，请重新加载最新版本`,
-    })
-  }
-  if (staleErrors.length > 0) {
-    return {ok: false, action: 'reload', errors: staleErrors, latest: current}
-  }
-
-  const referencedIds: string[] | null = parsedReferences === null
-    ? null
-    : Array.from(
-      new Set(
-        parsedReferences
-          .filter(reference => reference.template_version_id === latest.template_version_id)
-          .map(reference => reference.id),
-      ),
-    )
-  const frozenRestricted = frozenKnown === true
-  const referencedRestricted = referencedIds !== null && referencedIds.length > 0
-
-  if (frozenRestricted || referencedRestricted) {
-    const reason: TemplateEditReason = frozenRestricted && referencedRestricted
-      ? 'frozen_and_referenced'
-      : frozenRestricted
-        ? 'frozen'
-        : 'referenced'
+  const changed = (['row_version', 'template_version_id', 'version_no'] as const).find(field => base[field] !== latest[field])
+  if (changed) {
     return {
-      ok: true,
-      action: 'create_version',
-      reason,
-      style_id: latest.style_id,
-      set_key: latest.set_key,
-      template_id: latest.id,
-      latest_template_version_id: latest.template_version_id,
-      latest_version_no: latest.version_no,
-      start_row_version: base.row_version,
-      expected_row_version: latest.row_version,
-      frozen: frozenKnown,
-      referenced_product_ids: referencedIds,
-      draft: draftClone,
+      ok: false, action: 'reload', latest: summarize(latest),
+      errors: [{path: 'base.' + changed, code: 'STALE_VERSION', message: '编辑期间模板已在其他地方更新，请重新载入后核对。'}],
     }
-  }
-
-  if (frozenKnown === null || referencedIds === null) {
-    const statusErrors: TemplateEditIssue[] = []
-    if (frozenKnown === null) {
-      statusErrors.push({
-        path: 'frozen',
-        code: 'UNKNOWN_STATUS',
-        message: '冻结状态不明，禁止直接覆盖，请重新加载当前模板版本状态',
-      })
-    }
-    if (referencedIds === null) {
-      statusErrors.push({
-        path: 'references',
-        code: 'UNKNOWN_STATUS',
-        message: '生产引用状态不明，禁止直接覆盖，请重新加载当前模板版本引用状态',
-      })
-    }
-    return {ok: false, action: 'reload', errors: statusErrors, latest: current}
   }
 
   return {
     ok: true,
     action: 'overwrite',
-    reason: 'editable',
     style_id: latest.style_id,
     set_key: latest.set_key,
     template_id: latest.id,
@@ -1022,8 +842,6 @@ export function decideTemplateEdit(input: unknown): TemplateEditDecision {
     latest_version_no: latest.version_no,
     start_row_version: base.row_version,
     expected_row_version: latest.row_version,
-    frozen: false,
-    referenced_product_ids: [],
     draft: draftClone,
   }
 }

@@ -260,26 +260,21 @@ export type TemplateValidation = {
 export type TemplateSaveResult =
   | {
       ok: true
-      action: 'created' | 'overwrite' | 'create_version'
+      action: 'created' | 'overwrite'
       template: Template
       coverage: TemplateCoverage | null
     }
   | {
       ok: false
-      action: 'blocked_frozen' | 'reload' | 'reject'
+      action: 'reload' | 'reject'
       errors: CatalogFieldError[]
       coverage: TemplateCoverage | null
     }
 
 export type TemplateSaveOptions = CatalogSaveOptions & {
-  mode?: 'save' | 'save_as_new'
   product_id?: string
   key?: string
 }
-
-export type TemplateFreezeResult =
-  | {ok: true; template: Template}
-  | {ok: false; errors: CatalogFieldError[]}
 
 export type TemplateEditorOpenResult =
   | {ok: true; key: string; draft: TemplateDraft}
@@ -288,8 +283,6 @@ export type TemplateEditorOpenResult =
 export type TemplateSetSummary = {
   set_key: string
   latest: Template
-  versions: Template[]
-  frozen: boolean
 }
 
 export type LoadCatalogResult = {
@@ -882,7 +875,7 @@ function matchesTemplate(draft: TemplateDraft, template: Template, allowLegacyRe
   })
 }
 
-// 套系刷新时一并处理尚未展开的草稿。原位保存只会增加行版本，另存才会增加套系版本。
+// 套系刷新时一并处理尚未展开的草稿。兼容旧记录，原位更新通过行号判断。
 export function syncTemplateDrafts(state: CatalogState, rules: CatalogRules, product: ProductRecord, incoming: Template[]): void {
   for (const setKey of new Set(incoming.map(t => t.set_key))) {
     const key = templateDraftKey(product.id, setKey, false)
@@ -1127,14 +1120,11 @@ export function saveTemplateDraft(
     }
   }
   const base = draft.base ?? rules.captureTemplateEditBase(latest)
-  const frozen = product.frozen_templates[latest.template_version_id] === true
   const decision = rules.decideTemplateEdit({
     style_id: product.id,
     set_key: draft.set_key,
     base,
     templates: product.templates.map(cleanTemplateForRules),
-    frozen,
-    references: [],
     draft: {
       set_key: draft.set_key,
       name: draft.name,
@@ -1145,105 +1135,31 @@ export function saveTemplateDraft(
     return {
       ok: false,
       action: decision.action === 'reload' ? 'reload' : 'reject',
-      errors: decision.errors.map(issue => ({
-        field: issue.path,
-        code: issue.code,
-        message: issue.message,
-      })),
+      errors: decision.errors.map(issue => ({field: issue.path, code: issue.code, message: issue.message})),
       coverage: validation.coverage,
     }
   }
 
-  if (decision.action === 'create_version' && options.mode !== 'save_as_new') {
-    const frozenReason = decision.reason === 'frozen' || decision.reason === 'frozen_and_referenced'
-    return {
-      ok: false,
-      action: 'blocked_frozen',
-      errors: [{
-        field: 'template',
-        code: frozenReason ? 'FROZEN_VERSION' : 'REFERENCED_VERSION',
-        message: frozenReason
-          ? '当前模板版本已冻结，不能直接修改；请另存新版本。'
-          : '当前模板版本已被生产引用，不能直接修改；请另存新版本。',
-      }],
-      coverage: validation.coverage,
-    }
-  }
-
-  if (decision.action === 'overwrite' && options.mode !== 'save_as_new') {
-    const updated: Template = {
-      ...latest,
-      name: draft.name,
-      slots: draft.slots.map(cleanTemplateSlot),
-      row_version: latest.row_version + 1,
-    }
-    product.templates = product.templates.map(template =>
-      template.template_version_id === latest.template_version_id ? updated : template,
-    )
-    product.updated_at = now
-    draft.base = rules.captureTemplateEditBase(updated)
-    return {ok: true, action: 'overwrite', template: updated, coverage: validation.coverage}
-  }
-
-  const created: Template = {
-    id: latest.id,
-    style_id: product.id,
-    set_key: draft.set_key,
+  const updated: Template = {
+    ...latest,
     name: draft.name,
     slots: draft.slots.map(cleanTemplateSlot),
-    template_version_id: idGenerator(),
-    version_no: latest.version_no + 1,
-    row_version: 1,
+    row_version: latest.row_version + 1,
   }
-  product.templates.push(created)
-  product.frozen_templates[created.template_version_id] = false
+  product.templates = product.templates.flatMap(template => {
+    if (template.set_key !== draft.set_key) return [template]
+    return template.template_version_id === latest.template_version_id ? [updated] : []
+  })
   product.updated_at = now
-  draft.base = rules.captureTemplateEditBase(created)
-  draft.slots = cloneJson(created.slots)
-  return {ok: true, action: 'create_version', template: created, coverage: validation.coverage}
-}
-
-export function freezeTemplateVersion(
-  state: CatalogState,
-  rules: CatalogRules,
-  productId: string,
-  setKey: string,
-  options: CatalogSaveOptions = {},
-): TemplateFreezeResult {
-  const product = findProduct(state, productId)
-  if (!product) {
-    return {ok: false, errors: [{field: 'product', code: 'NOT_FOUND', message: '商品不存在，无法冻结模板'}]}
-  }
-  const latest = rules.pickLatestTemplateVersion(product.templates, product.id, setKey)
-  if (!latest) {
-    return {
-      ok: false,
-      errors: [{field: 'set_key', code: 'TEMPLATE_NOT_FOUND', message: `未找到模板套系 ${setKey}`}],
-    }
-  }
-  product.frozen_templates[latest.template_version_id] = true
-  product.updated_at = (options.now ?? defaultNow)()
-  return {ok: true, template: cloneJson(latest)}
+  draft.base = rules.captureTemplateEditBase(updated)
+  return {ok: true, action: 'overwrite', template: updated, coverage: validation.coverage}
 }
 
 export function listTemplateSets(product: ProductRecord, rules: CatalogRules): TemplateSetSummary[] {
-  const grouped = new Map<string, Template[]>()
-  for (const template of product.templates) {
-    const list = grouped.get(template.set_key) ?? []
-    list.push(template)
-    grouped.set(template.set_key, list)
-  }
   const result: TemplateSetSummary[] = []
-  for (const setKey of Array.from(grouped.keys()).sort()) {
-    const versions = (grouped.get(setKey) ?? []).slice().sort((a, b) => a.version_no - b.version_no)
+  for (const setKey of [...new Set(product.templates.map(t => t.set_key))].sort()) {
     const latest = rules.pickLatestTemplateVersion(product.templates, product.id, setKey)
-    if (!latest) continue
-    result.push({
-      set_key: setKey,
-      latest,
-      versions,
-      frozen: product.frozen_templates[latest.template_version_id] === true,
-    })
+    if (latest) result.push({set_key: setKey, latest})
   }
   return result
 }

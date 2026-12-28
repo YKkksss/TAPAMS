@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import {defineAsyncComponent,computed,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
-import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload,FileText,Ruler,ChevronDown,Copy,MoreHorizontal,ArrowLeft,ArrowRight,Star} from '@lucide/vue'
+import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Layers,X,Check,RefreshCw,RotateCcw,Upload,FileText,Ruler,ChevronDown,Copy,MoreHorizontal,ArrowLeft,ArrowRight,Star} from '@lucide/vue'
 import TkPublish from './catalog/TkPublish.vue'
 import {defaultChartAsset} from '../workbench/composition-layout.mjs'
 import {record} from './catalog/tk'
 import ShopProducts from './catalog/ShopProducts.vue'
+import {shopCatalog} from './catalog/shopProducts'
 import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
 import type {MiaoshouCategoryNode, Profile, Result} from './model'
 import AssetPreview from './AssetPreview.vue'
@@ -30,7 +31,7 @@ import {
   removeSchemeFromMaterials,
   resolveMaterialRegions,
   summarizeRegionSides,
-  syncUnfrozenTemplateSlots,
+  syncTemplateSlots,
 } from './catalog/region-schemes'
 import type {Template as CatalogTemplate} from './catalog/versions'
 import {
@@ -46,7 +47,6 @@ import {
   closeTemplateEditor,
   displayFileName,
   draftFromProduct,
-  freezeTemplateVersion,
   listTemplateSets,
   loadCatalogState,
   openTemplateEditor,
@@ -176,7 +176,6 @@ const productMaterials = computed<ProductMaterial[]>(() => {
 const printRegionSchemes = computed<PrintRegionScheme[]>(() =>
   normalizeRegionSchemes(draft.value?.attributes?.print_region_schemes),
 )
-const unfrozenTemplateSets = computed(() => templateSets.value.filter((set) => !set.frozen))
 const bindableMaterialCount = computed(() => productMaterials.value.filter((item) => item.kind !== 'size').length)
 const filteredProductMaterials = computed(() => {
   const keyword = materialSearch.value.trim().toLowerCase()
@@ -233,7 +232,6 @@ const visibleTemplateSets = computed(() => {
         id: 'draft', style_id: current.product_id, set_key: current.set_key, name: current.name,
         template_version_id: 'draft', version_no: 0, row_version: 0, slots: current.slots,
       } as CatalogTemplate,
-      versions: [], frozen: false,
     })
   }
   return sets
@@ -242,13 +240,6 @@ const allowedColors = computed(() => {
   const product = productRecord.value
   if (!product) return []
   return Array.from(new Set(product.variants.map(variant => variant.color_code)))
-})
-const activeFrozen = computed(() => {
-  const product = productRecord.value
-  const editor = activeDraft.value
-  if (!product || !editor || editor.is_new_set) return false
-  const latest = rules.pickLatestTemplateVersion(product.templates, product.id, editor.set_key)
-  return latest ? product.frozen_templates[latest.template_version_id] === true : false
 })
 const previewVariant = computed(() => (draft.value.variants.length ? draft.value.variants[0] : null))
 const miaoshouCategoryOptions = computed(() => flattenMiaoshouCategoryTree(miaoshouCategoryTree.value))
@@ -521,11 +512,7 @@ function applyRemoteTemplates(product: ProductRecord, rawTemplates: unknown[]): 
   const mapped = rawTemplates.map(remoteTemplateToTemplate).filter((item): item is CatalogTemplate => !!item)
   syncTemplateDrafts(state, rules, target, mapped)
   target.templates = mapped
-  const source = rawTemplates.filter((item): item is {id: string; template_version_id?: string; frozen?: boolean} => !!item && typeof item === 'object' && typeof (item as {id?: unknown}).id === 'string')
-  target.frozen_templates = Object.fromEntries(mapped.map(template => {
-    const raw = source.find(item => item.id === template.id && item.template_version_id === template.template_version_id)
-    return [template.template_version_id, raw?.frozen === true]
-  }))
+  target.frozen_templates = {}
 }
 
 async function loadRemoteTemplates(product: ProductRecord): Promise<boolean> {
@@ -651,7 +638,7 @@ function slotPosition(kind: ImageKind, index: number): number {
 }
 
 function openTemplateImagePicker(kind: ImageKind = 'main'): void {
-  if (!activeDraft.value || activeFrozen.value) return
+  if (!activeDraft.value) return
   templateUploadTargetKind.value = kind
   templateUploadFiles.value = []
   templateUploadAddToMaterials.value = true
@@ -688,7 +675,7 @@ function closeTemplateUploadDialog(): void {
 }
 
 function openTemplateAssetPicker(kind: ImageKind, replaceIndex: number | null = null): void {
-  if (!activeDraft.value || activeFrozen.value) return
+  if (!activeDraft.value) return
   templateAssetPickerKind.value = kind
   templateAssetPickerFilter.value = 'all'
   assetSearch.value=''
@@ -775,7 +762,7 @@ function openRegionSchemeDialog(scheme: PrintRegionScheme | null, preferredSampl
 
 function openSlotRegionDialog(slotIndex: number): void {
   const editor = activeDraft.value
-  if (!editor || !editor.slots[slotIndex] || activeFrozen.value) return
+  if (!editor || !editor.slots[slotIndex]) return
   regionDialogError.value = ''
   regionDialogMode.value = 'slot'
   editingScheme.value = null
@@ -826,26 +813,43 @@ async function handleSaveScheme(payload: SchemeSavePayload): Promise<void> {
     const boundSet = new Set(payload.boundAssetIds)
     let syncedCount = 0
     let failedSyncCount = 0
-    if (payload.syncUnfrozenTemplates && boundSet.size > 0) {
+    if (payload.syncTemplates && boundSet.size > 0) {
       const editor = activeDraft.value
-      if (editor && !activeFrozen.value) {
-        const syncedDraft = syncUnfrozenTemplateSlots(editor.slots, boundSet, payload.scheme.regions)
+      if (editor) {
+        const syncedDraft = syncTemplateSlots(editor.slots, boundSet, payload.scheme.regions)
         if (syncedDraft.changed) {
           editor.slots = syncedDraft.slots
           editor.required_sides = deriveRequiredSidesFromSlots(editor.slots)
         }
       }
       const product = productRecord.value
-      for (const set of unfrozenTemplateSets.value) {
-        const synced = syncUnfrozenTemplateSlots(set.latest.slots, boundSet, payload.scheme.regions)
+      for (const set of templateSets.value) {
+        const synced = syncTemplateSlots(set.latest.slots, boundSet, payload.scheme.regions)
         if (!synced.changed) continue
         try {
           const reply = await window.pod.catalog('saveTemplate', {
-            id: set.latest.id,
+            id: set.latest.id, row_version: set.latest.row_version,
             ...templatePayload({...set.latest, slots: synced.slots}),
           })
-          if (reply.ok) syncedCount += 1
-          else failedSyncCount += 1
+          if (!reply.ok) {
+            failedSyncCount += 1
+            continue
+          }
+          syncedCount += 1
+          // 这次变更由本窗口提交。保留草稿中尚未保存的名称和排序，避免把自己的同步当成并发修改。
+          const savedTemplate = remoteTemplateToTemplate(reply.value)
+          if (!savedTemplate || savedTemplate.id !== set.latest.id) continue
+          for (const draft of Object.values(state.template_drafts)) {
+            if (draft.version_conflict || draft.is_new_set || draft.product_id !== set.latest.style_id ||
+                draft.set_key !== set.latest.set_key || draft.base?.template_version_id !== set.latest.template_version_id ||
+                draft.base.row_version !== set.latest.row_version) continue
+            const updated = syncTemplateSlots(draft.slots, boundSet, payload.scheme.regions)
+            if (updated.changed) {
+              draft.slots = updated.slots
+              draft.required_sides = deriveRequiredSidesFromSlots(draft.slots)
+            }
+            draft.base = rules.captureTemplateEditBase(savedTemplate)
+          }
         } catch (_error) {
           failedSyncCount += 1
         }
@@ -855,12 +859,8 @@ async function handleSaveScheme(payload: SchemeSavePayload): Promise<void> {
       }
     }
     regionDialogOpen.value = false
-    const syncNote =
-      syncedCount > 0
-        ? `，已同步更新 ${syncedCount} 套未冻结模板`
-        : failedSyncCount > 0
-          ? `，但有 ${failedSyncCount} 套未冻结模板同步失败`
-          : ''
+    const syncNote = (syncedCount ? `，已同步更新 ${syncedCount} 套图片模板` : '')
+      + (failedSyncCount ? `，${failedSyncCount} 套同步失败，请刷新后重试` : '')
     templateMessage.value = `已保存可印区域方案「${payload.scheme.name}」，绑定 ${payload.boundAssetIds.length} 张素材${syncNote}。`
   } finally {
     regionDialogSaving.value = false
@@ -1877,7 +1877,7 @@ function prepareTemplateDraftForSave(product: ProductRecord | null | undefined, 
   return precheckErrors
 }
 
-async function saveTemplate(mode: 'save' | 'save_as_new'): Promise<void> {
+async function saveTemplate(): Promise<void> {
   if (templateSaving.value) return
   const product = productRecord.value
   templateSaving.value = true
@@ -1898,7 +1898,8 @@ async function saveTemplate(mode: 'save' | 'save_as_new'): Promise<void> {
       return
     }
 
-    const result = saveTemplateDraft(state, rules, {mode})
+    const expected = activeDraft.value?.base?.row_version
+    const result = saveTemplateDraft(state, rules)
     if (!result.ok) {
       templateErrors.value = result.errors
       templateMessage.value = ''
@@ -1913,7 +1914,7 @@ async function saveTemplate(mode: 'save' | 'save_as_new'): Promise<void> {
     try {
       remoteReply = result.action === 'created'
         ? await window.pod.catalog('createTemplate', {style_id: product.id, ...templatePayload(result.template)})
-        : await window.pod.catalog('saveTemplate', {id: result.template.id, ...templatePayload(result.template)})
+        : await window.pod.catalog('saveTemplate', {id: result.template.id, row_version: expected, ...templatePayload(result.template)})
     } catch (error) {
       const detail = error instanceof Error && error.message ? error.message : '服务器请求未完成'
       remoteReply = {ok: false, error: detail}
@@ -1925,6 +1926,7 @@ async function saveTemplate(mode: 'save' | 'save_as_new'): Promise<void> {
       state.active_template_key = beforeActiveTemplateKey
       const failure = remoteReply as unknown as {detail?: string; error?: string; code?: string}
       const reason = failure.detail || failure.error || failure.code || ''
+      canReloadTemplate.value = !activeDraft.value?.is_new_set
       templateErrors.value = [{
         field: 'template',
         code: 'REMOTE_SAVE_FAILED',
@@ -1943,7 +1945,7 @@ async function saveTemplate(mode: 'save' | 'save_as_new'): Promise<void> {
       reloaded = false
     }
     if (!reloaded) {
-      templateErrors.value = [{field: 'template', code: 'REMOTE_RELOAD_FAILED', message: '模板已提交，但服务器最新版本暂时无法回读。'}]
+      templateErrors.value = [{field: 'template', code: 'REMOTE_RELOAD_FAILED', message: '模板已提交，但暂时无法读取保存结果。'}]
       templateMessage.value = '模板已提交，正在等待服务器同步。'
       return
     }
@@ -1953,9 +1955,7 @@ async function saveTemplate(mode: 'save' | 'save_as_new'): Promise<void> {
     canReloadTemplate.value = false
     templateMessage.value = result.action === 'created'
       ? `已保存模板套系 ${result.template.set_key}`
-      : result.action === 'create_version'
-        ? '已保存为新的模板配置，当前页面已切换到最新配置'
-        : '已保存模板修改，当前页面已更新为最新配置'
+      : '已保存模板，后续贴图和刊登方案自动使用最新内容。'
   } catch (error) {
     const detail = error instanceof Error && error.message ? error.message : '未知错误'
     templateErrors.value = [{field: 'template', code: 'SAVE_EXCEPTION', message: `保存模板时发生异常：${detail}`}]
@@ -1970,10 +1970,11 @@ function cancelTemplate(): void {
   templateMessage.value = ''
   canReloadTemplate.value = false
 }
-function reloadTemplate(): void {
+async function reloadTemplate(): Promise<void> {
   const product = productRecord.value
   if (!product) return
   if (!window.confirm('重新加载将替换这套模板在本机未保存的修改，确定继续吗？')) return
+  if (!await loadRemoteTemplates(product)) return
   const result = reloadTemplateDraft(state, rules, product.id)
   if (!result.ok) {
     templateErrors.value = result.errors
@@ -1981,44 +1982,8 @@ function reloadTemplate(): void {
   }
   normalizeTemplateDraft(result.draft)
   templateErrors.value = []
-  templateMessage.value = '已重新加载最新模板版本，请确认后再保存。'
+  templateMessage.value = '已载入当前模板。'
   canReloadTemplate.value = false
-}
-async function freezeTemplate(setKey: string): Promise<void> {
-  const product = productRecord.value
-  if (!product) return
-  const latest = rules.pickLatestTemplateVersion(product.templates, product.id, setKey)
-  if (!latest) return
-  const remoteReply = await window.pod.catalog('freezeTemplate', {id: latest.id})
-  if (!remoteReply.ok) {
-    templateErrors.value = [{field: 'template', code: 'REMOTE_FREEZE_FAILED', message: '服务器冻结失败，请重试。'}]
-    return
-  }
-  const result = freezeTemplateVersion(state, rules, product.id, setKey)
-  if (!result.ok) {
-    templateErrors.value = result.errors
-    return
-  }
-  await loadRemoteTemplates(product)
-  templateErrors.value = []
-  templateMessage.value = `已冻结模板套系 ${setKey} 的当前配置`
-}
-async function unfreezeTemplate(setKey: string): Promise<void> {
-  const product = productRecord.value
-  if (!product) return
-  const latest = rules.pickLatestTemplateVersion(product.templates, product.id, setKey)
-  if (!latest) return
-  const remoteReply = await window.pod.catalog('unfreezeTemplate', {id: latest.id})
-  if (!remoteReply.ok) {
-    templateErrors.value = [{field: 'template', code: 'REMOTE_UNFREEZE_FAILED', message: '服务器解除冻结失败，请重试。'}]
-    return
-  }
-  if (!await loadRemoteTemplates(product)) {
-    templateErrors.value = [{field: 'template', code: 'REMOTE_RELOAD_FAILED', message: '已解除冻结，但服务器模板状态暂时无法回读。'}]
-    return
-  }
-  templateErrors.value = []
-  templateMessage.value = `已解除模板套系 ${setKey} 当前版本的冻结`
 }
 async function ensureIndependentProductMaterials(): Promise<boolean> {
   if (Array.isArray(draft.value.attributes.product_materials)) return true
@@ -2032,7 +1997,16 @@ async function deleteTemplate(setKey: string): Promise<void> {
   if (!product) return
   const latest = rules.pickLatestTemplateVersion(product.templates, product.id, setKey)
   if (!latest) return
-  if (!window.confirm(`确定删除模板套系“${setKey}”吗？只删除模板，商品素材和历史发布稿会保留。`)) return
+  let impact = ''
+  try {
+    const config = await shopCatalog(product.id)
+    const shops = config.shops.filter(p => p.template === latest.template_version_id).length
+    const plans = config.templates.filter(p => p.template === latest.template_version_id).length
+    if (shops || plans) impact = `\n有 ${shops} 个店铺方案、${plans} 个公共模板使用这套图片，删除后需要为它们选择其他图片模板。`
+  } catch {
+    impact = '\n未能读取刊登配置，删除后使用这套图片的方案需要更换图片模板。'
+  }
+  if (product.id !== productRecord.value?.id || !window.confirm(`确定删除图片模板「${latest.name}」吗？${impact}\n商品素材和已有发布稿会保留。`)) return
   if (!await ensureIndependentProductMaterials()) {
     templateErrors.value = [{field: 'template', code: 'MATERIAL_DETACH_FAILED', message: '模板删除已停止：商品素材独立登记保存失败，请修复商品字段或服务器连接后重试。'}]
     return
@@ -2485,12 +2459,12 @@ function variantDraftSummary(): string {
           <div v-if="templateErrors.length" class="error-summary" role="alert">
             <strong>模板操作未完成，请修正以下问题：</strong>
             <span v-for="(error, index) in templateErrors" :key="`te-${index}-${error.field}-${error.code}`">{{ error.message }}</span>
-            <button v-if="canReloadTemplate" type="button" @click="reloadTemplate"><RefreshCw/>重新加载最新版本</button>
+            <button v-if="canReloadTemplate" type="button" @click="reloadTemplate"><RefreshCw/>重新载入模板</button>
           </div>
 
           <div v-if="!productRecord" class="empty">
             <Layers :size="36"/>
-            <span>请先保存商品，再维护模板与版本</span>
+            <span>请先保存商品，再维护图片模板</span>
           </div>
           <template v-else>
             <section class="scheme-library" aria-labelledby="region-schemes-title">
@@ -2635,7 +2609,7 @@ function variantDraftSummary(): string {
             <div class="template-toolbar">
               <button type="button" class="primary" @click="openTemplate(null)"><Plus/>新增模板套系</button>
                <button type="button" :disabled="templateImporting" @click="importClothingTemplates"><Upload/>{{ templateImporting ? '导入中…' : '导入服装模板目录' }}</button>
-              <small>底图已关联服务器素材；模板保存前会校验槽位、可印区与版本冻结状态。</small>
+              <small>修改后直接保存，组合贴图和刊登方案自动跟随。需要另一套时可新增模板。</small>
             </div>
              <p v-if="templateImportMessage" role="status" class="success"><Check/>{{ templateImportMessage }}</p>
              <div v-if="templateImportWarnings.length" class="warning-summary">
@@ -2649,23 +2623,17 @@ function variantDraftSummary(): string {
             </div>
 
             <div v-else class="template-sets">
-              <article v-for="set in visibleTemplateSets" :key="set.set_key" class="set-card" :class="{frozen:set.frozen, 'is-editing': activeDraft?.set_key===set.set_key}">
+              <article v-for="set in visibleTemplateSets" :key="set.set_key" class="set-card" :class="{'is-editing': activeDraft?.set_key===set.set_key}">
                 <div class="set-head">
                   <div>
                     <div class="template-thumbs" v-if="activeDraft?.set_key!==set.set_key&&set.latest.slots.length">
                       <AssetPreview :id="(set.latest.slots.find(s=>s.kind==='main')||set.latest.slots[0]).base_asset_id" alt="模板预览"/>
                     </div>
                     <strong>{{ set.set_key }} · {{ set.latest.name }}</strong>
-                    <div class="badges">
-                      <span v-if="set.latest.version_no" class="badge">v{{ set.latest.version_no }}</span>
-                      <span v-if="set.frozen" class="badge frozen"><Snowflake/>已冻结</span>
-                      <span v-else class="badge editable">可编辑</span>
-                    </div>
+                    <small>{{ set.latest.slots.length }} 张图片</small>
                   </div>
                   <div class="set-actions">
                     <button type="button" @click="openTemplate(set.set_key)"><Pencil/>编辑模板</button>
-                    <button v-if="set.frozen" type="button" @click="unfreezeTemplate(set.set_key)"><RotateCcw/>解除冻结</button>
-                    <button v-else type="button" @click="freezeTemplate(set.set_key)"><Snowflake/>冻结当前版本</button>
                     <button type="button" class="danger-button" @click="deleteTemplate(set.set_key)"><Trash2/>删除模板</button>
                   </div>
                 </div>
@@ -2677,17 +2645,15 @@ function variantDraftSummary(): string {
                   <strong>{{amountFor(set.latest.template_version_id)}} {{draft.currency}}</strong>
                   <button type="button" :disabled="remoteSyncing||!(Number(amountFor(set.latest.template_version_id))>0)" @click="saveProduct">保存套系价</button>
                 </div>
-               <form v-if="activeDraft && activeDraft.set_key===set.set_key" class="template-editor inline-template-editor" novalidate @submit.prevent="saveTemplate('save')">
+               <form v-if="activeDraft && activeDraft.set_key===set.set_key" class="template-editor inline-template-editor" novalidate @submit.prevent="saveTemplate()">
               <div class="editor-head">
                 <h2>{{ activeDraft.is_new_set ? '新增模板套系' : `编辑模板套系 · ${activeDraft.set_key}` }}</h2>
-                <span v-if="activeFrozen" class="badge frozen"><Snowflake/>当前版本已冻结，直接保存会被阻止，只能另存新版本</span>
-                  <button type="button" :disabled="templateImageUploading || activeFrozen" @click="openTemplateImagePicker()"><Upload/>{{ templateImageUploading ? '上传中…' : '上传模板图片' }}</button>
+                  <button type="button" :disabled="templateImageUploading" @click="openTemplateImagePicker()"><Upload/>{{ templateImageUploading ? '上传中…' : '上传模板图片' }}</button>
                   <input class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择模板图片" @change="selectTemplateImageFiles" />
               </div>
               <div v-if="activeDraft.base && activeDraft.version_conflict" class="warning-summary" role="status">
-                <span v-if="activeDraft.base.version_no < set.latest.version_no">当前显示本机草稿 v{{ activeDraft.base.version_no }}，服务器已更新至 v{{ set.latest.version_no }}。已保留本机修改。</span>
-                <span v-else>服务器上的模板内容已更新。当前显示本机草稿，已保留本机修改。</span>
-                <button type="button" @click="reloadTemplate"><RefreshCw/>重新加载最新版本</button>
+                <span>编辑期间模板已在其他地方更新，已保留你的未保存修改。</span>
+                <button type="button" @click="reloadTemplate"><RefreshCw/>重新载入模板</button>
               </div>
               <div class="form-grid">
                 <label>
@@ -2735,7 +2701,7 @@ function variantDraftSummary(): string {
                        <small>{{ materialDisplayName(entry.slot.base_asset_id, entry.slot.base_asset_id ? '当前模板图片' : '尚未选择素材') }}</small>
                        <div class="slot-region-bar">
                          <span class="slot-region-badge" :title="slotRegionSummary(entry.slot.regions)">{{ slotRegionLabel(entry.slot.regions) }}</span>
-                         <button type="button" class="slot-region-edit-btn" :disabled="activeFrozen" @click="openSlotRegionDialog(entry.index)">调整区域</button>
+                         <button type="button" class="slot-region-edit-btn" @click="openSlotRegionDialog(entry.index)">调整区域</button>
                        </div>
                        <select v-model="entry.slot.base_asset_id" :aria-label="`展示图 ${position + 1} 素材`" @change="onTemplateSlotAssetChange(entry.index)">
                          <option value="">请选择素材</option>
@@ -2778,7 +2744,7 @@ function variantDraftSummary(): string {
                        <small>{{ materialDisplayName(entry.slot.base_asset_id, '尚未绑定选色图') }}</small>
                        <div class="slot-region-bar">
                          <span class="slot-region-badge" :title="slotRegionSummary(entry.slot.regions)">{{ slotRegionLabel(entry.slot.regions) }}</span>
-                         <button type="button" class="slot-region-edit-btn" :disabled="activeFrozen" @click="openSlotRegionDialog(entry.index)">调整区域</button>
+                         <button type="button" class="slot-region-edit-btn" @click="openSlotRegionDialog(entry.index)">调整区域</button>
                        </div>
                        <select :value="entry.slot.color_code || ''" :aria-label="`SKU 图 ${entry.index + 1} 颜色`" @change="setSlotColor(entry.index, $event)">
                          <option value="">请选择颜色</option>
@@ -2944,13 +2910,11 @@ function variantDraftSummary(): string {
               <div v-if="templateErrors.length" class="error-summary" role="alert">
                 <strong>模板未能保存，请修正以下问题：</strong>
                 <span v-for="(error, index) in templateErrors" :key="`inline-te-${index}-${error.field}-${error.code}`">{{ error.message }}</span>
-                <button v-if="canReloadTemplate" type="button" @click="reloadTemplate"><RefreshCw/>重新加载最新版本</button>
+                <button v-if="canReloadTemplate" type="button" @click="reloadTemplate"><RefreshCw/>重新载入模板</button>
               </div>
               <div class="form-actions">
                 <button type="submit" class="primary" :disabled="templateSaving"><Save/>{{ templateSaving ? '保存中…' : '保存模板' }}</button>
-                <button v-if="!activeDraft.is_new_set" type="button" :disabled="templateSaving" @click="saveTemplate('save_as_new')"><Layers/>另存新版本</button>
                 <button type="button" :disabled="templateSaving" @click="cancelTemplate"><X/>取消编辑</button>
-                <small v-if="activeFrozen" class="danger">当前版本已冻结：直接保存会被阻止；请使用“另存新版本”。</small>
               </div>
              </form>
                </article>
@@ -3061,7 +3025,7 @@ function variantDraftSummary(): string {
     :schemes="printRegionSchemes"
     :known-regions="[...templateSets.flatMap(set=>set.latest.slots.flatMap(slot=>slot.regions)), ...(activeDraft?.slots.flatMap(slot=>slot.regions) || [])]"
     :initial-bound-asset-ids="editingSchemeBoundIds"
-    :unfrozen-template-count="unfrozenTemplateSets.length"
+    :template-count="templateSets.length"
     :saving="regionDialogSaving"
     :error="regionDialogError"
     @close="closeRegionDialog"
@@ -3234,13 +3198,11 @@ function variantDraftSummary(): string {
 .template-toolbar {justify-content:space-between;margin-bottom:14px}
 .template-sets {display:grid;gap:12px;margin-bottom:18px}
 .set-card {border:1px solid var(--line);border-radius:9px;background:var(--panel);padding:14px}
-.set-card.frozen {border-color:var(--accent);background:color-mix(in srgb,var(--accent) 4%,var(--panel))}
 .set-head {justify-content:space-between;align-items:flex-start}
 .set-head strong {font-size:14px}
 .badges {display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 .badge {display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:2px 8px;font-size:12px;color:var(--muted);background:var(--cockpit-input)}
 .badge svg {width:13px;height:13px}
-.badge.frozen {color:var(--accent);border-color:var(--accent)}
 .badge.editable {color:var(--cockpit-muted)}
 .set-actions {justify-content:flex-end}
 .set-actions button {font-size:12px;padding:6px 9px}

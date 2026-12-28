@@ -92,7 +92,9 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
  FROM app.style_versions sv JOIN app.styles s ON s.org_id=sv.org_id AND s.id=sv.style_id
  JOIN app.template_sets ts ON ts.org_id=s.org_id AND ts.style_id=s.id
  JOIN app.template_versions tv ON tv.org_id=ts.org_id AND tv.set_id=ts.id
- CROSS JOIN LATERAL (SELECT sv.attributes->'template_prices'->(tv.id::text) AS rule) r
+ LEFT JOIN LATERAL (SELECT sv.attributes->'template_prices'->(v.id::text) AS rule
+   FROM app.template_versions v WHERE v.org_id=tv.org_id AND v.set_id=tv.set_id
+   AND (sv.attributes->'template_prices') ? (v.id::text) ORDER BY v.version_no DESC LIMIT 1) r ON true
  CROSS JOIN LATERAL (SELECT CASE r.rule->>'mode'
    WHEN 'fixed' THEN (r.rule->>'amount')::numeric(18,4)
    WHEN 'delta' THEN sv.price+(r.rule->>'amount')::numeric(18,4)
@@ -101,6 +103,7 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
  JOIN app.design_versions v ON v.org_id=pc.org_id AND v.id=pc.design_version_id
  JOIN app.designs d ON d.org_id=v.org_id AND d.id=v.design_id
  WHERE s.org_id=$1 AND sv.id=$2 AND tv.id=$3 AND s.archived_at IS NULL AND ts.archived_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM app.template_versions n WHERE n.org_id=tv.org_id AND n.set_id=tv.set_id AND n.version_no>tv.version_no)
   AND pricing.amount>0 AND pc.retired_at IS NULL AND v.state='approved' AND d.origin IN ('uploaded','generated','extracted') FOR SHARE OF sv,tv,pc,v`, org, d.Style, d.Template, d.Design, d.Code).Scan(&printID, &styleID, &mode, &snapshot)
 	if e != nil {
 		return e
@@ -170,7 +173,7 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
 		tag, e = q.db.Exec(ctx, `INSERT INTO app.product_images(id,org_id,product_id,slot_id,output_key,kind,color_code,sort_no,transform,asset_id,validation)
  SELECT gen_random_uuid(),$1,$2,t.id,$3::text,$4,NULLIF($5,''),$6,$7,a.id,jsonb_build_object('width',a.width_px,'height',a.height_px,'bytes',a.size_bytes,'dpi',a.dpi_x)
  FROM app.template_slots t JOIN app.assets a ON a.org_id=t.org_id AND a.id=$8
- WHERE t.org_id=$1 AND t.id=$9 AND t.template_version_id=$10 AND (coalesce(t.color_code,'')='' OR t.color_code=$5)
+ WHERE t.org_id=$1 AND t.id=$9 AND t.template_version_id=$10 AND t.sort_no>=0 AND (coalesce(t.color_code,'')='' OR t.color_code=$5)
  AND a.kind=$4 AND a.mime_type IN ('image/png','image/jpeg','image/webp','image/avif') AND a.state='ready' AND a.size_bytes<2000000 AND a.width_px>0 AND a.height_px>0
   AND ($4='detail' OR (a.width_px=1000 AND a.height_px=1000))
  AND a.dpi_x BETWEEN 72 AND 150 AND a.dpi_y BETWEEN 72 AND 150`, org, d.ID, img.Asset.String(), img.Kind, img.Color, i, img.Transform, img.Asset, img.Slot, d.Template)
@@ -255,11 +258,15 @@ FROM target`, org, id).Scan(&hasPublications, &retired)
 
 func (q *Queries) DraftPage(ctx context.Context, org, id uuid.UUID, revision, limit, offset int) ([]json.RawMessage, error) {
 	rows, err := q.db.Query(ctx, `SELECT b.selection||coalesce(rev.selection,'{}'::jsonb)||jsonb_build_object('revision',coalesce(rev.version,1))||jsonb_build_object('base',s.input,'skus',s.result,'created_at',b.created_at,
+ 'current_template_id',(SELECT v.id FROM app.template_versions original
+   JOIN app.template_versions v ON v.org_id=original.org_id AND v.set_id=original.set_id
+   WHERE original.org_id=p.org_id AND original.id=p.template_version_id ORDER BY v.version_no DESC LIMIT 1),
  'picture_types',coalesce((SELECT jsonb_object_agg(t.id::text,
    CASE WHEN m->>'file_name' ~* '(衣架|hanger)' THEN 'hanger' ELSE m->>'kind' END)
    FROM app.template_slots t JOIN jsonb_array_elements(CASE WHEN jsonb_typeof(s.input->'style'->'attributes'->'product_materials')='array'
      THEN s.input->'style'->'attributes'->'product_materials' ELSE '[]'::jsonb END) m ON m->>'asset_id'=t.base_asset_id::text
    WHERE t.org_id=p.org_id AND t.template_version_id=(b.selection->>'template_version_id')::uuid
+     AND EXISTS (SELECT 1 FROM app.product_images i WHERE i.org_id=p.org_id AND i.product_id=p.id AND i.slot_id=t.id)
      AND m->>'kind' IN ('model','blank','detail','size')),'{}'::jsonb),
  'square_details',ARRAY(SELECT a.id FROM app.product_images i JOIN app.assets a ON a.org_id=i.org_id
     AND a.id=coalesce((rev.selection->'images'->(i.sort_no::int)->>'asset_id')::uuid,i.asset_id)

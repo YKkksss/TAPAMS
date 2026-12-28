@@ -45,6 +45,7 @@ func sameProductAttributes(want, got []CollectBoxProductAttribute) bool {
 }
 
 type CollectReceipt struct {
+	ShopIDs  []int64 // 多店共用一条详情时，必须完整匹配本次勾选范围。
 	DetailID int64
 	ShopID   int64
 	Title    string
@@ -53,8 +54,21 @@ type CollectReceipt struct {
 	Expected *CollectBoxItemDetail
 }
 
-func (c Client) VerifyCollectReceipt(ctx context.Context, expected CollectReceipt) (CollectBoxItemDetail, error) {
-	var empty CollectBoxItemDetail
+type shopReceipt struct {
+	Shops []int64              `json:"claimToShopIds"`
+	Info  CollectBoxItemDetail `json:"shopCollectItemInfo"`
+	ETag  string               `json:"ossMd5"`
+}
+
+func normalizedBrand(v string) string {
+	if v == "" {
+		return "0"
+	}
+	return v
+}
+
+func (c Client) readCollectReceipt(ctx context.Context, expected CollectReceipt) (shopReceipt, error) {
+	var empty, data shopReceipt
 	if expected.ShopID <= 0 || expected.DetailID <= 0 || expected.Title == "" || expected.CID == "" || expected.SKUCount < 1 {
 		return empty, errors.New("缺少采集箱核验依据")
 	}
@@ -62,23 +76,59 @@ func (c Client) VerifyCollectReceipt(ctx context.Context, expected CollectReceip
 	if err != nil {
 		return empty, err
 	}
-	var data struct {
-		Shops []int64              `json:"claimToShopIds"`
-		Info  CollectBoxItemDetail `json:"shopCollectItemInfo"`
-	}
 	if json.Unmarshal(raw, &data) != nil {
 		return empty, errors.New("采集箱详情结构无法确认")
 	}
+	ids := expected.ShopIDs
+	if len(ids) == 0 {
+		ids = []int64{expected.ShopID}
+	}
 	item := data.Info
-	if item.ShopID != expected.ShopID || item.DetailID != expected.DetailID || item.Site != "TH" || len(data.Shops) != 1 || data.Shops[0] != expected.ShopID {
+	if item.ShopID != expected.ShopID || item.DetailID != expected.DetailID || item.Site != "TH" || !equalShopScope(ids, data.Shops, expected.ShopID) {
 		return empty, errors.New("采集箱店铺或挂载范围不匹配")
 	}
+	return data, nil
+}
+
+func equalShopScope(want, got []int64, shop int64) bool {
+	if len(want) != len(got) || !slices.Contains(want, shop) {
+		return false
+	}
+	remaining := make(map[int64]bool, len(want))
+	for _, id := range want {
+		if id <= 0 || remaining[id] {
+			return false
+		}
+		remaining[id] = true
+	}
+	for _, id := range got {
+		if !remaining[id] {
+			return false
+		}
+		delete(remaining, id)
+	}
+	return len(remaining) == 0
+}
+
+func (c Client) VerifyCollectReceipt(ctx context.Context, expected CollectReceipt) (CollectBoxItemDetail, error) {
+	data, err := c.readCollectReceipt(ctx, expected)
+	if err != nil {
+		return CollectBoxItemDetail{}, err
+	}
+	return verifyCollectItem(expected, data.Info)
+}
+
+func verifyCollectItem(expected CollectReceipt, item CollectBoxItemDetail) (CollectBoxItemDetail, error) {
+	var empty CollectBoxItemDetail
 	if item.Title != expected.Title || item.CID != expected.CID || len(item.SKUMap) != expected.SKUCount {
 		return empty, errors.New("采集箱标题、类目或销售行数有差异")
 	}
 	if want := expected.Expected; want != nil {
 		if !sameProductAttributes(want.ProductAttributes, item.ProductAttributes) {
 			return empty, errors.New("回读产品属性或选项编号不一致")
+		}
+		if len(expected.ShopIDs) > 1 && (normalizedBrand(want.BrandID) != normalizedBrand(item.BrandID) || want.IsCODOpen != "" && want.IsCODOpen != item.IsCODOpen) {
+			return empty, errors.New("回读品牌或货到付款设置有差异")
 		}
 		if item.EditModel != want.EditModel || item.Weight != want.Weight || item.PackageLength != want.PackageLength || item.PackageWidth != want.PackageWidth || item.PackageHeight != want.PackageHeight {
 			return empty, errors.New("回读图片、属性或包装有差异")
@@ -110,7 +160,7 @@ func (c Client) VerifyCollectReceipt(ctx context.Context, expected CollectReceip
 				return empty, errors.New("回读规格、货号、价格或库存有差异")
 			}
 			for warehouse, stock := range v.ShopIDToWarehouseIDAndStockMap[key] {
-				if actual.ShopIDToWarehouseIDAndStockMap[key][warehouse] != stock {
+				if got, found := actual.ShopIDToWarehouseIDAndStockMap[key][warehouse]; !found || got != stock {
 					return empty, errors.New("回读仓库有差异")
 				}
 			}

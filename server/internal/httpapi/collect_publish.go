@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -40,11 +41,18 @@ func failedPublish(status, reason string) publishOutcome {
 	return publishOutcome{Status: status, Error: reason, Message: "已入箱，" + reason}
 }
 
-func sendCollectPublish(ctx context.Context, client m.Client, shopID, detailID int64) publishOutcome {
-	if shopID <= 0 || detailID <= 0 || ctx.Err() != nil {
+func sendCollectPublish(ctx context.Context, client m.Client, shopIDs []int64, detailID int64) publishOutcome {
+	if len(shopIDs) == 0 || detailID <= 0 || ctx.Err() != nil {
 		return failedPublish("skipped", "未提交上架，请到妙手核实")
 	}
-	err := client.PublishCollectBoxProducts(ctx, m.CollectBoxPublishRequest{ShopIDs: []int64{shopID}, DetailIDs: []int64{detailID}})
+	seen := make(map[int64]bool, len(shopIDs))
+	for _, id := range shopIDs {
+		if id <= 0 || seen[id] {
+			return failedPublish("skipped", "店铺范围无效，未提交上架")
+		}
+		seen[id] = true
+	}
+	err := client.PublishCollectBoxProducts(ctx, m.CollectBoxPublishRequest{ShopIDs: shopIDs, DetailIDs: []int64{detailID}})
 	if errors.Is(err, m.ErrRequestRejected) {
 		return failedPublish("failed", "上架请求被拒绝，请检查妙手发布记录。"+err.Error())
 	}
@@ -71,21 +79,28 @@ func publishShop(ctx context.Context, sc *identity.Scope, id uuid.UUID, external
 }
 
 // 必须先提交已核实的入箱回执，再发起唯一一次上架请求。断线恢复只允许查询。
-func finishCollectRequest(reply gin.H, publish bool, shopID, detailID int64, save func(json.RawMessage) error, send func() publishOutcome, update func(publishOutcome) error) {
-	verified := reply["state"] == "created" && reply["verified"] == true && shopID > 0 && detailID > 0
+func finishCollectRequest(reply gin.H, publish bool, entries []collectEntry, detailID int64, save func([]json.RawMessage) error, send func() publishOutcome, update func(publishOutcome) error) {
+	verified := reply["state"] == "created" && reply["verified"] == true && len(entries) > 0 && detailID > 0
 	if publish {
 		if verified {
-			reply["publish_shop_id"] = strconv.FormatInt(shopID, 10)
 			publishOutcome{Status: "submitting", Message: "已入箱，上架回执待核实"}.apply(reply)
 		} else {
 			reply["publish_status"] = "skipped"
 			reply["message"] = strings.TrimSpace(reply["message"].(string)) + "，未提交上架"
 		}
 	}
-	receipt, _ := json.Marshal(reply)
+	receipts := make([]json.RawMessage, len(entries))
+	for i, entry := range entries {
+		// 共用详情编号，每店回执只保存本店的任务编号和上架查询店号。
+		receipt := maps.Clone(reply)
+		receipt["id"] = entry.task.ID
+		if publish && verified {
+			receipt["publish_shop_id"] = strconv.FormatInt(entry.plan.item.ShopID, 10)
+		}
+		receipts[i], _ = json.Marshal(receipt)
+	}
 	delete(reply, "picture_ids")
-	delete(reply, "publish_shop_id")
-	if err := save(receipt); err != nil {
+	if err := save(receipts); err != nil {
 		reply["verified"] = false
 		reply["message"] = "入箱回执未能确认保存，未提交上架，请人工核实，禁止重复创建"
 		if publish {

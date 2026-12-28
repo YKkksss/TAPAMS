@@ -9,9 +9,37 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"tapams/server/internal/db"
 	m "tapams/server/internal/miaoshou"
 )
+
+func TestSharedCollectReceipts(t *testing.T) {
+	entries := []collectEntry{groupFixture(21, 88), groupFixture(29, 92)}
+	for i := range entries {
+		entries[i].task.ID = uuid.New()
+	}
+	reply := gin.H{"id": entries[0].task.ID, "state": "created", "detail_id": "77", "verified": true}
+	finishCollectRequest(reply, true, entries, 77, func(raw []json.RawMessage) error {
+		if len(raw) != len(entries) {
+			t.Fatal("缺少店铺回执")
+		}
+		for i, shop := range []string{"21", "29"} {
+			var receipt struct {
+				ID     uuid.UUID
+				Shop   string `json:"publish_shop_id"`
+				Detail string `json:"detail_id"`
+			}
+			if json.Unmarshal(raw[i], &receipt) != nil || receipt.ID != entries[i].task.ID || receipt.Shop != shop || receipt.Detail != "77" {
+				t.Fatal("回执必须按店分开且共用一个详情编号")
+			}
+		}
+		return nil
+	}, func() publishOutcome { return publishOutcome{Status: "accepted"} }, func(publishOutcome) error { return nil })
+	if reply["id"] != entries[0].task.ID || reply["publish_shop_id"] != nil || reply["publish_status"] != "accepted" {
+		t.Fatal("多店创建响应应只返回首条回执编号")
+	}
+}
 
 func TestOptionalCollectPublish(t *testing.T) {
 	for _, tc := range []struct {
@@ -41,11 +69,11 @@ func TestOptionalCollectPublish(t *testing.T) {
 			defer srv.Close()
 			client := m.Client{HTTP: srv.Client(), BaseURL: srv.URL, AppKey: "test", AppSecret: "test"}
 			reply := gin.H{"state": "created", "detail_id": "86", "verified": tc.verified, "message": "已入箱", "published": false, "picture_ids": []string{"1"}}
-			finishCollectRequest(reply, tc.publish, 73, 86, func(raw json.RawMessage) error {
+			finishCollectRequest(reply, tc.publish, []collectEntry{groupFixture(73, 88)}, 86, func(raw []json.RawMessage) error {
 				if tc.saveFailure {
 					return errors.New("保存失败")
 				}
-				item := collectBoxItemMap(db.CollectBoxItem{State: "created", ResponseSnapshot: raw})
+				item := collectBoxItemMap(db.CollectBoxItem{State: "created", ResponseSnapshot: raw[0]})
 				if item["verified"] != tc.verified || tc.publish && tc.verified && item["publish_status"] != "submitting" {
 					t.Fatal("未先保存入箱状态", item)
 				}
@@ -56,7 +84,7 @@ func TestOptionalCollectPublish(t *testing.T) {
 					t.Fatal("回执保存前请求了上架")
 				}
 				calls++
-				return sendCollectPublish(context.Background(), client, 73, 86)
+				return sendCollectPublish(context.Background(), client, []int64{73}, 86)
 			}, func(p publishOutcome) error {
 				if tc.updateFailure {
 					return errors.New("状态保存失败")

@@ -608,31 +608,29 @@ func transferPictures(ctx context.Context, sources map[uuid.UUID]string, interva
 
 func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsService *assets.Service, cache tkCache) {
 	r.POST("/api/v1/publication-drafts/collect-one", func(c *gin.Context) {
-		var input struct {
-			Target  db.DraftTarget `json:"target"`
-			Confirm bool           `json:"confirm"`
-			Publish bool           `json:"publish,omitempty"`
-		}
-		if decodeLimitedJSON(c, &input, 4096) != nil || !input.Confirm || len(input.Target.Expected) != 64 {
-			fail(c, 400, "INVALID_ARGUMENT", "请先重新预检并确认单店提交", "correct")
+		var input collectInput
+		if decodeLimitedJSON(c, &input, 512*1024) != nil {
+			fail(c, 400, "INVALID_ARGUMENT", "请确认采集箱提交内容", "correct")
 			return
 		}
-		target := input.Target
-		// 单次请求会串行转存多张图，仅延长本路由写回执的期限。
-		_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(195 * time.Second))
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 3*time.Minute)
+		targets, ok := input.selected()
+		if !ok {
+			fail(c, 400, "INVALID_ARGUMENT", "请选择同一版本发布稿下已预检的店铺，每店仅一次", "correct")
+			return
+		}
+		// 每稿只转存一次图片，多店为逐店保存与核验预留时间。
+		timeout := 3*time.Minute + time.Duration(len(targets)-1)*5*time.Second
+		_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(timeout + 15*time.Second))
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), timeout)
 		defer cancel()
 		_, token, _ := strings.Cut(c.GetHeader("Authorization"), " ")
 		request := c.Writer.Header().Get("X-Request-ID")
 		auth := func(fn func(*identity.Scope) error) error {
 			return service.Authorized(ctx, token, request, "authorizeSubmission", fn)
 		}
-		var plan singlePlan
 		var client m.Client
-		var task db.CollectBoxItem
-		var shopID int64
-		var initialShop db.ShopRow
-		var initialConfig json.RawMessage
+		entries := make([]collectEntry, len(targets))
+		shopIDs := make([]int64, len(targets))
 		sources := map[uuid.UUID]string{}
 		err := auth(func(sc *identity.Scope) error {
 			org := sc.OrganizationID()
@@ -640,77 +638,90 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 			if e != nil {
 				return e
 			}
-			var shop db.ShopRow
-			for _, s := range shops {
-				if s.ID == target.Shop {
-					shop = s
-					break
-				}
-			}
-			shopID, e = strconv.ParseInt(shop.ExternalShopID, 10, 64)
-			if e != nil || shopID <= 0 || !(tkQuery{site: "TH", shops: []int64{shopID}}).allowed([]db.ShopRow{shop}) {
-				return identity.ErrDenied
-			}
 			client, e = miaoshouClient(ctx, sc)
 			if e != nil {
 				return e
 			}
 			rules := newListingCheck(org.String(), client, cache, shops)
-			check, e := checkDelivery(ctx, sc, rules, target, shop)
-			if e != nil {
-				return e
-			}
-			if len(check.Reasons) > 0 || check.Digest != target.Expected {
-				if len(check.Findings) > 0 {
-					return problem(check.Findings[0].Code, check.Findings[0].Path, check.Findings[0].Message)
+			for i, target := range targets {
+				var shop db.ShopRow
+				for _, s := range shops {
+					if s.ID == target.Shop {
+						shop = s
+						break
+					}
 				}
-				return identity.ErrInput
-			}
-			initialShop = shop
-			initialConfig = check.Config
-			var issue *listingProblem
-			plan, issue = rules.checkedPlan(ctx, sc, check, shopID)
-			if issue != nil {
-				return issue
-			}
-			for _, id := range plan.pictures() {
-				if id == uuid.Nil {
-					return identity.ErrInput
+				shopID, e := strconv.ParseInt(shop.ExternalShopID, 10, 64)
+				if e != nil || shopID <= 0 || !(tkQuery{site: "TH", shops: []int64{shopID}}).allowed([]db.ShopRow{shop}) {
+					return identity.ErrDenied
 				}
-				if _, ok := sources[id]; ok {
-					continue
-				}
-				// 仅替换传输文件，不改变已校验的原图编号、图文顺序或尺码图位置。
-				sourceID := plan.pictureSource(id)
-				asset, e := assetsService.Get(ctx, sc, sourceID)
-				if e != nil || asset.State != "ready" || asset.SizeBytes < 1 || asset.SizeBytes >= 2000000 || !strings.HasPrefix(asset.MimeType, "image/") {
-					return identity.ErrInput
-				}
-				if asset.Kind != "main" && asset.Kind != "sku" && asset.Kind != "detail" && asset.Kind != "template" {
-					return identity.ErrInput
-				}
-				if sourceID != id && (asset.Kind != "detail" || asset.MimeType != "image/jpeg") {
-					return identity.ErrInput
-				}
-				link, _, e := assetsService.Download(ctx, sc, sourceID)
+				check, e := checkDelivery(ctx, sc, rules, target, shop)
 				if e != nil {
 					return e
 				}
-				sources[id] = link
+				if len(check.Reasons) > 0 || check.Digest != target.Expected {
+					if len(check.Findings) > 0 {
+						return problem(check.Findings[0].Code, check.Findings[0].Path, check.Findings[0].Message)
+					}
+					return identity.ErrInput
+				}
+				plan, issue := rules.checkedPlan(ctx, sc, check, shopID)
+				if issue != nil {
+					return issue
+				}
+				for _, id := range plan.pictures() {
+					if id == uuid.Nil {
+						return identity.ErrInput
+					}
+					if _, ok := sources[id]; ok {
+						continue
+					}
+					// 仅替换传输文件，不改变已校验的原图编号、图文顺序或尺码图位置。
+					sourceID := plan.pictureSource(id)
+					asset, e := assetsService.Get(ctx, sc, sourceID)
+					if e != nil || asset.State != "ready" || asset.SizeBytes < 1 || asset.SizeBytes >= 2000000 || !strings.HasPrefix(asset.MimeType, "image/") {
+						return identity.ErrInput
+					}
+					if asset.Kind != "main" && asset.Kind != "sku" && asset.Kind != "detail" && asset.Kind != "template" {
+						return identity.ErrInput
+					}
+					if sourceID != id && (asset.Kind != "detail" || asset.MimeType != "image/jpeg") {
+						return identity.ErrInput
+					}
+					link, _, e := assetsService.Download(ctx, sc, sourceID)
+					if e != nil {
+						return e
+					}
+					sources[id] = link
+				}
+				entries[i] = collectEntry{target: target, shop: shop, config: check.Config, plan: plan}
+				shopIDs[i] = shopID
 			}
-			// 外呼之前先提交占位。并发请求或网络中断不得重新发起。
-			snapshot, _ := json.Marshal(struct {
-				db.DraftTarget
-				Publish bool `json:"publish,omitempty"`
-			}{target, input.Publish})
-			digest := sha256.Sum256(snapshot)
-			key := "single:" + target.Draft.String() + ":" + shop.ID.String()
-			var reused bool
-			task, reused, e = sc.Queries().BeginCollectBoxItem(ctx, org, sc.Account().Member, target.Draft, shop.ID, key, digest[:], snapshot)
-			if reused {
-				return db.ErrShopConflict
+			if len(entries) > 1 {
+				if _, _, err := groupRequest(entries); err != nil {
+					return problem("SINGLE_CONFIG", "targets", "各店类目或 SKU 无法合并，请核对各店规格与货号")
+				}
 			}
-			return e
+			// 同一事务占用每个稿件与店铺的原幂等键，任一目标冲突则整组回滚。
+			for i, target := range targets {
+				shop := entries[i].shop
+				// 外呼之前先提交占位。并发请求或网络中断不得重新发起。
+				snapshot, _ := json.Marshal(struct {
+					db.DraftTarget
+					Publish bool `json:"publish,omitempty"`
+				}{target, input.Publish})
+				digest := sha256.Sum256(snapshot)
+				key := "single:" + target.Draft.String() + ":" + shop.ID.String()
+				task, reused, e := sc.Queries().BeginCollectBoxItem(ctx, org, sc.Account().Member, target.Draft, shop.ID, key, digest[:], snapshot)
+				if reused {
+					return db.ErrShopConflict
+				}
+				if e != nil {
+					return e
+				}
+				entries[i].task = task
+			}
+			return nil
 		})
 		if err != nil {
 			var issue *listingProblem
@@ -733,40 +744,7 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 		if err == nil {
 			message = "图片已转存，授权或规则需复核，未发起商品创建"
 			err = auth(func(sc *identity.Scope) error {
-				shops, e := sc.Queries().ListShops(ctx, sc.OrganizationID(), "", false)
-				if e != nil {
-					return e
-				}
-				for _, s := range shops {
-					if s.ID != initialShop.ID || s.Name != initialShop.Name || s.ExternalShopID != initialShop.ExternalShopID || s.RowVersion != initialShop.RowVersion {
-						continue
-					}
-					if !(tkQuery{site: "TH", shops: []int64{shopID}}).allowed([]db.ShopRow{s}) {
-						return identity.ErrDenied
-					}
-					current, e := miaoshouClient(ctx, sc)
-					if e != nil || current.AppKey != client.AppKey || current.BaseURL != client.BaseURL {
-						return identity.ErrInput
-					}
-					rules := newListingCheck(sc.OrganizationID().String(), current, cache, shops)
-					if target.Delivery != nil {
-						// 转存时只允许字典时间变化，方案和实际提交内容必须一致。
-						_, config, e := deliveryConfig(ctx, sc, rules, target, s)
-						if e != nil {
-							return e
-						}
-						before, err1 := db.ListingContent(initialConfig)
-						after, err2 := db.ListingContent(config)
-						if err1 != nil || err2 != nil || string(before) != string(after) {
-							return identity.ErrInput
-						}
-					}
-					if issue := rules.validatePlan(ctx, s.ExternalShopID, initialConfig, plan); issue != nil {
-						return issue
-					}
-					return nil
-				}
-				return identity.ErrDenied
+				return checkCollectShops(ctx, sc, entries, client, cache, true)
 			})
 		}
 		var issue *listingProblem
@@ -774,21 +752,28 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 			message = "图片已转存，未发起商品创建：" + issue.Message
 		}
 		if err == nil {
-			if err = plan.materialize(pictures); err != nil {
-				message = "转存图片规格或图文不符，请核查图片空间"
-			} else {
-				message = "创建结果待核实，禁止重复提交"
-				detailID, verified, err = createAndVerifyBox(ctx, cache, initialShop.OrgID.String(), client, plan)
-				if detailID > 0 {
-					state = "created"
-					message = "已返回编号，回读未通过，请在妙手核实"
-					if verified {
-						message = "采集箱已创建并核验，未上架"
-					}
+			for i := range entries {
+				if err = entries[i].plan.materialize(pictures); err != nil {
+					message = "转存图片规格或图文不符，请核查图片空间"
+					break
 				}
 			}
 		}
-		reply := gin.H{"id": task.ID, "state": state, "verified": verified, "published": false, "message": message, "picture_ids": ids}
+		if err == nil {
+			message = "创建结果待核实，禁止重复提交"
+			detailID, verified, err = createCollectGroup(ctx, cache, entries[0].shop.OrgID.String(), client, entries)
+			if detailID > 0 {
+				state = "created"
+				message = "已返回编号，店铺关联或商品资料尚未核验通过，请在妙手核实，勿重复创建"
+				if verified {
+					message = "采集箱已创建并核验，未上架"
+				}
+			}
+		}
+		reply := gin.H{"id": entries[0].task.ID, "state": state, "verified": verified, "published": false, "message": message, "picture_ids": ids}
+		if len(targets) > 1 {
+			reply["shop_ids"] = collectShopKeys(targets)
+		}
 		if detailID > 0 {
 			reply["detail_id"] = strconv.FormatInt(detailID, 10)
 		}
@@ -801,39 +786,51 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 			})
 		}
 		detail := strconv.FormatInt(detailID, 10)
-		finishCollectRequest(reply, input.Publish, shopID, detailID, func(receipt json.RawMessage) error {
+		finishCollectRequest(reply, input.Publish, entries, detailID, func(receipts []json.RawMessage) error {
 			return persist(func(saveCtx context.Context, sc *identity.Scope) error {
-				if state == "created" {
-					return sc.Queries().FinishCollectBoxItem(saveCtx, sc.OrganizationID(), task.ID, detail, receipt)
-				}
-				return sc.Queries().FailCollectBoxItem(saveCtx, sc.OrganizationID(), task.ID, "uncertain", message, receipt)
-			})
-		}, func() publishOutcome {
-			// 防止保存回执期间授权或目标店铺被替换。
-			if err := auth(func(sc *identity.Scope) error {
-				shop, e := publishShop(ctx, sc, task.ShopID, initialShop.ExternalShopID)
-				if e != nil || shop.RowVersion != initialShop.RowVersion || shop.OrgID != initialShop.OrgID {
-					return identity.ErrDenied
-				}
-				current, e := miaoshouClient(ctx, sc)
-				if e != nil || current.AppKey != client.AppKey || current.BaseURL != client.BaseURL || current.AppSecret != client.AppSecret {
-					return identity.ErrDenied
+				for i, entry := range entries {
+					var e error
+					if state == "created" {
+						e = sc.Queries().FinishCollectBoxItem(saveCtx, sc.OrganizationID(), entry.task.ID, detail, receipts[i])
+					} else {
+						e = sc.Queries().FailCollectBoxItem(saveCtx, sc.OrganizationID(), entry.task.ID, "uncertain", message, receipts[i])
+					}
+					if e != nil {
+						return e
+					}
 				}
 				return nil
+			})
+		}, func() publishOutcome {
+			if err := auth(func(sc *identity.Scope) error {
+				return checkCollectShops(ctx, sc, entries, client, cache, false)
 			}); err != nil {
 				return failedPublish("skipped", "无法重新确认店铺授权，未提交上架")
 			}
-			return sendCollectPublish(ctx, client, shopID, detailID)
+			return sendCollectPublish(ctx, client, shopIDs, detailID)
 		}, func(result publishOutcome) error {
 			return persist(func(saveCtx context.Context, sc *identity.Scope) error {
-				return sc.Queries().UpdateCollectPublish(saveCtx, sc.OrganizationID(), task.ID, detail, "submitting", result.patch())
+				for _, entry := range entries {
+					if err := sc.Queries().UpdateCollectPublish(saveCtx, sc.OrganizationID(), entry.task.ID, detail, "submitting", result.patch()); err != nil {
+						return err
+					}
+				}
+				return nil
 			})
 		})
 		c.JSON(http.StatusOK, reply)
 	})
 }
 
-// 每个目标仅允许一次创建和一次只读回查，入箱与正式发布相互独立。
+func collectShopKeys(targets []db.DraftTarget) []uuid.UUID {
+	ids := make([]uuid.UUID, len(targets))
+	for i, t := range targets {
+		ids[i] = t.Shop
+	}
+	return ids
+}
+
+// 单店仅创建一次并只读回查一次，入箱与正式发布相互独立。
 func createAndVerifyBox(ctx context.Context, cache tkCache, org string, client m.Client, plan singlePlan) (int64, bool, error) {
 	item := plan.item
 	if item.ShopID <= 0 || len(item.CollectBoxDetailShopList) != 1 || item.CollectBoxDetailShopList[0].ShopID != item.ShopID || item.CollectBoxDetailShopList[0].Site != "TH" {

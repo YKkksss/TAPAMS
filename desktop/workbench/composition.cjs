@@ -480,15 +480,23 @@ function createComposition(options,jobs,publish){
   return api('/collect-box-items/publish-result','POST',{id:input.id,draft_id:input.draft_id})
  }
  if(input.op==='collectOne'){
-  if(input.publish!==undefined&&typeof input.publish!=='boolean')throw Error('invalid')
-  const t=input.target
   if(!allowed('authorizeSubmission')||!allowed('confirmSources'))throw Error('denied')
-   if(input.confirm!==true||!uuid.test(t?.draft_id)||!uuid.test(t?.shop_id)||!Number.isInteger(t.revision)||t.revision<1||
+  if(input.confirm!==true||input.publish!==undefined&&typeof input.publish!=='boolean')throw Error('invalid')
+  const multi=input.targets!==undefined
+  const rows=multi?input.targets:[input.target]
+  if(!Array.isArray(rows)||multi&&(input.target!==undefined||rows.length<2||rows.length>100))throw Error('invalid')
+  const shops=new Set()
+  const targets=rows.map(t=>{
+   if(!uuid.test(t?.draft_id)||!uuid.test(t?.shop_id)||!Number.isInteger(t.revision)||t.revision<1||
+      t.draft_id!==rows[0].draft_id||t.revision!==rows[0].revision||shops.has(t.shop_id)||
       !/^[0-9a-f]{64}$/.test(t.expected_digest)||t.stock!==undefined&&(!Number.isSafeInteger(t.stock)||t.stock<0||t.stock>99999999))throw Error('invalid')
-  const {draft_id,shop_id,revision,price,price_thb,stock,expected_digest,cny_thb_rate,delivery}=t
-  const rate=cny_thb_rate===undefined?{}:{cny_thb_rate}
+   shops.add(t.shop_id)
+   const {draft_id,shop_id,revision,price,price_thb,stock,expected_digest,cny_thb_rate,delivery}=t
+   return {draft_id,shop_id,revision,price,stock,expected_digest,...(delivery?{delivery}:{}),
+    ...(price_thb===undefined?{}:{price_thb}),...(cny_thb_rate===undefined?{}:{cny_thb_rate})}
+  })
   try{
-   return await api('/publication-drafts/collect-one','POST',{target:{draft_id,shop_id,revision,price,stock,expected_digest,...(delivery?{delivery}:{}),...(price_thb===undefined?{}:{price_thb}),...rate},confirm:true,...(input.publish===true?{publish:true}:{})})
+   return await api('/publication-drafts/collect-one','POST',{...(multi?{targets}:{target:targets[0]}),confirm:true,...(input.publish===true?{publish:true}:{})})
   }catch(error){
    // 仅对占位和图片上传之前明确返回的核验错误展示原因。断线及未知响应仍走原回执查询逻辑。
    const blocked=['RULES_UNAVAILABLE','ATTRIBUTE_INVALID','WAREHOUSE_INVALID','BRAND_INVALID','SALES_INVALID','CHART_REQUIRED','RULES_STALE','STALE_DIGEST','DELIVERY_INVALID','PRICE_INVALID','STOCK_INVALID','SINGLE_CONFIG','SHOP_UNAVAILABLE','STALE_REVISION']

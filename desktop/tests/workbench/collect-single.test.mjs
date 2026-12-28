@@ -78,6 +78,22 @@ test('上架必须显式勾选并确认，只按当前目标提交，回查不�
  assert.equal(calls[2][2].detailIds,undefined)
  assert.deepEqual(calls[3],['/collect-box-items/publish-result','POST',{id,draft_id:target.draft_id}])
 })
+test('同稿勾选两店只发送一个请求，各店保留各自摘要，禁止错误分组',async()=>{
+ const first={revision:2,draft_id:randomUUID(),shop_id:randomUUID(),expected_digest:'a'.repeat(64),price_thb:'88'}
+ const second={...first,shop_id:randomUUID(),expected_digest:'b'.repeat(64),price_thb:'92'}
+ const calls=[]
+ const send=createComposition({allowed:()=>true,api:async(...args)=>{calls.push(args);return {}}},[],()=>{})
+ const req={op:'collectOne',targets:[first,second],confirm:true}
+ for(const other of [first,{...second,revision:1},{...second,draft_id:randomUUID()},{...second,expected_digest:''}]){
+  await assert.rejects(send({...req,targets:[first,other]}))
+ }
+ await assert.rejects(send({...req,target:first}))
+ await assert.rejects(send({...req,confirm:false}))
+ await send({...req,publish:true,targets:[{...first,shopIds:[3],publish:false},second]})
+ assert.equal(calls.length,1)
+ assert.equal(calls[0][0],'/publication-drafts/collect-one')
+ assert.deepEqual(JSON.parse(JSON.stringify(calls[0][2])),{targets:[first,second],confirm:true,publish:true})
+})
 test('单稿创建必须再次确认，断线不重发，不透传外来字段',async()=>{
  const target={revision:2,draft_id:randomUUID(),shop_id:randomUUID(),stock:1,price:'17.28',cny_thb_rate:'5.099',expected_digest:'a'.repeat(64)}
  const calls=[]

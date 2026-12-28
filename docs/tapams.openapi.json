@@ -3031,8 +3031,8 @@
     "/publication-drafts/collect-one": {
       "post": {
         "operationId": "createSingleDraftCollectBox",
-        "summary": "单稿单店创建并回读 TK 采集箱商品，可选提交正式上架",
-        "description": "创建前及图片转存后复核当前刊登规则。仅字典抓取时间变化不影响预检摘要，业务配置变化需要重新核对。结果未知时禁止自动重发。",
+        "summary": "同一发布稿创建一条 TK 采集箱商品，可关联多个店铺并按需上架",
+        "description": "单店传 target，多店传 targets。多店须同稿同版本，每店独立预检，创建一条并关联全部已选店铺。全部回读通过并保存回执后才允许上架。创建前及图片转存后复核当前刊登规则。仅字典抓取时间变化不影响预检摘要，业务配置变化需要重新核对。结果未知时禁止自动重发。",
         "x-actor": "authorizeSubmission",
         "requestBody": {
           "required": true,
@@ -3041,10 +3041,8 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": [
-                  "target",
-                  "confirm"
-                ],
+                "required": ["confirm"],
+                "oneOf": [{"required":["target"]},{"required":["targets"]}],
                 "properties": {
                   "publish": {"type":"boolean","default":false,"description":"仅在明确勾选上架并确认时传 true。先保存已核实入箱回执，再向目标店铺提交一次上架请求。"},
                   "confirm": {
@@ -3053,49 +3051,8 @@
                       true
                     ]
                   },
-                  "target": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "draft_id",
-                      "shop_id",
-                      "revision",
-                      "expected_digest"
-                    ],
-                    "properties": {
-                      "draft_id": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "shop_id": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "revision": {
-                        "type": "integer",
-                        "minimum": 1
-                      },
-                      "price": {
-                        "type": "string"
-                      },
-                        "stock": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 99999999
-                        },
-                      "price_thb":{"type":"string","pattern":"^(0|[1-9][0-9]{0,7})(\\.[0-9]{1,2})?$","description":"本店税前售价 THB，正数，覆盖全部 SKU，与 price、cny_thb_rate 互斥。"},
-                      "cny_thb_rate": {
-                        "type": "string",
-                        "pattern": "^[0-9]{1,3}(\\.[0-9]{1,6})?$",
-                        "description": "仅兼容无直接泰铢售价的历史人民币稿，不能与泰铢指定价同时使用。"
-                      },
-                      "delivery":{"$ref":"#/components/schemas/DraftDeliverySelection"},
-                      "expected_digest": {
-                        "type": "string",
-                        "pattern": "^[0-9a-f]{64}$"
-                      }
-                    }
-                  }
+                  "target": {"$ref":"#/components/schemas/CollectDraftTarget"},
+                  "targets": {"type":"array","minItems":2,"maxItems":100,"items":{"$ref":"#/components/schemas/CollectDraftTarget"}}
                 }
               }
             }
@@ -3117,6 +3074,7 @@
                   ],
                   "properties": {
                     "id": {
+                      "description": "首个目标的工作台回执编号，各店上架查询使用各自的回执编号。",
                       "type": "string",
                       "format": "uuid"
                     },
@@ -3135,6 +3093,7 @@
                       "enum": [false],
                       "description": "创建响应不认定已发布，需查询上架结果确认"
                     },
+                    "shop_ids": {"type":"array","items":{"type":"string","format":"uuid"},"description":"多店创建回传已选工作台店号。各店独立记录同一 detail_id。"},
                     "publish_status": {"$ref":"#/components/schemas/CollectPublishStatus"},
                     "publish_error": {"type":"string"},
                     "message": {
@@ -10567,6 +10526,55 @@
             "detail":{"type":"string"},"title":{"type":"string"},"notes":{"type":"string"},"count":{"type":"integer"},
             "prices":{"type":"array","items":{"type":"string"}},"stocks":{"type":"array","items":{"type":"integer"}},"review":{"type":"array","items":{"type":"string"}}
           }}
+        }
+      },
+      "CollectDraftTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "draft_id",
+          "shop_id",
+          "revision",
+          "expected_digest"
+        ],
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "shop_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "price": {
+            "type": "string"
+          },
+          "stock": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 99999999
+          },
+          "price_thb": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,7})(\\.[0-9]{1,2})?$",
+            "description": "本店税前售价 THB，正数，覆盖全部 SKU，与 price、cny_thb_rate 互斥。"
+          },
+          "cny_thb_rate": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}(\\.[0-9]{1,6})?$",
+            "description": "仅兼容无直接泰铢售价的历史人民币稿，不能与泰铢指定价同时使用。"
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/DraftDeliverySelection"
+          },
+          "expected_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
         }
       },
       "DraftDeliverySelection": {

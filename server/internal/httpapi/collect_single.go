@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"math/big"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -37,7 +39,7 @@ type singleDraft struct {
 	} `json:"skus"`
 	Base struct {
 		StyleCode string `json:"style_code"`
-		Style struct {
+		Style     struct {
 			Weight    int         `json:"weight_g"`
 			Currency  string      `json:"currency"`
 			Price     json.Number `json:"price"`
@@ -74,17 +76,17 @@ type storedListing struct {
 		COD        string                         `json:"isCodOpen"`
 	} `json:"miaoshou"`
 	Meta struct {
-		Stock               *int
-		Warehouses          map[string]string
-		ChartRequired       bool   `json:"size_chart_required"`
+		Stock              *int
+		Warehouses         map[string]string
+		ChartRequired      bool   `json:"size_chart_required"`
 		SalesMappingSource string `json:"sales_mapping_source"`
-		Choices       struct {
+		Choices            struct {
 			Color, Size struct{ Values map[string]string }
 		}
-		Keys       []string `json:"sample_keys"`
-		SampleCID  string   `json:"sample_cid"`
-		SampleShop string   `json:"sample_shop"`
-		Profiles map[string]shopSales `json:"shop_sales"`
+		Keys       []string             `json:"sample_keys"`
+		SampleCID  string               `json:"sample_cid"`
+		SampleShop string               `json:"sample_shop"`
+		Profiles   map[string]shopSales `json:"shop_sales"`
 	} `json:"miaoshou_metadata"`
 }
 
@@ -111,7 +113,41 @@ func (p singlePlan) pictures() []uuid.UUID {
 }
 
 var listingMoney = regexp.MustCompile(`^[0-9]{1,10}(\.[0-9]{1,4})?$`)
-var listingCurrency = regexp.MustCompile(`^[A-Z]{3}$`)
+var listingRate = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,6})?$`)
+var errListingMoney = errors.New("请核对货源价币种 CNY 和税前售价币种，人民币售价需要填写妙手人民币兑泰铢汇率")
+
+// 泰国站采集箱的两项售价均用泰铢，货源价保留人民币。最终覆盖价只换算一次。
+func thaiPrice(amount, currency, rate string) (float64, error) {
+	if !listingMoney.MatchString(amount) {
+		return 0, errListingMoney
+	}
+	price, ok := new(big.Rat).SetString(amount)
+	if !ok || price.Sign() <= 0 {
+		return 0, errListingMoney
+	}
+	switch currency {
+	case "CNY":
+		if !listingRate.MatchString(rate) {
+			return 0, errListingMoney
+		}
+		r, ok := new(big.Rat).SetString(rate)
+		if !ok || r.Sign() <= 0 {
+			return 0, errListingMoney
+		}
+		price.Mul(price, r)
+	case "THB":
+		if rate != "" {
+			return 0, errListingMoney
+		}
+	default:
+		return 0, errListingMoney
+	}
+	result, err := strconv.ParseFloat(price.FloatString(2), 64)
+	if err != nil || result <= 0 || result >= 1e10 {
+		return 0, errListingMoney
+	}
+	return result, nil
+}
 
 func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, shop int64) (singlePlan, error) {
 	var p singlePlan
@@ -133,8 +169,11 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 	style := d.Base.Style
 	rawCost := strings.TrimSpace(style.Logistics.OriginPrice.String())
 	cost, parseErr := style.Logistics.OriginPrice.Float64()
-	if parseErr != nil || cost <= 0 || !listingMoney.MatchString(rawCost) || !listingCurrency.MatchString(strings.ToUpper(strings.TrimSpace(style.Logistics.OriginCurrency))) {
+	if parseErr != nil || cost <= 0 || !listingMoney.MatchString(rawCost) {
 		return p, bad
+	}
+	if style.Logistics.OriginCurrency != "CNY" {
+		return p, errListingMoney
 	}
 	if len(c.Attributes) > 100 || len(c.Props) != 2 || len(c.Attributes) == 0 || a.Meta.Stock == nil || strings.TrimSpace(c.CID) == "" || strings.TrimSpace(style.Currency) == "" || !listingMoney.MatchString(style.Price.String()) {
 		return p, bad
@@ -343,8 +382,11 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 		if t.Stock != nil {
 			stock = *t.Stock
 		}
-		amount, e := strconv.ParseFloat(price, 64)
-		if e != nil || !listingMoney.MatchString(price) || amount <= 0 || stock < 0 {
+		amount, e := thaiPrice(price, style.Currency, t.Rate)
+		if e != nil {
+			return p, e
+		}
+		if stock < 0 {
 			return p, bad
 		}
 		item.SKUMap[k] = m.CollectBoxSKU{ItemNum: row.SKU, Price: amount, PriceIncludeVAT: amount, OriginPrice: rowCost, Stock: stock, Weight: item.Weight, IsDelete: "0", PreSale: &m.CollectBoxPreSale{Type: "NONE"}, ShopIDToWarehouseIDAndStockMap: map[string]map[string]string{key: {wh: strconv.Itoa(stock)}}}

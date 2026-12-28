@@ -385,8 +385,9 @@ function createComposition(options,jobs,publish){
   if(!allowed('authorizeSubmission')||!allowed('confirmSources'))throw Error('denied')
    if(input.confirm!==true||!uuid.test(t?.draft_id)||!uuid.test(t?.shop_id)||!Number.isInteger(t.revision)||t.revision<1||
       !/^[0-9a-f]{64}$/.test(t.expected_digest)||t.stock!==undefined&&(!Number.isSafeInteger(t.stock)||t.stock<0||t.stock>99999999))throw Error('invalid')
-  const {draft_id,shop_id,revision,price,stock,expected_digest}=t
-  return api('/publication-drafts/collect-one','POST',{target:{draft_id,shop_id,revision,price,stock,expected_digest},confirm:true})
+  const {draft_id,shop_id,revision,price,stock,expected_digest,cny_thb_rate}=t
+  const rate=cny_thb_rate===undefined?{}:{cny_thb_rate}
+  return api('/publication-drafts/collect-one','POST',{target:{draft_id,shop_id,revision,price,stock,expected_digest,...rate},confirm:true})
  }
   if(input.op==='delete'){
    if(!allowed('confirmSources')||!uuid.test(input.id))throw Error('denied')

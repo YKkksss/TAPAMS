@@ -69,12 +69,18 @@ test('S1-S5 受控样本及桌面外发边界',()=>{
  assert.match(source('../../../server/internal/httpapi/collect_box.go'),/PREVIEW_ONLY/)
 })
 const ts=stripTypeScriptTypes(source('../../renderer/catalog/listing.ts')).replace("'./tk'","'"+new URL('../../renderer/catalog/tk.ts',import.meta.url).href+"'")
-const {previewListing,titleCandidates,resolvePrice}=await import('data:text/javascript;base64,'+Buffer.from(ts).toString('base64'))
+const {previewListing,titleCandidates,resolvePrice,thaiPrice}=await import('data:text/javascript;base64,'+Buffer.from(ts).toString('base64'))
 const title='เสื้อแขนสั้นสำหรับเด็กพิมพ์ลายกราฟิก'
 test('AI 标题要求三个候选且拒绝违规和重复',()=>{
  assert.throws(()=>titleCandidates('{"titles":[]}',[],'123'))
  assert.deepEqual(titleCandidates(JSON.stringify({titles:[title,title,'Nike']}),[],'123'),[title+' 123'])
  assert.throws(()=>titleCandidates(JSON.stringify({titles:[title,title,title]}),[title+' 124'],'123'))
+})
+test('人民币最终价按分换算一次，泰铢不重复折算',()=>{
+ assert.equal(thaiPrice('17.28','CNY','5.099'),88.11)
+ assert.equal(thaiPrice('1.005','CNY','5'),5.03)
+ assert.equal(thaiPrice('88','THB','5'),88)
+ for(const rate of ['','0','-2','1e2','5.1234567'])assert.throws(()=>thaiPrice('17.28','CNY',rate))
 })
 test('正式上架允许非 THB/CNY 的三位货币代码',()=>{
  assert.equal(resolvePrice('88',undefined,undefined,undefined,'USD').currency,'USD')

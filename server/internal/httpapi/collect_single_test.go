@@ -176,6 +176,22 @@ func TestBuildSinglePlan(t *testing.T) {
 	}
 }
 
+func TestThaiPrice(t *testing.T) {
+	for _, tc := range []struct {
+		price, currency, rate string
+		want                  float64
+	}{
+		{"1.005", "CNY", "5", 5.03}, {"88", "THB", "", 88},
+		{"88", "THB", "5", 0}, {"17", "CNY", "0", 0}, {"17", "CNY", "1e2", 0},
+		{"0.0001", "CNY", "5", 0}, {"12", "USD", "", 0},
+	} {
+		got, err := thaiPrice(tc.price, tc.currency, tc.rate)
+		if got != tc.want || (err != nil) != (tc.want == 0) {
+			t.Errorf("换算 %v 得到 %v, %v", tc, got, err)
+		}
+	}
+}
+
 func TestBuildSinglePlanAllowsOtherStoreAndNonZeroStock(t *testing.T) {
 	const draft = `{
  "id":"00000000-0000-4000-8000-000000000011","revision":1,
@@ -196,11 +212,24 @@ func TestBuildSinglePlanAllowsOtherStoreAndNonZeroStock(t *testing.T) {
 	if err := json.Unmarshal([]byte(draft), &d); err != nil {
 		t.Fatal(err)
 	}
-	p, err := buildSinglePlan(d, cfg, db.DraftTarget{Draft: d.ID, Revision: 1}, 9001)
+	target := db.DraftTarget{Draft: d.ID, Revision: 1}
+	if _, err := buildSinglePlan(d, cfg, target, 9001); err != errListingMoney {
+		t.Fatal("不应把其他币种直接当成人民币或泰铢")
+	}
+	d.Base.Style.Logistics.OriginCurrency = "CNY"
+	d.Base.Style.Currency = "CNY"
+	if _, err := buildSinglePlan(d, cfg, target, 9001); err != errListingMoney {
+		t.Fatal("未核对汇率时不能提交")
+	}
+	target.Price, target.Rate = "17.28", "5.099"
+	p, err := buildSinglePlan(d, cfg, target, 9001)
 	if err != nil {
 		t.Fatal(err)
 	}
 	row := p.item.SKUMap[";size-value;color-value;"]
+	if row.Price != 88.11 || row.PriceIncludeVAT != 88.11 || row.OriginPrice != 17.28 {
+		t.Fatal("本店售价应只折算一次，货源价格不变")
+	}
 	if row.Stock != 3 || row.ShopIDToWarehouseIDAndStockMap["9001"]["warehouse-1"] != "3" {
 		t.Fatalf("店铺或库存未沿用: %#v", row)
 	}

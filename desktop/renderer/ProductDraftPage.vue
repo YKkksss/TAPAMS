@@ -310,6 +310,8 @@ function toggleGroup(rows:Shop[]){
  assessments.value={}
 }
 onMounted(()=>{emit('consumed');void run(load)})
+const cnyRate=ref('')
+const needsRate=computed(()=>publishDrafts.value.some(d=>d.base.style.currency==='CNY'))
 const exceptions=ref<Record<string,{price?:string;stock?:string}>>({})
 type Assessment={collect_only?:boolean;digest?:string;reasons:string[];findings?:{code:string;path:string;message:string}[]}
 const assessments=ref<Record<string,Assessment>>({})
@@ -326,8 +328,11 @@ const targets=computed(()=>publishDrafts.value.flatMap(draft=>(draftShopSelectio
  const display=(d:Draft)=>JSON.stringify(draftPictures(d).filter(i=>i.kind==='main').map(i=>[i.asset_id===d.cover,i.slot_id||i.asset_id,i.color_code,i.transform]))
  if(matches.some(o=>o.template_version_id===draft.template_version_id||display(o)===display(draft)))issues.push('同店生产码和展示图重复，请取消一份')
  else if(matches.length)issues.push('同生产码不同展示图，请核对：'+matches.map(o=>o.base.template_name).join('、'))
- const preview=shop?previewListing({...effectiveDraft(draft),images:draftPictures(draft)},shop,exceptions.value[key]||{},issues):undefined
- return {key,id,shop,draft,issues,preview}
+ const preview=shop?previewListing({...effectiveDraft(draft),images:draftPictures(draft)},shop,exceptions.value[key]||{},issues,cnyRate.value):undefined
+ const amounts=Object.values(preview?.itemDetail.skuMap||{}).map(v=>Number(record(v).price))
+ const min=Math.min(...amounts),max=Math.max(...amounts)
+ const thb=amounts.length&&Number.isFinite(min)&&Number.isFinite(max)?'THB '+min.toFixed(2)+(min===max?'':' – '+max.toFixed(2)):''
+ return {key,id,shop,draft,issues,preview,thb}
 })))
 function changeException(key:string,field:'price'|'stock',event:Event){
  assessments.value={...assessments.value}
@@ -353,6 +358,7 @@ type Cell=typeof targets.value[number]
 function targetPayload(t:Cell,digest?:string){
  const v=exceptions.value[t.key]||{}
  return {draft_id:t.draft.id,shop_id:t.id,revision:t.draft.revision||1,price:v.price||undefined,
+   cny_thb_rate:t.draft.base.style.currency==='CNY'?cnyRate.value:undefined,
    stock:v.stock&&/^\d{1,8}$/.test(v.stock)?Number(v.stock):undefined,expected_digest:digest}
 }
 const submitting=ref(false)
@@ -363,7 +369,7 @@ const readyToCollect=computed(()=>targets.value.length>0&&targets.value.length==
  }))
 async function collectSelected(){
  if(!readyToCollect.value)return
- const batch=targets.value.map(t=>({label:t.draft.print_code+' · '+t.shop?.name,target:targetPayload(t,assessments.value[t.key].digest)}))
+ const batch=targets.value.map(t=>({label:t.draft.print_code+' · '+t.shop?.name+' · '+t.thb,target:targetPayload(t,assessments.value[t.key].digest)}))
  if(!window.confirm('确认上传图片并创建 '+batch.length+' 条妙手采集箱商品？仅入箱，不上架。\n'+batch.map(t=>t.label).join('\n')))return
  submitting.value=true
  assessments.value={}
@@ -941,13 +947,14 @@ async function revise(d:Draft){
     </div>
    </div>
    <div v-if="selectedPublishShopIDs.length" class="preflight-list"><strong>店铺预检</strong><div v-for="check in shopChecks" :key="check.shop?.id || 'missing'" class="preflight-row"><span>{{check.shop?.name || '未知店铺'}}</span><span :class="check.ready?'ready':'blocked'">{{check.ready?'已启用且授权有效':check.shop?.removed?'已移除':check.shop?.auth_state!=='active'?'未授权或授权过期':'未启用'}}</span></div></div>
+   <div v-if="needsRate" class="bar"><label>1 CNY 兑换 THB <input v-model.trim="cnyRate" :disabled="busy" inputmode="decimal" placeholder="输入妙手汇率" @input="assessments={}"></label><small>在妙手「更多 → 汇率设置」查看泰铢汇率。仅折算税前售价，货源价保留人民币。填写后请重新核对。</small></div>
    <div class="preflight-list"><strong>逐店预检 · {{targets.length}} 个目标</strong>
     <details v-if="issueGroups.length"><summary>按问题查看 · {{issueGroups.length}} 类</summary>
      <div class="bar" v-for="[label,keys] in issueGroups" :key="label"><button @click="revealIssue(keys[0])">{{label}} · {{keys.length}}</button></div>
     </details>
     <details v-for="t in targets" :key="t.key" :id="t.key" class="target-review">
-     <summary>{{t.draft.print_code}} · {{t.shop?.name||'店铺不可用'}} · <span :class="(t.issues.length||assessments[t.key]?.reasons.length)?'blocked':'ready'">{{t.issues[0]||'本地检查通过'}}{{t.issues.length>1?' 等 '+t.issues.length+' 项':''}}</span><small v-if="assessments[t.key]"> · {{assessments[t.key].reasons.length?assessments[t.key].reasons.map(r=>reasons[r]||r).join('；'):'服务器已核对通过'}}</small></summary>
-     <div class="bar"><label>本店售价 {{t.draft.base.style.currency}}<input :value="exceptions[t.key]?.price" inputmode="decimal" :placeholder="String(t.draft.base.style.price)" @input="changeException(t.key,'price',$event)"></label>
+     <summary>{{t.draft.print_code}} · {{t.shop?.name||'店铺不可用'}} · <strong v-if="t.thb">{{t.thb}} · </strong><span :class="(t.issues.length||assessments[t.key]?.reasons.length)?'blocked':'ready'">{{t.issues[0]||'本地检查通过'}}{{t.issues.length>1?' 等 '+t.issues.length+' 项':''}}</span><small v-if="assessments[t.key]"> · {{assessments[t.key].reasons.length?assessments[t.key].reasons.map(r=>reasons[r]||r).join('；'):'服务器已核对通过'}}</small></summary>
+     <div class="bar"><label>本店税前售价 {{t.draft.base.style.currency}}<input :value="exceptions[t.key]?.price" inputmode="decimal" :placeholder="String(t.draft.base.style.price)" @input="changeException(t.key,'price',$event)"></label>
      <label>本店库存<input :value="exceptions[t.key]?.stock" type="number" min="0" placeholder="跟随发布稿" @input="changeException(t.key,'stock',$event)"></label>
      <button :disabled="busy" @click="run(()=>checkTargets(t.key))">单独复测</button><button :disabled="busy||locked(t.draft)" @click="startEdit(t.draft)">修正本稿</button>
      <button @click="delete exceptions[t.key];delete assessments[t.key]">恢复继承</button><button @click="toggleDraftShop(t.draft.id,t.id)">取消选择</button></div>

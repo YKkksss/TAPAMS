@@ -22,7 +22,7 @@ const batchDialog=ref<HTMLDialogElement>()
 const batchField=ref<BatchField>('price')
 const batchValue=ref<string|number>('')
 const batchScope=ref<'all'|'selected'>('all')
-const displayCurrency='CNY'
+const displayCurrency=computed(()=>batchField.value==='originPrice'?(style.logistics?.originCurrency||'未设币种'):style.currency)
 const fieldLabels={originPrice:'货源价格',price:'税前售价',stock:'库存'}
 const batchLabel=computed(()=>fieldLabels[batchField.value])
 const batchTitle=computed(()=>'批量修改'+batchLabel.value)
@@ -85,8 +85,8 @@ function originPrice(sku:string){return d.overrides?.[sku]?.originPrice||String(
      <tr v-for="s in rows" :key="s.sku" :class="{picked:selected.includes(s.sku)}">
       <td><input type="checkbox" :aria-label="'选择 '+s.sku" :value="s.sku" v-model="selected"/></td>
       <td>{{s.color_code}}</td><td>{{s.size_code}}</td>
-      <td><span class="money"><span class="currency">{{displayCurrency}}</span><span>{{originPrice(s.sku)}}</span></span></td>
-      <td><span class="money"><span class="currency">{{displayCurrency}}</span><input inputmode="decimal" :aria-label="s.sku+' '+fieldLabels.price" :placeholder="String(style.price)" v-model.trim="draft.overrides[s.sku].price"/></span></td>
+      <td><span class="money"><span class="currency">{{style.logistics?.originCurrency||'未设币种'}}</span><span>{{originPrice(s.sku)}}</span></span></td>
+      <td><span class="money"><span class="currency">{{style.currency}}</span><input inputmode="decimal" :aria-label="s.sku+' '+fieldLabels.price" :placeholder="String(style.price)" v-model.trim="draft.overrides[s.sku].price"/></span></td>
       <td><input type="number" min="0" max="99999999" :aria-label="s.sku+' 库存'" :placeholder="String(props.stock??'未设置')" v-model.number="draft.overrides[s.sku].stock"/></td>
       <td>{{s.sku}}</td>
      </tr>

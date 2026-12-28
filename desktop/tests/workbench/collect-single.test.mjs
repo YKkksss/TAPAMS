@@ -48,7 +48,7 @@ const key=';112;bba45cffeb;'
  }
 })
 test('单稿创建必须再次确认，断线不重发，不透传外来字段',async()=>{
- const target={revision:2,draft_id:randomUUID(),shop_id:randomUUID(),stock:1,price:'88',expected_digest:'a'.repeat(64)}
+ const target={revision:2,draft_id:randomUUID(),shop_id:randomUUID(),stock:1,price:'17.28',cny_thb_rate:'5.099',expected_digest:'a'.repeat(64)}
  const calls=[]
  const make=deny=>createComposition({allowed:k=>k!==deny,api:async(...args)=>{calls.push(args);throw Error('断线')}},[],()=>{})
  const send=make('')

@@ -109,7 +109,18 @@ function asset(id:string){
  if(!/^[0-9a-f-]{36}$/i.test(id))throw Error('图片引用不合法')
  return 'asset:'+id
 }
-export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;stock?:string},issues:string[]){
+// 与服务端一致，覆盖价在最后一步按泰铢分四舍五入。
+export function thaiPrice(amount:string,currency:string,rate:string){
+ if(currency!=='THB'&&currency!=='CNY')throw Error('请确认税前售价使用 CNY 或 THB')
+ if(currency==='CNY'&&(!/^\d{1,3}(\.\d{1,6})?$/.test(rate)||!(Number(rate)>0)))throw Error('请填写妙手人民币兑泰铢汇率')
+ if(!/^\d{1,10}(\.\d{1,4})?$/.test(amount))throw Error('请核对税前售价')
+ const scaled=(v:string,n:number)=>{const [a,b='']=v.split('.');return BigInt(a+b.padEnd(n,'0'))}
+ const cents=(scaled(amount,4)*scaled(currency==='CNY'?rate:'1',6)+50000000n)/100000000n
+ if(cents<=0n||cents>=1000000000000n)throw Error('折算后的泰铢售价超出范围')
+ return Number(cents)/100
+}
+
+export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;stock?:string},issues:string[],rate=''){
  const style=d.base.style,log=style.logistics||{}
  const shopKey=shop.external_shop_id,shopId=Number.isSafeInteger(Number(shopKey))?Number(shopKey):shopKey
  if(!validShop(shop))return
@@ -184,7 +195,7 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
    const amount=value.amount
    const stock=local.stock?Number(local.stock):manual?.stock??Number(meta.stock)
    if(!/^\d{1,10}(\.\d{1,4})?$/.test(amount)||Number(amount)<=0||!Number.isSafeInteger(stock)||stock<0||stock>99999999||!!local.stock&&!/^\d+$/.test(local.stock))throw Error('请检查售价与库存')
-   row.price=Number(amount);row.stock=stock
+   row.price=thaiPrice(amount,style.currency,rate);row.priceIncludeVat=row.price;row.stock=stock
     const originPrice=manual?.originPrice||String(log.originPrice||'')
     if(Number(originPrice)>0)row.originPrice=Number(originPrice)
    row.shopIdToWarehouseIdAndStockMap=warehouse?{[shopKey]:{[String(warehouse)]:String(stock)}}:{}
@@ -200,8 +211,8 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
   // 接口版本由后端按当前妙手协议补齐，不再把历史草稿缺少 version 当作试点阻断条件。
   if(raw.productCertifications===undefined&&record(raw.categoryConfig).eprIsRequired)issues.push('类目要求认证材料，但稿件没有认证引用')
   if(raw.mainImgVideoUrl)issues.push('视频引用尚未接入只读资产校验')
-  if(!log.originCurrency||!/^[A-Z]{3}$/.test(String(log.originCurrency))||!/^[0-9]{1,9}(?:\.\d{1,4})?$/.test(String(log.originPrice))||!(Number(log.originPrice)>0))
-    issues.push('请补充有效货源价和货源币种')
+  if(log.originCurrency!=='CNY'||!/^[0-9]{1,9}(?:\.\d{1,4})?$/.test(String(log.originPrice))||!(Number(log.originPrice)>0))
+    issues.push('请补充有效的人民币货源价')
   const plain=plainRows(attrs,list(attrs.product_materials))
   const detailShop=target?{shopId,site:'TH',brandId:target.brandId||undefined,manufacturerIds:target.manufacturerIds,responsiblePersonIds:target.responsiblePersonIds}:undefined
   // 预览同时保留请求根级店号和详情副本，后续组装器只取根级 shopIds，避免把店铺字段误塞进 itemDetail。

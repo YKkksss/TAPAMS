@@ -17,8 +17,8 @@ import (
 
 type DraftOverride struct {
 	OriginPrice string `json:"origin_price,omitempty"`
-	Price string `json:"price,omitempty"`
-	Stock *int   `json:"stock,omitempty"`
+	Price       string `json:"price,omitempty"`
+	Stock       *int   `json:"stock,omitempty"`
 }
 
 // 仅保存稿件自己的表单值；不作为可直发的妙手请求。
@@ -181,6 +181,7 @@ type DraftTarget struct {
 	Revision int       `json:"revision"`
 	Price    string    `json:"price,omitempty"`
 	Stock    *int      `json:"stock,omitempty"`
+	Rate     string    `json:"cny_thb_rate,omitempty"`
 	Expected string    `json:"expected_digest,omitempty"`
 }
 type DraftAssessment struct {

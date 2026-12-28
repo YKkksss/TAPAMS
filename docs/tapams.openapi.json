@@ -10290,7 +10290,11 @@
         "properties":{
           "id":{"type":"string","format":"uuid"},"revision":{"type":"integer","minimum":1},
           "name":{"type":"string"},"asset_id":{"type":"string","format":"uuid"},"added_at":{"type":"string","format":"date-time"},
-          "active":{"type":"boolean"},"extracted":{"type":"boolean"},"failed":{"type":"boolean","description":"存在失败或取消的历史任务"}
+          "active":{"type":"boolean"},"extracted":{"type":"boolean","description":"最近一次抠图已成功"},"failed":{"type":"boolean","description":"当前批次失败、部分失败或自动裂变被阻止"},
+          "stage":{"type":"string","enum":["uploaded","analysis","extract","pending","variation","uncertain","cancelled","blocked"]},
+          "batch_id":{"type":"string","format":"uuid","description":"当前抠图或裂变批次，可在任务中心查询"},
+          "done":{"type":"integer","minimum":0},"total":{"type":"integer","minimum":0},
+          "variations":{"type":"integer","enum":[0,5,6,7,8,9,10]}
         }
       },
       "ManualSelection": {
@@ -10300,6 +10304,7 @@
       "ManualExtraction": {
         "type":"object","required":["items"],"additionalProperties":false,
         "properties":{
+          "variations":{"type":"integer","default":0,"enum":[0,5,6,7,8,9,10],"description":"0 仅提取，5～10 表示抠图入库后每款自动裂变的组数"},
           "items":{"type":"array","minItems":1,"maxItems":20,"items":{"$ref":"#/components/schemas/SourceAIExtraction"}},
           "allow_duplicate":{"type":"boolean","default":false,"description":"仅在用户确认再次提取时开启"}
         }

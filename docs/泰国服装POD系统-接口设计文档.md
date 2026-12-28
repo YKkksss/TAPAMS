@@ -182,10 +182,12 @@ sequenceDiagram
 | 创建单面或双面提取任务<br>`extractDesign` | `POST /sources/{id}/extract` | 运营 · K | Body `Extraction` | 202 `Queued` | 历史接口保留；当前桌面确认流程使用下方 AI 抠图入口。 |
 | 创建 AI 抠图任务<br>`extractAI` | `POST /sources/extract-ai` | 运营 | `{id, revision}` | 200 `{id}` | 仅接受 garment 来源；服务端固定使用专业抠图提示词，复用创作队列和算舟图片编辑请求，完成后通过生成任务 adopt 自动登记到印花库。相同来源幂等，不自动重发未知结果。 |
 
-| 自主上传列表 | `GET /sources/manual` | 已登录 | page、limit | 200 items、total | 每页 1～100 张。按加入时间倒序，返回处理中、历史成功和失败状态。 |
+| 自主上传列表 | `GET /sources/manual` | 已登录 | page、limit | 200 items、total | 每页 1～100 张。按加入时间倒序，返回最近一次处理阶段 stage、批次 batch_id、成功步骤数 done、生成步骤总数 total 和每款裂变组数 variations。 |
 | 加入自主上传 | `POST /sources/manual` | 运营 | ManualSelection | 200 ManualChange | 复用上传及去重后的原图，传入 1～100 个来源编号及版本，加入时不触发提取。 |
 | 移除自主上传 | `POST /sources/manual/remove` | 运营 | ManualSelection | 200 ManualChange | 仅移出列表，保留印花关联。重复上传可恢复。 |
-| 提取自主上传 | `POST /sources/manual/extract` | 运营 | ManualExtraction | 200 ManualChange | 1～20 张，批量登记成功后在任务中心查结果。重复成功需要确认，处理中禁止重复提交。 |
+| 提取自主上传 | `POST /sources/manual/extract` | 运营 | ManualExtraction | 200 ManualChange | 每次 1～20 张。variations 默认 0，仅检测和抠图。设为 5～10 时，按图在抠图全部成功入库后自动登记对应组数的裂变。重复成功需要确认，处理中禁止重复提交。 |
+
+桌面端仅上传时只加入列表。选择 AI 处理时逐图登记，跳过已提取或处理中的图片。自动裂变以抠图批次为唯一键，等待登记时为 pending，登记后为 variation。参考印花不可用时为 blocked。失败批次可通过 `POST /generations/{id}/retry` 重试失败步骤，回执不明时应先核对。
 
 自主上传按组织和来源记录最近一次加入或移除事件，复用已有审计表、原图和抠图队列，不按采集渠道清理。印花来源保留 `extracted`，额外返回 `manual_upload=true`。移除图片不删除印花或影响原图导出。
 

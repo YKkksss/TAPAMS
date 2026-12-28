@@ -31,6 +31,22 @@ func RunExtractionAnalysisQueue(ctx context.Context, pool *pgxpool.Pool, store *
 		if err == nil {
 			for _, rawOrg := range orgs {
 				org := uuid.UUID(rawOrg.Bytes)
+				// 独立事务衔接已入库的抠图，裂变登记失败不会回滚付费抠图结果。
+				queued := false
+				queueErr := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+					q := db.New(tx)
+					if err := q.BindOrganization(ctx, org.String()); err != nil {
+						return err
+					}
+					var err error
+					queued, err = creative.QueueManualVariation(ctx, q, org)
+					return err
+				})
+				if queueErr != nil {
+					slog.Warn("自主上传裂变登记失败", "error", queueErr)
+				} else if queued {
+					worked = true
+				}
 				work, takeErr := takeExtractionAnalysis(ctx, pool, org)
 				if errors.Is(takeErr, pgx.ErrNoRows) {
 					continue

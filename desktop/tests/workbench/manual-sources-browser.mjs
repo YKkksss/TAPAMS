@@ -1,4 +1,5 @@
 import {chromium} from 'playwright'
+import sharp from 'sharp'
 import {createServer} from 'vite'
 import vue from '@vitejs/plugin-vue'
 import assert from 'node:assert/strict'
@@ -21,17 +22,27 @@ try{
       const image=async()=>ok('data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=')
       let rows=[]
       window.calls=[]
-      function upload(name){
-        rows.unshift({id:name,revision:1,name,added_at:new Date().toISOString(),asset_id:name,extracted:name==='白色.png'})
+      window.plans=[]
+      function upload(name,plan){
+        const variation=plan.mode==='variation'?{stage:'variation',failed:true,batch_id:'test-batch'}:{}
+        rows.unshift({id:name,revision:1,name,added_at:new Date().toISOString(),asset_id:name,extracted:name==='白色.png',...variation})
         profile.runtime.imports=[{manualGroup:'g',state:'ready',name}]
         profile.runtime.sourceTick++
         return ok('g')
       }
       window.pod={
         echotik:async op=>ok(op==='strategies'?[]:{items:[]}),temu:async()=>ok({items:[]}),miaoshouBrowser:async()=>ok({}),
-        assetPreview:image,assetOriginal:image,drop:async(files,manual)=>manual&&upload(files[0].name),
+        assetPreview:image,assetOriginal:image,drop:async(files,manual,plan)=>{
+          if(!manual)throw Error('manual')
+          window.plans.push({...plan,names:files.map(file=>file.name)})
+          return upload(files[0].name,plan)
+        },
         source:async(action,input)=>{
-          if(action==='choose'&&input.manual)return upload('白色.png')
+          if(action==='studio'&&input.op==='retry'){
+            window.calls.push(input)
+            Object.assign(rows.find(row=>row.batch_id===input.id),{active:true,failed:false,done:3,total:6})
+            return ok({})
+          }
           if(action!=='manual')throw Error(action)
           if(input.op==='list')return ok({items:structuredClone(rows),total:rows.length})
           window.calls.push(input)
@@ -62,13 +73,30 @@ try{
   const area=page.locator('.manual')
   const button=name=>area.getByRole('button',{name})
   await area.getByText('暂无自主上传的图片').waitFor()
+  const file=async(name,r)=>({name,mimeType:'image/png',buffer:await sharp({create:{width:64,height:64,channels:3,background:{r,g:160,b:120}}}).png().toBuffer()})
+  const popup=area.locator('.upload-dialog')
+  const choose=async files=>{
+    await popup.locator('input[type=file]').setInputFiles(files)
+    await popup.locator('.target:enabled').waitFor()
+  }
+  const action=name=>popup.getByRole('button',{name,exact:true})
   await button('选择图片上传').click()
+  assert.ok(await action('仅上传').isDisabled())
+  await choose([await file('白色.png',255),await file('相同.png',255),{name:'无效.jpg',mimeType:'image/jpeg',buffer:Buffer.from('invalid')}])
+  await popup.getByText(/1 张重复图片.*1 个文件/).waitFor()
+  assert.equal(await popup.locator('li').count(),1)
+  assert.deepEqual(await page.evaluate(()=>window.plans),[])
+  await action('仅上传').click()
   await area.getByText('已提取').waitFor()
-  await area.locator('.drop').evaluate(el=>{
+  await area.locator('.drop').evaluate((el,data)=>{
     const dataTransfer=new DataTransfer()
-    dataTransfer.items.add(new File(['mock'],'粉色.jpg',{type:'image/jpeg'}))
+    dataTransfer.items.add(new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],'粉色.jpg',{type:'image/png'}))
     el.dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true}))
-  })
+  },(await file('粉色.png',210)).buffer.toString('base64'))
+  await action('粉色.jpg').click()
+  await popup.locator('.preview img').waitFor()
+  await page.keyboard.press('Escape')
+  await action('上传并抠图').click()
   await button('预览 粉色.jpg').click()
   await area.getByRole('dialog').locator('img').waitFor()
   await button('选择这张图片').click()
@@ -88,8 +116,35 @@ try{
   await area.getByText('共 1 张').waitFor()
   const calls=await page.evaluate(()=>window.calls)
   assert.deepEqual(calls.map(call=>[call.op,call.items[0].id,call.allow_duplicate]),[['extract','白色.png',true],['remove','粉色.jpg',false]])
+  await button('选择图片上传').click()
+  const files=await Promise.all(Array.from({length:8},(_,i)=>file('厂家参考图-'+i+'.png',25*i)))
+  await choose(files.slice(0,3))
+  await choose(files.slice(3))
+  await action('移除 厂家参考图-7.png').click()
+  assert.equal(await popup.locator('li').count(),7)
+  assert.ok(await popup.locator('ul').evaluate(el=>el.clientHeight<=300&&el.scrollHeight>el.clientHeight))
+  assert.ok(await action('减少裂变数量').isDisabled())
+  await action('增加裂变数量').click()
+  await action('上传并抠图+裂变').click()
+  await popup.getByText(/预计生成 42 组/).waitFor()
+  await action('返回').click()
+  assert.equal(await page.evaluate(()=>window.plans.length),2)
+  await page.setViewportSize({width:375,height:680})
+  assert.ok(await popup.evaluate(el=>el.scrollWidth<=el.clientWidth&&el.getBoundingClientRect().bottom<=innerHeight))
+  await action('上传并抠图+裂变').click()
+  await action('确认上传并生成').click()
+  await popup.waitFor({state:'hidden'})
+  assert.deepEqual(await page.evaluate(()=>window.plans),[
+    {mode:'upload',names:['白色.png']},{mode:'extract',names:['粉色.jpg']},
+    {mode:'variation',variations:6,names:files.slice(0,7).map(f=>f.name)}
+  ])
+  await area.getByText('裂变失败').waitFor()
+  page.once('dialog',dialog=>dialog.accept())
+  await button('重试失败步骤').click()
+  await area.getByText('裂变中 3/6').waitFor()
+  assert.deepEqual(await page.evaluate(()=>window.calls.at(-1)),{op:'retry',id:'test-batch'})
   assert.deepEqual(errors,[])
-  console.log('自主上传、拖拽、预览、重复提取确认、处理中保护与批量移除验证通过')
+  console.log('三种上传方式、预览与滚动、费用确认、任务保护、失败重试与批量移除验证通过')
 }finally{
   await browser?.close()
   await vite?.close()

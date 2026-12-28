@@ -21,14 +21,52 @@ const manualSources = `
  WHERE s.org_id=$1 AND s.channel='upload' AND s.source_key LIKE 'upload:%'`
 
 type ManualSource struct {
-	ID        uuid.UUID `json:"id"`
-	Revision  int32     `json:"revision"`
-	Name      string    `json:"name"`
-	Asset     uuid.UUID `json:"asset_id"`
-	Added     time.Time `json:"added_at"`
-	Active    bool      `json:"active"`
-	Extracted bool      `json:"extracted"`
-	Failed    bool      `json:"failed"`
+	ID         uuid.UUID `json:"id"`
+	Revision   int32     `json:"revision"`
+	Name       string    `json:"name"`
+	Asset      uuid.UUID `json:"asset_id"`
+	Added      time.Time `json:"added_at"`
+	Active     bool      `json:"active"`
+	Extracted  bool      `json:"extracted"`
+	Failed     bool      `json:"failed"`
+	Stage      string    `json:"stage"`
+	Batch      string    `json:"batch_id,omitempty"`
+	Done       int       `json:"done"`
+	Total      int       `json:"total"`
+	Variations int       `json:"variations"`
+}
+
+// 每张图对应一个抠图批次。后续裂变以抠图批次为唯一键，正背面共用一个批次。
+const manualFlow = `
+ FROM app.batches b
+ LEFT JOIN app.batches v ON v.org_id=b.org_id AND v.request_key='studio:auto:'||b.id::text
+ LEFT JOIN LATERAL (
+   SELECT true AS blocked FROM app.audit_events e
+   WHERE e.org_id=b.org_id AND e.entity_type='batch' AND e.entity_id=b.id
+     AND e.action='generation.auto_blocked' LIMIT 1
+ ) stop ON true
+ WHERE b.org_id=$1 AND b.kind='generate' AND b.selection->>'mode'='extract'
+ AND b.selection->>'product_id' LIKE 'manual:%'`
+
+const byManualSource = manualFlow + ` AND b.selection->>'product_id'='manual:'||`
+
+const autoPending = `b.state='succeeded' AND b.selection ? 'manual_variations' AND v.id IS NULL AND stop.blocked IS NULL`
+
+func (q *Queries) ManualWorkflowActive(ctx context.Context, org, source uuid.UUID) (bool, error) {
+	var active bool
+	err := q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1`+byManualSource+`$2::uuid::text
+	 AND (b.state='running' OR v.state='running' OR (`+autoPending+`)))`, org, source).Scan(&active)
+	return active, err
+}
+
+// 只领取所有面均已成功入库且没有后续批次的参考图。事务退出前一直持有父批次锁。
+func (q *Queries) NextManualVariation(ctx context.Context, org uuid.UUID) (batch, member uuid.UUID, count int, versions []uuid.UUID, err error) {
+	err = q.db.QueryRow(ctx, `SELECT b.id,b.created_by,(b.selection->>'manual_variations')::int,
+	  ARRAY(SELECT (s.result->>'version_id')::uuid FROM app.steps s
+	    WHERE s.org_id=b.org_id AND s.batch_id=b.id AND s.kind='generate' ORDER BY s.id)
+	  `+manualFlow+` AND (`+autoPending+`) AND b.request_key LIKE 'studio:extract:%'
+	  ORDER BY b.finished_at,b.id LIMIT 1 FOR UPDATE OF b SKIP LOCKED`, org).Scan(&batch, &member, &count, &versions)
+	return
 }
 
 func (q *Queries) ListManualSources(ctx context.Context, org uuid.UUID, offset, limit int) ([]ManualSource, int, error) {
@@ -41,18 +79,28 @@ func (q *Queries) ListManualSources(ctx context.Context, org uuid.UUID, offset, 
 	 SELECT s.id,s.revision,s.metadata->>'name' AS name,a.id AS asset,m.occurred_at AS added`+visible+`
 	 ORDER BY m.occurred_at DESC,s.id DESC LIMIT $2 OFFSET $3
 	)
-	SELECT p.*, coalesce(j.active,false),coalesce(j.done,false),coalesce(j.failed,false)
-	FROM page p LEFT JOIN (
-	  SELECT b.selection->>'product_id' AS product,
-	   bool_or(t.state IN ('blocked','queued','running','waiting_external','waiting_device','uncertain')) AS active,
-	   bool_or(t.kind='generate' AND t.state='succeeded') AS done,
-	   bool_or(t.state IN ('failed','cancelled')) AS failed
-	  FROM app.batches b JOIN app.steps t ON t.org_id=b.org_id AND t.batch_id=b.id
-	  WHERE b.org_id=$1 AND b.kind='generate' AND b.selection->>'mode'='extract'
-	    AND t.kind IN ('extract','generate')
-	    AND b.selection->>'product_id' IN (SELECT 'manual:'||id::text FROM page)
-	  GROUP BY 1
-	) j ON j.product='manual:'||p.id::text ORDER BY p.added DESC,p.id DESC`, org, limit, offset)
+	SELECT p.*,coalesce(j.state='running' OR j.pending,false),coalesce(j.extracted,false),
+	  coalesce(j.state IN ('failed','partial_failed') OR j.blocked,false),
+	  CASE WHEN j.batch IS NULL THEN 'uploaded'
+	       WHEN j.blocked THEN 'blocked'
+	       WHEN t.uncertain THEN 'uncertain'
+	       WHEN j.state='cancelled' THEN 'cancelled'
+	       WHEN j.pending THEN 'pending' WHEN j.varying THEN 'variation'
+	       WHEN t.analysis THEN 'analysis' ELSE 'extract' END,
+	  coalesce(j.batch::text,''),t.done,t.total,coalesce(j.variations,0)
+	FROM page p LEFT JOIN LATERAL (
+	  SELECT coalesce(v.id,b.id) AS batch,coalesce(v.state,b.state) AS state,
+	    b.state='succeeded' AS extracted,v.id IS NOT NULL AS varying,stop.blocked,
+	    (b.selection->>'manual_variations')::int AS variations,(`+autoPending+`) AS pending
+	    `+byManualSource+`p.id::text ORDER BY b.created_at DESC,b.id DESC LIMIT 1
+	) j ON true
+	CROSS JOIN LATERAL (
+	  SELECT bool_or(state='uncertain') AS uncertain,
+	    bool_or(kind='extract' AND state<>'succeeded') AS analysis,
+	    count(*) FILTER(WHERE kind='generate' AND state='succeeded') AS done,
+	    count(*) FILTER(WHERE kind='generate') AS total
+	  FROM app.steps WHERE org_id=$1 AND batch_id=j.batch
+	) t ORDER BY p.added DESC,p.id DESC`, org, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -60,7 +108,7 @@ func (q *Queries) ListManualSources(ctx context.Context, org uuid.UUID, offset, 
 	items := []ManualSource{}
 	for rows.Next() {
 		var v ManualSource
-		if err := rows.Scan(&v.ID, &v.Revision, &v.Name, &v.Asset, &v.Added, &v.Active, &v.Extracted, &v.Failed); err != nil {
+		if err := rows.Scan(&v.ID, &v.Revision, &v.Name, &v.Asset, &v.Added, &v.Active, &v.Extracted, &v.Failed, &v.Stage, &v.Batch, &v.Done, &v.Total, &v.Variations); err != nil {
 			return nil, 0, err
 		}
 		items = append(items, v)

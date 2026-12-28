@@ -12,8 +12,8 @@ function createSourcing(options) {
   const jobs=[], cache=new Map(), sources=new Map();
   let running=false, tick=0;
   function publish() {
-    update({imports:jobs.map(({key,name,state,progress,category,error,kind,printOnly,manual,group})=>({
-      key,name,state,progress,category,error,kind,printGroup:printOnly?group:undefined,manualGroup:manual?group:undefined
+    update({imports:jobs.map(({key,name,state,progress,category,error,kind,printOnly,manual,group,manualSkipped})=>({
+      key,name,state,progress,category,error,kind,printGroup:printOnly?group:undefined,manualGroup:manual?group:undefined,manualSkipped
     })),sourceTick:tick});
   }
   const composition=require('./composition.cjs').createComposition(options,jobs,publish);
@@ -28,8 +28,22 @@ function createSourcing(options) {
     const cancel=AbortSignal.any([job.controller.signal,signal]);
     async function finish(row,duplicate,opts) {
       if(job.manual){
-        const result=await api('/sources/manual','POST',{items:[{id:row.id,revision:row.revision}]},opts);
+        const items=[{id:row.id,revision:row.revision}];
+        const result=await api('/sources/manual','POST',{items},opts);
         duplicate=result.changed===0;
+        if(job.plan && job.plan.mode!=='upload'){
+          // 每张单独登记，重试时服务器仍检查处理中和已成功的任务。
+          const variations=job.plan.mode==='variation'?job.plan.variations:0;
+          try{
+            await api('/sources/manual/extract','POST',{items,variations},opts);
+          }catch(error){
+            if(!['EXTRACTION_IN_PROGRESS','EXTRACTION_ALREADY_SUCCEEDED'].includes(error.code)){
+              tick++;
+              throw error;
+            }
+            job.manualSkipped=true;
+          }
+        }
       }else if(job.printOnly) await confirmUpload(row,opts);
       job.category=row.category;
       job.state=duplicate?'duplicate':'ready';
@@ -260,6 +274,12 @@ function createSourcing(options) {
     if (!allowed('createSource')) throw Error('invalid');
     let printGroup=null;
     if (action==='choose' || action==='drop') {
+      const plan=input.plan;
+      if(plan){
+        if(input.manual!==true || input.printOnly || !['upload','extract','variation'].includes(plan.mode)) throw Error('input');
+        if(plan.mode!=='upload'&&!allowed('confirmSources')) throw Error('denied');
+        if(plan.mode==='variation'&&(!Number.isInteger(plan.variations)||plan.variations<5||plan.variations>10))throw Error('input');
+      }
       if(input.printOnly && !allowed('confirmSources')) throw Error('denied');
       const files=action==='drop'?input.files:await dialogs.multiple();
       if (signal.aborted || !files?.length) return null;
@@ -270,7 +290,7 @@ function createSourcing(options) {
       if(input.printOnly||input.manual)printGroup=group;
       for (const file of files) {
         const valid=path.isAbsolute(file)&&/\.(png|jpe?g)$/i.test(file);
-        jobs.push({key:randomUUID(),group,kind:'upload',manual:input.manual===true,printOnly:input.printOnly===true,name:path.basename(file),path:file,
+        jobs.push({key:randomUUID(),group,kind:'upload',manual:input.manual===true,plan,printOnly:input.printOnly===true,name:path.basename(file),path:file,
           state:valid?'queued':'invalid',progress:0,error:valid?'':'仅支持 PNG、JPEG'});
       }
     } else if (action==='clear') {

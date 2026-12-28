@@ -28,6 +28,7 @@ func ListManual(ctx context.Context, sc *identity.Scope, page, limit int) (Manua
 type ManualRequest struct {
 	Items          []Ref `json:"items"`
 	AllowDuplicate bool  `json:"allow_duplicate"`
+	Variations     int   `json:"variations,omitempty"`
 }
 
 type ManualResult struct {
@@ -37,6 +38,9 @@ type ManualResult struct {
 
 func ChangeManual(ctx context.Context, sc *identity.Scope, op string, in ManualRequest) (ManualResult, error) {
 	var out ManualResult
+	if in.Variations != 0 && (op != "extractManual" || in.Variations < 5 || in.Variations > 10) {
+		return out, identity.ErrInput
+	}
 	if op != "addManual" && op != "removeManual" && op != "extractManual" || op == "extractManual" && len(in.Items) > 20 {
 		return out, identity.ErrInput
 	}
@@ -51,26 +55,26 @@ func ChangeManual(ctx context.Context, sc *identity.Scope, op string, in ManualR
 		if err != nil {
 			return out, err
 		}
+		if op == "addManual" && visible || op == "removeManual" && !visible {
+			continue
+		}
+		busy, err := sc.Queries().ManualWorkflowActive(ctx, sc.OrganizationID(), ref.ID)
+		if err != nil {
+			return out, err
+		}
+		if busy {
+			return out, creative.ErrExtractionInProgress
+		}
 		if op == "extractManual" {
 			if !visible {
 				return out, ErrMissing
 			}
-			job, err := creative.CreateExtractionPreparation(ctx, sc, ref.ID, image, asset, "manual:"+ref.ID.String(), name, in.AllowDuplicate)
+			job, err := creative.CreateManualExtraction(ctx, sc, ref.ID, image, asset, name, in.AllowDuplicate, in.Variations)
 			if err != nil {
 				return out, err
 			}
 			out.IDs = append(out.IDs, job)
 		} else {
-			if (op == "addManual") == visible {
-				continue
-			}
-			active, _, err := sc.Queries().CreativeExtractionStatus(ctx, sc.OrganizationID(), "manual:"+ref.ID.String())
-			if err != nil {
-				return out, err
-			}
-			if active {
-				return out, creative.ErrExtractionInProgress
-			}
 			action := "source.manual_add"
 			if op == "removeManual" {
 				action = "source.manual_remove"

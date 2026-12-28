@@ -375,7 +375,7 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer);if(temuAutomationTimer)clearI
 <template>
   <section class="sourcing-page">
     <header class="page-head">
-      <div><h1><ChartSpline/>选品中心</h1><p>{{sourceTab==='manual'?'上传带印花的服装图片，勾选后再提取印花。':'按当前采集策略获取商品，并从商品图片中提取印花。'}}</p></div>
+      <div><h1><ChartSpline/>选品中心</h1><p>{{sourceTab==='manual'?'上传服装参考图，提取印花或自动生成裂变款。':'按当前采集策略获取商品，并从商品图片中提取印花。'}}</p></div>
       <div v-if="sourceTab==='echotik'" class="head-actions"><div class="link-form"><input v-model="linkURL" type="url" inputmode="url" placeholder="粘贴 TikTok 商品分享链接" aria-label="TikTok 商品分享链接" @keyup.enter="collectLink"><button class="primary" :disabled="linkBusy||busy" @click="collectLink"><RefreshCw/> {{linkBusy?'采集中…':'采集同行商品'}}</button></div><button class="primary" :disabled="busy" @click="startCollection"><RefreshCw/> {{busy?'采集中…':'开始采集'}}</button></div>
     </header>
     <div class="source-switcher" role="tablist" aria-label="采集来源">

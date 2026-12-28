@@ -82,6 +82,10 @@ func Refresh(ctx context.Context, q *db.Queries, org, batch uuid.UUID) error {
 	return err
 }
 func Create(ctx context.Context, sc *identity.Scope, s Settings) (uuid.UUID, error) {
+	return create(ctx, sc, s, "studio:"+s.Key.String())
+}
+
+func create(ctx context.Context, sc *identity.Scope, s Settings, requestKey string) (uuid.UUID, error) {
 	if !s.valid() {
 		return uuid.Nil, Invalid
 	}
@@ -148,7 +152,7 @@ func Create(ctx context.Context, sc *identity.Scope, s Settings) (uuid.UUID, err
 	}
 	digest := sha256.Sum256(raw)
 	id := uuid.New()
-	saved, err := q.CreateCreative(ctx, org, sc.Account().Member, id, "studio:"+s.Key.String(), digest[:], raw, slots)
+	saved, err := q.CreateCreative(ctx, org, sc.Account().Member, id, requestKey, digest[:], raw, slots)
 	if err != nil || saved != id {
 		return saved, err
 	}
@@ -277,6 +281,14 @@ func CreateExtractionBatch(ctx context.Context, sc *identity.Scope, source, refI
 
 // CreateExtractionPreparation 只登记抠图任务，前置图片分析由后台队列异步完成。
 func CreateExtractionPreparation(ctx context.Context, sc *identity.Scope, source, refImageID, asset uuid.UUID, productID, label string, allowDuplicate bool) (uuid.UUID, error) {
+	return prepareExtraction(ctx, sc, source, refImageID, asset, productID, label, allowDuplicate, 0)
+}
+
+func CreateManualExtraction(ctx context.Context, sc *identity.Scope, source, image, asset uuid.UUID, name string, repeat bool, variations int) (uuid.UUID, error) {
+	return prepareExtraction(ctx, sc, source, image, asset, "manual:"+source.String(), name, repeat, variations)
+}
+
+func prepareExtraction(ctx context.Context, sc *identity.Scope, source, refImageID, asset uuid.UUID, productID, label string, allowDuplicate bool, variations int) (uuid.UUID, error) {
 	if source == uuid.Nil || refImageID == uuid.Nil || asset == uuid.Nil || strings.TrimSpace(productID) == "" {
 		return uuid.Nil, Invalid
 	}
@@ -301,7 +313,11 @@ func CreateExtractionPreparation(ctx context.Context, sc *identity.Scope, source
 	} else if !errors.Is(e, pgx.ErrNoRows) {
 		return uuid.Nil, e
 	}
-	raw, err := json.Marshal(settings)
+	// 只有自主上传入口能写入后续裂变数量，普通创作请求不能指定此字段。
+	raw, err := json.Marshal(struct {
+		Settings
+		Variations int `json:"manual_variations,omitempty"`
+	}{settings, variations})
 	if err != nil {
 		return uuid.Nil, err
 	}

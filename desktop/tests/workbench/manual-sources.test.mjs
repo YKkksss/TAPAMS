@@ -43,3 +43,48 @@ test('自主上传批量操作限制、权限与再次提取确认',async()=>{
   await command({action:'manual',op:'extract',items:[item],allow_duplicate:true})
   assert.deepEqual(calls,[['/sources/manual/extract','POST',{items:[item],allow_duplicate:true}]])
 })
+
+test('上传计划逐图登记，跳过已处理图片，登记失败可保留计划重试',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'manual-plan-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const file=join(dir,'样衣.png')
+  await writeFile(file,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'))
+  const row={id:randomUUID(),revision:1}
+  const calls=[]
+  let resolve,fail='',permitted=false
+  const command=createSourcing({
+    signal:new AbortController().signal,allowed:key=>key!=='confirmSources'||permitted,
+    update:({imports})=>{
+      const job=imports.at(-1)
+      if(['ready','failed','duplicate'].includes(job?.state))resolve(job)
+    },
+    api:async(path,method,body)=>{
+      if(path.startsWith('/sources?sha256='))return {items:[row]}
+      calls.push([path,body])
+      if(path==='/sources/manual/extract'&&fail)throw Object.assign(Error(fail),{code:fail})
+      return {changed:1}
+    }
+  })
+  const drop=plan=>({action:'drop',manual:true,files:[file],plan})
+  const run=async input=>{
+    const done=new Promise(r=>{resolve=r})
+    await command(input)
+    return done
+  }
+  await assert.rejects(command(drop({mode:'extract'})),/denied/)
+  permitted=true
+  await assert.rejects(command(drop({mode:'variation',variations:11})),/input/)
+  assert.equal((await run(drop({mode:'upload'}))).state,'ready')
+  assert.deepEqual(calls,[['/sources/manual',{items:[row]}]])
+  assert.equal((await run(drop({mode:'extract'}))).state,'ready')
+  assert.deepEqual(calls.at(-1),['/sources/manual/extract',{items:[row],variations:0}])
+  for(fail of ['EXTRACTION_IN_PROGRESS','EXTRACTION_ALREADY_SUCCEEDED']){
+    assert.equal((await run(drop({mode:'variation',variations:5}))).manualSkipped,true)
+  }
+  fail='offline'
+  const failed=await run(drop({mode:'variation',variations:8}))
+  assert.equal(failed.state,'failed')
+  fail=''
+  assert.equal((await run({action:'retry',id:failed.key})).state,'ready')
+  assert.deepEqual(calls.at(-1),['/sources/manual/extract',{items:[row],variations:8}])
+})

@@ -2,16 +2,20 @@
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {CloudUpload, RefreshCw, Sparkles, Trash2, X} from '@lucide/vue'
 import AssetPreview from './AssetPreview.vue'
+import ReferenceUpload from './ReferenceUpload.vue'
 import type {Profile} from './model'
 
-type Row = {id:string;revision:number;name:string;asset_id:string;added_at:string;active:boolean;extracted:boolean;failed:boolean}
+type Row = {id:string;revision:number;name:string;asset_id:string;added_at:string;active:boolean;extracted:boolean;failed:boolean
+  stage?:'uploaded'|'analysis'|'extract'|'pending'|'variation'|'uncertain'|'cancelled'|'blocked'
+  batch_id?:string;done:number;total:number;variations:number}
 const props=defineProps<{profile:Profile}>()
 const mayUpload=computed(()=>props.profile.permissions.includes('createSource'))
 const mayExtract=computed(()=>props.profile.permissions.includes('confirmSources'))
 const rows=ref<Row[]>([]), selected=ref(new Map<string,Row>())
 const total=ref(0), page=ref(1), limit=ref(20), flat=ref(false)
 const pages=computed(()=>Math.max(1,Math.ceil(total.value/limit.value)))
-const loading=ref(false), busy=ref(false), picking=ref(false), dragging=ref(false)
+const loading=ref(false), busy=ref(false), dragging=ref(false)
+const uploader=ref<InstanceType<typeof ReferenceUpload>>()
 const error=ref(''), loadError=ref(''), notice=ref('')
 const viewer=ref<HTMLDialogElement>(), preview=ref<Row>()
 const selectable=computed(()=>rows.value.filter(row=>!row.active))
@@ -23,7 +27,16 @@ const completed=computed(()=>jobs.value.filter(job=>job.state==='ready').length)
 const duplicates=computed(()=>jobs.value.filter(job=>job.state==='duplicate').length)
 const failed=computed(()=>jobs.value.filter(job=>['invalid','failed','cancelled'].includes(job.state)))
 const pending=computed(()=>jobs.value.length-completed.value-duplicates.value-failed.value.length)
-const status=(row:Row)=>row.active?'提取中':row.extracted?'已提取':row.failed?'提取失败':'待提取'
+const skipped=computed(()=>jobs.value.filter(job=>job.manualSkipped).length)
+function status(row:Row){
+  if(row.stage==='uncertain')return '回执待核对'
+  if(row.stage==='blocked')return '印花不可用，裂变已停止'
+  if(row.stage==='cancelled')return '已取消'
+  if(row.stage==='analysis')return row.failed?'检测失败':'AI 检测中'
+  if(row.stage==='pending')return '等待裂变'
+  if(row.stage==='variation')return row.failed?'裂变失败':row.active?'裂变中 '+row.done+'/'+row.total:'全部完成'
+  return row.active?'提取中':row.failed?'抠图失败':row.extracted?'已提取':'仅上传'
+}
 const date=(value:string)=>new Date(value).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
 let disposed=false, request=0, poll:ReturnType<typeof setTimeout>|undefined
 async function load(target=page.value) {
@@ -51,7 +64,7 @@ async function load(target=page.value) {
 onMounted(()=>void load())
 onUnmounted(()=>{disposed=true;clearTimeout(poll)})
 watch([pending,completed,duplicates,()=>props.profile.runtime.sourceTick],()=>{
-  if(!pending.value && (completed.value||duplicates.value))void load(1)
+  if(!pending.value && jobs.value.length)void load(1)
 })
 function toggle(row:Row,checked:boolean){
   if(checked)selected.value.set(row.id,row)
@@ -65,18 +78,23 @@ function open(row:Row){
   preview.value=row
   viewer.value?.showModal()
 }
-async function upload(files?:File[]){
+function upload(files?:File[]){
   dragging.value=false
-  if(picking.value||!mayUpload.value||files?.length===0)return
-  picking.value=true
+  if(!mayUpload.value||files?.length===0)return
+  error.value=notice.value=''
+  uploader.value?.open(files)
+}
+async function retry(row:Row){
+  if(!row.batch_id||busy.value||!row.failed||row.active||row.stage==='blocked')return
+  if(!window.confirm('只重试本批次失败的步骤，已完成的结果会保留。AI 处理可能产生费用，确定重试吗？'))return
+  busy.value=true
   error.value=notice.value=''
   try{
-    const result=files?await window.pod.drop(files,true):await window.pod.source<string|null>('choose',{manual:true})
-    if(!result.ok)error.value=result.detail||'上传失败，请重试。'
-    else if(result.value==='limit')error.value='一次最多上传 100 张，队列最多容纳 200 项。'
-    else if(result.value)group.value=result.value
-  }catch{error.value='无法读取文件，请重新选择图片。'}
-  finally{picking.value=false}
+    const result=await window.pod.source('studio',{op:'retry',id:row.batch_id})
+    if(!result.ok)error.value=result.detail||'重试未确认，请核对任务中心。'
+    else notice.value='已重新提交失败步骤。'
+  }catch{error.value='重试未确认，请核对任务中心。'}
+  finally{busy.value=false;if(!disposed)void load()}
 }
 async function change(op:'extract'|'remove',items=[...selected.value.values()]){
   if(busy.value||!items.length)return
@@ -110,12 +128,14 @@ async function change(op:'extract'|'remove',items=[...selected.value.values()]){
   <section class="manual" aria-label="自主上传图片">
     <div v-if="mayUpload" class="drop" :class="{dragging}" @dragover.prevent="dragging=true" @dragleave.self="dragging=false" @drop.prevent="upload(Array.from($event.dataTransfer?.files||[]))">
       <CloudUpload :size="26"/>
-      <div><h3>拖拽商品图到这里</h3><p>支持 JPG、PNG，单次最多 100 张。上传后手动选择图片提取印花。</p></div>
-      <button class="primary" :disabled="picking" @click="upload()">选择图片上传</button>
+      <div><h3>拖拽商品图到这里</h3><p>支持 JPG、PNG，单次最多 100 张。预览后可选择仅上传、抠图或继续裂变。</p></div>
+      <button class="primary" @click="upload()">选择图片上传</button>
     </div>
+    <ReferenceUpload v-if="mayUpload" ref="uploader" :may-extract="mayExtract" @submitted="group=$event"/>
     <div v-if="jobs.length" class="progress" role="status">
       本次上传 {{jobs.length}} 张 · 新增 {{completed}} 张 · 重复 {{duplicates}} 张
       <span v-if="pending"> · 处理中 {{pending}} 张</span>
+      <span v-if="skipped"> · 已提取或处理中，跳过 {{skipped}} 张</span>
       <details v-if="failed.length"><summary>未完成 {{failed.length}} 张，查看原因</summary>
         <p v-for="job in failed" :key="job.key">{{job.name}} · {{job.error||'已取消'}}</p>
         <p>可在任务中心重试或重新选择文件上传。</p>
@@ -146,7 +166,8 @@ async function change(op:'extract'|'remove',items=[...selected.value.values()]){
             <button class="trash" v-if="mayUpload" :disabled="busy||row.active" :aria-label="'移除 '+row.name" title="从自主上传移除" @click="change('remove',[row])"><Trash2 :size="15"/></button>
           </div>
           <div class="caption"><strong :title="row.name">{{row.name}}</strong>
-            <div><span :class="{done:row.extracted,failed:row.failed&&!row.extracted&&!row.active}">{{status(row)}}</span><time v-if="!flat">{{date(row.added_at)}}</time></div>
+            <div><span :class="{done:row.extracted&&!row.failed,failed:row.failed}">{{status(row)}}</span><time v-if="!flat">{{date(row.added_at)}}</time></div>
+            <button v-if="mayExtract&&row.failed&&row.batch_id&&row.stage!=='blocked'&&!row.active" :disabled="busy" @click="retry(row)">重试失败步骤</button>
           </div>
         </article>
       </div>

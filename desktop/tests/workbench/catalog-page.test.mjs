@@ -674,6 +674,7 @@ test('AC01/AC04 页面接线与边界：App 导航、CatalogPage 复用规则并
     '#/studio',
     '#/catalog',
     '#/compose',
+    '#/drafts',
     '#/inbox',
     '#/shops',
     '#/settings',

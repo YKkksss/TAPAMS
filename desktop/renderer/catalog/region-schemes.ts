@@ -32,16 +32,6 @@ export const DEFAULT_BACK_PLACEMENT: Placement = Object.freeze({
   rotation_deg: 0,
 })
 
-const COMMON_COLOR_WORDS = [
-  '白色', '黑色', '粉色', '浅粉', '深粉', '灰色', '浅灰', '深灰', '花灰', '麻灰',
-  '蓝色', '浅蓝', '深蓝', '藏蓝', '藏青', '宝蓝', '天蓝', '雾霾蓝', '牛仔蓝',
-  '红色', '酒红', '大红', '砖红', '绿色', '浅绿', '深绿', '军绿', '果绿', '豆绿', '墨绿', '牛油果绿',
-  '黄色', '浅黄', '姜黄', '杏色', '米白', '米色', '卡其', '咖色', '棕色', '咖啡', '驼色',
-  '紫色', '浅紫', '香芋紫', '橙色', '橘色', '青色', '肤色', '裸色', '奶油白', '奶白',
-  'white', 'black', 'pink', 'grey', 'gray', 'blue', 'navy', 'red', 'green', 'yellow',
-  'beige', 'khaki', 'brown', 'purple', 'orange', 'apricot', 'cream', 'ivory', 'cyan',
-]
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -222,58 +212,6 @@ export function resolveMaterialRegions(
   const scheme = findSchemeById(schemes, material.region_scheme_id)
   if (!scheme) return []
   return cloneSchemeRegions(scheme.regions)
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-/**
- * 去掉扩展名、颜色词和分隔符，提取“姿势/版型”签名用于智能勾选同款多颜色素材。
- * 例如：「女童短袖模板-2高清版-白色.jpg」和「女童短袖模板-2高清版-粉色.jpg」会得到相同签名。
- */
-export function normalizePoseSignature(fileName: string, knownColors: readonly string[] = []): string {
-  let text = fileName.trim().toLowerCase()
-  text = text.replace(/\.[a-z0-9]{2,5}$/i, '')
-  const colorTokens = Array.from(
-    new Set(
-      [...knownColors, ...COMMON_COLOR_WORDS]
-        .map((item) => item.trim().toLowerCase())
-        .filter((item) => item.length > 0),
-    ),
-  ).sort((a, b) => b.length - a.length)
-
-  for (const token of colorTokens) {
-    const escaped = escapeRegExp(token)
-    if (/^[a-z0-9_-]+$/i.test(token)) {
-      text = text.replace(new RegExp(`(^|[^a-z0-9])${escaped}(?=[^a-z0-9]|$)`, 'gi'), '$1 ')
-    } else {
-      text = text.replace(new RegExp(escaped, 'gi'), ' ')
-    }
-  }
-  return text.replace(/[\s_\-–—()（）【】[\].,，、]+/g, '').trim()
-}
-
-/**
- * 从同商品素材中智能识别与参照底图“同姿势不同颜色”的素材 ID（含参照底图自身）。
- */
-export function similarMaterialIds(
-  sample: ProductMaterial,
-  materials: readonly ProductMaterial[],
-  knownColors: readonly string[] = [],
-): string[] {
-  const signature = normalizePoseSignature(sample.file_name, knownColors)
-  const matched: string[] = [sample.asset_id]
-  if (!signature) return matched
-  for (const item of materials) {
-    if (item.asset_id === sample.asset_id) continue
-    if (item.kind === 'size') continue
-    const itemSignature = normalizePoseSignature(item.file_name, knownColors)
-    if (itemSignature && itemSignature === signature) {
-      matched.push(item.asset_id)
-    }
-  }
-  return matched
 }
 
 /**

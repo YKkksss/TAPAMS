@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, reactive, ref, watch} from 'vue'
-import {Check, Plus, RotateCcw, Save, Sparkles, Trash2, X} from '@lucide/vue'
+import {Check, Plus, RotateCcw, Save, Trash2, X} from '@lucide/vue'
 import {presets,partName,validPart,type PrintPart} from '../../workbench/print-parts.mjs'
 import AssetPreview from '../AssetPreview.vue'
 import type {Placement, Side, TemplateRegionIn} from './templates'
@@ -8,7 +8,6 @@ import {displayFileName, type PrintRegionScheme, type ProductMaterial} from './p
 import {
   cloneSchemeRegions,
   roundCoord,
-  similarMaterialIds,
   validateRegionScheme,
 } from './region-schemes'
 
@@ -53,7 +52,6 @@ const props = withDefaults(
     slotSchemeName?: string
     materials: ProductMaterial[]
     schemes: PrintRegionScheme[]
-    knownColors: string[]
     knownRegions: TemplateRegionIn[]
     initialBoundAssetIds?: string[]
     unfrozenTemplateCount?: number
@@ -416,13 +414,6 @@ function toggleBindAsset(assetId: string): void {
   }
 }
 
-function autoSelectSimilar(): void {
-  const sample = sampleMaterial.value
-  if (!sample) return
-  const matched = similarMaterialIds(sample, props.materials, props.knownColors)
-  boundIds.value = Array.from(new Set([...boundIds.value, ...matched]))
-}
-
 function selectAllFiltered(): void {
   const next = new Set(boundIds.value)
   for (const item of filteredBindableMaterials.value) {
@@ -752,9 +743,6 @@ function submitDialog(): void {
           </div>
 
           <div class="bind-quick-actions">
-            <button type="button" class="smart-btn" @click="autoSelectSimilar">
-              <Sparkles :size="14" />智能勾选同姿势
-            </button>
             <button type="button" @click="selectAllFiltered">全选当前筛选</button>
             <button type="button" @click="clearBindings">仅保留参照图</button>
           </div>
@@ -972,12 +960,6 @@ function submitDialog(): void {
   color: var(--cockpit-text);
   font-size: 12px;
   cursor: pointer;
-}
-
-.smart-btn {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-  background: var(--soft);
-  color: var(--accent);
 }
 
 .canvas-stage-wrap {

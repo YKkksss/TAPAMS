@@ -174,9 +174,6 @@ const productMaterials = computed<ProductMaterial[]>(() => {
 const printRegionSchemes = computed<PrintRegionScheme[]>(() =>
   normalizeRegionSchemes(draft.value?.attributes?.print_region_schemes),
 )
-const knownColorTokens = computed<string[]>(() =>
-  Array.from(new Set(draft.value.variants.flatMap((variant) => [variant.color_code, variant.color_label]).filter(Boolean))),
-)
 const unfrozenTemplateSets = computed(() => templateSets.value.filter((set) => !set.frozen))
 const bindableMaterialCount = computed(() => productMaterials.value.filter((item) => item.kind !== 'size').length)
 const filteredProductMaterials = computed(() => {
@@ -2505,7 +2502,7 @@ function variantDraftSummary(): string {
                 </button>
               </div>
               <div v-if="!printRegionSchemes.length" class="scheme-library-empty">
-                尚未创建可印区域方案。可先选 1 张模特图或光板图划定正面/背面印花区，再一键批量绑定其他颜色同姿势底图。
+                尚未创建可印区域方案。先选一张模特图或光板图画框，再手动勾选需要绑定的其他底图。
               </div>
               <div v-else class="scheme-strip">
                 <article
@@ -3040,7 +3037,6 @@ function variantDraftSummary(): string {
     :materials="productMaterials"
     :schemes="printRegionSchemes"
     :known-regions="[...templateSets.flatMap(set=>set.latest.slots.flatMap(slot=>slot.regions)), ...(activeDraft?.slots.flatMap(slot=>slot.regions) || [])]"
-    :known-colors="knownColorTokens"
     :initial-bound-asset-ids="editingSchemeBoundIds"
     :unfrozen-template-count="unfrozenTemplateSets.length"
     :saving="regionDialogSaving"

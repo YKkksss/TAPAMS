@@ -3,11 +3,9 @@ import assert from 'node:assert/strict'
 import {
   applySchemeBindings,
   deriveMaterialSideFromRegions,
-  normalizePoseSignature,
   normalizeRegionSchemes,
   removeSchemeFromMaterials,
   resolveMaterialRegions,
-  similarMaterialIds,
   syncUnfrozenTemplateSlots,
   validateRegionScheme,
 } from '../../renderer/catalog/region-schemes.ts'
@@ -66,7 +64,7 @@ test('失败与边界校验：空名称、空区域、旋转越界均被拒绝',
   )
 })
 
-test('智能同姿势匹配、批量绑定与解除绑定', () => {
+test('手动选择素材后批量绑定与解除绑定', () => {
   const materials = [
     {asset_id: 'a-white-1', file_name: '女童短袖模板-1高清版-白色.jpg', kind: 'model', color_code: 'white', side: 'unknown', processing: 'pending', sort_no: 0},
     {asset_id: 'a-pink-1', file_name: '女童短袖模板-1高清版-粉色.jpg', kind: 'model', color_code: 'pink', side: 'unknown', processing: 'pending', sort_no: 1},
@@ -75,13 +73,7 @@ test('智能同姿势匹配、批量绑定与解除绑定', () => {
     {asset_id: 'a-size', file_name: '尺码表.jpg', kind: 'size', side: 'unknown', processing: 'original', sort_no: 4},
   ]
 
-  assert.equal(
-    normalizePoseSignature('女童短袖模板-1高清版-白色.jpg', ['white', '白色']),
-    normalizePoseSignature('女童短袖模板-1高清版-粉色.jpg', ['pink', '粉色']),
-  )
-
-  const similar = similarMaterialIds(materials[0], materials, ['white', 'pink', 'black'])
-  assert.deepEqual(similar, ['a-white-1', 'a-pink-1', 'a-black-1'])
+  const selected = ['a-white-1', 'a-pink-1', 'a-black-1']
 
   const scheme = {
     id: 'scheme-pose-1',
@@ -90,7 +82,7 @@ test('智能同姿势匹配、批量绑定与解除绑定', () => {
     regions: [{side: 'front', placement: {x: 0.25, y: 0.3, width: 0.42, height: 0.4, rotation_deg: 0}}],
   }
 
-  const bound = applySchemeBindings(materials, scheme, similar)
+  const bound = applySchemeBindings(materials, scheme, selected)
   assert.equal(bound[0].region_scheme_id, 'scheme-pose-1')
   assert.equal(bound[1].region_scheme_id, 'scheme-pose-1')
   assert.equal(bound[2].region_scheme_id, 'scheme-pose-1')

@@ -52,6 +52,7 @@ try {
         contentType: 'text/javascript',
         body: `
           import {createApp} from '/vue-lib.js'
+          import '/style.css'
           import Catalog from '/CatalogPage.vue'
           const styleId = '99574dd1-f27a-48a1-bfef-becd66ec9fcb'
           const whiteModelId = '11111111-1111-4111-8111-111111111101'
@@ -289,7 +290,10 @@ try {
   assert.equal(layoutCheck.sameRow, true)
 
   // 3. 切页重挂后验证方案和绑定关系完整保留
-  await page.evaluate(() => window.mountCatalog(true))
+  await page.evaluate(() => {
+    window.stateMock.style.attributes.product_materials.at(-1).file_name = '白色.png'
+    window.mountCatalog(true)
+  })
   await page.waitForFunction(() => window.stateMock.syncDoneCount >= 2)
   await page.getByRole('button', {name: '图片与模板'}).click()
   await page.getByText('女童模特2-正背同框').first().waitFor()
@@ -297,6 +301,23 @@ try {
 
   // 4. 新建模板套系并从素材库加入粉色模特图 -> 自动继承正背双区域，且允许单槽位微调不污染共享方案
   await page.getByRole('button', {name: '新增模板套系'}).click()
+  // 短文件名和长文件名的预览都应占满卡片内容宽度，选中状态不改变尺寸。
+  await page.locator('.template-builder-section', {hasText: '详情图与尺码'}).getByRole('button', {name: '从素材库添加'}).click()
+  await page.locator('.template-picker-grid').getByText('白色', {exact: true}).click()
+  const previews = page.locator('.template-picker-card .template-picker-preview')
+  const sizes = await previews.evaluateAll(nodes => nodes.map(node => {
+    const card = node.parentElement
+    const css = getComputedStyle(card)
+    const available = card.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)
+    return {width: node.clientWidth, height: node.clientHeight, available}
+  }))
+  assert.ok(sizes.length >= 2)
+  for (const {width, height, available} of sizes) {
+    assert.ok(width > 0 && Math.abs(width - available) <= 1, `预览宽 ${width}，卡片可用宽 ${available}`)
+    assert.equal(height, width)
+  }
+  await page.getByRole('button', {name: '关闭素材选择'}).click()
+
   // 移除默认占位槽位，再从素材库选粉色模特图
   await page.getByRole('button', {name: '移除展示图 1'}).click()
   await page.locator('.template-builder-section').first().getByRole('button', {name: '从素材库添加'}).click()

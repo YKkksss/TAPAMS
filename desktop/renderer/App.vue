@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {onMounted,onUnmounted,provide,ref} from 'vue'
+import {nextTick,onMounted,onUnmounted,provide,ref} from 'vue'
 import CompositionNotice from './CompositionNotice.vue'
 import {useDraftChecks} from './catalog/draftChecks'
 import {compositionProgressKey,createCompositionProgress} from './compositionProgress'
@@ -59,10 +59,42 @@ let delay = 3000
 let pending = false
 let generation = 0
 
+const pageTitle = ref<HTMLHeadingElement>()
+const positions = new Map<Page,number>()
+let restoring: ResizeObserver | undefined
+let restoreTimer: ReturnType<typeof setTimeout> | undefined
+function stopRestore() {
+  restoring?.disconnect()
+  clearTimeout(restoreTimer)
+}
+function showPage(top:number) {
+  window.scrollTo({top,left:0,behavior:'instant'})
+  pageTitle.value?.focus({preventScroll:true})
+  // 返回时列表可能还在读取中，内容变高后再恢复，避免被旧页面高度截断。
+  const content = pageTitle.value?.closest('main')
+  if (!content || scrollY >= top-1) return
+  let last = scrollY
+  restoring = new ResizeObserver(() => {
+    if (scrollY !== last) return stopRestore()
+    window.scrollTo({top,behavior:'instant'})
+    last = scrollY
+    if (last >= top-1) stopRestore()
+  })
+  restoring.observe(content)
+  restoreTimer = setTimeout(stopRestore,2000)
+}
 function route() {
   open.value = false
   const target = location.hash.slice(2)
-  page.value = location.hash.startsWith('#/') && Object.hasOwn(titles,target) ? target as Page : 'home'
+  const next = location.hash.startsWith('#/') && Object.hasOwn(titles,target) ? target as Page : 'home'
+  if (next !== page.value) {
+    stopRestore()
+    positions.set(page.value,scrollY)
+    page.value = next
+    const returning = history.state?.workbenchPage === next
+    if (!returning) history.replaceState({...history.state,workbenchPage:next}, '')
+    void nextTick(() => showPage(returning ? positions.get(next) ?? 0 : 0))
+  }
   if (location.hash !== '#/' + page.value) location.replace('#/' + page.value)
 }
 function reconnect() {
@@ -71,6 +103,8 @@ function reconnect() {
   delay = Math.min(delay * 2, 30000)
 }
 function enterHome() {
+  stopRestore()
+  positions.clear()
   studioSelection.value=[]
   studioBatchMode.value=false
   compositionSelection.value=[]
@@ -146,6 +180,8 @@ function setLook(patch:Partial<Appearance>) { window.WorkspaceAppearance.update(
 function readLook() { appearance.value = window.WorkspaceAppearance.current }
 onMounted(() => {
   document.addEventListener('cockpit:appearance-changed',readLook)
+  history.scrollRestoration = 'manual'
+  history.replaceState({...history.state,workbenchPage:page.value}, '')
   window.addEventListener('hashchange',route)
   unsubscribe = window.pod.subscribe(({state,expired,snapshot}) => {
     if (expired) return disconnect()
@@ -160,6 +196,8 @@ onMounted(() => {
   void sync()
 })
 onUnmounted(() => {
+  stopRestore()
+  history.scrollRestoration = 'auto'
   generation++
   unsubscribe?.()
   clearTimeout(retry)
@@ -206,7 +244,7 @@ onUnmounted(() => {
     <CheckHost/>
     <main class="content">
       <div class="heading">
-        <h1>{{titles[page]}}</h1>
+        <h1 ref="pageTitle" tabindex="-1">{{titles[page]}}</h1>
         <a v-if="composition.activeCount||composition.status?.kind==='preparing'" href="#/inbox" class="composition-link">组合贴图 · {{composition.activeCount?composition.activeCount+' 项进行中':'准备中'}}</a>
         <small aria-live="polite">{{busy?'同步中…':warning?'同步失败':synced+' 已同步'}}</small>
         <button class="tool" title="重新同步" aria-label="重新同步" :disabled="busy" @click="sync()"><RefreshCw/></button>
@@ -220,14 +258,15 @@ onUnmounted(() => {
       <StudioPage v-else-if="page==='studio'" :initial="studioSelection" :batch="studioBatch" :start-batch="studioBatchMode" @consumed="studioSelection=[];studioBatch='';studioBatchMode=false"/>
       <CatalogPage v-else-if="page==='catalog'" :profile="station"/>
       <ShopsPage v-else-if="page==='shops'"/>
-      <CompositionPage v-else-if="page==='compose'" :profile="station" :initial="compositionSelection" @consumed="compositionSelection=[]"/>
-      <ProductDraftPage v-else-if="page==='drafts'" :profile="station"/>
+      <CompositionPage v-else-if="page==='compose'" embedded :profile="station" :initial="compositionSelection" @consumed="compositionSelection=[]"/>
+      <ProductDraftPage v-else-if="page==='drafts'" embedded :profile="station"/>
       <SettingsPage v-else-if="page==='settings'" :profile="station" :look="appearance" @change="setLook"/>
       <InboxPage v-else :rows="batches" :runtime="station.runtime" :busy="busy" :error="!!warning" :can-read="!!station && !warning" @refresh="sync()" @batch="openBatch"/>
     </main>
   </template>
 </template>
 <style scoped>
+h1[tabindex="-1"]:focus{outline:none}
 .composition-link{font-size:13px;color:var(--accent);white-space:nowrap}
 @media(max-width:620px){.heading{flex-wrap:wrap}.composition-link{order:1;flex-basis:100%}}
 </style>

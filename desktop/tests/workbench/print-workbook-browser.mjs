@@ -49,6 +49,24 @@ try{
   const button=name=>page.getByRole('button',{name,exact:true})
   const data=button('批量导出印花数据'),remove=button('一键取消未通过审核印花')
   const dialog=page.getByRole('dialog',{name:'批量导出印花数据'})
+  // 卡片列数随窗口变化，最小档的三个操作也必须完整落在各自卡片内。
+  const slider=page.locator('input[type=range]')
+  const initial=await slider.inputValue()
+  await slider.fill(await slider.getAttribute('min'))
+  const download=button('下载原图').first()
+  await download.waitFor()
+  for(const width of [1000,1280,2560]){
+    await page.setViewportSize({width,height:800})
+    assert.ok(await download.evaluate(el=>{
+      const card=el.closest('.design-card').getBoundingClientRect()
+      return [...el.parentElement.querySelectorAll('button')].every(b=>{
+        const r=b.getBoundingClientRect()
+        return r.width>0&&r.left>=card.left&&r.right<=card.right
+      })
+    }))
+  }
+  await slider.fill(initial)
+  await page.setViewportSize({width:1366,height:800})
   await button('全选').click()
   await data.click()
   await dialog.getByText('导出印花数据内尚有未通过审核的印花，导出后，无对应印花编码数据').waitFor()

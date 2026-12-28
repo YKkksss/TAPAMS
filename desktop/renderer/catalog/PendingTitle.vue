@@ -31,9 +31,13 @@ async function submit(retry:boolean,pending=false){
  </form>
 </template>
 <style scoped>
-form{display:flex;align-items:end;flex-wrap:wrap;gap:10px;padding:10px 0}
+form{display:flex;align-items:end;justify-content:flex-end;flex-wrap:wrap;gap:10px;padding:12px 14px;margin:12px 0;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+@container (max-width:940px){form label{flex-basis:100%}form small{margin-right:auto}}
+[role=alert]{flex-basis:100%}
 label{flex:1 1 350px;display:grid;gap:6px;min-width:0}
 input{min-width:0;background:var(--cockpit-input);color:inherit;border:1px solid var(--line);border-radius:5px;padding:8px;font:inherit}
-button{padding:8px 10px}
+button{padding:0 12px;height:36px;white-space:nowrap;border-radius:6px}
+button:last-of-type{background:var(--accent);color:var(--cockpit-bg);font-weight:600}
+input{height:36px}
 small{color:var(--muted);padding-bottom:8px}
 </style>

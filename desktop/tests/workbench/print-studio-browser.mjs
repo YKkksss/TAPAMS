@@ -231,6 +231,7 @@ try{
  await button('刷新商品与素材').click()
  await page.getByText(/已用于「衣架展示」/).waitFor()
  assert.ok(await page.getByLabel('选择 100024 经典短袖').isDisabled())
+ assert.equal(await page.getByLabel('选择 100024 经典短袖').isChecked(),false)
  await sets.nth(1).check()
  assert.ok(await page.getByLabel('选择 100024 衣架展示').isChecked())
  await button('清空模板').click()
@@ -248,6 +249,10 @@ try{
   }
  })
  await button('刷新商品与素材').click()
+ // 手动清空的模板刷新后仍为空。解除占用后，再明确选回经典短袖。
+ await page.locator('button[aria-label="刷新商品与素材"]:enabled').waitFor()
+ assert.equal(await page.locator('.template-tiles input:checked').count(),0)
+ await sets.first().check()
  const picker=page.locator('.placement-picker')
  await picker.waitFor()
  assert.equal(await picker.getByRole('checkbox',{name:'前胸大图'}).isChecked(),true)

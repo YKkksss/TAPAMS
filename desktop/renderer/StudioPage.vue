@@ -264,15 +264,29 @@ onUnmounted(()=>{stopped=true;clearTimeout(timer)})
   </section>
  </div>
  <RelatedPrintDialog v-if="linked" mode="variation" :items="linked.items" :current="linked.current" @confirm="confirmLinks" @cancel="cancelLinks"/>
- <dialog ref="picker">
-  <div class="line"><b>选择印花</b><input type="search" placeholder="印花名称或编号" v-model="search"><button title="关闭" @click="picker?.close()"><X :size="16"/></button></div>
-  <div class="gallery"><article v-for="d in options" :key="d.version_id">
-   <div class="faces"><AssetPreview v-for="f in d.faces" :key="f.id" :id="f.art_asset_id" alt="参考印花"/></div>
-   <small>{{designParts(d)}}</small>
-   <button :aria-pressed="selected.includes(d.version_id)" @click="pick(d.version_id)"><Check v-if="selected.includes(d.version_id)" :size="15"/>{{d.print_code||d.label||'未编号印花'}}</button>
-  </article></div>
-  <p v-if="!options.length">没有匹配的参考印花</p>
-  <button class="primary" @click="picker?.close()">完成选择（{{selected.length}}）</button>
+ <dialog ref="picker" aria-labelledby="picker-title" class="print-picker">
+  <header>
+   <h2 id="picker-title">选择印花</h2>
+   <input type="search" placeholder="印花名称或编号" aria-label="印花名称或编号" v-model="search">
+   <button class="tool" title="关闭" aria-label="关闭" @click="picker?.close()"><X :size="16"/></button>
+  </header>
+  <div v-if="options.length" class="gallery">
+   <article v-for="d in options" :key="d.version_id" :title="d.label||d.print_code">
+    <div class="faces"><AssetPreview v-for="f in d.faces" :key="f.id" :id="f.art_asset_id" alt="参考印花"/></div>
+    <div class="pick-meta">
+     <button type="button" :aria-label="d.print_code||d.label||'未编号印花'" :aria-pressed="selected.includes(d.version_id)" @click="pick(d.version_id)">
+      <span class="pick-check"><Check v-if="selected.includes(d.version_id)" :size="15"/></span>{{d.print_code||'未编号'}}
+     </button>
+     <small :title="designParts(d)">{{designParts(d)}}</small>
+    </div>
+    <span class="pick-name">{{d.label||'未命名印花'}}</span>
+   </article>
+  </div>
+  <p v-else class="pick-empty">没有匹配的参考印花</p>
+  <footer>
+   <small v-if="tab==='batch'">{{selected.length===20?'已达到 20 张上限':'每次最多选择 20 张印花'}}</small>
+   <button class="primary" @click="picker?.close()">完成选择（{{selected.length}}）</button>
+  </footer>
  </dialog>
 </section>
 </template>
@@ -310,6 +324,28 @@ strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%
 .results,p {min-width:0;overflow-wrap:anywhere}
 dialog {background:var(--panel);width:min(760px,90vw);max-height:80vh;padding:18px}
 dialog::backdrop {background:#0008}
-dialog .gallery {grid-template-columns:repeat(auto-fill,minmax(154px,1fr));max-height:54vh;overflow:auto}
+.print-picker[open]{display:flex;flex-direction:column;width:min(840px,90vw);max-height:min(82vh,800px);padding:0;border-radius:12px;box-shadow:0 20px 80px #0004}
+.print-picker header,.print-picker footer{display:flex;align-items:center;gap:16px;padding:14px 20px;flex:none}
+.print-picker header{border-bottom:1px solid var(--line)}
+.print-picker h2{margin:0}
+.print-picker header input{width:min(46%,320px);margin-left:auto;height:36px}
+.print-picker footer{border-top:1px solid var(--line)}
+.print-picker footer .primary{margin-left:auto;background:var(--accent);color:var(--cockpit-bg);font-weight:600;padding:0 16px;height:38px;border-radius:7px}
+.print-picker .gallery{grid-template-columns:repeat(auto-fill,minmax(168px,1fr));align-content:start;padding:16px 20px;overflow:auto;overscroll-behavior:contain;margin:0}
+.print-picker article{position:relative;padding:0 0 10px;border-radius:8px;gap:5px}
+.print-picker article:is(:hover,:focus-within,:has([aria-pressed=true])){border-color:var(--accent)}
+.print-picker article:has([aria-pressed=true]){background:var(--soft);box-shadow:inset 0 0 0 1px var(--accent)}
+.print-picker .faces{aspect-ratio:1.32;align-items:center;background:repeating-conic-gradient(#8595a115 0 25%,transparent 0 50%) 0 0/18px 18px;overflow:hidden;border-radius:7px 7px 0 0;padding:6px}
+.print-picker .asset-preview{aspect-ratio:auto;height:100%;grid-template:minmax(0,1fr)/minmax(0,1fr);background:none}
+.print-picker :deep(.asset-preview img){background:none}
+.print-picker :deep(.asset-preview button){position:relative;z-index:1}
+.pick-meta{display:flex;align-items:center;gap:6px;margin:4px 10px 0}
+.pick-meta button{background:none;border:0;padding:0;min-width:0;max-width:100%;font-weight:650;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.pick-meta button:after{content:"";position:absolute;inset:0;border-radius:8px}
+.pick-meta small{margin-left:auto;color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pick-check{position:absolute;top:9px;left:9px;display:grid;place-items:center;width:19px;height:19px;border:1px solid #abc0c9;border-radius:5px;background:#10191da1}
+[aria-pressed=true] .pick-check{color:var(--cockpit-bg);background:var(--accent);border-color:var(--accent)}
+.pick-name{margin:0 10px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:18px;height:36px;overflow:hidden;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
+.pick-empty{margin:auto;text-align:center;padding:60px 16px;color:var(--muted)}
 @media(max-width:850px){.workspace{grid-template-columns:1fr}aside,form{border:0;padding:0}}
 </style>

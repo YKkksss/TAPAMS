@@ -293,7 +293,7 @@ onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void load
         <div class="prompt-card-head"><div class="prompt-mark">03</div><div><h3>泰语标题生成</h3><p>组织共享。组合贴图与发布稿编辑共用，自动参考刊登资料和印花图。</p></div></div>
         <textarea aria-label="泰语标题生成" v-model="prompts.title_prompt" :disabled="!canEdit||promptSaving" rows="9" maxlength="6000"/>
         <div class="prompt-card-foot"><span>{{prompts.title_prompt.length}} / 6000 · 每条正文最多 245 字符，系统另加印花编号</span>
-         <button class="tool" :disabled="!canEdit||promptSaving||!prompts.default_title_prompt" @click="prompts.title_prompt=prompts.default_title_prompt||'';promptFeedback='已恢复默认内容，保存后生效。'">恢复默认</button>
+         <button class="reset-prompt" :disabled="!canEdit||promptSaving||!prompts.default_title_prompt" @click="prompts.title_prompt=prompts.default_title_prompt||'';promptFeedback='已恢复默认内容，保存后生效。'">恢复默认</button>
         </div>
        </article>
       </div>
@@ -374,7 +374,8 @@ onMounted(() => { void loadIntegrations(); void loadCreativePrompts(); void load
 .prompt-card h3 {margin:0;font-size:15px}.prompt-card-head p {margin:4px 0 0;color:var(--muted);font-size:12px}
 .prompt-card textarea {width:100%;box-sizing:border-box;resize:vertical;min-height:150px;border:1px solid var(--line);border-radius:7px;padding:11px;background:var(--cockpit-bg);color:inherit;font:inherit;line-height:1.55}
 .prompt-card textarea:focus {outline:2px solid color-mix(in srgb,var(--accent) 35%,transparent);outline-offset:1px}.prompt-card textarea:disabled {opacity:.55;cursor:not-allowed}
-.prompt-card-foot {display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:11px}.prompt-actions {display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap;padding:0 0 0}.prompt-actions .settings-help {margin:0}.prompt-feedback {color:var(--accent);font-size:12px}.prompt-feedback.error {color:var(--cockpit-danger)}
+.reset-prompt {flex:none;min-height:34px;padding:0 12px;font-size:13px;border-radius:7px;white-space:nowrap;color:var(--cockpit-text)}
+.prompt-card-foot {display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--muted);font-size:11px}.prompt-actions {display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap;padding:0 0 0}.prompt-actions .settings-help {margin:0}.prompt-feedback {color:var(--accent);font-size:12px}.prompt-feedback.error {color:var(--cockpit-danger)}
 @media(max-width:760px){.prompt-grid{grid-template-columns:1fr;padding:14px}.prompt-section-head{padding:15px 14px}.prompt-actions{padding:0 14px 15px;justify-content:flex-start}.prompt-actions .primary{margin-left:auto}}
 @media(max-width:760px){.miaoshou-grid{grid-template-columns:1fr;padding:14px}.section-head{padding:15px 14px}.connection-card-wide{grid-column:auto}.shop-bind-row{grid-template-columns:1fr}.integration-badge{display:none}}
 @media(max-width:760px){.settings-accordion-summary{padding:15px 14px}.settings-accordion-body{padding:0 14px 15px}.settings-accordion-summary h2{font-size:15px}.prompt-toolbar{padding-top:14px}.collection-settings-head{flex-direction:column}.collection-settings-grid{grid-template-columns:1fr}.collection-settings-footer{justify-content:flex-start}.collection-settings-footer .primary{margin-left:auto}}

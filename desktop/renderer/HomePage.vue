@@ -10,7 +10,7 @@ const shortcuts=[
   {href:'#/prints',icon:Layers,label:'印花中心',detail:'审核与印花编号'},
   {href:'#/studio',icon:Images,label:'AI 创作中心',detail:'自由生图与印花裂变'},
   {href:'#/catalog',icon:PackageOpen,label:'商品库',detail:'基础商品与服装模板'},
-  {href:'#/inbox',icon:Inbox,label:'任务中心',detail:'本机任务与服务端批次'}
+  {href:'#/inbox',icon:Inbox,label:'任务中心',detail:'本机任务与远程批次'}
 ]
 const attention=(row:Batch)=>row.counts.failed>0 || row.counts.uncertain>0
 const metrics=computed(()=>[
@@ -60,14 +60,21 @@ const metrics=computed(()=>[
 
 <style scoped>
 .welcome h2 {overflow-wrap:anywhere}
-nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.welcome{container:shortcuts / inline-size}
+nav {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
 a,.title,dt {display:flex;align-items:center;gap:8px}
 a {color:var(--accent);text-decoration:none;font-size:13px}
-nav a {padding:20px;gap:16px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:inherit;font-size:15px;font-weight:600}
+nav a {padding:18px 14px;gap:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:inherit;font-size:15px;font-weight:600}
 nav a:hover {background:var(--cockpit-hover);border-color:var(--accent)}
 nav a>svg:last-child {margin-left:auto;color:var(--muted)}
 nav a:hover>svg:last-child,.done,.symbol {color:var(--accent)}
 nav small {display:block;font-weight:400;margin-top:3px}
+nav svg{flex:none}
+@container shortcuts (max-width:1140px){
+ nav a{position:relative;align-items:flex-start;flex-direction:column;gap:10px;padding:14px 12px}
+ nav a>svg:last-child{position:absolute;top:16px;right:12px}
+}
+@container shortcuts (max-width:690px){nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .title {justify-content:space-between;margin-bottom:18px}
 .title h2 {margin:0}
 .title a:hover {text-decoration:underline}

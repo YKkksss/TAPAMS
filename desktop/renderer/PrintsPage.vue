@@ -658,11 +658,18 @@ time:before {content:'·';margin-right:8px}
 .print-code {max-width:100%;height:22px;padding:0;font-variant-numeric:tabular-nums}
 .print-code span,.reason {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .reason {color:var(--cockpit-danger);margin:0;font-size:12px;line-height:22px}
+.grid .design-card {container:print-card / inline-size}
 .design-card :deep(.card-actions) {flex-wrap:nowrap}
 .design-card :deep(.card-actions button) {font-size:13px;height:33px;padding:0 10px}
 .design-card :deep(.card-actions button:first-child) {flex:1}
 .design-card :deep(.card-actions .blocked-use) {flex:1;min-width:0;text-align:center}
 .design-card :deep(.card-actions a) {padding:0 6px}
+@container print-card (max-width:264px) {
+ .design-card :deep(.card-actions) {padding:10px 8px;gap:5px}
+ .design-card :deep(.card-actions button) {padding:0 6px;flex:1}
+ .design-card :deep(.card-actions button[aria-label="下载原图"]) {flex:0 0 33px}
+ .design-card :deep(.card-actions button:not([aria-label]) svg) {display:none}
+}
 .empty {border:0;color:var(--muted)}
 [role=status],[role=alert],.policy-warning {margin:0 0 14px}
 [role=alert],.policy-warning,.review,.danger {color:var(--cockpit-danger);overflow-wrap:anywhere}
@@ -709,7 +716,7 @@ dialog::backdrop {background:#0009;backdrop-filter:blur(5px)}
  .detail-body {grid-template-columns:minmax(0,1fr)}
  .canvas {height:40vh}
  .canvas:not(.zoom) img {max-height:40vh}
- .design-card :deep(.card-actions) {flex-wrap:wrap}
+ .list .design-card :deep(.card-actions) {flex-wrap:wrap}
 }
 .linked-list{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(105px,1fr))}
 .linked-list button{display:grid;justify-items:center;gap:5px;height:auto;padding:6px;font-size:12px}

@@ -13,6 +13,8 @@ import DraftPreview from './catalog/DraftPreview.vue'
 import {draftEvents,overview,priceRange as range} from './catalog/draftOverview'
 import {restoreLayers} from './catalog/compositionCanvas'
 import AssetPreview from './AssetPreview.vue'
+import ColorOptions from './catalog/ColorOptions.vue'
+import PrintTiles from './catalog/PrintTiles.vue'
 import {pendingShopDraft,useDraftChecks} from './catalog/draftChecks'
 import {main,effectiveDraft,cloneDraft,normalizeDraft,productConfig,setDraftConfig,persistRevision} from './catalog/draftRevision'
 import DraftStatus from './catalog/DraftStatus.vue'
@@ -35,7 +37,7 @@ export type Placement={x:number;y:number;width:number;height:number;rotation_deg
 export type RegionAdjustment={slot_key:string;region_index?:number;side:'front'|'back';color_code?:string;placement:Placement;source?:'default'|'manual'}
 export type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number};adjustments:RegionAdjustment[]}
 type Pair=Edit&{template:string;design:string;key:string;name:string;code:string}
-const props=defineProps<{profile:Profile}>()
+const props=defineProps<{profile:Profile;embedded?:boolean}>()
 const emit=defineEmits<{consumed:[]}>()
 const checks=useDraftChecks(()=>props.profile)
 const editing=ref<Draft>()
@@ -53,6 +55,7 @@ const draftShopSelections=ref<Record<string,string[]>>({})
 const search=ref(''),draftFilter=ref('全部状态')
 const draftPublications=(draft:Draft)=>publicationRows.value.filter(row=>row.product_id===draft.id)
 const printOriginLabels:Record<string,string>={uploaded:'本地上传',generated:'AI 创作',extracted:'商品提取',ai_extraction:'商品提取'}
+const printBadge=(p:Design)=>productionParts(p)?'原稿部位组合':productionPair(p)?'原稿双面组合':printOriginLabels[p.origin]||'其他来源'
 const composableDesign=(design:Design):boolean=>['uploaded','generated','extracted'].includes(design.origin)
 const failedImages=ref(new Set<string>()),historyMissing=ref(true)
 function imageAvailability(id:string,ready:boolean){
@@ -892,7 +895,8 @@ async function revise(d:Draft){
 <template>
 <section class="compose">
  <header v-if="!editing" class="library-head">
-  <h1>{{history?'商品发布稿':'微调另存'}}</h1>
+  <h1 v-if="history && !embedded">商品发布稿</h1>
+  <h2 v-else-if="!history">微调另存</h2>
   <a v-if="history" href="#/compose"><Layers :size="16"/>组合贴图</a>
   <button v-else @click="history=true">返回发布稿</button>
   <a href="#/inbox">任务中心<span v-if="active.length"> · {{active.filter(j=>j.state==='saved').length}} / {{active.length}}</span></a>
@@ -904,10 +908,13 @@ async function revise(d:Draft){
  <div class="layout"><div class="selection-panel">
  <div class="selection-panel-head"><div><span class="section-kicker">素材组合</span><h2>选择印花与模板</h2></div><small>{{art.length}} 印花 · {{sets.length}} 模板</small></div>
   <div class="selection-product bar"><div><b>基础商品</b><small>先确定款式和可用颜色</small></div><select :disabled="busy" v-model="styleID" @change="run(choose)"><option value="" disabled>请选择基础商品</option><option v-for="p in products" :key="p.id" :value="p.id">{{p.style_code}} · {{p.name}}</option></select><strong>{{colors.length}} 色 · {{variants.length}} SKU</strong></div>
- <section class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div><div class="color-options"><label v-for="[code,label] in shades" :key="code" class="color-option"><input type="checkbox" v-model="colors" :value="code"><span class="color-swatch" :data-color="code"></span><span>{{label||code}}</span></label></div></section>
+ <section class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button :disabled="!shades.length" @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div>
+  <ColorOptions v-model="colors" :shades="shades"/>
+ </section>
  <section class="selection-section"><div class="section-heading"><div><b>已审核印花</b><small>只显示可用于组合的已编号版本</small></div><button @click="art=art.length?[]:prints.map(p=>p.version_id)">{{art.length?'清空':'全选'}}</button></div>
  <p v-if="!prints.length&&!busy">暂无已通过且已编号的印花 · <a href="#/prints">印花中心</a></p>
- <div class="tiles print-tiles"><label v-for="p in prints" :key="p.version_id"><AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/><span><input type="checkbox" :value="p.version_id" v-model="art"><b>{{p.print_code}}</b><em>{{productionParts(p)?'原稿部位组合':productionPair(p)?'原稿双面组合':printOriginLabels[p.origin]||'其他来源'}}</em></span></label></div></section>
+ <PrintTiles v-model="art" :items="prints" :badge="printBadge"/>
+ </section>
  <section class="selection-section"><div class="section-heading"><div><b>模板套系</b><small>同一商品的每个印花只能选一套模板</small></div><button v-if="sets.length" @click="sets=[]">清空模板</button></div>
  <p v-if="hint" role="alert" class="limit-note">{{hint}}</p>
  <p v-if="!templates.length&&!busy">暂无匹配模板</p>
@@ -1101,8 +1108,9 @@ async function revise(d:Draft){
 .target-review summary{cursor:pointer;overflow-wrap:anywhere}
 .target-review pre{max-height:380px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .library-head,.library-tools,.bulk-actions,.row-actions,.draft-product,.query,.bulk-modal header,.bulk-modal footer{display:flex;align-items:center;gap:10px}
-.library-head{gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:6px 0 18px}
-.library-head h1{font-size:22px;margin:0 auto 0 0}
+.library-head{gap:16px;flex-wrap:wrap;padding:0}
+.library-head :is(h1,h2){font-size:18px;margin:0 auto 0 0}
+.library-head>button[aria-label="刷新发布稿"]{margin-left:auto}
 .library-head a{display:inline-flex;gap:6px;align-items:center;text-decoration:none;background:none}
 .library-tools{flex-wrap:wrap;padding:16px 0;min-height:74px}
 .library-tools .query{flex:0 1 320px;min-width:0;gap:6px;flex-wrap:nowrap;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);color:var(--muted)}
@@ -1151,7 +1159,7 @@ button.batch-shop:not(:disabled):hover{filter:brightness(.95)}
  .row-actions>button{padding:7px}.row-actions>button span{display:none}
 }
 @container(max-width:720px){
- .library-head{gap:10px}.library-head h1{font-size:18px}
+ .library-head{gap:10px}
  .library-tools .query{flex:1 1 180px}.bulk-actions{margin-left:0}
  .draft-grid{grid-template-columns:18px minmax(0,1fr) auto;gap:9px 10px}
  .column-head span:nth-child(n+3){display:none}
@@ -1176,8 +1184,10 @@ button[aria-pressed=true],a{color:var(--accent);background:var(--cockpit-input)}
 input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--cockpit-input);color:inherit;border:1px solid var(--line);border-radius:5px;padding:8px;font:inherit}
 .layout{display:grid;grid-template-columns:minmax(345px, .86fr) minmax(0,1.14fr);gap:18px;align-items:start;margin:14px 0}
 .empty-preview{display:grid;place-content:center;justify-items:center;min-height:420px;gap:14px;background:var(--cockpit-input);color:var(--muted);border-radius:8px}
-.composition-actions{position:sticky;bottom:0;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;background:var(--panel);border-top:1px solid var(--line);z-index:4}
-.composition-actions span{color:var(--muted);margin-right:auto}
+.composition-actions{position:sticky;bottom:0;display:flex;align-items:center;justify-content:flex-end;gap:10px 14px;flex-wrap:wrap;padding:12px 14px;background:var(--panel);border-top:1px solid var(--line);z-index:4}
+.composition-actions>span{color:var(--muted);margin-right:auto;white-space:nowrap}
+.composition-actions>button,.composition-actions>label{white-space:nowrap}
+@container (max-width:840px){.composition-actions>span{flex-basis:100%}}
 .composition-actions b{color:var(--cockpit-text);margin-left:12px}
 .composition-actions .primary{color:var(--cockpit-bg);background:var(--accent);border:none;padding:10px 20px;border-radius:6px}
 .composition-actions .primary:not(:disabled):hover{filter:brightness(1.08)}
@@ -1194,12 +1204,9 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
  .selection-section{padding:14px 18px;border-bottom:1px solid var(--line)}
  .selection-section:last-child{border-bottom:0}
  .section-heading{display:flex;align-items:center;gap:12px;margin-bottom:11px}
- .section-heading>div{display:grid;gap:3px;min-width:0}.section-heading b{font-size:13px}.section-heading small{font-size:11px}.section-heading button{margin-left:auto;padding:5px 8px;color:var(--muted);background:var(--cockpit-input);border-color:var(--line);font-size:11px}.section-heading button:hover{color:var(--accent);background:var(--cockpit-bg);border-color:var(--accent)}
+ .section-heading>div{display:grid;gap:3px;min-width:0}.section-heading b{font-size:13px}.section-heading small{font-size:11px}.section-heading button{flex:none;white-space:nowrap;margin-left:auto;min-height:30px;padding:4px 10px;border-radius:6px;color:var(--muted);background:var(--cockpit-input);border-color:var(--line);font-size:12px}.section-heading button:hover{color:var(--accent);background:var(--cockpit-bg);border-color:var(--accent)}
  .selection-count{margin-left:auto;color:var(--accent);font-size:12px;font-variant-numeric:tabular-nums}.selection-count+button{margin-left:0}
- .color-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:7px}
- .color-option{display:flex;align-items:center;gap:7px;min-width:0;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-bg);cursor:pointer;font-size:12px;transition:border-color .15s,background .15s}
- .color-option:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-bg));color:var(--accent)}.color-option input{margin:0}.color-swatch{width:13px;height:13px;flex:none;border:1px solid #8a969d;border-radius:50%;background:#85919a}.color-swatch[data-color*=black]{background:#17191c;border-color:#17191c}.color-swatch[data-color*=white]{background:#fff}.color-swatch[data-color*=red]{background:#d85858;border-color:#d85858}.color-swatch[data-color*=pink]{background:#e7a7b9;border-color:#e7a7b9}.color-swatch[data-color*=blue]{background:#718fb9;border-color:#718fb9}.color-swatch[data-color*=green]{background:#77a38d;border-color:#77a38d}.color-swatch[data-color*=yellow]{background:#e1bf67;border-color:#e1bf67}
-  .selection-section .tiles{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:10px;max-height:236px;padding:1px;scrollbar-width:thin}
+  .selection-section .template-tiles{gap:10px;padding:1px;scrollbar-width:thin}
   .selection-section .template-tiles{grid-template-columns:repeat(auto-fill,minmax(180px,220px));justify-content:start;max-height:280px}
   .selection-section .template-tiles>label{min-width:0}
  .selection-section .tiles label,.selection-section .tiles>div{gap:5px;padding:5px;border:1px solid transparent;border-radius:7px;background:var(--cockpit-bg);transition:border-color .15s,background .15s}

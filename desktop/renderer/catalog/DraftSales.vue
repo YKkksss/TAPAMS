@@ -88,7 +88,7 @@ function originPrice(sku:string){return d.overrides?.[sku]?.originPrice||String(
     <tbody @input="previous=undefined">
      <tr v-for="s in rows" :key="s.sku" :class="{picked:selected.includes(s.sku)}">
       <td><input type="checkbox" :aria-label="'选择 '+s.sku" :value="s.sku" v-model="selected"/></td>
-      <td>{{s.color_code}}</td><td>{{s.size_code}}</td>
+      <td><span :title="s.color_code">{{s.color_code}}</span></td><td><span :title="s.size_code">{{s.size_code}}</span></td>
       <td><span class="money"><span class="currency">{{style.logistics?.originCurrency||'未设币种'}}</span><span>{{originPrice(s.sku)}}</span></span><small v-if="style.logistics?.originPriceTHB" class="cost-ref">商品参考 THB {{style.logistics.originPriceTHB}}</small></td>
       <td><span class="money"><span class="currency">{{style.currency}}</span><input inputmode="decimal" :aria-label="s.sku+' '+fieldLabels.price" :placeholder="String(style.price)" v-model.trim="draft.overrides[s.sku].price"/></span></td>
       <td v-if="style.currency==='CNY'"><span class="money"><span class="currency">THB</span><input inputmode="decimal" :aria-label="s.sku+' 税前售价 THB'" :placeholder="String(style.logistics?.priceTHB||'待补填')" v-model.trim="draft.overrides[s.sku].price_thb"/></span></td>
@@ -121,11 +121,20 @@ function originPrice(sku:string){return d.overrides?.[sku]?.originPrice||String(
 .filters button{min-height:34px;padding:0 10px;border-radius:5px;color:var(--accent)}
 .filters input,.filters select,td>input[type=number]{width:108px;color:inherit;border:1px solid var(--line);background:var(--cockpit-input);padding:7px 9px;font:inherit;border-radius:5px}
 input[type=checkbox]{width:15px;height:15px;accent-color:var(--accent)}
-.sheet{max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:6px;overscroll-behavior:contain}
+.sheet{--check:46px;--color:118px;scroll-padding:46px 0 0 calc(var(--check) + var(--color) + 80px);max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:6px;overscroll-behavior:contain}
 table{width:100%;border-collapse:separate;border-spacing:0;text-align:left;font-variant-numeric:tabular-nums}
 th,td{padding:8px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
-th{background:var(--cockpit-input);position:sticky;top:0;z-index:1;color:var(--muted);font-weight:500}
+th{background:var(--cockpit-input);position:sticky;top:0;z-index:2;color:var(--muted);font-weight:500}
 td:last-child{font-family:monospace}
+tr>:nth-child(-n+3){position:sticky;z-index:1}
+tr>th:nth-child(-n+3){z-index:3}
+tr>td:nth-child(-n+3){background:var(--panel)}
+tr:is(.picked,:hover)>td:nth-child(-n+3){background:color-mix(in srgb,var(--panel) 90%,var(--accent))}
+tr>:first-child{left:0;width:var(--check);min-width:var(--check);padding-inline:8px;text-align:center}
+tr>:nth-child(2){left:var(--check);width:var(--color);min-width:var(--color)}
+tr>:nth-child(3){left:calc(var(--check) + var(--color));box-shadow:1px 0 var(--line),4px 0 8px #00000008}
+td:is(:nth-child(2),:nth-child(3)) span{display:block;overflow:hidden;text-overflow:ellipsis;max-width:calc(var(--color) - 24px)}
+td:nth-child(3) span{max-width:64px}
 .picked,tbody tr:hover{background:var(--soft)}
 .batch-link{margin-left:5px;border:0;border-bottom:1px solid currentColor;border-radius:0;background:transparent;color:var(--accent);padding:0 2px;font:inherit;cursor:pointer}
 .batch-link:hover{color:var(--cockpit-text)}

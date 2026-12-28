@@ -100,10 +100,19 @@ html.workspace-shell-enabled .workspace-shell .workbench-nav a[aria-current="pag
 .workspace-shell .ws-shell-sync[data-state="error"] {color:var(--cockpit-danger)}
 html.workspace-shell-enabled .workspace-shell :is(a,button):focus-visible {outline:2px solid var(--cockpit-accent);outline-offset:3px}
 html.workspace-shell-enabled .workspace-shell .ws-shell-menu-toggle {display:none}
-@media(max-height:740px) and (min-width:761px) {
+@media(min-width:761px) {
+  html.workspace-shell-enabled .workbench-header.workspace-shell .workbench-nav {
+    flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:thin;
+  }
+  html.workspace-shell-enabled .workspace-shell .workbench-nav a {flex-shrink:0}
+  html.workspace-shell-enabled .workspace-shell .workbench-nav a:focus-visible {outline-offset:-3px}
+  .workspace-shell .ws-shell-bottom {flex:none}
+  .workspace-shell .ws-shell-local strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}
+@media(max-height:810px) and (min-width:761px) {
   html.workspace-shell-enabled .workbench-header.workspace-shell {padding-top:20px;padding-bottom:14px}
   html.workspace-shell-enabled .workspace-shell .workbench-brand {padding-bottom:20px}
-  html.workspace-shell-enabled .workspace-shell .workbench-nav {gap:3px}
+  html.workspace-shell-enabled .workbench-header.workspace-shell .workbench-nav {gap:3px}
   html.workspace-shell-enabled .workspace-shell .workbench-nav a {min-height:40px;padding-top:8px;padding-bottom:8px}
   .workspace-shell .ws-shell-bottom {padding-top:14px}.workspace-shell .ws-shell-platforms {padding-bottom:12px}
 }

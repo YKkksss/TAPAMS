@@ -601,7 +601,7 @@ function save(){
       <button v-if="missingShops.length&&!reloading&&shops.length" type="button" @click="markChanged();ids=selected.map(s=>s.external_shop_id)">移除 {{missingShops.length}} 家不可用店铺</button>
     </div>
     <details v-if="selected.length===1" class="fees" open><summary>参考已有采集箱商品</summary>
-      <div class="grid"><label>详情编号<input inputmode="numeric" list="draft-samples" v-model.trim="sampleID" @change.stop></label><button type="button" :disabled="reading||!sampleID" @click="readSample()">{{reading?'正在核对':'读取样板'}}</button></div>
+      <div class="grid sample-read"><label>详情编号<input inputmode="numeric" list="draft-samples" v-model.trim="sampleID" @change.stop></label><button type="button" :disabled="reading||!sampleID" @click="readSample()">{{reading?'正在核对':'读取样板'}}</button></div>
       <datalist id="draft-samples"><option v-for="id in detailOptions" :key="id" :value="id"/></datalist>
       <small v-if="sampleError" role="alert">{{sampleError}}</small>
       <p v-if="variants">已关联本店样板的 {{variants.sample_keys.length}} 个规格组合</p>
@@ -788,6 +788,9 @@ label,.tk-field,.axis{display:grid;align-content:start;gap:7px;min-width:0;overf
 .pair-control{display:grid;gap:4px;min-width:0}
 .mapping-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
 .mapping-toolbar button{min-height:32px;padding:5px 10px!important}
+.sample-read{grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}
+.sample-read button,.sample-read input{height:38px}
+.sample-read button{white-space:nowrap}
 .sample-match{width:100%}
 .sample-match input{flex:0 1 240px}
 .mapping-id{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

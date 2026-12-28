@@ -4,7 +4,7 @@ import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/
 import {deliveryLayout} from '../workbench/delivery-layout.mjs'
 import {useDeliveryChecks} from './catalog/delivery'
 import {groupSchemes,shopCatalog,schemeKey,variantProblem,type ShopCatalog,type ShopProduct} from './catalog/shopProducts'
-import {validShop,record,normalizeAttributes,appliesTH,colorName,type DraftSKU} from './catalog/tk'
+import {validShop,record,normalizeAttributes,appliesTH,type DraftSKU} from './catalog/tk'
 import {compositionIssue,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
 import {computed,inject,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
@@ -12,6 +12,8 @@ import {compositionProgressKey,createCompositionProgress} from './compositionPro
 import {Layers,RefreshCw,Image,Link2,Unlink,Plus} from '@lucide/vue'
 import {pairDesign,shopPlan,plan} from '../workbench/composition-layout.mjs'
 import AssetPreview from './AssetPreview.vue'
+import ColorOptions from './catalog/ColorOptions.vue'
+import PrintTiles from './catalog/PrintTiles.vue'
 import RelatedPrintDialog from './RelatedPrintDialog.vue'
 import PrintPartPicker from './catalog/PrintPartPicker.vue'
 import {bindParts,editableParts,partKey,partProblem,linkGroup,linkedPrints,designParts,needsPartPicker,printParts,namedTemplate,matchingChoices,initialParts,needsPartCode,type PartChoice} from '../workbench/print-parts.mjs'
@@ -30,11 +32,10 @@ export type Placement={x:number;y:number;width:number;height:number;rotation_deg
 export type RegionAdjustment={slot_key:string;region_index?:number;side:'front'|'back';color_code?:string;placement:Placement;source?:'default'|'manual'}
 export type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number};adjustments:RegionAdjustment[]}
 type Pair=Edit&{parts?:PartChoice[];template:string;design:string;back?:string;key:string;name:string;code:string;label:string}
-const props=defineProps<{profile:Profile;initial:string[]}>()
+const props=defineProps<{profile:Profile;initial:string[];embedded?:boolean}>()
 const emit=defineEmits<{consumed:[]}>()
 const busy=ref(false),notice=ref(''),error=ref('')
 const products=ref<Style[]>([]),styleID=ref(''),templates=ref<Template[]>([]),prints=ref<Design[]>([])
-const printName=(p:Design)=>p.label?.trim()||'未命名印花'
 const composableDesign=(design:Design):boolean=>['uploaded','generated','extracted'].includes(design.origin)
 const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([])
 const focus=ref(''),positions=ref<Record<string,RegionAdjustment[]>>({})
@@ -64,13 +65,6 @@ const availableVariants=computed(()=>{
  return (product.value?.variants||[]).filter(v=>!Array.isArray(excluded)||!excluded.includes(v.color_code+'+'+v.size_code))
 })
 const shades=computed(()=>Array.from(new Map(availableVariants.value.map(v=>[v.color_code,v.color_label])).entries()))
-// 色点只用于预览，勾选和生成仍使用原始颜色编码。
-const swatches=new Map([
- ['black','#191b20'],['white','#ffffff'],['lightgrey','#cbd0d4'],['grey','#90979e'],
- ['apricot','#f1d4ae'],['beige','#e6d9c5'],['khaki','#c2aa80'],['brown','#88583d'],['darkbrown','#623d30'],
- ['pink','#efa8bf'],['purple','#ae8fdb'],['red','#e45154'],['orange','#f29549'],['yellow','#efc35b'],
- ['green','#53a878'],['blue','#4988da'],['lightblue','#94caf1'],['darkblue','#254577'],['royalblue','#3368de']
-])
 const variants=computed(()=>availableVariants.value.filter(v=>colors.value.includes(v.color_code)))
 const active=computed(()=>props.profile.runtime.imports?.filter(j=>j.kind==='compose')||[])
 const storeMode=ref(false),shopDoc=ref<ShopCatalog>(),storeIds=ref<string[]>([])
@@ -432,7 +426,11 @@ async function choose(keep=false){
   if(storeMode.value){
    shopDoc.value=undefined
    await changeMode(true)
-  }else shopDoc.value=undefined
+  }else{
+   shopDoc.value=undefined
+   // 刷新后新产生的冲突已经不可选，不能继续计数或占用其他可选套图。
+   checked.value=checked.value.filter(key=>!conflicts.value.get(key))
+  }
  }else sets.value=templates.value.slice(0,1).map(t=>t.template_version_id)
 }
 function applyTemplates(list:Template[]){
@@ -538,14 +536,12 @@ async function submit(){
 </script>
 <template>
 <section class="compose">
- <header class="compose-head">
-  <div><p class="eyebrow">商品生产工作流</p><h1>组合贴图</h1></div>
-  <button title="刷新商品与素材" aria-label="刷新商品与素材" :disabled="busy" @click="run(load)"><RefreshCw :size="16"/></button>
- </header>
+ <h1 v-if="!embedded">组合贴图</h1>
  <p v-if="notice" role="status">{{notice}}</p><p v-if="error" role="alert">{{error}}</p>
  <PendingTitle v-for="job in active.filter(j=>j.state==='needsTitle')" :key="job.key" :job="job" :busy="busy"/>
  <div class="layout"><div class="selection-panel">
- <div class="selection-panel-head"><div><span class="section-kicker">素材组合</span><h2>选择印花与模板</h2></div><small>{{art.length}} 印花 · {{selectedSets.length}} 模板</small></div>
+ <div class="selection-panel-head"><div><span class="section-kicker">素材组合</span><h2>选择印花与模板</h2></div><small>{{art.length}} 印花 · {{selectedSets.length}} 模板</small>
+   <button class="tool" title="刷新商品与素材" aria-label="刷新商品与素材" :disabled="busy" @click="run(load)"><RefreshCw :size="16"/></button></div>
   <div class="selection-product bar"><div><b>基础商品</b><small>先确定款式和可用颜色</small></div><select :disabled="busy" v-model="styleID" @change="run(choose)"><option value="" disabled>请选择基础商品</option><option v-for="p in products" :key="p.id" :value="p.id">{{p.style_code}} · {{p.name}}</option></select><strong v-if="storeMode">{{chosen.length}} 家店</strong><strong v-else>{{colors.length}} 色 · {{variants.length}} SKU</strong></div>
  <div class="mode-switch bar"><button :aria-pressed="!storeMode" @click="run(()=>changeMode(false))">手动选模板</button><button :disabled="!product||busy" :aria-pressed="storeMode" @click="run(()=>changeMode(true))">按店铺生成</button></div>
  <section v-if="storeMode" class="selection-section">
@@ -578,37 +574,14 @@ async function submit(){
    <div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div>
    <button :disabled="!shades.length" @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button>
   </div>
-  <div class="color-options" role="group" aria-label="适用颜色">
-   <label v-for="[code,label] in shades" :key="code" class="color-option" :title="label||code">
-    <span class="color-swatch" aria-hidden="true" :style="{backgroundColor:swatches.get(colorName(label||''))??swatches.get(colorName(code))}"></span>
-    <span class="color-name">{{label||code}}</span>
-    <input type="checkbox" v-model="colors" :value="code">
-   </label>
-  </div>
+  <ColorOptions v-model="colors" :shades="shades"/>
  </section>
- <section class="selection-section"><div class="section-heading"><div><b>已审核印花</b><small>每个勾选的印花单独成组。同一件衣服贴多张图，请在「当前组合」里选图。</small></div><button @click="art=art.length?[]:prints.map(p=>p.version_id)">{{art.length?'清空':'全选'}}</button></div>
+ <section class="selection-section"><div class="section-heading"><div><b>已审核印花</b><small>每张印花单独成组。多图同款请在「当前组合」中选图。</small></div><button @click="art=art.length?[]:prints.map(p=>p.version_id)">{{art.length?'清空':'全选'}}</button></div>
  <p v-if="!prints.length&&!busy">暂无已通过且已编号的印花 · <a href="#/prints">印花中心</a></p>
- <div v-if="!picking" class="tiles print-tiles">
-  <label v-for="p in prints" :key="p.version_id" :title="printName(p)">
-   <AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/>
-   <input type="checkbox" :value="p.version_id" v-model="art">
-   <span class="print-meta" :class="{'long-code':(p.print_code?.length||0)>8}">
-    <b :title="p.print_code">{{p.print_code}}</b><em :title="designParts(p)">{{designParts(p)}}</em>
-   </span>
-   <small class="print-name">{{printName(p)}}</small>
-  </label>
- </div>
+ <PrintTiles v-if="!picking" v-model="art" :items="prints" :badge="designParts"/>
  <template v-else>
   <div class="section-heading"><b>选择{{sideNames[picking]}}印花</b><button @click="picking=undefined">取消</button></div>
-  <div class="tiles print-tiles">
-   <button v-for="p in choices" :key="p.version_id" type="button" :title="printName(p)" @click="addOpposite(p)">
-    <AssetPreview :id="p.faces[0].art_asset_id" alt="印花"/>
-    <span class="print-meta" :class="{'long-code':(p.print_code?.length||0)>8}">
-     <b :title="p.print_code">{{p.print_code}}</b><em :title="designParts(p)">{{designParts(p)}}</em>
-    </span>
-    <small class="print-name">{{printName(p)}}</small>
-   </button>
-  </div>
+  <PrintTiles v-model="art" :items="choices" :badge="designParts" picking @pick="addOpposite"/>
   <small v-if="!choices.length">暂无可选的{{sideNames[picking]}}印花</small>
  </template>
   <div v-if="group&&selectedTemplate&&group.source.face_mode!=='pair'&&(group.back||quickPair||addSide)" class="pairing">
@@ -673,9 +646,6 @@ async function submit(){
 </template>
 <style scoped>
  .compose{font-size:13px;overflow-wrap:anywhere}
- .compose-head{display:flex;align-items:center;justify-content:space-between;gap:20px;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:12px}
- .compose-head h1{margin:2px 0 0;font-size:29px}
- .eyebrow{margin:0;color:var(--accent);font-size:12px}
  .bar,label{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
  .bar{padding:10px 0}
 button{padding:8px 10px}
@@ -693,8 +663,10 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
 .store-choice select{width:100%}.store-choice small{line-height:1.55}
 .layout{display:grid;grid-template-columns:minmax(345px, .86fr) minmax(0,1.14fr);gap:18px;align-items:start;margin:14px 0}
 .empty-preview{display:grid;place-content:center;justify-items:center;min-height:420px;gap:14px;background:var(--cockpit-input);color:var(--muted);border-radius:8px}
-.composition-actions{position:sticky;bottom:0;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;background:var(--panel);border-top:1px solid var(--line);z-index:4}
-.composition-actions span{color:var(--muted);margin-right:auto}
+.composition-actions{position:sticky;bottom:0;display:flex;align-items:center;justify-content:flex-end;gap:10px 14px;flex-wrap:wrap;padding:12px 14px;background:var(--panel);border-top:1px solid var(--line);z-index:4}
+.composition-actions>span{color:var(--muted);margin-right:auto;white-space:nowrap}
+.composition-actions>button,.composition-actions>label{white-space:nowrap}
+@container (max-width:840px){.composition-actions>span{flex-basis:100%}}
 .batch-status{display:grid;gap:3px;color:var(--accent);max-width:100%}
 .batch-status small{color:var(--muted)}
 .composition-actions .primary:disabled{opacity:.65;cursor:default}
@@ -707,31 +679,17 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
  .selection-panel{overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}
  .selection-panel-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 18px;border-bottom:1px solid var(--line);background:var(--cockpit-panel)}
  .selection-panel-head h2{margin:3px 0 0;font-size:17px;letter-spacing:0}
- .selection-panel-head small{white-space:nowrap}
+ .selection-panel-head small{white-space:nowrap;margin-left:auto}
+ .selection-panel-head .tool{flex:none;width:32px;height:32px}
  .section-kicker{display:block;color:var(--accent);font-size:11px;font-weight:600;letter-spacing:0}
  .selection-product{display:grid;grid-template-columns:minmax(130px,.65fr) minmax(180px,1.35fr) auto;gap:14px;align-items:center;padding:13px 18px;border-bottom:1px solid var(--line);background:var(--cockpit-bg)}
  .selection-product>div{display:grid;gap:3px}.selection-product select{width:100%}.selection-product>strong{font-size:12px;color:var(--accent);white-space:nowrap}
  .selection-section{padding:14px 18px;border-bottom:1px solid var(--line)}
  .selection-section:last-child{border-bottom:0}
  .section-heading{display:flex;align-items:center;gap:12px;margin-bottom:11px}
- .section-heading>div{display:grid;gap:3px;min-width:0}.section-heading b{font-size:13px}.section-heading small{font-size:11px}.section-heading button{margin-left:auto;padding:5px 8px;color:var(--muted);background:var(--cockpit-input);border-color:var(--line);font-size:11px}.section-heading button:hover{color:var(--accent);background:var(--cockpit-bg);border-color:var(--accent)}
+ .section-heading>div{display:grid;gap:3px;min-width:0}.section-heading b{font-size:13px}.section-heading small{font-size:11px}.section-heading button{flex:none;white-space:nowrap;margin-left:auto;min-height:30px;padding:4px 10px;border-radius:6px;color:var(--muted);background:var(--cockpit-input);border-color:var(--line);font-size:12px}.section-heading button:hover{color:var(--accent);background:var(--cockpit-bg);border-color:var(--accent)}
  .selection-count{margin-left:auto;color:var(--accent);font-size:12px;font-variant-numeric:tabular-nums}.selection-count+button{margin-left:0}
- .color-options{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(110px,18%)),1fr));gap:8px}
- .color-option{
-  display:grid;grid-template-columns:16px minmax(0,1fr) 16px;align-items:center;gap:7px;
-  height:40px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:var(--panel);
-  cursor:pointer;transition:border-color .15s,background .15s
- }
- .color-option:has(:checked){border-color:color-mix(in srgb,var(--accent) 48%,var(--line));background:var(--soft)}
- .color-option:is(:hover,:focus-within){border-color:var(--accent)}
- .color-swatch{width:16px;height:16px;border:1px solid color-mix(in srgb,var(--cockpit-text) 26%,transparent);border-radius:50%;background:var(--muted)}
- .color-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:500}
- .color-option input{width:16px;height:16px;margin:0;padding:0}
   .selection-section .tiles{gap:10px;padding:1px;scrollbar-width:thin}
-  .selection-section .print-tiles{
-   grid-template-columns:repeat(auto-fill,minmax(min(100%,clamp(130px,18%,154px)),1fr));
-   max-height:386px;align-content:start;scrollbar-gutter:stable
-  }
   .selection-section .template-tiles{grid-template-columns:repeat(auto-fill,minmax(180px,220px));justify-content:start;max-height:280px}
   .selection-section .template-tiles>label{min-width:0}
  .selection-section .tiles label,.selection-section .tiles>div{gap:5px;padding:5px;border:1px solid transparent;border-radius:7px;background:var(--cockpit-bg);transition:border-color .15s,background .15s}
@@ -751,30 +709,9 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
 .pairing button{display:flex;align-items:center;gap:6px}
 .pairing .merge{color:var(--accent);border-color:currentColor}
 .pairing .section-heading{margin-bottom:0}
-.selection-section .print-tiles>:is(label,button){
- position:relative;container-type:inline-size;display:grid;grid-template-columns:minmax(0,1fr);align-content:start;
- min-width:0;gap:0;padding:0 0 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);text-align:left
-}
-.selection-section .print-tiles>:is(label,button):is(:hover,:focus-within){border-color:var(--accent)}
-.selection-section .print-tiles>label:has(:checked){border-color:var(--accent);background:var(--soft);box-shadow:inset 0 0 0 1px var(--accent)}
-.selection-section .print-tiles .asset-preview{
- aspect-ratio:1.16;grid-template:minmax(0,1fr)/minmax(0,1fr);padding:5px;border-radius:7px 7px 0 0;
- background:repeating-conic-gradient(#8595a115 0 25%,transparent 0 50%) 0 0/20px 20px,color-mix(in srgb,var(--panel) 92%,var(--muted))
-}
-.print-tiles :deep(.asset-preview img){min-width:0;min-height:0;background:none}
-.print-tiles input[type=checkbox]{position:absolute;top:7px;left:7px;padding:0;appearance:none;border:1px solid #c6d2d9a6;border-radius:4px;background:#10191dbb}
-.print-tiles input[type=checkbox]:checked{appearance:auto;accent-color:var(--accent)}
-.print-meta{display:flex;align-items:center;gap:6px;min-width:0;margin:8px 8px 4px;line-height:20px}
-.print-meta b,.print-meta em{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.print-meta b{flex:none;max-width:100%;font-size:14px;font-variant-numeric:tabular-nums}
-.print-meta em{margin-left:auto;padding:0 5px;border-radius:4px;background:var(--soft);color:var(--accent);font-style:normal;font-size:11px}
-/* 长编号独占整行，部位移至预览右上角，避免挤压数字。 */
-.print-meta.long-code b{font:600 clamp(10px,7cqi,13px)/20px Consolas,monospace}
-.print-meta.long-code em{position:absolute;top:7px;right:7px;max-width:calc(100% - 40px);background:#081215d9;color:#ecf3f5}
-.print-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:0 8px;height:34px;font-size:12px;line-height:17px;white-space:normal;overflow-wrap:anywhere}
 .list{max-height:300px;overflow:auto;margin-bottom:12px}
  .blocked{color:#bd3f3f}
- @media(max-width:760px){.compose-head h1{font-size:25px}.selection-panel-head{align-items:flex-start;flex-direction:column;padding:14px}.selection-product{grid-template-columns:1fr;gap:8px;padding:12px 14px}.selection-product>strong{justify-self:start}.selection-section{padding:13px 14px}.section-heading{align-items:flex-start}}
+ @media(max-width:760px){.selection-panel-head{align-items:flex-start;flex-direction:column;padding:14px}.selection-product{grid-template-columns:1fr;gap:8px;padding:12px 14px}.selection-product>strong{justify-self:start}.selection-section{padding:13px 14px}.section-heading{align-items:flex-start}}
 small{color:var(--muted)}
 @media(max-width:850px){.layout{grid-template-columns:1fr}}
 </style>

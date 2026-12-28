@@ -2189,11 +2189,10 @@ function variantDraftSummary(): string {
   <section class="catalog">
     <div class="catalog-toolbar">
       <div class="catalog-title">
-        <h2><PackageOpen/>商品库</h2>
         <small>{{ remoteSyncing ? '正在同步服务器商品库…' : '服务器商品库 · 本地草稿自动保留' }} · {{ props.profile.username }}</small>
       </div>
       <div class="catalog-toolbar-actions">
-        <input ref="importInput" class="visually-hidden" type="file" accept=".xlsx" aria-label="选择产品信息 Excel" @change="importProductWorkbook" />
+        <input ref="importInput" hidden type="file" accept=".xlsx" aria-label="选择产品信息 Excel" @change="importProductWorkbook" />
         <button type="button" :disabled="importing" @click="openProductImport"><Upload/>{{ importing ? '导入中…' : '导入产品信息.xlsx' }}</button>
         <button class="primary" type="button" @click="newProduct"><PackagePlus/>新建商品</button>
       </div>
@@ -2524,7 +2523,7 @@ function variantDraftSummary(): string {
             </section>
             <section class="asset-library" aria-labelledby="product-assets-title">
               <div class="asset-library-head">
-                <div><h3 id="product-assets-title">本商品素材</h3><small>这款商品可复用的模特图、光板图、尺码图和详情图统一放在这里；模板只负责选图和排序。</small></div>
+                <div><h3 id="product-assets-title">本商品素材</h3><small>集中管理模特图、光板图、尺码图和详情图，供模板选用。</small></div>
                 <div class="asset-library-actions">
                   <select v-model="materialKind" aria-label="上传素材类型">
                     <option value="model">模特图</option>
@@ -2540,7 +2539,7 @@ function variantDraftSummary(): string {
                   </select>
                   <input v-model="materialColor" placeholder="颜色编码（可选）" aria-label="上传素材颜色编码" />
                   <button type="button" :disabled="materialUploading" @click="openMaterialImagePicker"><Upload/>{{ materialUploading ? '上传中…' : '上传商品素材' }}</button>
-                  <input ref="materialImageInput" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择商品素材" @change="uploadProductMaterials" />
+                  <input ref="materialImageInput" hidden type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择商品素材" @change="uploadProductMaterials" />
                 </div>
                   <div class="asset-save-state" :class="materialSaveState"><span>{{ materialSaveState==='saving' ? '正在自动保存到服务器' : materialSaveState==='pending' ? '等待自动同步' : '已自动保存到服务器' }}</span><span class="badge">{{ materialTotalCount }} 张素材<span v-if="materialPendingCount"> · {{ materialPendingCount }} 张处理中</span></span></div>
                  <p v-if="materialSaveError" class="asset-save-error" role="alert"><X/>{{ materialSaveError }}</p>
@@ -2649,7 +2648,7 @@ function variantDraftSummary(): string {
               <div class="editor-head">
                 <h2>{{ activeDraft.is_new_set ? '新增模板套系' : `编辑模板套系 · ${activeDraft.set_key}` }}</h2>
                   <button type="button" :disabled="templateImageUploading" @click="openTemplateImagePicker()"><Upload/>{{ templateImageUploading ? '上传中…' : '上传模板图片' }}</button>
-                  <input class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择模板图片" @change="selectTemplateImageFiles" />
+                  <input hidden type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择模板图片" @change="selectTemplateImageFiles" />
               </div>
               <div v-if="activeDraft.base && activeDraft.version_conflict" class="warning-summary" role="status">
                 <span>编辑期间模板已在其他地方更新，已保留你的未保存修改。</span>
@@ -2933,7 +2932,7 @@ function variantDraftSummary(): string {
   <div v-if="templateUploadDialogOpen" class="material-dialog-backdrop" role="presentation" @click.self="closeTemplateUploadDialog">
     <section class="template-picker-dialog upload-template-dialog" role="dialog" aria-modal="true" aria-labelledby="template-upload-title">
       <header class="material-dialog-head"><div><span class="section-kicker">上传新图片</span><h2 id="template-upload-title">上传{{ templateKindLabel(templateUploadTargetKind) }}</h2></div><button type="button" class="icon-button" title="关闭" aria-label="关闭模板图片上传" :disabled="templateImageUploading" @click="closeTemplateUploadDialog"><X :size="18"/></button></header>
-      <div class="template-picker-body"><button type="button" class="template-upload-dropzone" :disabled="templateImageUploading" @click="chooseTemplateImageFiles" @dragover.prevent @drop.prevent="dropTemplateImageFiles"><Upload :size="24"/><strong>点击选择图片，或拖拽到这里</strong><small>支持单选或多选图片，上传后会自动加入当前模板。</small></button><input ref="templateImageInput" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择模板图片" @change="selectTemplateImageFiles" /><div v-if="templateUploadFiles.length" class="template-upload-file-list"><div v-for="file in templateUploadFiles" :key="`${file.name}-${file.size}-${file.lastModified}`" class="template-upload-file"><FileText :size="16"/><span>{{ file.name }}</span><small>{{ (file.size / 1024 / 1024).toFixed(2) }} MB</small></div></div><label class="template-upload-toggle"><input v-model="templateUploadAddToMaterials" type="checkbox" /><span><strong>同时添加到本商品素材图库</strong><small>勾选后，图片会同时出现在商品素材区，后续其他模板也可以复用。</small></span></label><p v-if="templateImportWarnings.length" class="field-error" role="alert">{{ templateImportWarnings[0] }}</p></div>
+      <div class="template-picker-body"><button type="button" class="template-upload-dropzone" :disabled="templateImageUploading" @click="chooseTemplateImageFiles" @dragover.prevent @drop.prevent="dropTemplateImageFiles"><Upload :size="24"/><strong>点击选择图片，或拖拽到这里</strong><small>支持单选或多选图片，上传后会自动加入当前模板。</small></button><input ref="templateImageInput" hidden type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择模板图片" @change="selectTemplateImageFiles" /><div v-if="templateUploadFiles.length" class="template-upload-file-list"><div v-for="file in templateUploadFiles" :key="`${file.name}-${file.size}-${file.lastModified}`" class="template-upload-file"><FileText :size="16"/><span>{{ file.name }}</span><small>{{ (file.size / 1024 / 1024).toFixed(2) }} MB</small></div></div><label class="template-upload-toggle"><input v-model="templateUploadAddToMaterials" type="checkbox" /><span><strong>同时添加到本商品素材图库</strong><small>勾选后，图片会同时出现在商品素材区，后续其他模板也可以复用。</small></span></label><p v-if="templateImportWarnings.length" class="field-error" role="alert">{{ templateImportWarnings[0] }}</p></div>
       <footer class="material-dialog-actions"><span class="template-picker-selected">{{ templateUploadFiles.length ? `已选择 ${templateUploadFiles.length} 张` : '尚未选择图片' }}</span><div><button type="button" :disabled="templateImageUploading" @click="closeTemplateUploadDialog">取消</button><button type="button" class="primary" :disabled="!templateUploadFiles.length || templateImageUploading" @click="confirmTemplateImageUpload"><Upload :size="15"/>{{ templateImageUploading ? '上传中…' : '开始上传' }}</button></div></footer>
     </section>
   </div>
@@ -3037,7 +3036,11 @@ function variantDraftSummary(): string {
 
 <style scoped>
 .sales-matrix{overflow:auto;max-height:340px;margin:12px 0}
-.sales-matrix table{width:100%;border-collapse:collapse}
+.sales-matrix table{width:100%;border-collapse:separate;border-spacing:0}
+.sales-matrix th{position:sticky;background:var(--panel);z-index:1}
+.sales-matrix thead th{top:0;background:var(--cockpit-input);z-index:2}
+.sales-matrix th:first-child{left:0;box-shadow:1px 0 var(--line)}
+.sales-matrix thead th:first-child{z-index:3}
 .sales-matrix :is(th,td){padding:9px 12px;text-align:center;border-bottom:1px solid var(--line);white-space:nowrap}
 .sales-matrix input[type=checkbox]{width:17px;height:17px;min-height:0;accent-color:var(--accent)}
 .color-cell{display:flex;align-items:center;gap:6px;text-align:left}
@@ -3063,18 +3066,25 @@ function variantDraftSummary(): string {
 .measure label{display:grid;gap:6px;min-width:0}
 .catalog {min-height:65vh}
 .catalog-toolbar,.catalog-title,.catalog-toolbar button,.editor-head,.inline-actions,.form-actions,.template-toolbar,.set-head,.set-actions,.slot-head,.region-head,.checks,.check,.required-sides {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.catalog-toolbar {justify-content:space-between;align-items:flex-start;margin-bottom:16px}
+.catalog-toolbar {justify-content:space-between;align-items:center;margin-bottom:16px}
 .catalog-toolbar-actions {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.visually-hidden {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .catalog-title {align-items:flex-start;flex-direction:column;gap:2px}
-.asset-library {border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:14px;margin-bottom:14px}
-.asset-library-head {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
+.asset-library {container:materials / inline-size;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:14px;margin-bottom:14px}
+.asset-library-head {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;margin-bottom:12px}
 .asset-library-head h3 {margin:0 0 4px;font-size:15px}
 .asset-library-head small,.asset-library-card small {display:block;color:var(--muted);font-size:12px}
 .asset-library-filter{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 0;margin-bottom:12px}.asset-filter-tabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.asset-filter-tabs button{border:1px solid var(--line);border-radius:6px;padding:6px 9px;color:var(--muted);background:var(--cockpit-input);font-size:12px}.asset-filter-tabs button[aria-pressed=true]{border-color:var(--accent);background:var(--soft);color:var(--accent)}.asset-library-filter>input{max-width:220px;margin-left:auto}.asset-library-filter>small{color:var(--muted)}.catalog label.material-page-size{display:inline-flex;flex-direction:row;align-items:center;gap:6px;white-space:nowrap;color:var(--muted);font-size:12px}.catalog label.material-page-size select{width:auto;min-width:64px;padding:6px 10px}.material-pagination{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin-top:16px;color:var(--muted);font-size:12px}.material-pagination button{border:1px solid var(--line);border-radius:6px;padding:6px 10px;background:var(--cockpit-input);color:var(--cockpit-text)}.material-pagination button:disabled{opacity:.45;cursor:not-allowed}
 .plain-row{display:flex;align-items:end;gap:12px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--line)}.plain-row label{display:grid;gap:6px;max-width:180px}.plain-row small{color:var(--muted)}
-.asset-library-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}.asset-library-actions input,.asset-library-actions select {max-width:150px}.asset-save-state{display:flex;align-items:center;gap:8px;color:var(--accent);font-size:12px;white-space:nowrap}.asset-save-state.pending{color:#d98c62}.asset-save-state.saving{color:var(--muted)}.asset-library-card-actions {display:flex;align-items:center;gap:8px;padding:0 12px 12px!important}.material-card-action {display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:1;min-width:0;padding:8px 9px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);color:var(--cockpit-text);font-size:12px}.material-card-action:hover:not(:disabled) {border-color:var(--accent);color:var(--accent);background:var(--soft)}.material-card-action.danger:hover:not(:disabled) {border-color:var(--cockpit-danger);color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 8%,transparent)}
-.asset-save-error {display:flex;align-items:flex-start;gap:6px;flex-basis:100%;margin:4px 0 0;color:var(--cockpit-danger);font-size:12px}
+.asset-library-actions {grid-column:1/-1;display:grid;grid-template-columns:minmax(120px,160px) minmax(120px,160px) minmax(150px,220px) auto;justify-content:start;gap:8px}
+.asset-library-actions :is(input,select,button){height:38px;white-space:nowrap}
+.asset-save-state{grid-area:1/2;display:flex;align-items:center;gap:8px;color:var(--accent);font-size:12px;flex-wrap:wrap}
+@container materials (max-width:600px){
+ .asset-library-head{grid-template-columns:minmax(0,1fr);gap:8px}
+ .asset-save-state{grid-area:2/1}
+ .asset-library-actions{grid-template-columns:repeat(2,minmax(0,1fr));justify-content:stretch}
+}
+.asset-save-state.pending{color:#d98c62}.asset-save-state.saving{color:var(--muted)}.asset-library-card-actions {display:flex;align-items:center;gap:8px;padding:0 12px 12px!important}.material-card-action {display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:1;min-width:0;padding:8px 9px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);color:var(--cockpit-text);font-size:12px}.material-card-action:hover:not(:disabled) {border-color:var(--accent);color:var(--accent);background:var(--soft)}.material-card-action.danger:hover:not(:disabled) {border-color:var(--cockpit-danger);color:var(--cockpit-danger);background:color-mix(in srgb,var(--cockpit-danger) 8%,transparent)}
+.asset-save-error {grid-column:1/-1;display:flex;align-items:flex-start;gap:6px;flex-basis:100%;margin:4px 0 0;color:var(--cockpit-danger);font-size:12px}
 .asset-library-grid {display:grid;grid-template-columns:repeat(auto-fill,200px);justify-content:start;gap:16px}
 .asset-library-card {width:200px;min-width:0;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--cockpit-input);box-shadow:0 4px 14px rgba(0,0,0,.12)}
 .asset-library-card .asset-preview {aspect-ratio:1;background:#fff;min-height:200px}
@@ -3107,7 +3117,6 @@ function variantDraftSummary(): string {
 @keyframes material-dialog-rise {from {opacity:0;transform:translateY(8px) scale(.985)} to {opacity:1;transform:translateY(0) scale(1)}}
 @media (max-width:620px) {.material-dialog-backdrop {padding:12px}.material-dialog-body {grid-template-columns:1fr}.material-dialog-preview {width:120px}.material-edit-grid {grid-template-columns:1fr}.material-dialog-actions {align-items:flex-start;flex-direction:column}.material-dialog-actions>div {width:100%;margin-left:0}.material-dialog-actions>div button {flex:1}}
 @media (prefers-reduced-motion:reduce) {.material-dialog-backdrop,.material-dialog {animation:none}}
-.catalog-title h2 {margin:0}
 .catalog .primary {background:var(--accent);color:var(--cockpit-bg);font-weight:650}
 .catalog .primary:hover {filter:brightness(1.08)}
 .catalog button {padding:8px 12px;border:1px solid var(--line);background:var(--cockpit-input)}
@@ -3168,7 +3177,7 @@ function variantDraftSummary(): string {
 .success {border:1px solid var(--accent);color:var(--accent);background:var(--soft)}
 .error-summary {flex-direction:column;gap:4px}
 .error-summary button {margin-top:4px}
-.form-block {border:1px solid var(--line);border-radius:9px;background:var(--panel);padding:14px 16px 16px;margin:0 0 16px}
+.form-block {min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--panel);padding:14px 16px 16px;margin:0 0 16px}
 .form-block legend {padding:0 6px;font-weight:650;font-size:14px}
 .form-block legend small {font-weight:400}
 .form-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px 14px}

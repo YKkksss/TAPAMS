@@ -2,8 +2,12 @@ export type FileAction = 'choose'|'retry'|'cancel'|'download'
 export type ImageCacheAction='stats'|'limit'|'clear'|'choose'|'reset'|'resetUnavailable'
 export type ImageCacheStats={used:number;limit:number;count:number;available:boolean;directory:string;custom:boolean;moved?:boolean;leftovers?:boolean;unreachable?:boolean}
 export type ManualPlan={mode:'upload'|'extract'}|{mode:'variation';variations:number}
+export type LocalTask = {
+  key:string;name:string;progress:number;state:string;category?:Category;kind?:'upload'|'extract'|'download'|'compose'|'export';error?:string;printGroup?:string;manualGroup?:string;manualSkipped?:boolean;manualNote?:string
+  createdAt?:string;queued?:boolean;imageTotal?:number;imageDone?:number;draftTotal?:number;savedCount?:number;pendingTitles?:number
+}
 export type Runtime = {
-  imports?:{key:string;name:string;progress:number;state:string;category?:Category;kind?:'upload'|'extract'|'download'|'compose'|'export';error?:string;printGroup?:string;manualGroup?:string;manualSkipped?:boolean;manualNote?:string}[]
+  imports?:LocalTask[]
   sourceTick?:number
   events:'connecting'|'online'|'offline'|'disabled'
   task:'idle'|'running'|'interrupted'; progress:number; device?:string; lastSeen?:string

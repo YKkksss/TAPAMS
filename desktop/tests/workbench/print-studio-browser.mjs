@@ -178,6 +178,7 @@ try{
  await canvas.scrollIntoViewIfNeeded()
  await screenshot(2)
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1))
+ await page.getByLabel('AI 生成泰语标题').uncheck()
  await button('确认双面并生成 1 份发布稿').click()
  await page.evaluate(()=>window.complete())
  const link=page.getByRole('link',{name:'查看发布稿'})

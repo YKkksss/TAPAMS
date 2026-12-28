@@ -19,7 +19,7 @@ function recovery(cache,user){
    if(task.state==='saved'){fs.rmSync(file,{force:true});return}
    fs.mkdirSync(dir,{recursive:true,mode:0o700})
    const bytes=safe.encryptString(JSON.stringify({scope,key,name,items,draft,progress,state:task.state,titleSpec:task.titleSpec,titleRequest:task.titleRequest,
-    children:task.children,style:task.style,templateName:task.templateName,pairKey:task.pairKey}))
+    createdAt:task.createdAt,children:task.children,style:task.style,templateName:task.templateName,pairKey:task.pairKey}))
    fs.writeFileSync(file+'.tmp',bytes,{mode:0o600})
    fs.renameSync(file+'.tmp',file)
   },
@@ -32,6 +32,8 @@ function recovery(cache,user){
      const file=filename(name.slice(0,-4))
      const item=JSON.parse(safe.decryptString(fs.readFileSync(file)))
      if(item.scope!==scope||item.draft.id!==item.key||item.key+'.job'!==name||!Array.isArray(item.items)||item.items.length<item.draft.images.length)continue
+     item.imageDone=item.draft.images.length
+     item.imageTotal=item.items.length
      if(item.state==='needsTitle'&&item.items.length===item.draft.images.length&&!item.draft.title_th){
        tasks.push({...item,kind:'compose',error:'图片已就绪，请在组合贴图补充泰语标题'})
        continue

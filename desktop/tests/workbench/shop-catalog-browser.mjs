@@ -26,7 +26,10 @@ try{
   if(url===origin||url.startsWith(origin+'?'))return route.fulfill({contentType:'text/html',body:'<div id="app"></div><script type="module" src="/test.js"></script>'})
   if(url!==origin+'test.js')return route.continue()
   return route.fulfill({contentType:'text/javascript',body:`
-   import {createApp} from '/vue-lib.js'
+   import {createApp,h,reactive,ref} from '/vue-lib.js'
+   import Inbox from '/InboxPage.vue'
+   import Notice from '/CompositionNotice.vue'
+   import {compositionProgressKey,createCompositionProgress} from '/compositionProgress.ts'
    import '/style.css'
    import Drafts from '/ProductDraftPage.vue'
    import Compose from '/CompositionPage.vue'
@@ -71,7 +74,11 @@ try{
      if(v.op==='templateUsage'||v.op==='preflight')return ok([])
      if(v.op==='list')return ok(drafts)
      if(v.op==='revision'){window.saved.push(v.revision);return ok({id:v.revision.id,revision:2})}
-     if(v.op==='create'){window.intent=v;return ok({count:2,ids:[]})}
+     if(v.op==='create'){
+      window.intent=v
+      if(window.hold)return new Promise(resolve=>window.accept=()=>resolve(ok({count:2,ids:['shared']})))
+      return ok({error:'stale'})
+     }
      return ok([])
     }}
    const profile={permissions:['confirmSources','manageCatalog'],runtime:{},username:'test'}
@@ -88,7 +95,15 @@ try{
     createApp(Compose,{profile,initial:[]}).mount('#app')
    }
    else if(location.search==='?draft')createApp(Drafts,{profile}).mount('#app')
-   else if(location.search==='?compose')createApp(Compose,{profile,initial:[design.version_id]}).mount('#app')
+   else if(location.search==='?compose'){
+    const runtime=profile.runtime=reactive({imports:[]})
+    const feedback=createCompositionProgress(()=>runtime.imports)
+    const inbox=ref(false)
+    window.onhashchange=()=>inbox.value=location.hash==='#/inbox'
+    window.stage=(state,patch={})=>runtime.imports=[{key:'shared',kind:'compose',name:'印花 22',draftTotal:2,state,imageDone:12,imageTotal:29,progress:39,createdAt:new Date().toISOString(),...patch}]
+    const rows=[{id:'old',kind:'generate',state:'succeeded',created_at:new Date().toISOString(),counts:{total:1,succeeded:1,cancelled:0,failed:0}}]
+    createApp({render:()=>[h(Notice),inbox.value?h(Inbox,{runtime,rows,busy:false,error:false,canRead:true}):h(Compose,{profile,initial:[design.version_id]})]}).provide(compositionProgressKey,feedback).mount('#app')
+   }
    else createApp(Products,{product,categories,loading:false}).mount('#app')
   `})
  })
@@ -273,9 +288,37 @@ try{
  assert.deepEqual(await page.evaluate(()=>window.intent.stores),['11','12'])
  assert.equal(await page.evaluate(()=>window.intent.generateTitle),true)
  assert.ok(await page.evaluate(()=>window.intent.pairs.every(p=>!p.title)))
+ const notice=page.locator('.composition-notice')
+ await notice.getByText('发布稿提交失败').waitFor()
+ await page.evaluate(()=>window.hold=true)
  await page.getByLabel('AI 生成泰语标题').uncheck()
  await page.getByRole('button',{name:/生成 2 份发布稿/}).click()
  assert.equal(await page.evaluate(()=>window.intent.generateTitle),false)
+ await notice.getByText('发布稿贴图生成中，请稍后').waitFor()
+ assert.ok(await button('正在生成…').isDisabled())
+ await page.evaluate(()=>window.accept())
+ await notice.getByText('正在同步任务进度，请勿重复提交').waitFor()
+ assert.ok(await button('正在生成…').isDisabled())
+ await page.evaluate(()=>window.stage('composing',{queued:true,imageDone:0,progress:0}))
+ await notice.getByText('排队中').waitFor()
+ await page.evaluate(()=>window.stage('composing'))
+ await notice.getByText(/图片 12 \/ 29 张 · 已保存 0 \/ 2 份/).waitFor()
+ assert.ok(await button('正在生成…').isDisabled())
+ await notice.getByText('查看任务进度').click()
+ const first=page.locator('.task-card').first()
+ await first.getByText('印花 22').waitFor()
+ assert.match(await first.innerText(),/12 \/ 29 张 · 39%/)
+ await page.evaluate(()=>window.stage('generatingTitle',{imageDone:29,progress:95}))
+ await first.getByText('生成泰语标题中').waitFor()
+ await page.evaluate(()=>window.stage('savingDraft',{savedCount:1,imageDone:29,progress:98}))
+ await first.getByText('已保存 1 / 2 份').waitFor()
+ await page.evaluate(()=>window.stage('failed',{error:'保存中断',savedCount:1}))
+ await notice.getByText('保存中断').waitFor()
+ await page.getByRole('button',{name:'重试',exact:true}).waitFor()
+ await page.evaluate(()=>window.stage('saved',{savedCount:2,pendingTitles:1,progress:100,imageDone:29}))
+ await notice.getByText('已保存 2 份发布稿').waitFor()
+ await notice.getByText('1 份待补泰语标题').waitFor()
+ await page.getByRole('link',{name:'查看发布稿',exact:true}).waitFor()
  await page.goto(origin+'?pending')
  const fill=page.getByPlaceholder('补充泰语标题')
  await fill.fill('短标题')

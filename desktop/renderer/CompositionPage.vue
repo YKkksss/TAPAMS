@@ -5,7 +5,8 @@ import {shopCatalog,schemeKey,variantProblem,type ShopCatalog,type ShopProduct} 
 import {record,normalizeAttributes,appliesTH,type DraftSKU} from './catalog/tk'
 import {compositionIssue,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
-import {computed,onMounted,ref,watch} from 'vue'
+import {computed,inject,onMounted,ref,watch} from 'vue'
+import {compositionProgressKey,createCompositionProgress} from './compositionProgress'
 import {Layers,RefreshCw,Image,Link2,Unlink,Plus,X} from '@lucide/vue'
 import {pairDesign,shopPlan} from '../workbench/composition-layout.mjs'
 import AssetPreview from './AssetPreview.vue'
@@ -249,9 +250,13 @@ async function load(){
  await choose()
 }
 onMounted(()=>{emit('consumed');void run(load)})
-const submitted=ref<string[]>([])
-const batchJobs=computed(()=>active.value.filter(job=>submitted.value.includes(job.key)))
-const finished=computed(()=>batchJobs.value.length===submitted.value.length&&batchJobs.value.every(j=>j.state==='saved'))
+const feedback=inject(compositionProgressKey,()=>createCompositionProgress(()=>active.value),true)
+const selection=computed(()=>JSON.stringify([styleID.value,storeMode.value?storeIds.value:[],activeColors.value,included.value.map(p=>[p.design,p.back,p.template,p.adjustments])]))
+const generating=computed(()=>{
+ const kind=feedback.status?.kind
+ if(kind==='preparing')return true
+ return feedback.batch?.selection===selection.value&&(kind==='running'||(kind==='waiting'&&!!feedback.batch?.ids?.length))
+})
 const autoTitle=ref(true)
 const shufflePictures=ref(false)
 async function titleCategories(ids:string[]){
@@ -265,13 +270,18 @@ async function titleCategories(ids:string[]){
  }catch{ /* 类目字典不可用时只使用已核实的商品与印花信息。 */ }
  return {}
 }
-function submit(){
- void run(async()=>{
+async function submit(){
+ if(busy.value||generating.value)return
+ const generateTitle=autoTitle.value
+ if(generateTitle&&!window.confirm('将发送印花预览图和刊登资料生成泰语标题，相同印花和资料会复用结果。最多调用算舟 AI '+draftCount.value+' 次，可能产生费用。继续吗？'))return
+ feedback.batch={count:draftCount.value,selection:selection.value}
+ const request=feedback.batch
+ busy.value=true
+ error.value=notice.value=''
+ try{
   const rows=included.value
   if(!rows.length||composeWarning.value)throw Error(composeWarning.value||'请选择组合')
   if(!storeMode.value&&rows.some(r=>!r.description.trim()))throw Error('请在商品库补充商品描述。')
-  const generateTitle=autoTitle.value
-  if(generateTitle&&!window.confirm('将发送印花预览图和刊登资料生成泰语标题，相同印花和资料会复用结果。最多调用算舟 AI '+draftCount.value+' 次，可能产生费用。继续吗？'))return
   const category=product.value?.category_id||''
   const ids=storeMode.value?chosen.value.map(p=>p.cid):[category].filter(Boolean)
   const attrs=product.value?.attributes||{}
@@ -287,10 +297,12 @@ function submit(){
   if(output.error==='duplicate')throw Error('已选择相同的双面款和模板，请取消重复组合。')
   if(output.error==='templateConflict')throw Error(output.message||'同一商品的每个印花只能选一套模板。')
   if(output.error)throw Error(output.missing?.length?'缺少可印区域：'+output.missing.join('、'):'选中颜色缺少对应面别的模板图位，请调整颜色或模板。')
-  notice.value='已提交 '+output.count+' 份发布稿，进度见任务中心。'
-  submitted.value=output.ids||[]
+  request.count=output.count
+  request.ids=output.ids||[]
   if(!storeMode.value&&rows===included.value)remember(rows)
- })
+ }catch(e){
+  request.error=e instanceof Error?e.message:'组合处理失败，请检查网络和任务中心。'
+ }finally{busy.value=false}
 }
 </script>
 <template>
@@ -383,10 +395,10 @@ function submit(){
   <label title="每稿独立排序，主图、轮播图、尺码图和文字位置不变"><input type="checkbox" v-model="shufflePictures" :disabled="busy">逐稿打乱详情图、描述插图和 SKU 颜色</label>
   <label><input type="checkbox" v-model="autoTitle" :disabled="busy">AI 生成泰语标题</label>
   <small v-if="!autoTitle">图片完成后存为待补标题的发布稿</small>
-  <small v-if="batchJobs.some(j=>j.state==='generatingTitle')">正在生成泰语标题…</small>
-  <a v-if="submitted.length&&finished" href="#/drafts">查看发布稿</a>
-  <a v-else-if="batchJobs.length" href="#/inbox">已完成 {{batchJobs.filter(j=>j.state==='saved').length}} / {{submitted.length}}</a>
-  <button class="primary" :disabled="busy||!!picking||!included.length||(!storeMode&&!variants.length)||draftCount>100||!!composeWarning" @click="submit"><Layers :size="16"/>{{included.some(p=>p.back)?'确认双面并':''}}生成 {{draftCount}} 份发布稿</button>
+  <small v-if="feedback.status?.kind==='error'" class="blocked" role="alert">{{feedback.status.detail}}</small>
+  <a v-else-if="feedback.status?.kind==='saved'" href="#/drafts">查看发布稿</a>
+  <a v-else-if="feedback.status" href="#/inbox" class="batch-status">{{feedback.status.title}}<small>{{feedback.status.detail}}</small></a>
+  <button class="primary" :disabled="busy||generating||!!picking||!included.length||(!storeMode&&!variants.length)||draftCount>100||!!composeWarning" @click="submit"><Layers :size="16"/><template v-if="generating">正在生成…</template><template v-else>{{included.some(p=>p.back)?'确认双面并':''}}生成 {{draftCount}} 份发布稿</template></button>
  </div>
 </section>
 </template>
@@ -408,6 +420,9 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
 .empty-preview{display:grid;place-content:center;justify-items:center;min-height:420px;gap:14px;background:var(--cockpit-input);color:var(--muted);border-radius:8px}
 .composition-actions{position:sticky;bottom:0;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;background:var(--panel);border-top:1px solid var(--line);z-index:4}
 .composition-actions span{color:var(--muted);margin-right:auto}
+.batch-status{display:grid;gap:3px;color:var(--accent);max-width:100%}
+.batch-status small{color:var(--muted)}
+.composition-actions .primary:disabled{opacity:.65;cursor:default}
 .composition-actions b{color:var(--cockpit-text);margin-left:12px}
 .composition-actions .primary{color:var(--cockpit-bg);background:var(--accent);border:none;padding:10px 20px;border-radius:6px}
 .composition-actions .primary:not(:disabled):hover{filter:brightness(1.08)}

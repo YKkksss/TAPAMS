@@ -305,6 +305,10 @@ function createComposition(options,jobs,publish){
  const stop=AbortSignal.any([signal,task.controller.signal])
  try{
  const {draft,items}=task
+ task.imageTotal=items.length
+ task.imageDone=draft.images.length
+ task.savedCount??=0
+ publish()
  // 任务中断或等待标题期间，用户可能已经改用另一套模板。
  if(!task.children&&task.recheck&&draft.print_code){
   const owners=await templateUsage(task.style,draft.style_version_id)
@@ -322,7 +326,8 @@ function createComposition(options,jobs,publish){
  stop.throwIfAborted()
  const asset_id=await save(data,item.kind,stop)
  draft.images.push({slot_id:item.slot.id,asset_id,kind:item.kind,color_code:item.color,transform:{...item.transform,size_chart:item.kind==='detail'&&item.slot.base_asset_id===draft.size_chart?.asset_id}})
- task.progress=Math.floor(draft.images.length*95/items.length)
+ task.imageDone=draft.images.length
+ task.progress=Math.floor(task.imageDone*95/items.length)
  checkpoint(task)
  publish()
  }
@@ -342,16 +347,19 @@ function createComposition(options,jobs,publish){
     }
    }
  }
- task.state='savingDraft';publish()
+ task.state='savingDraft';task.progress=98;publish()
  if(task.children){
   // 相同排版只上传一次。断点重试时沿用每个子稿的稿号，已保存的稿件按服务端幂等键复用。
-  for(const child of task.children){
+  for(const [index,child] of task.children.entries()){
    stop.throwIfAborted()
    await api('/publication-drafts','POST',{...draft,...child,title_th:child.title_th??draft.title_th})
+   task.savedCount=Math.max(task.savedCount,index+1)
+   publish()
   }
  }else await api('/publication-drafts','POST',draft)
- task.state='saved';task.progress=100
+ task.state='saved';task.progress=100;task.savedCount=task.children?.length||1
  const pending=(task.children||[draft]).filter(row=>!(row.title_th??draft.title_th)?.trim()).length
+ task.pendingTitles=pending
  if(pending)task.error=pending+' 份已保存，待补泰语标题，请到商品发布稿编辑'
  checkpoint(task)
  delete task.items;delete task.draft
@@ -496,7 +504,7 @@ function createComposition(options,jobs,publish){
  if(task.controller)task.controller.abort()
  else task.state='cancelled'
  }else if(input.op==='retry'&&['failed','cancelled'].includes(task.state)){
- task.recheck=true;task.state='composing';task.error=''
+ task.recheck=true;task.state='composing';task.error='';task.createdAt=new Date().toISOString()
  }
  publish();void drain();return
  }
@@ -632,7 +640,13 @@ function createComposition(options,jobs,publish){
   seen.set(code,task)
  }
  }
- for(const task of batch)checkpoint(task)
+ for(const task of batch){
+  task.createdAt=new Date().toISOString()
+  task.imageTotal=task.items.length
+  task.imageDone=0
+  task.savedCount=0
+  checkpoint(task)
+ }
  jobs.push(...batch);publish();void drain()
  return input.includeIds===true?{count:batch.reduce((n,t)=>n+(t.children?.length||1),0),ids:batch.map(task=>task.key)}:{count:batch.length}
  }

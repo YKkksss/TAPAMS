@@ -264,7 +264,7 @@ test('双面组合跨模板在发号前拦截，同框只出一张，保留微�
 test('不同印花分别使用不同模板，按原位置合成、独立上传保存并导出', {timeout:20000},async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tapams-p12-'))
  t.after(()=>fs.rm(dir,{recursive:true,force:true}))
- const files=new Map(),assets=new Map(),jobs=[],drafts=[]
+ const files=new Map(),assets=new Map(),snapshots=[],drafts=[]
  const detailAssetID=randomUUID()
  const chartID=randomUUID()
  const chart=await pattern(1200,1000).png({compressionLevel:0}).toBuffer()
@@ -296,14 +296,19 @@ test('不同印花分别使用不同模板，按原位置合成、独立上传�
   return route.endsWith('/download')?ticket(id):assets.get(id)
  }
  const done=Promise.withResolvers()
- const run=createComposition({api,storageOrigin,transport,allowed:()=>true,signal:new AbortController().signal},jobs,()=>{
+ const command=createSourcing({api,storageOrigin,transport,allowed:()=>true,signal:new AbortController().signal,update:({imports:jobs})=>{
+  if(!jobs)return
+  snapshots.push(jobs)
   if(jobs.some(j=>j.state==='failed'))done.reject(Error(jobs.find(j=>j.error).error))
   if(jobs.length===2&&jobs.every(j=>j.state==='saved'))done.resolve()
- })
+ }})
  const pairs=designs.map((d,i)=>({design:d.version_id,template:templates[i].template_version_id,title:'เสื้อ',description:'สินค้า'}))
- assert.deepEqual(await run({op:'create',style:randomUUID(),version:randomUUID(),pairs,colors:['black'],adjust,
+ assert.deepEqual(await command({action:'composition',op:'create',style:randomUUID(),version:randomUUID(),pairs,colors:['black'],adjust,
   materials:[{kind:'size',asset_id:chartID,processing:'pending'}],product_detail:{asset_ids:[detailAssetID,chartID]}}),{count:2})
  await done.promise
+ assert.ok(snapshots.some(([first,next])=>!first.queued&&first.imageDone===1&&first.imageTotal===3&&next.queued))
+ assert.ok(snapshots.some(([first])=>first.state==='savingDraft'&&first.progress<100))
+ assert.ok(snapshots.at(-1).every(j=>j.kind==='compose'&&Date.parse(j.createdAt)&&j.savedCount===1&&j.progress===100&&!('draft' in j)&&!('children' in j)))
  assert.equal(new Set(drafts.map(d=>d.id)).size,2)
  const d=drafts[0]
  assert.equal(new Set(drafts.map(row=>row.publish_copies[chartID])).size,1)

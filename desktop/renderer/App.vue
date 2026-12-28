@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import {onMounted,onUnmounted,ref} from 'vue'
+import {onMounted,onUnmounted,provide,ref} from 'vue'
+import CompositionNotice from './CompositionNotice.vue'
+import {compositionProgressKey,createCompositionProgress} from './compositionProgress'
 import {Orbit, House, Inbox, Settings2, Menu, Monitor, LogOut, RefreshCw, Images, PackageOpen, Store} from '@lucide/vue'
 import HomePage from './HomePage.vue'
 import SourcingPage from './SourcingPage.vue'
@@ -18,6 +20,8 @@ import SettingsPage from './SettingsPage.vue'
 import TransferBar from './TransferBar.vue'
 
 const station = ref<Profile|null>(null)
+const composition=createCompositionProgress(()=>station.value?.runtime.imports||[])
+provide(compositionProgressKey,composition)
 const initialized = ref(false)
 const leaving = ref(false)
 const reconnecting = ref(false)
@@ -94,6 +98,7 @@ function disconnect(message='登录已失效，请重新登录。') {
   pending=false
   open.value=false
   generation++
+  composition.batch=undefined
   station.value = null
   batches.value = []
   synced.value = ''
@@ -195,9 +200,11 @@ onUnmounted(() => {
         </div>
       </div>
     </header>
+    <CompositionNotice/>
     <main class="content">
       <div class="heading">
         <h1>{{titles[page]}}</h1>
+        <a v-if="composition.activeCount||composition.status?.kind==='preparing'" href="#/inbox" class="composition-link">组合贴图 · {{composition.activeCount?composition.activeCount+' 项进行中':'准备中'}}</a>
         <small aria-live="polite">{{busy?'同步中…':warning?'同步失败':synced+' 已同步'}}</small>
         <button class="tool" title="重新同步" aria-label="重新同步" :disabled="busy" @click="sync()"><RefreshCw/></button>
       </div>
@@ -217,3 +224,7 @@ onUnmounted(() => {
     </main>
   </template>
 </template>
+<style scoped>
+.composition-link{font-size:13px;color:var(--accent);white-space:nowrap}
+@media(max-width:620px){.heading{flex-wrap:wrap}.composition-link{order:1;flex-basis:100%}}
+</style>

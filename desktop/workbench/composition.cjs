@@ -438,7 +438,12 @@ function createComposition(options,jobs,publish){
  if(scoped){
   const doc=await api('/publication-drafts/shop-catalog?style='+style)
   if(doc.revision!==input.catalogRevision)return {error:'stale'}
-  const stores=doc.shops.filter(s=>input.stores.includes(s.shop))
+  const stores=doc.shops.filter(s=>input.stores.includes(s.scheme?s.shop+':'+s.scheme:s.shop))
+  if(new Set(stores.map(s=>s.shop)).size!==stores.length)throw Error('invalid')
+  for(const p of stores)for(const block of p.layout||[]){
+   if(block.kind==='asset'&&!input.materials?.some(m=>m.asset_id===block.id))return {error:'stale'}
+   if(block.kind==='chart'&&!p.chart&&!defaultChartAsset(input.size_chart,input.materials))return {error:'stale'}
+  }
   if(!stores.length||stores.length!==input.stores.length)throw Error('invalid')
   const groups=new Map(), assigned=new Set()
   pairs=[]
@@ -518,7 +523,8 @@ function createComposition(options,jobs,publish){
  const draft={id:randomUUID(),style_version_id:input.version,template_version_id:pair.template,version_id:identity.version_id,print_code:code,title_th:fill(pair.title),description_th:fill(pair.description),product_detail:productDetail,size_chart:chart?{asset_id:chart,rows:sizeChart?.rows||[]}:sizeChart,colors:scoped?pair.colors:colors,images:[]}
   const children=scoped?pair.profiles.map((p,index)=>({
    id:index?randomUUID():draft.id,title_th:fill(p.title),description_th:fill(p.description),
-   shop_product:{shop:p.shop,name:p.name,revision:input.catalogRevision,group:pair.group}
+   ...(p.layout?.length?{product_detail:{title:'',description:fill(p.description),asset_ids:p.layout.filter(b=>b.kind==='asset').map(b=>b.id)}}:{}),
+   shop_product:{shop:p.shop,...(p.scheme?{scheme:p.scheme}:{}),name:p.name,revision:input.catalogRevision,group:pair.group}
   })):undefined
   if(children){
    draft.title_th=children[0].title_th

@@ -14,12 +14,12 @@ const doc={revision:3,shops,templates:[]}
 const input={op:'create',style,version,stores:shops.map(p=>p.shop),catalogRevision:3,includeIds:true,
  pairs:designs.flatMap(d=>templates.map(t=>({design:d.version_id,template:t.template_version_id}))),
  colors:['black'],adjust:{original:true,x:0,y:0,scale:100}}
-function setup(allow=true){
+function setup(allow=true,catalog=doc){
  const jobs=[]
  const api=async route=>{
   if(route.startsWith('/styles/'))return templates
   if(route.startsWith('/designs?'))return designs
-  if(route==='/publication-drafts/shop-catalog?style='+style)return doc
+  if(route==='/publication-drafts/shop-catalog?style='+style)return catalog
   throw Error('不允许发送 '+route)
  }
  const run=createComposition({api,allowed:name=>allow||name!=='manageCatalog',signal:AbortSignal.abort()},jobs,()=>{})
@@ -38,6 +38,23 @@ test('两印花三店四次排版，产生六个独立子稿和两个分组',asy
   assert.equal(child.title_th,child.shop_product.shop+' 版 '+job.draft.print_code)
   assert.equal(child.shop_product.revision,3)
   assert.equal(job.draft.template_version_id,shops.find(s=>s.shop===child.shop_product.shop).template)
+ }
+})
+test('同店按方案选择，子稿保留独立图位，不重复选店',async()=>{
+ const asset=randomUUID(),scheme=randomUUID()
+ const other={...shops[0],scheme,description:'新稿 {print_code}',layout:[{kind:'asset',id:asset}]}
+ const {run,jobs}=setup(true,{...doc,shops:[...shops,other]})
+ const key='1:'+scheme
+ const v={...input,stores:[key,'2'],materials:[{asset_id:asset,kind:'detail'}]}
+ await assert.rejects(run({...v,stores:['1',key]}),/invalid/)
+ assert.equal((await run({...v,materials:[]})).error,'stale')
+ assert.equal(jobs.length,0)
+ assert.equal((await run(v)).count,4)
+ for(const job of jobs){
+  const child=job.children.find(c=>c.shop_product.scheme===scheme)
+  assert.equal(child.product_detail.description,'新稿 '+job.draft.print_code)
+  assert.deepEqual(child.product_detail.asset_ids,[asset])
+  assert.equal(job.children.find(c=>c.shop_product.shop==='2').product_detail,undefined)
  }
 })
 test('陈旧版本、缺失模板及无权保存都不会排队',async()=>{

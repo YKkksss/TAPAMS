@@ -24,6 +24,9 @@ type ShopCatalog struct {
 }
 
 type ShopProduct struct {
+	Scheme      string              `json:"scheme,omitempty"`
+	SalesRef    string              `json:"sales_ref,omitempty"`
+	Layout      []ShopDetailBlock   `json:"layout,omitempty"`
 	Shop        string              `json:"shop"`
 	Name        string              `json:"name"`
 	Template    uuid.UUID           `json:"template"`
@@ -60,6 +63,7 @@ type ShopReference struct {
 }
 
 type ShopLink struct {
+	Scheme   string    `json:"scheme,omitempty"`
 	Shop     string    `json:"shop"`
 	Group    uuid.UUID `json:"group"`
 	Revision int       `json:"revision"`
@@ -103,6 +107,17 @@ func validSelection(group []string) bool {
 }
 
 func (p ShopProduct) valid(plan bool) bool {
+	if !p.validDetail() || plan && (p.Scheme != "" || p.SalesRef != "") {
+		return false
+	}
+	if p.Scheme != "" {
+		if id, err := uuid.Parse(p.Scheme); err != nil || id == uuid.Nil || id.String() != p.Scheme {
+			return false
+		}
+	}
+	if p.SalesRef != "" && !salesRefPattern.MatchString(p.SalesRef) {
+		return false
+	}
 	if p.Chart != "" {
 		if _, err := uuid.Parse(p.Chart); err != nil {
 			return false
@@ -151,10 +166,11 @@ func (c *ShopCatalog) resolve() bool {
 	seen := map[string]bool{}
 	for i := range c.Shops {
 		p := &c.Shops[i]
-		if seen[p.Shop] {
+		key := p.Shop + ":" + p.Scheme
+		if seen[key] {
 			return false
 		}
-		seen[p.Shop] = true
+		seen[key] = true
 		t, ok := plans[p.Plan]
 		if !ok && (p.Plan != "" || len(p.Inherit) > 0) {
 			return false
@@ -162,7 +178,11 @@ func (c *ShopCatalog) resolve() bool {
 		for _, k := range p.Inherit {
 			switch k {
 			case "text":
-				p.Title, p.Description = t.Title, t.Description
+				p.Title, p.Description, p.Layout = t.Title, t.Description, t.Layout
+			case "title":
+				p.Title = t.Title
+			case "description":
+				p.Description, p.Layout = t.Description, t.Layout
 			case "category":
 				p.CID, p.Attributes = t.CID, t.Attributes
 			case "variants":
@@ -196,7 +216,7 @@ func (q *Queries) AppendShopCatalog(ctx context.Context, org, member, style uuid
 		return c, pgx.ErrNoRows
 	}
 	for _, old := range prior.Shops {
-		if !slices.ContainsFunc(c.Shops, func(v ShopProduct) bool { return v.Shop == old.Shop }) {
+		if !slices.ContainsFunc(c.Shops, func(v ShopProduct) bool { return v.Shop == old.Shop && v.Scheme == old.Scheme }) {
 			return c, pgx.ErrNoRows
 		}
 	}
@@ -222,7 +242,7 @@ func (q *Queries) AppendShopCatalog(ctx context.Context, org, member, style uuid
 func (c ShopCatalog) snapshot(raw json.RawMessage, d Draft) (json.RawMessage, []string, error) {
 	link := d.ShopProduct
 	for _, p := range c.Shops {
-		if p.Shop != link.Shop {
+		if p.Shop != link.Shop || p.Scheme != link.Scheme {
 			continue
 		}
 		if link.Group == uuid.Nil || c.Revision != link.Revision || p.Template != d.Template || !slices.Equal(p.Colors, d.Colors) || !p.valid(false) {
@@ -256,6 +276,16 @@ func (c ShopCatalog) snapshot(raw json.RawMessage, d Draft) (json.RawMessage, []
 		attrs["pending_tk"] = map[string]interface{}{"version": 2, "cid": p.CID, "shop_ids": []string{p.Shop}, "stock": p.Stock, "cod": p.COD,
 			"warehouses": map[string]string{p.Shop: p.Warehouse}, "values": map[string]map[string]string{p.Shop: {"brand": brand, "manufacturer": "", "person": ""}},
 			"choices": map[string]interface{}{"product": p.Attributes, "color": axis("100000"), "size": axis("100007")}}
+		if p.SalesRef != "" {
+			attrs["pending_tk"].(map[string]interface{})["sales_ref"] = p.SalesRef
+		}
+		if len(p.Layout) > 0 {
+			detail, err := p.draftDetail(d)
+			if err != nil {
+				return nil, nil, err
+			}
+			attrs["product_detail"] = detail
+		}
 		style["attributes"], style["category_id"], style["price"], style["currency"], style["weight_g"] = attrs, p.CID, json.Number(p.Price), "CNY", p.Weight
 		style["logistics"] = map[string]interface{}{"originPrice": json.Number(p.Cost), "originCurrency": "CNY", "packageLength": p.Length, "packageWidth": p.Width, "packageHeight": p.Height}
 		base["name"] = p.Name

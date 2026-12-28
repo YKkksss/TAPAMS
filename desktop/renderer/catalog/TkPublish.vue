@@ -9,6 +9,7 @@ import type {MiaoshouCategoryOption} from './category'
 import {appliesTH,requiredAttributes,requiredCertificates,record,list,flag,label,options,validShop,warehouses,buildAttributes,inheritProductChoices,buildProductAttributes,buildSKUMap,sampleVariants,axes,variantOptions,matchSampleColors,normalizeAttributes,ensureSalesMappings,sampleMappingsComplete} from './tk'
 import type {Choices,Data,Option,Axis} from './tk'
 import {shopSalePlan} from './tk'
+import {resolveReference,type Reference} from './salesLibrary'
 import {saleLookupKey,previousSales,reuseSales,saleAxisLabel,saleOptionLabel,needsThaiSales} from './tk'
 
 const props=defineProps<{batchCheck?:boolean;boundShop?:string;embedded?:boolean;revision?:boolean;draft:ProductDraft;receipts?:CollectBoxItem[]; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
@@ -50,6 +51,19 @@ const official=ref<Attribute[]>([])
 const shopSales=ref<Data>({})
 const salesStatus=ref<Data>({})
 const otherCategories=ref<Data>({})
+const references=ref<Record<string,Reference[]>>({})
+const preferred=ref<Record<string,string>>({})
+const problems=ref<Record<string,string>>({})
+function selectReference(shop:string,ref:string){
+ const option=references.value[shop]?.find(o=>o.ref===ref)
+ if(!option)return
+ preferred.value[shop]=ref
+ shopSales.value[shop]=option.sales
+ salesStatus.value[shop]=option.status
+ delete problems.value[shop]
+ delete otherCategories.value[shop]
+ markChanged()
+}
 const manualScope=ref('')
 const salesScope=computed(()=>[cid.value,...ids.value.slice().sort()].join('|'))
 const hasProfiles=computed(()=>inDraft&&selected.value.length>0&&manualScope.value!==salesScope.value&&
@@ -59,6 +73,7 @@ const matchesByShop=computed(()=>selected.value.map(s=>{
   const state=salesStatus.value[id]
   let problem=''
   try{
+    if(problems.value[id])throw Error(problems.value[id])
     if(state==='invalid')throw Error('上次回读规格不一致，请重新核对样板')
     if(otherCategories.value[id])throw Error('本店同款样板属于类目 '+otherCategories.value[id]+'，请分开核对类目')
     if(!['100000','100007'].every(id=>official.value.some(a=>a.attrId===id)))throw Error('类目销售属性已变化')
@@ -155,7 +170,7 @@ async function sync(refresh=false){
   error.value='';warning.value='';message.value='';checked.value=''
   ready.value=false;loading.value=false
   entries.value={};rules.value={};products.value=[];official.value=[]
-  shopSales.value={};salesStatus.value={};otherCategories.value={}
+  shopSales.value={};salesStatus.value={};otherCategories.value={};references.value={};problems.value={}
   if(!category.value||props.staleTree||(props.revision&&((!inDraft&&!selected.value.length)||missingShops.value.length)))return
   const keys=selected.value.map(s=>s.external_shop_id)
   const shop_ids=keys
@@ -173,9 +188,18 @@ async function sync(refresh=false){
     if(!Number.isSafeInteger(Number(cid.value)))throw Error('类目编号超出安全范围')
     const snapshot=data(await window.pod.miaoshouCategoryMetadata({site:'TH',cid:Number(cid.value),shop_ids,refresh,...(inDraft&&keys.length?{style_code:d.style_code}:{})}))
     const meta=record(snapshot.categoryMetadata)
-    shopSales.value=record(snapshot.shopSales)
-    salesStatus.value=record(snapshot.shopSalesStatus)
-    otherCategories.value=record(snapshot.shopSalesCategories)
+    otherCategories.value={...record(snapshot.shopSalesCategories)}
+    for(const id of keys){
+      const pref=preferred.value[id]||(String(saved.cid)===cid.value?String(record(saved.sales_refs)[id]||(props.boundShop===id?saved.sales_ref:'')||''):'')
+      const previous=record(saved.shop_sales)[id]
+      const pick=resolveReference(snapshot,id,cid.value,d.style_code||'',d.variants,pref,previous)
+      references.value[id]=pick.options
+      shopSales.value[id]=pick.sales
+      salesStatus.value[id]=pick.state
+      if(pick.sales||pick.problem)delete otherCategories.value[id]
+      if(pick.choice)preferred.value[id]=pick.choice
+      if(pick.problem)problems.value[id]=pick.problem
+    }
     // 手工确认过的单店样板优先，切换目标后只读取新店的规格。
     if(variants.value&&!saved.shop_sales&&salesStatus.value[keys[0]]!=='invalid'&&sampleMappingsComplete(d,choices.value,variants.value.sample_keys))manualScope.value=salesScope.value
     if(!Array.isArray(meta.categorySaleAttrList)&&(props.revision||!Array.isArray(meta.categoryProductAttrList)))throw Error('未返回销售规格')
@@ -289,7 +313,7 @@ const undoSample=ref<()=>void>()
 const detailOptions=computed(()=>Array.from(new Set(props.receipts?.filter(r=>r.state==='created'&&r.shop_id===selected.value[0]?.id&&r.detail_id).map(r=>r.detail_id))))
 watch([sampleID,ids,cid],()=>{sample.value=undefined;sampleError.value=''},{deep:true})
 watch(ids,()=>{sampleID.value='';undoSample.value=undefined;reused.value=false},{deep:true})
-watch(cid,(_,previous)=>{if(previous){sampleID.value='';undoSample.value=undefined;reused.value=false}})
+watch(cid,(_,previous)=>{if(previous){preferred.value={};sampleID.value='';undoSample.value=undefined;reused.value=false}})
 async function readSample(onlySales=false){
   const id=Number(sampleID.value),shop=Number(selected.value[0]?.external_shop_id),run=requestVersion
   sampleError.value=''
@@ -363,7 +387,7 @@ function fillSample(item=sample.value,onlySales=false){
   sample.value=undefined;message.value='已预填空缺，尚未保存'+(skipped.length?'。未匹配当前类目，请手选：'+skipped.join('、'):'')
 }
 function stageConfig(){
-  d.attributes.pending_tk=JSON.parse(JSON.stringify({...variants.value,version:2,cid:cid.value,choices:choices.value,custom:custom.value,shop_ids:ids.value,stock:form.stock,cod:form.cod,values,warehouses:warehouseIds,price_template_id:priceId.value,pricing_reference:appliedPrice.value}))
+  d.attributes.pending_tk=JSON.parse(JSON.stringify({...variants.value,sales_refs:{...preferred.value},version:2,cid:cid.value,choices:choices.value,custom:custom.value,shop_ids:ids.value,stock:form.stock,cod:form.cod,values,warehouses:warehouseIds,price_template_id:priceId.value,pricing_reference:appliedPrice.value}))
 }
 function stash(){
   stageConfig()
@@ -486,6 +510,7 @@ async function checkBoundShop(){
   await sync()
   if(error.value||!ready.value||warning.value)return error.value||warning.value||'字典尚未就绪'
   if(!warehouse||warehouse!==warehouseIds[props.boundShop])return '原仓库已变化，请手动核对'
+  if(problems.value[props.boundShop])return problems.value[props.boundShop]
   if(!hasProfiles.value||!shopSales.value[props.boundShop])return '本店同款规格尚未匹配'
   if(Object.entries(choices.value.product).some(([key,vs])=>vs.length&&!products.value.some(a=>a.attrId===key)))return '原类目属性已变化'
   if(form.cod&&!codAllowed.value)return '请核对货到付款选项'
@@ -537,7 +562,7 @@ function save(){
     d.attributes.miaoshou=config
     undoSample.value=undefined
     delete d.attributes.pending_tk
-    const mapping=scoped?{shop_sales:Object.fromEntries(Object.keys(wh).map(key=>[key,shopSales.value[key]]))}:variants.value
+    const mapping=scoped?{sales_refs:Object.fromEntries(Object.keys(wh).filter(key=>preferred.value[key]).map(key=>[key,preferred.value[key]])),shop_sales:Object.fromEntries(Object.keys(wh).map(key=>[key,shopSales.value[key]]))}:variants.value
     d.attributes.miaoshou_metadata={...mapping,version:2,source:'miaoshou',sales_mapping_source:'miaoshou_category',site:'TH',cid:cid.value,path:category.value.path,shop_ids:Object.keys(wh),deliveryOptionSetType,
       dictionary_times:dictionaryTimes.value,choices:JSON.parse(JSON.stringify(choices.value)),stock:form.stock,warehouses:wh,fetched_at:checked.value,price_template_id:priceId.value,
       values:JSON.parse(JSON.stringify(values)),
@@ -605,7 +630,13 @@ function save(){
           <button v-if="selected.length===1" type="button" :disabled="busy||loading" @click="useManualMapping">手动匹配</button>
         </div>
         <div class="grid two">
-          <small v-for="m in matchesByShop" :key="m.id" :role="m.problem?'alert':'status'">{{m.name}} · {{m.problem||(m.verified?'已回读验证':'样板已匹配')}}{{m.problem?'':' · '+d.variants.length+' 个 SKU'}}</small>
+          <div v-for="m in matchesByShop" :key="m.id">
+            <small :role="m.problem?'alert':'status'">{{m.name}} · {{m.problem||(m.verified?'已回读验证':'样板已匹配')}}{{m.problem?'':' · '+d.variants.length+' 个 SKU'}}</small>
+            <select v-if="references[m.id]?.length" :aria-label="m.name+' 规格样板'" :value="preferred[m.id]||''" @change="selectReference(m.id,($event.target as HTMLSelectElement).value)">
+              <option value="" disabled>{{m.problem?'选择兼容样板':'沿用原店铺绑定'}}</option>
+              <option v-for="r in references[m.id]" :key="r.ref" :value="r.ref">{{r.label}}</option>
+            </select>
+          </div>
         </div>
       </template>
       <template v-else>

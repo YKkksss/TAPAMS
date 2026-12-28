@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {shopCatalog,variantProblem,type ShopCatalog,type ShopProduct} from './catalog/shopProducts'
+import {shopCatalog,schemeKey,variantProblem,type ShopCatalog,type ShopProduct} from './catalog/shopProducts'
 import {record,type DraftSKU} from './catalog/tk'
 import {compositionIssue,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
@@ -60,7 +60,17 @@ const variants=computed(()=>availableVariants.value.filter(v=>colors.value.inclu
 const missingTitles=ref<Record<string,string>>({})
 const active=computed(()=>props.profile.runtime.imports?.filter(j=>j.kind==='compose')||[])
 const storeMode=ref(false),shopDoc=ref<ShopCatalog>(),storeIds=ref<string[]>([])
-const chosen=computed(()=>shopDoc.value?.shops.filter(p=>storeIds.value.includes(p.shop))||[])
+const chosen=computed(()=>shopDoc.value?.shops.filter(p=>storeIds.value.includes(schemeKey(p)))||[])
+function selectStore(p:ShopProduct,checked:boolean){
+ const ids=chosen.value.filter(v=>v.shop!==p.shop).map(schemeKey)
+ storeIds.value=checked?[...ids,schemeKey(p)]:ids
+}
+function selectAllStores(){
+ if(storeIds.value.length){storeIds.value=[];return}
+ const ids=new Map<string,string>()
+ for(const p of shopDoc.value?.shops||[])if(!storeProblem(p)&&!ids.has(p.shop))ids.set(p.shop,schemeKey(p))
+ storeIds.value=[...ids.values()]
+}
 const storeTemplates=computed(()=>[...new Set(chosen.value.map(p=>p.template))])
 const storeProblem=(p:ShopProduct)=>variantProblem(p,availableVariants.value,templates.value)
 async function changeMode(enabled:boolean){
@@ -243,9 +253,10 @@ function submit(){
  <div class="selection-panel-head"><div><span class="section-kicker">素材组合</span><h2>选择印花与模板</h2></div><small>{{art.length}} 印花 · {{storeMode?storeTemplates.length:sets.length}} 模板</small></div>
   <div class="selection-product bar"><div><b>基础商品</b><small>先确定款式和可用颜色</small></div><select :disabled="busy" v-model="styleID" @change="run(choose)"><option value="" disabled>请选择基础商品</option><option v-for="p in products" :key="p.id" :value="p.id">{{p.style_code}} · {{p.name}}</option></select><strong v-if="storeMode">{{chosen.length}} 家店</strong><strong v-else>{{colors.length}} 色 · {{variants.length}} SKU</strong></div>
  <div class="mode-switch bar"><button :aria-pressed="!storeMode" @click="run(()=>changeMode(false))">手动选模板</button><button :disabled="!product||busy" :aria-pressed="storeMode" @click="run(()=>changeMode(true))">按店铺生成</button></div>
- <section v-if="storeMode" class="selection-section"><div class="section-heading"><b>店铺商品 · {{chosen.length}} 家</b><button @click="storeIds=storeIds.length?[]:shopDoc?.shops.filter(p=>!storeProblem(p)).map(p=>p.shop)||[]">{{storeIds.length?'清空':'全选可用'}}</button></div>
+ <section v-if="storeMode" class="selection-section"><div class="section-heading"><b>店铺商品 · {{chosen.length}} 家</b><button @click="selectAllStores">{{storeIds.length?'清空':'全选可用'}}</button></div>
  <small v-if="!busy&&!shopDoc?.shops.length">请先在商品库的「店铺商品」配置本款资料。</small>
- <div class="store-options"><label v-for="p in shopDoc?.shops" :key="p.shop"><input type="checkbox" v-model="storeIds" :value="p.shop" :disabled="!!storeProblem(p)"/><span>{{p.name}}<small>{{storeProblem(p)||[templates.find(t=>t.template_version_id===p.template)?.name,p.colors.length+' 色',p.sizes.length+' 码','CNY '+p.price].join(' · ')}}</small></span></label></div>
+ <small v-if="shopDoc?.shops.some(p=>p.scheme)">同店每次选用一套方案，切换会替换本店选择。全选优先使用原方案。</small>
+ <div class="store-options"><label v-for="p in shopDoc?.shops" :key="schemeKey(p)"><input type="checkbox" :checked="storeIds.includes(schemeKey(p))" :value="p.shop" @change="selectStore(p,($event.target as HTMLInputElement).checked)" :disabled="!!storeProblem(p)"/><span>{{p.name}}<small>{{storeProblem(p)||['类目 '+p.cid,templates.find(t=>t.template_version_id===p.template)?.name,p.colors.length+' 色',p.sizes.length+' 码','CNY '+p.price].join(' · ')}}</small></span></label></div>
  <small>各店沿用自己的类目、规格和文案。相同图片模板和颜色的子稿共享一次贴图。</small>
  </section>
  <section v-else class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div><div class="color-options"><label v-for="[code,label] in shades" :key="code" class="color-option"><input type="checkbox" v-model="colors" :value="code"><span class="color-swatch" :data-color="code"></span><span>{{label||code}}</span></label></div></section>

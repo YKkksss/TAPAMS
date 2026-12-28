@@ -1,3 +1,4 @@
+import type {DetailBlock} from './listing'
 export type ShopReference = {
   detail:string; title:string; notes:string; prices:string[]; stocks:number[]; count:number; review:string[]
 }
@@ -6,23 +7,26 @@ export type ShopProduct = {
   attributes:Record<string,string[]>; colors:string[]; sizes:string[]
   warehouse:string; brand:string; cod:boolean; cost:string; price:string; stock:number
   weight:number; length:number; width:number; height:number
-  plan?:string; inherit?:Section[]; source?:ShopReference
+  plan?:string; inherit?:Section[]; source?:ShopReference; scheme?:string; sales_ref?:string; layout?:DetailBlock[]
 }
 export type ShopCatalog = {revision:number; shops:ShopProduct[]; templates:ShopProduct[]}
-export type ShopLink = {shop:string; name:string; group:string; revision:number}
+export const schemeKey=(p:ShopProduct)=>p.scheme?p.shop+':'+p.scheme:p.shop
+export type ShopLink = {scheme?:string;shop:string; name:string; group:string; revision:number}
 export const sections = {
-  text:'标题与描述', category:'类目与属性', variants:'颜色与尺码',
+  text:'标题与描述',title:'泰语标题',description:'商品描述', category:'类目与属性', variants:'颜色与尺码',
   images:'图片模板', pricing:'价格与库存', shipping:'包装与货到付款'
 }
 export type Section = keyof typeof sections
 export const fields:Record<Section,(keyof ShopProduct)[]> = {
-  text:['title','description'],category:['cid','attributes'],variants:['colors','sizes'],
+  text:['title','description','layout'],title:['title'],description:['description','layout'],category:['cid','attributes'],variants:['colors','sizes'],
   images:['template','chart'],pricing:['cost','price','stock'],shipping:['weight','length','width','height','cod']
 }
-export const sectionsList=Object.keys(sections) as Section[]
+export const sectionsList=(Object.keys(sections) as Section[]).filter(k=>k!=='text')
 export function copyFields(to:ShopProduct,from:ShopProduct,keys:Section[]){
   for(const key of keys)for(const field of fields[key]){
-    Object.assign(to,{[field]:JSON.parse(JSON.stringify(from[field]))})
+    if(field==='cid'&&to.cid!==from.cid){delete to.sales_ref;delete to.source}
+    if(from[field]===undefined)delete to[field]
+    else Object.assign(to,{[field]:JSON.parse(JSON.stringify(from[field]))})
   }
 }
 export async function shopCatalog(style:string,document?:ShopCatalog){

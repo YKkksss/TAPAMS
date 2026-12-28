@@ -36,7 +36,7 @@ try{
    const doc={revision:1,templates:[],shops:items}
    if(location.search==='?plans')doc.templates.push({...items[0],shop:crypto.randomUUID(),name:'女童短袖 · 样板 1',warehouse:'',brand:''})
    const templates=[{name:'共用模板',set_key:'key',version_no:1,template_version_id:template,slots:['main','sku','detail'].map(kind=>({kind,slot_key:kind,base_asset_id:'base',color_code:'black',side:'front',regions:{placements:[{side:'front',x:0.3,y:0.3,width:0.4,height:0.4}]}}))}]
-   const product={id:crypto.randomUUID(),name:'短袖',style_code:'TEST',style_version_id:crypto.randomUUID(),templates,price:17.28,attributes:{},logistics:{},variants:[{color_code:'black',color_label:'黑',size_code:'100',garment_code:'TEST+black+100'}]}
+   const product={id:crypto.randomUUID(),name:'短袖',style_code:'TEST',style_version_id:crypto.randomUUID(),templates,price:17.28,currency:'CNY',category_id:'91',weight_g:200,attributes:{product_detail:{title:'เสื้อใหม่',layout:[{kind:'p',runs:[{text:'ข้อมูลใหม่',bold:true}]},{kind:'template'}]}},logistics:{originCurrency:'CNY',originPrice:'12.00'},variants:[{color_code:'black',color_label:'黑',size_code:'100',garment_code:'TEST+black+100'}]}
    const drafts=items.map(p=>({id:crypto.randomUUID(),revision:1,shop_product:{name:p.name,shop:p.shop,group,revision:1},title_th:p.title.replace('{print_code}','22'),description_th:p.description,print_code:'22',template_version_id:template,
     base:{name:p.name,style_code:'TEST',template_name:'共用模板',style:{price:17.28,currency:'CNY',weight_g:300,logistics:{originCurrency:'CNY',originPrice:15.28,packageLength:36,packageWidth:28,packageHeight:2},attributes:{miaoshou:{cid:p.cid},pending_tk:{cid:p.cid,version:2,stock:0,shop_ids:[p.shop],warehouses:{[p.shop]:p.warehouse},choices:{product:{},color:{attr:'100000',values:{}},size:{attr:'100007',values:{}}}}}}},
     skus:[{sku:'TEST+black+100+@22',color_code:'black',size_code:'100'}],images:['main','sku','detail'].map(kind=>({kind,transform:{},asset_id:crypto.randomUUID(),color_code:'black'}))}))
@@ -52,7 +52,7 @@ try{
      const shop=shop_ids[0]
      const attrs=[{attrId:'1',attributeNameAlias:'材质',name:'วัสดุ',values:[]},{attrId:'2',attributeNameAlias:'袖型',name:'ประเภทของแขนเสื้อ',values:[]}]
      return data({categoryMetadata:{categoryProductAttrList:attrs,categorySaleAttrList:[{attrId:'100000',name:'สี'},{attrId:'100007',name:'ขนาด'}]},
-       shopSales:{[shop]:{shop,style:'TEST',cid:String(cid),colors:{black:{id:'a'+shop,name:'สีดำ'}},sizes:{100:{id:'b'+shop,name:'100'}},keys:[';a'+shop+';b'+shop+';']}}})
+       shopSalesOptions:{[shop]:[{ref:'f'.repeat(64),status:'matched',detail:'200',attributes:{},sales:{shop,style:'TEST',cid:String(cid),colors:{black:{id:'a'+shop,name:'สีดำ'}},sizes:{100:{id:'b'+shop,name:'100'}},keys:[';a'+shop+';b'+shop+';']}}]}})
     },
     source:async(action,v)=>{
      if(action==='designs')return ok([design])
@@ -81,7 +81,9 @@ try{
   assert.ok(a.width>240&&a.height<90,'类目路径应横向显示 '+JSON.stringify(a))
   if(width>440)assert.ok(a.x+a.width<=b.x&&Math.abs(a.y+a.height-b.y-b.height)<1,'刷新按钮应在右侧与选择框对齐')
   else assert.ok(a.y+a.height<=b.y,'窄窗口刷新按钮应在选择框下方')
-  assert.ok(await page.locator('#app').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'表单不能横向溢出')
+  const overflow=await page.locator('#app').evaluate(el=>el.scrollWidth<=el.clientWidth+1?[]:
+    [...el.querySelectorAll('*')].filter(n=>n.getBoundingClientRect().right>el.getBoundingClientRect().right+1).slice(0,6).map(n=>n.tagName+'.'+n.className))
+  assert.deepEqual(overflow,[],'表单不能横向溢出 '+width+' '+overflow.join(','))
   await picker.click()
   const menu=page.getByRole('dialog',{name:'选择商品类目'})
   await menu.waitFor()
@@ -91,6 +93,20 @@ try{
  }
  await page.goto(origin+'?plans')
  for(const width of [1330,780,360])await checkCategory(width)
+ await page.getByRole('button',{name:'复制商品资料',exact:true}).nth(1).click()
+ await page.locator('.ql-editor strong',{hasText:'ข้อมูลใหม่'}).first().waitFor()
+ assert.equal(await page.getByLabel('模板名称').inputValue(),'女童短袖 · 样板 1')
+ await page.getByRole('button',{name:'一键复制全部商品资料'}).click()
+ await page.getByRole('button',{name:'保存本款配置'}).click()
+ await page.waitForFunction(()=>window.config)
+ const copied=await page.evaluate(()=>window.config.templates[0])
+ assert.equal(copied.name,'短袖')
+ assert.equal(copied.description,'ข้อมูลใหม่')
+ assert.equal(copied.layout[0].runs[0].bold,true)
+ assert.equal(copied.layout[1].kind,'template')
+ assert.equal(copied.cost,'12.00')
+ assert.equal(copied.weight,200)
+ assert.equal(copied.warehouse,'')
  await page.goto(origin)
  await checkCategory(1230)
  await page.getByRole('button',{name:/示例店12/}).click()
@@ -99,10 +115,27 @@ try{
  await page.getByRole('button',{name:'保存本款配置'}).click()
  await page.waitForFunction(()=>window.config)
  const config=await page.evaluate(()=>window.config)
+ const states=await page.evaluate(async()=>{
+  const {resolveReference}=await import('/catalog/salesLibrary.ts')
+  const row={color_code:'black',size_code:'100'}
+  const candidate=(id,status='matched')=>({ref:id.repeat(64),detail:id,status,sales:{shop:'12',cid:'92',style:'TEST',colors:{black:{name:'สีดำ',id}},sizes:{100:{id:'s',name:'100'}},keys:[';'+id+';s;']}})
+  const pick=(a,b,ref='')=>resolveReference({shopSalesOptions:{12:[a,b]}},'12','92','TEST',[row],ref)
+  const a=candidate('a'),b=candidate('b')
+  return [pick(a,b).state,pick(a,b,b.ref).choice,pick(a,candidate('b','verified')).choice,pick(a,b,'c'.repeat(64)).state,pick(a,{...b,sales:{...b.sales,cid:'91'}}).choice]
+ })
+ assert.deepEqual(states,['ambiguous','b'.repeat(64),'b'.repeat(64),'missing','a'.repeat(64)])
  assert.equal(config.shops[0].price,'17.28')
  assert.equal(config.shops[1].price,'19.50')
  assert.equal(config.templates[0].warehouse,'')
  assert.equal(config.templates[0].brand,'')
+ await page.getByRole('button',{name:'复制为新方案'}).click()
+ await page.getByLabel('店铺规格样板').selectOption('f'.repeat(64))
+ await page.getByRole('button',{name:'保存本款配置'}).click()
+ await page.waitForFunction(()=>window.config.shops.length===3)
+ const extra=await page.evaluate(()=>window.config.shops[2])
+ assert.ok(extra.scheme)
+ assert.equal(extra.shop,'12')
+ assert.equal(extra.sales_ref,'f'.repeat(64))
  await page.goto(origin+'?compose')
  await page.getByRole('button',{name:'按店铺生成'}).click()
  await page.locator('.store-options label').first().waitFor()
@@ -114,6 +147,7 @@ try{
  await page.getByText(/已保存 2 \/ 2/).waitFor()
  const saved=await page.evaluate(()=>window.saved)
  assert.deepEqual(saved.map(s=>s.settings.category_id),['91','92'])
+ assert.equal(saved[1].settings.attributes.miaoshou_metadata.shop_sales['12'].colors.black.id,'a12')
  assert.deepEqual(saved.map(s=>s.settings.attributes.miaoshou_metadata.warehouses),[{'11':'911'},{'12':'912'}])
  await page.getByRole('button',{name:'按绑定店铺预检'}).click()
  assert.equal(await page.locator('.matrix-cell input:checked').count(),2)

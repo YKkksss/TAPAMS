@@ -36,7 +36,7 @@ var saleIDPattern = regexp.MustCompile("^[A-Za-z0-9]{1,32}$")
 var productionCode = regexp.MustCompile("^[a-z0-9]{1,40}$")
 
 // 仅翻译已知的英文选项。泰语样板保留原文，编号始终来自对应店铺。
-var thaiSaleNames = map[string]string{"black": "สีดำ", "white": "สีขาว", "red": "สีแดง", "pink": "สีชมพู", "purple": "สีม่วง", "green": "สีเขียว", "lightgrey": "สีเทาอ่อน", "darkblue": "สีน้ำเงินเข้ม", "darkbrown": "สีน้ำตาลเข้ม", "apricot": "สีแอปริคอต"}
+var thaiSaleNames = map[string]string{"black": "สีดำ", "white": "สีขาว", "red": "สีแดง", "pink": "สีชมพู", "purple": "สีม่วง", "green": "สีเขียว", "lightgrey": "สีเทาอ่อน", "darkblue": "สีน้ำเงินเข้ม", "darkbrown": "สีน้ำตาลเข้ม", "apricot": "สีแอปริคอต", "lightblue": "สีฟ้าอ่อน", "khaki": "สีกากี", "yellow": "สีเหลือง"}
 var thaiSaleText = regexp.MustCompile("[ก-ฮ]")
 
 func saleCode(v string) string {
@@ -95,7 +95,7 @@ func readShopSales(item m.CollectBoxItemDetail, shop int64, style string) (shopS
 		if colors[x] == "" || sizes[y] == "" {
 			return empty, bad
 		}
-		if strings.HasSuffix(strings.ToLower(colors[x]), "(plain)") {
+		if strings.HasSuffix(strings.ToLower(colors[x]), "(plain)") || strings.HasSuffix(colors[x], "(ไม่มีลาย)") {
 			continue
 		}
 		sku, _, _ := strings.Cut(row.ItemNum, "+@")
@@ -174,10 +174,23 @@ func attachShopSales(ctx context.Context, cache tkCache, org string, client m.Cl
 	profiles := map[string]shopSales{}
 	states := map[string]string{}
 	hints := map[string]string{}
+	library := map[string][]salesReference{}
+	categories := map[string]map[string]string{}
 	for _, shop := range q.shops {
 		p, state, e := loadShopSales(ctx, cache, org, client, shop, q.cid, style)
 		if e != nil {
 			return e
+		}
+		id := strconv.FormatInt(shop, 10)
+		options, cats, err := salesLibrary(ctx, cache, org, client, shop, q.cid, style)
+		if err != nil {
+			return err
+		}
+		if len(cats) > 0 {
+			categories[id] = cats
+		}
+		if len(options) > 0 {
+			library[id] = options
 		}
 		if state != "" {
 			states[strconv.FormatInt(shop, 10)] = state
@@ -196,6 +209,8 @@ func attachShopSales(ctx context.Context, cache tkCache, org string, client m.Cl
 			}
 		}
 	}
+	data["shopSalesOptions"], _ = json.Marshal(library)
+	data["shopSalesLibraryCategories"], _ = json.Marshal(categories)
 	data["shopSalesCategories"], _ = json.Marshal(hints)
 	data["shopSales"], _ = json.Marshal(profiles)
 	data["shopSalesStatus"], _ = json.Marshal(states)
@@ -214,7 +229,7 @@ func currentShopSales(ctx context.Context, cache tkCache, org string, client m.C
 		return false
 	}
 	p, _, err := loadShopSales(ctx, cache, org, client, id, category, expected.Style)
-	return err == nil && p.Shop != "" && reflect.DeepEqual(expected, p)
+	return err == nil && ((p.Shop != "" && reflect.DeepEqual(expected, p)) || knownReference(ctx, cache, org, client, id, category, expected))
 }
 
 // 在拼装预检或创建请求之前收窄到一个目标。绝不使用第一家店的规格作为其他店铺的后备值。

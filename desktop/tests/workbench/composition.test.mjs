@@ -7,7 +7,19 @@ import os from 'node:os'
 import sharp from 'sharp'
 import xlsx from 'xlsx'
 import {plan,render,createComposition,exportDraft} from '../../workbench/composition.cjs'
+import {defaultChartAsset} from '../../workbench/composition-layout.mjs'
 import {createSourcing} from '../../workbench/sourcing.cjs'
+
+test('唯一尺码图随稿带入，尊重明确选择和取消，不猜测多张候选',()=>{
+ const first={kind:'size',asset_id:randomUUID(),processing:'pending'}
+ const second={kind:'size',asset_id:randomUUID(),processing:'original'}
+ const other={kind:'detail',asset_id:randomUUID(),processing:'original'}
+ assert.equal(defaultChartAsset(undefined,[other]),'')
+ assert.equal(defaultChartAsset({rows:[]},[other,first]),first.asset_id)
+ assert.equal(defaultChartAsset(undefined,[first,second]),'')
+ assert.equal(defaultChartAsset({asset_id:second.asset_id},[first,second]),second.asset_id)
+ assert.equal(defaultChartAsset({asset_id:''},[first]),'')
+})
 import {productionPair,draftPair,pairDesign} from '../../workbench/composition-layout.mjs'
 
 const adjust={original:true,x:0,y:0,scale:100}
@@ -264,12 +276,13 @@ test('不同印花分别使用不同模板，按原位置合成、独立上传�
  })
  const pairs=designs.map((d,i)=>({design:d.version_id,template:templates[i].template_version_id,title:'เสื้อ',description:'สินค้า'}))
  assert.deepEqual(await run({op:'create',style:randomUUID(),version:randomUUID(),pairs,colors:['black'],adjust,
-  size_chart:{asset_id:chartID,rows:[]},product_detail:{asset_ids:[detailAssetID,chartID]}}),{count:2})
+  materials:[{kind:'size',asset_id:chartID,processing:'pending'}],product_detail:{asset_ids:[detailAssetID,chartID]}}),{count:2})
  await done.promise
  assert.equal(new Set(drafts.map(d=>d.id)).size,2)
  const d=drafts[0]
  assert.equal(new Set(drafts.map(row=>row.publish_copies[chartID])).size,1)
  assert.equal(d.size_chart.asset_id,chartID)
+ assert.deepEqual(d.size_chart.rows,[])
  assert.equal(d.publish_copies[detailAssetID],undefined)
  assert.equal(files.get(chartID),chart)
  assert.ok(files.get(d.publish_copies[chartID]).length<2000000)

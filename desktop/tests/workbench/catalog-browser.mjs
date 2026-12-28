@@ -78,7 +78,7 @@ try {
               attributes: {
                 fabric: '待补充',
                 product_materials: [
-                  {asset_id: sizeAssetId, file_name: '尺码表.jpeg', kind: 'size', side: 'unknown', processing: 'original', sort_no: 0},
+                  {asset_id: sizeAssetId, file_name: '尺码表.jpeg', kind: 'size', side: 'unknown', processing: 'pending', sort_no: 0},
                   {asset_id: mainAssetId, file_name: '白主图.jpg', kind: 'model', color_code: 'white', side: 'front', processing: 'print', sort_no: 1},
                 ],
               },
@@ -160,6 +160,16 @@ try {
   await page.getByRole('button', {name: '图片与模板'}).click()
   await page.getByText(/DS01 · 短袖 · (本地模板1 套|1 套模板)$/).waitFor()
   await page.getByText('set-1 · 新模板 set-1').waitFor()
+  const chartCard = page.locator('.asset-library-card').filter({hasText: '尺码图'})
+  await chartCard.getByText(/尺码图.*原样保留/).waitFor()
+  await chartCard.getByRole('button',{name:'编辑',exact:true}).click()
+  const materialDialog = page.getByRole('dialog',{name:'编辑商品素材'})
+  await materialDialog.getByText('尺码图自动使用原图，无需贴图。').waitFor()
+  assert.equal(await materialDialog.getByLabel('处理方式').count(),0)
+  assert.equal(await materialDialog.getByLabel('素材绑定可印区域方案').count(),0)
+  await materialDialog.getByLabel('素材类型').selectOption('model')
+  await materialDialog.getByLabel('处理方式').waitFor()
+  await materialDialog.getByRole('button',{name:'取消'}).click()
 
   // 2. Bug 2 切页后返回：卸载重挂并清空缓存模拟切换页面返回，异步拉回模板后 set-1 仍应可见，且新增模板生成 set-2 时保留 set-1
   await page.evaluate(() => window.mountCatalog(true))
@@ -204,7 +214,7 @@ try {
   assert.equal(await page.getByLabel('尺码表.jpeg').isVisible(), false)
   await chartSection.click()
   assert.equal(await page.getByLabel('尺码表.jpeg').isVisible(), true)
-  await page.getByLabel('尺码表.jpeg').check()
+  assert.equal(await page.getByLabel('尺码表.jpeg').isChecked(), true)
   await saveProduct.click()
   const successNotice = page.locator('p.success', {hasText: '已保存到服务器：DS01 · 短袖'})
   await successNotice.waitFor()

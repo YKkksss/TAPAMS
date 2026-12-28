@@ -2,6 +2,7 @@
 import {defineAsyncComponent,computed,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
 import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check,RefreshCw,RotateCcw,Upload,FileText,Ruler,ChevronDown,Copy,MoreHorizontal} from '@lucide/vue'
 import TkPublish from './catalog/TkPublish.vue'
+import {defaultChartAsset} from '../workbench/composition-layout.mjs'
 import {record} from './catalog/tk'
 import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
 import type {MiaoshouCategoryNode, Profile, Result} from './model'
@@ -147,9 +148,9 @@ const productMaterials = computed<ProductMaterial[]>(() => {
       kind: item.kind,
       ...(typeof item.color_code === 'string' && item.color_code ? {color_code: item.color_code} : {}),
       ...(item.side === 'front' || item.side === 'back' || item.side === 'pair' || item.side === 'unknown' ? {side: item.side} : {}),
-      processing: item.processing === 'print' || item.processing === 'original' || item.processing === 'pending'
+      processing: item.kind === 'size' ? 'original' : item.processing === 'print' || item.processing === 'original' || item.processing === 'pending'
         ? item.processing
-        : item.kind === 'size' || item.kind === 'detail' ? 'original' : 'pending',
+        : item.kind === 'detail' ? 'original' : 'pending',
       ...(typeof item.region_scheme_id === 'string' && item.region_scheme_id.trim() ? {region_scheme_id: item.region_scheme_id.trim()} : {}),
       sort_no: Number.isInteger(item.sort_no) ? item.sort_no : index,
     })).sort((a, b) => a.sort_no - b.sort_no)
@@ -301,7 +302,13 @@ function changeDetail(value:Record<string,unknown>){
   draft.value.attributes.product_detail=value
   productMessage.value=''
 }
-const chartAsset=ref('')
+const chartAsset=computed({
+  get:()=>defaultChartAsset(record(draft.value.attributes.size_chart),productMaterials.value),
+  set:(asset_id:string)=>{
+    draft.value.attributes.size_chart={...record(draft.value.attributes.size_chart),asset_id}
+    productMessage.value=''
+  }
+})
 const chartRows=ref<{size:string;chest:string;length:string}[]>([])
 const styleSearch=ref(''),bulkColors=ref(''),bulkSizes=ref('')
 function parseCodes(raw:string){
@@ -378,11 +385,10 @@ watch(draft, (current,_,onCleanup) => {
   draftGeneration.value++
   initBasics()
   const chart=record(current.attributes.size_chart)
-  chartAsset.value=String(chart.asset_id||'')
   chartRows.value=Array.isArray(chart.rows)?chart.rows.map(r=>({size:String(r.size??''),chest:String(r.chest??''),length:String(r.length??'')})):[]
   // 只在用户编辑后写回当前款草稿，不给未设置尺码表的商品补空数据。
-  onCleanup(watch([chartRows,chartAsset],()=>{
-    current.attributes.size_chart={...chart,asset_id:chartAsset.value,unit:'cm',rows:chartRows.value.map(row=>({...row,size:row.size.trim()}))}
+  onCleanup(watch(chartRows,()=>{
+    current.attributes.size_chart={...record(current.attributes.size_chart),unit:'cm',rows:chartRows.value.map(row=>({...row,size:row.size.trim()}))}
     productMessage.value=''
   },{deep:true}))
 }, {immediate: true})
@@ -1177,10 +1183,10 @@ async function saveMaterialEdit(): Promise<void> {
   item.file_name = fileName
   item.kind = edit.kind
   item.side = edit.side
-  item.processing = edit.processing
+  item.processing = edit.kind === 'size' ? 'original' : edit.processing
   if (edit.color_code.trim()) item.color_code = edit.color_code.trim()
   else delete item.color_code
-  const nextScheme = findSchemeById(printRegionSchemes.value, edit.region_scheme_id)
+  const nextScheme = edit.kind === 'size' ? undefined : findSchemeById(printRegionSchemes.value, edit.region_scheme_id)
   if (nextScheme) {
     item.region_scheme_id = nextScheme.id
     const derivedSide = deriveMaterialSideFromRegions(nextScheme.regions)
@@ -1727,6 +1733,10 @@ async function saveProduct(): Promise<boolean> {
     }
   }
   const configNote = submittedTab === 'product' ? tkEditor.value?.prepareProduct() : ''
+  const chart=record(draft.value.attributes.size_chart)
+  if(chartAsset.value&&!chart.asset_id){
+    draft.value.attributes.size_chart={unit:'cm',rows:[],...chart,asset_id:chartAsset.value}
+  }
   const originalKey=state.selected_key
   const submitted=JSON.stringify(draft.value)
   const result = saveProductDraft(plainIpcValue(state), rules)
@@ -2956,8 +2966,9 @@ function variantDraftSummary(): string {
           <label><span>素材类型</span><select v-model="materialEdit.kind"><option value="model">模特图</option><option value="blank">光板图</option><option value="size">尺码图</option><option value="detail">详情图</option></select></label>
           <label><span>面别</span><select v-model="materialEdit.side"><option value="unknown">未指定面别</option><option value="front">正面</option><option value="back">背面</option><option value="pair">正背同框</option></select></label>
           <label><span>颜色编码</span><input v-model="materialEdit.color_code" placeholder="通用素材可留空" autocomplete="off" /></label>
-          <label><span>处理方式</span><select v-model="materialEdit.processing"><option value="pending">待确认</option><option value="print">需要贴图</option><option value="original">原样保留</option></select></label>
-          <label>
+          <small v-if="materialEdit.kind==='size'">尺码图自动使用原图，无需贴图。</small>
+          <label v-else><span>处理方式</span><select v-model="materialEdit.processing"><option value="pending">待确认</option><option value="print">需要贴图</option><option value="original">原样保留</option></select></label>
+          <label v-if="materialEdit.kind!=='size'">
             <span>可印区域方案</span>
             <select v-model="materialEdit.region_scheme_id" aria-label="素材绑定可印区域方案">
               <option value="">不绑定方案</option>

@@ -1,4 +1,10 @@
 export const clamp=(v,a,b)=>Math.max(a,Math.min(v,b))
+// 仅推导尚未选过的默认图。保留手动选择和明确取消，多个候选不猜测。
+export function defaultChartAsset(chart,materials){
+ if(typeof chart?.asset_id==='string')return chart.asset_id
+ const charts=Array.isArray(materials)?materials.filter(m=>m?.kind==='size'&&m.asset_id):[]
+ return charts.length===1?charts[0].asset_id:''
+}
 const box=v=>v && [v.x,v.y,v.width,v.height].every(Number.isFinite) && v.width>0 && v.height>0 && v.x>=0 && v.y>=0 && v.x+v.width<=1.001 && v.y+v.height<=1.001
 export function layout(slot,face,adjust,adjustments=[],color=''){
  const raw=slot.regions?.placements||slot.regions

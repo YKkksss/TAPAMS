@@ -48,6 +48,7 @@ type singleDraft struct {
 			Attributes struct {
 				Materials []struct {
 					ID         uuid.UUID `json:"asset_id"`
+					Kind       string
 					Processing string
 				} `json:"product_materials"`
 				Options map[string]struct{ Price json.Number } `json:"option_prices"`
@@ -215,8 +216,12 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 	}
 	original := map[uuid.UUID]bool{}
 	materials := map[uuid.UUID]bool{}
+	chartMaterials := map[uuid.UUID]bool{}
 	for _, asset := range style.Attributes.Materials {
 		materials[asset.ID] = true
+		if asset.Kind == "size" {
+			chartMaterials[asset.ID] = true
+		}
 		if asset.Processing == "original" {
 			original[asset.ID] = true
 		}
@@ -262,7 +267,9 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 	}
 	if p.chart == uuid.Nil && d.SizeChart != nil && d.SizeChart.Asset != nil {
 		p.chart = *d.SizeChart.Asset
-		if !original[p.chart] {
+		// 仅信任本稿商品快照中的尺码图，兼容旧稿的待确认标记和原样素材。
+		// 此处不放宽公共详情图的原样素材校验。
+		if p.chart == uuid.Nil || (!chartMaterials[p.chart] && !original[p.chart]) {
 			return p, bad
 		}
 	}

@@ -168,7 +168,7 @@ async function choose(){
  if(!Array.isArray(owners))throw Error('无法核对印花已用模板，请刷新重试。')
  usage.value=owners
   const materials=Array.isArray(product.value?.attributes?.product_materials)?product.value?.attributes?.product_materials as Array<Record<string,unknown>>:[]
-  const modes=new Map(materials.filter(item=>typeof item.asset_id==='string').map(item=>[String(item.asset_id),item.processing==='original'||item.processing==='print'?item.processing:'pending']))
+  const modes=new Map(materials.filter(item=>typeof item.asset_id==='string').map(item=>[String(item.asset_id),item.kind==='size'?'original':item.processing==='original'||item.processing==='print'?item.processing:'pending']))
   const sides=new Map(materials.filter(item=>typeof item.asset_id==='string').map(item=>[String(item.asset_id),typeof item.side==='string'?item.side:'unknown']))
   templates.value=(r.value as Template[]).map(template=>({...template,slots:template.slots.map(slot=>({...slot,side:sides.get(slot.base_asset_id)||slot.side,processing:(modes.get(slot.base_asset_id)||slot.processing||(slot.kind==='detail'?'original':'print')) as Template['slots'][number]['processing']}))}))
  sets.value=templates.value.slice(0,1).map(t=>t.template_version_id)

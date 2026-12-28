@@ -66,6 +66,50 @@ func TestBuildSinglePlan(t *testing.T) {
 		t.Fatal(e)
 	}
 	target := db.DraftTarget{Draft: d.ID, Revision: 2}
+	t.Run("默认尺码图按本稿素材类型认定", func(t *testing.T) {
+		id := uuid.New()
+		for _, tc := range []struct {
+			kind, processing string
+			ok               bool
+		}{
+			{"size", "pending", true}, {"size", "", true}, {"size", "original", true},
+			{"detail", "original", true}, {"detail", "pending", false}, {"model", "print", false},
+		} {
+			edit := d
+			edit.SizeChart = &db.DraftSizeChart{Asset: &id}
+			data, err := json.Marshal(map[string][]map[string]string{"product_materials": {
+				{"asset_id": id.String(), "kind": tc.kind, "processing": tc.processing},
+			}})
+			if err != nil || json.Unmarshal(data, &edit.Base.Style.Attributes) != nil {
+				t.Fatal("构造商品快照失败")
+			}
+			plan, err := buildSinglePlan(edit, cfg, target, 20027987)
+			if (err == nil) != tc.ok {
+				t.Fatalf("尺码图来源判断错误 %v: %v", tc, err)
+			}
+			if tc.ok {
+				imgs := map[uuid.UUID]m.PictureReceipt{}
+				for i, asset := range plan.pictures() {
+					imgs[asset] = m.PictureReceipt{ID: int64(i + 1), Width: 1000, Height: 1000, Path: "https://images.example/" + asset.String() + ".jpg"}
+				}
+				if plan.chart != id || plan.materialize(imgs) != nil || plan.item.SizeChartType != "image" || plan.item.SizeChart != imgs[id].Path {
+					t.Fatal("未带入本稿尺码表")
+				}
+			}
+			foreign := uuid.New()
+			edit.SizeChart.Asset = &foreign
+			if _, err := buildSinglePlan(edit, cfg, target, 20027987); err == nil {
+				t.Fatal("不能使用其他商品的尺码图")
+			}
+			if tc.kind == "size" && tc.processing == "pending" {
+				edit.SizeChart = nil
+				edit.ProductDetail = &db.DraftProductDetail{AssetIDs: []uuid.UUID{id}}
+				if _, err := buildSinglePlan(edit, cfg, target, 20027987); err == nil {
+					t.Fatal("尺码图兼容规则不能放宽普通详情图校验")
+				}
+			}
+		}
+	})
 	t.Run("选图修订只组装所选成品", func(t *testing.T) {
 		edit := d
 		edit.Images = append([]db.DraftImage(nil), d.Images...)

@@ -5,7 +5,7 @@ const path=require('node:path')
 const {createFiles}=require('./files.cjs')
 const {uuid}=require('./executor.cjs')
 
-const {clamp,layout,plan,pairDesign,productionPair,draftPair,draftPictures}=require('./composition-layout.mjs')
+const {clamp,layout,plan,pairDesign,productionPair,draftPair,draftPictures,defaultChartAsset}=require('./composition-layout.mjs')
 const IMAGE_LIMIT=2_000_000
 const RETRY_TARGET=1_900_000
 const MAX_QUALITY=94
@@ -346,7 +346,7 @@ function createComposition(options,jobs,publish){
   const slot=templates.find(t=>t.template_version_id===draft.template_version_id)?.slots.find(s=>s.id===old.slot_id)
   const designs=await api('/designs?state=approved')
   const design=designs.find(d=>d.version_id===draft.version_id&&d.print_code===draft.print_code&&['uploaded','generated'].includes(d.origin))
-  if(!design||!slot||slot.processing==='original'||style.attributes?.product_materials?.some(m=>m.asset_id===slot.base_asset_id&&m.processing==='original'))throw Error('invalid')
+  if(!design||!slot||slot.processing==='original'||style.attributes?.product_materials?.some(m=>m.asset_id===slot.base_asset_id&&(m.kind==='size'||m.processing==='original')))throw Error('invalid')
   const transforms=design.faces.flatMap(face=>layout(slot,face,{...adjust,original:false},[],old.color_code))
   if(!transforms.length)throw Error('bounds')
   const art={}
@@ -436,7 +436,7 @@ function createComposition(options,jobs,publish){
  const materials=new Map((input.materials||[]).map(m=>[m.asset_id,m]))
  template={...template,slots:template.slots.map(slot=>{
    const material=materials.get(slot.base_asset_id)
-   return {...slot,processing:material?.processing||slot.processing||(slot.kind==='detail'?'original':'print'),side:material?.side||slot.side}
+   return {...slot,processing:material?.kind==='size'?'original':material?.processing||slot.processing||(slot.kind==='detail'?'original':'print'),side:material?.side||slot.side}
  })}
  let items
    try{items=plan(template,design,colors,pair.adjust||adjust,pair.adjustments||input.adjustments||[])}catch(error){return {error:'coverage',missing:Array.isArray(error?.missing)?error.missing:[]}}
@@ -468,9 +468,10 @@ function createComposition(options,jobs,publish){
   description:typeof input.product_detail.description==='string'?input.product_detail.description.trim():'',
   asset_ids:Array.isArray(input.product_detail.asset_ids)?input.product_detail.asset_ids.filter(id=>uuid.test(id)):[],
  }:undefined
- const sizeChart=input.size_chart&&typeof input.size_chart==='object'&&!Array.isArray(input.size_chart)?{
-  asset_id:uuid.test(input.size_chart.asset_id)?input.size_chart.asset_id:undefined,
-  rows:Array.isArray(input.size_chart.rows)?input.size_chart.rows.filter(row=>row&&typeof row==='object').map(row=>({size:String(row.size||''),chest:String(row.chest||''),length:String(row.length||'')})).filter(row=>row.size):[],
+ const chartID=defaultChartAsset(input.size_chart,input.materials)
+ const sizeChart=chartID||(input.size_chart&&typeof input.size_chart==='object'&&!Array.isArray(input.size_chart))?{
+  asset_id:uuid.test(chartID)?chartID:undefined,
+  rows:Array.isArray(input.size_chart?.rows)?input.size_chart.rows.filter(row=>row&&typeof row==='object').map(row=>({size:String(row.size||''),chest:String(row.chest||''),length:String(row.length||'')})).filter(row=>row.size):[],
  }:undefined
  const draft={id:randomUUID(),style_version_id:input.version,template_version_id:pair.template,version_id:identity.version_id,print_code:code,title_th:fill(pair.title),description_th:fill(pair.description),product_detail:productDetail,size_chart:sizeChart,colors,images:[]}
  batch.push({key:draft.id,style,templateName:template.name,pairKey:pair.back?design.version_id:undefined,name:code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})

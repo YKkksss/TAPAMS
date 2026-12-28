@@ -505,7 +505,7 @@ func (c Client) PublishCollectBoxProducts(ctx context.Context, request CollectBo
 	err := c.doSignedJSON(ctx, publishCollectBoxPath, request, &response)
 	// 只有明确拒绝才记为失败。超时、空回执及相互矛盾的状态都要回查，不能重发。
 	if strings.EqualFold(response.Result, "error") || strings.EqualFold(response.Result, "fail") {
-		return fmt.Errorf("%w: %s", ErrRequestRejected, safeCode(first(response.Code, response.Result)))
+		return collectFailure(response.Result, response.Code, response.Reason, true)
 	}
 	if err != nil {
 		return err
@@ -548,6 +548,28 @@ func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, o
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return fmt.Errorf("%w: 读取妙手响应失败", ErrUnavailable)
+	}
+	collect := apiPath == createCollectBoxItemPath || apiPath == publishCollectBoxPath || strings.Contains(apiPath, "/picture_space/") || strings.HasSuffix(apiPath, "/save_shop_collect_item_info") || apiPath == shopCollectItemInfoPath || apiPath == publishRecordsPath
+	if collect && resp.StatusCode != http.StatusOK {
+		var rejected struct{ Reason, Message string }
+		_ = json.Unmarshal(data, &rejected)
+		return collectHTTPError(resp.StatusCode, first(rejected.Reason, rejected.Message, http.StatusText(resp.StatusCode)))
+	}
+	if collect {
+		var reply struct {
+			Result               string
+			Code                 json.RawMessage
+			Reason, Message, Msg string
+			Data                 json.RawMessage
+		}
+		if json.Unmarshal(data, &reply) == nil {
+			code := rawString(reply.Code)
+			failed := strings.EqualFold(reply.Result, "error") || strings.EqualFold(reply.Result, "fail")
+			if failed || !success(reply.Result, code) || strings.EqualFold(reply.Result, "success") && !writeAccepted(reply.Result, code) {
+				// 返回详情号或矛盾状态时保留待核实，避免把不明确的结果当成可重试。
+				return collectFailure(reply.Result, code, first(reply.Reason, reply.Message, reply.Msg), failed && !strings.EqualFold(code, "success") && code != "0" && !bytes.Contains(reply.Data, []byte("detailId")))
+			}
+		}
 	}
 	if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 429 {
 		return fmt.Errorf("%w（HTTP %d，凭据或权限可能失效）", ErrRequestRejected, resp.StatusCode)
@@ -631,7 +653,9 @@ func UnavailableDetail(err error) string {
 	detail := strings.TrimSpace(strings.TrimPrefix(err.Error(), ErrUnavailable.Error()))
 	detail = strings.TrimSpace(strings.TrimLeft(detail, ":："))
 	if len(detail) > 180 {
-		return detail[:180]
+		if r := []rune(detail); len(r) > 180 {
+			return string(r[:180])
+		}
 	}
 	return detail
 }

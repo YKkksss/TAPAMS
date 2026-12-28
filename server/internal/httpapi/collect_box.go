@@ -420,15 +420,34 @@ func miaoshouClient(ctx context.Context, sc *identity.Scope) (miaoshou.Client, e
 }
 
 func collectBoxItemMap(item db.CollectBoxItem) map[string]any {
+	var job struct {
+		ID      string `json:"job_id"`
+		Publish bool   `json:"publish"`
+	}
+	_ = json.Unmarshal(item.RequestSnapshot, &job)
 	var receipt struct {
+		Phase  string      `json:"phase"`
+		Done   int         `json:"image_done"`
+		Total  int         `json:"image_total"`
+		Reused int         `json:"reused"`
+		Code   string      `json:"error_code"`
+		Shops  []uuid.UUID `json:"shop_ids"`
+
 		Verified      bool   `json:"verified"`
 		Published     bool   `json:"published"`
 		PublishError  string `json:"publish_error"`
 		PublishStatus string `json:"publish_status"`
 		Message       string `json:"message"`
 	}
-	verified := item.State == "created" && json.Unmarshal(item.ResponseSnapshot, &receipt) == nil && receipt.Verified
-	return map[string]any{"verified": verified, "published": receipt.Published, "publish_error": receipt.PublishError, "publish_status": receipt.PublishStatus, "message": receipt.Message, "id": item.ID, "draft_id": item.DraftID, "shop_id": item.ShopID, "state": item.State, "detail_id": item.DetailID, "last_error": item.LastError, "created_at": item.CreatedAt, "updated_at": item.UpdatedAt, "row_version": item.RowVersion}
+	decoded := json.Unmarshal(item.ResponseSnapshot, &receipt) == nil
+	if receipt.Shops == nil {
+		receipt.Shops = []uuid.UUID{}
+	}
+	verified := item.State == "created" && decoded && receipt.Verified
+	if item.State == "submitting" && receipt.Phase == "" && job.ID != "" {
+		receipt.Phase = "queued"
+	}
+	return map[string]any{"print_code": item.PrintCode, "shop_name": item.ShopName, "job_id": job.ID, "publish_requested": job.Publish, "phase": receipt.Phase, "image_done": receipt.Done, "image_total": receipt.Total, "reused": receipt.Reused, "error_code": receipt.Code, "shop_ids": receipt.Shops, "verified": verified, "published": receipt.Published, "publish_error": receipt.PublishError, "publish_status": receipt.PublishStatus, "message": receipt.Message, "id": item.ID, "draft_id": item.DraftID, "shop_id": item.ShopID, "state": item.State, "detail_id": item.DetailID, "last_error": item.LastError, "created_at": item.CreatedAt, "updated_at": item.UpdatedAt, "row_version": item.RowVersion}
 }
 
 func writeCollectBoxError(c *gin.Context, err error) {

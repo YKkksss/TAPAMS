@@ -21,6 +21,7 @@ try{
    if(url===origin+'test.js')return route.fulfill({contentType:'text/javascript',body:`
     import {createApp} from '/vue-lib.js'
     import Page from '/ProductDraftPage.vue'
+    import Inbox from '/InboxPage.vue'
     const shop={id:crypto.randomUUID(),name:'Demo.Shop',enabled:true,external_shop_id:'30000001',site:'TH',provider:'miaoshou',platform:'tiktok',auth_state:'active'}
     const cid='1201296',key=shop.external_shop_id
     const miaoshou={cid,editModel:'shop',deliveryOptionSetType:'default',packageLength:36,packageWidth:28,packageHeight:2,
@@ -93,13 +94,19 @@ try{
           return ok(v.targets.map(t=>({...t,collect_only:!window.legacy,publish_supported:!window.noPublish,reasons:[],digest:'a'.repeat(64)})))
         }
         if(v.op==='publishResult')return ok({publish_status:'published',published:true,message:'已确认'})
-        if(v.op==='collectOne'){window.sends.push(v);const shop_ids=v.targets?.map(t=>t.shop_id);if(v.publish){
-          if(window.refuseAt===window.sends.length)return ok({shop_ids,verified:true,state:'created',detail_id:'2',published:false,publish_status:'failed',publish_error:'上架请求被拒绝'})
-          return ok({shop_ids,verified:true,state:'created',detail_id:'1',published:false,publish_status:'accepted'})
-        }if(location.hash==='#cny'&&window.sends.length===1)throw Error('模拟超时');if(window.sends.length===window.stopAt)return ok({state:'uncertain',message:'等待核实'});return ok({shop_ids,message:'采集箱已创建并核验',verified:true,state:'created',detail_id:String(window.sends.length),published:false})}
+        if(v.op==='collectJobs'){
+         if(!v.confirm||v.groups.some(g=>!g.length||g.some(t=>!t.expected_digest)))throw Error('缺少入队预检')
+         window.sends.push(...v.groups.map(rows=>({...rows.length===1?{target:rows[0]}:{targets:rows},publish:v.publish})))
+         return ok({state:'queued',job_ids:v.groups.map(()=>crypto.randomUUID())})
+        }
         return ok([])
       }}
-    createApp(Page,{profile:{username:'test',permissions:['authorizeSubmission','confirmSources'],runtime:{}}}).mount('#app')
+    if(location.hash==='#inbox'){
+      const rows=['测试店甲','测试店乙','测试店丙'].map((name,i)=>({id:String(i),job_id:'queue-1',draft_id:draft.id,shop_id:String(i),shop_name:name,print_code:'110003',state:'submitting',phase:'uploading',image_total:29,image_done:11,publish_requested:true}))
+      window.finish=()=>rows.forEach((r,i)=>Object.assign(r,{state:'created',verified:true,detail_id:'83',image_done:29,published:i!==1,publish_status:i===1?'failed':'published',publish_error:i===1?'SKU 库存不足':''}))
+      window.pod.publications=async op=>ok(op==='collectBoxList'?structuredClone(rows):[])
+      createApp(Inbox,{runtime:{imports:[]},rows:[],canRead:true,busy:false,error:false}).mount('#app')
+    }else createApp(Page,{profile:{username:'test',permissions:['authorizeSubmission','confirmSources'],runtime:{}}}).mount('#app')
    `})
    return url.startsWith(origin)?route.continue():route.abort()
  })
@@ -160,7 +167,7 @@ try{
  await page.locator('.draft-state').getByText('已创建采集箱',{exact:true}).waitFor()
  assert.ok(await create.isDisabled())
  assert.deepEqual(await page.evaluate(()=>window.sends.map(r=>r.target.stock)),[12])
- assert.equal(await page.evaluate(()=>window.sends[0].publish),undefined)
+ assert.equal(await page.evaluate(()=>window.sends[0].publish),false)
  await page.evaluate(()=>{sessionStorage.clear();location.hash='publish'})
  await page.reload()
  await picks.first().check()
@@ -181,7 +188,7 @@ try{
  assert.equal(await page.evaluate(()=>window.sends.length),0)
  page.once('dialog',d=>d.accept())
  await live.click()
- await page.getByText(/上架已受理 1 条/).first().waitFor()
+ await page.getByText(/已提交 1 个后台任务/).first().waitFor()
  assert.equal(await toggle.isChecked(),false)
  assert.deepEqual(await page.evaluate(()=>window.sends.map(v=>v.publish)),[true])
  await page.getByRole('button',{name:'预览',exact:true}).first().click()
@@ -202,11 +209,11 @@ try{
  assert.ok(await live.isEnabled())
  page.once('dialog',d=>d.accept())
  await live.click()
- await page.getByText(/已停止，另有 1 条未发送/).first().waitFor()
- await page.getByText(/上架请求被拒绝/).first().waitFor()
- assert.deepEqual(await page.evaluate(()=>window.sends.map(v=>v.publish)),[true])
+ await page.getByText(/已提交 2 个后台任务/).first().waitFor()
+ await page.getByRole('link',{name:'查看任务进度'}).waitFor()
+ assert.deepEqual(await page.evaluate(()=>window.sends.map(v=>v.publish)),[true,true])
  assert.equal(await page.evaluate(()=>window.sends[0].targets.length),2)
- assert.equal(await page.locator('.matrix-cell input:disabled').count(),2)
+ assert.equal(await page.locator('.matrix-cell input:disabled').count(),4)
  assert.equal(await toggle.isChecked(),false)
  await page.evaluate(()=>{sessionStorage.clear();location.hash='matrix'})
  await page.reload()
@@ -224,10 +231,10 @@ try{
  assert.ok(await create.isEnabled(),await page.locator('.target-review').allTextContents())
  page.once('dialog',d=>d.accept())
  await create.click()
- await page.getByText(/等待核实/).first().waitFor()
- assert.equal(await page.locator('.matrix-cell input:checked').count(),2)
- assert.equal(await page.locator('.matrix-cell input:disabled').count(),2)
- assert.equal(await page.evaluate(()=>window.sends.length),1)
+ await page.getByText(/已提交 2 个后台任务/).first().waitFor()
+ assert.equal(await page.locator('.matrix-cell input:checked').count(),0)
+ assert.equal(await page.locator('.matrix-cell input:disabled').count(),4)
+ assert.equal(await page.evaluate(()=>window.sends.length),2)
  assert.ok(await create.isDisabled())
  await page.evaluate(()=>{sessionStorage.clear();location.hash='missing'})
  await page.reload()
@@ -261,7 +268,7 @@ try{
  let confirmation=''
  page.once('dialog',d=>{confirmation=d.message();return d.accept()})
  await create.click()
- await page.getByText(/已创建并核验 2 \/ 2/).first().waitFor()
+ await page.getByText(/已提交 2 个后台任务/).first().waitFor()
  assert.match(confirmation,/创建 2 条妙手采集箱商品/)
  assert.equal(await page.evaluate(()=>window.sends.length),2)
  assert.equal(confirmation.split('THB 88.00').length-1,3)
@@ -299,7 +306,7 @@ try{
  assert.ok(await create.isEnabled())
  page.once('dialog',d=>d.accept())
  await create.click()
- await page.getByText(/已创建并核验 2 \/ 2/).first().waitFor()
+ await page.getByText(/已提交 2 个后台任务/).first().waitFor()
  const requests=await page.evaluate(()=>window.sends)
  assert.equal(requests.length,2)
  assert.ok(requests.every(v=>v.targets.length===3&&new Set(v.targets.map(t=>t.draft_id)).size===1))
@@ -321,7 +328,7 @@ try{
  await check.click()
  page.once('dialog',d=>d.accept())
  await create.click()
- await page.getByText(/已创建并核验 1 \/ 1/).first().waitFor()
+ await page.getByText(/已提交 1 个后台任务/).first().waitFor()
  assert.deepEqual(await page.evaluate(()=>window.sends.map(v=>v.targets?.length)),[2])
  assert.equal(await page.locator('.matrix-cell input:enabled').count(),1)
  await page.locator('.matrix-cell input:enabled').check()
@@ -414,6 +421,17 @@ try{
  assert.equal(await weight.count(),0)
  await stores.first().click()
  assert.equal(await weight.inputValue(),'250')
+ await page.evaluate(()=>{location.hash='inbox'})
+ await page.reload()
+ await page.getByText('转存图片',{exact:true}).waitFor()
+ assert.equal(await page.locator('.task-card').count(),1)
+ assert.match(await page.locator('.task-progress').textContent(),/11 \/ 29/)
+ await page.getByRole('button',{name:'详情',exact:true}).click()
+ assert.equal(await page.locator('.collect-shop').count(),3)
+ await page.evaluate(()=>window.finish())
+ await page.locator('.collect-shop').filter({hasText:'测试店乙'}).getByText('SKU 库存不足',{exact:true}).waitFor()
+ assert.equal(await page.locator('.collect-shop').getByText('已上架',{exact:true}).count(),2)
+ assert.equal(await page.locator('.task-card .danger-action').count(),0)
  assert.deepEqual(errors,[])
- console.log('通过：逐店编辑、保存重开、方案隔离、缺失方案、三选二及单店补发、同稿多店合并、跨稿隔离、批量选店、单稿选店、库存覆盖、仅入箱、可选上架、受理回查、上架中断与防重')
+ console.log('通过：逐店编辑、保存重开、方案隔离、缺失方案、三选二及单店补发、同稿多店合并、跨稿隔离、批量选店、单稿选店、库存覆盖、仅入箱、可选上架、受理回查、后台批量提交与防重')
 }finally{await browser?.close();await vite.close()}

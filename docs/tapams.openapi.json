@@ -3011,6 +3011,34 @@
         }
       }
     },
+    "/publication-drafts/collect-jobs": {
+      "post": {
+        "tags": ["逐店发布"],
+        "summary": "批量提交采集箱与可选上架后台任务",
+        "description": "同一稿件版本的多个店铺组成一组，每份稿只允许一组。整批最多 1000 个目标，事务提交后返回排队回执。任务进度通过 GET /collect-box-items 按 job_id 分组读取。仅明确开启 publish 且整组回读通过才提交正式上架。",
+        "operationId": "queueCollectJobs",
+        "x-actor": "authorizeSubmission",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{
+          "type":"object","additionalProperties":false,"required":["confirm","groups"],
+          "properties":{
+            "confirm":{"type":"boolean","enum":[true]},
+            "publish":{"type":"boolean","default":false},
+            "groups":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"array","minItems":1,"maxItems":100,"items":{"$ref":"#/components/schemas/CollectDraftTarget"}}}
+          }
+        }}}},
+        "responses": {
+          "202":{"description":"任务已持久化，尚未确认创建或上架","content":{"application/json":{"schema":{
+            "type":"object","required":["state","job_ids"],"properties":{
+              "state":{"type":"string","enum":["queued"]},
+              "job_ids":{"type":"array","items":{"type":"string","format":"uuid"}}
+            }
+          }}}},
+          "400":{"description":"提交数据、店铺或分组不合法"},
+          "403":{"description":"无提交权限"},
+          "409":{"description":"存在占用或结果待核实的店铺，本批未排队"}
+        }
+      }
+    },
     "/publication-drafts/collect-one": {
       "post": {
         "operationId": "createSingleDraftCollectBox",
@@ -14794,6 +14822,16 @@
           "updated_at"
         ],
         "properties": {
+          "job_id":{"type":"string","description":"后台任务 UUID，历史同步回执为空"},
+          "print_code":{"type":"string"},
+          "shop_name":{"type":"string"},
+          "shop_ids":{"type":"array","items":{"type":"string","format":"uuid"}},
+          "publish_requested":{"type":"boolean"},
+          "phase":{"type":"string","description":"入箱阶段 queued、checking、uploading、rechecking、creating 或 verifying。终态以 state、verified 和 publish_status 为准"},
+          "image_done":{"type":"integer","minimum":0},
+          "image_total":{"type":"integer","minimum":0},
+          "reused":{"type":"integer","minimum":0},
+          "error_code":{"type":"string"},
           "id": {
             "type": "string",
             "format": "uuid"

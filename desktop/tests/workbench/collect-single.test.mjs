@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {collectTasks} from '../../renderer/collectTasks.ts'
 import {createComposition} from '../../workbench/composition.cjs'
 import {buildSKUMap,sampleVariants,configForDraft,suggest} from '../../renderer/catalog/tk.ts'
 
@@ -111,4 +112,38 @@ test('单稿创建必须再次确认，断线不重发，不透传外来字段',
  delete direct.cny_thb_rate
  await assert.rejects(send({...request,target:direct}),/断线/)
  assert.deepEqual(calls[1][2],{target:direct,confirm:true})
+})
+
+test('后台任务一次确认整批入队，拒绝重复、跨稿和隐式上架',async()=>{
+ const target={revision:1,draft_id:randomUUID(),shop_id:randomUUID(),expected_digest:'a'.repeat(64)}
+ const rows=[target,{...target,shop_id:randomUUID()},{...target,shop_id:randomUUID()}]
+ const other={...target,draft_id:randomUUID()}
+ const request={op:'collectJobs',confirm:true,groups:[rows,[other]]}
+ const calls=[]
+ const submit=createComposition({allowed:()=>true,api:async(...args)=>{calls.push(args);return {state:'queued'}}},[],()=>{})
+ for(const patch of [{confirm:false},{publish:'true'},{groups:[rows,rows]},{groups:[[target,other]]},{groups:[]}])await assert.rejects(submit({...request,...patch}))
+ await submit(request)
+ await submit({...request,publish:true})
+ assert.equal(calls.length,2)
+ assert.equal(calls[0][0],'/publication-drafts/collect-jobs')
+ assert.deepEqual(calls.map(c=>c[2].publish),[false,true])
+ assert.deepEqual(calls[0][2].groups.map(g=>g.length),[3,1])
+})
+
+test('任务中心按任务分组，区分图片进度、上架受理和逐店失败',()=>{
+ const job_id=randomUUID()
+ const items=['甲','乙','丙'].map(shop_name=>({id:randomUUID(),job_id,shop_name,print_code:'100001',state:'submitting',phase:'uploading',image_done:11,image_total:29}))
+ const tasks=collectTasks(items)
+ assert.equal(tasks.length,1)
+ assert.match(tasks[0].progressLabel,/11 \/ 29/)
+ assert.equal(tasks[0].status,'active')
+ items.forEach(r=>Object.assign(r,{state:'created',verified:true,publish_requested:true,publish_status:'accepted'}))
+ assert.equal(collectTasks(items)[0].status,'active')
+ items.forEach(r=>Object.assign(r,{published:true,publish_status:'published'}))
+ assert.equal(collectTasks(items)[0].status,'done')
+ Object.assign(items[2],{published:false,publish_status:'failed',publish_error:'类目不支持'})
+ const task=collectTasks(items)[0]
+ assert.equal(task.status,'attention')
+ assert.match(task.error,/类目不支持/)
+ assert.match(task.progressLabel,/已上架 2 \/ 3/)
 })

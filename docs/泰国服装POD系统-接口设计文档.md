@@ -309,7 +309,10 @@ sequenceDiagram
 - `publish_copies`（可选）仅在公共详情素材、尺码图达到 2,000,000 字节时提供。键为本款原素材 UUID，值为同组织的已就绪 detail JPEG 副本 UUID（小于 2,000,000 字节、72～150 DPI）。保留原图引用和图文顺序，转存时使用副本，不修改商品库。未传时沿用原图及原有大小校验。
 - `GET /publication-drafts`：listCatalog，返回组织内的 PublicationDraft 数组，含商品与模板快照、详情描述、详情素材、尺码表、颜色尺码 SKU 和创建时间。桌面端按完整 SKU 过滤、微调另存和导出；导出资料包包含详情素材和“详情尺码”工作表。 支持 id 单稿、id+revision 历史修订、limit（1～100）和 offset 分页；未指定 limit 兼容旧列表。可选 settings 为本稿类目、属性、包装覆盖，原始 base 不变。
 - `POST /publication-drafts/revisions`：confirmSources，提交稿号 id、previous、request_id、title_th、description_th、weight_g、cover 和按生产码索引的 overrides（price 为十进制字符串，stock 为整数，0 不是未填）。初稿版本 1；基线过期、主图或 SKU 不属于该稿、锁定及存在非失败采集记录时 409。相同内容和请求号重试复用，修订以独立 compose 批次追加。列表按原稿号返回最新修订；原始商品资料和生产关联不改。
-- `POST /publication-drafts/collect-one` 需要 authorizeSubmission 权限。每次请求只处理一份泰国 TK 发布稿。传 `confirm:true`，单店使用 `target`，多店使用 `targets` 数组（二选一）。数组包含 2～100 个同稿同版本、店铺各不相同的预检目标，必填 `draft_id`、`shop_id`、`revision` 和 `expected_digest`。店铺使用工作台 UUID，价格、库存及方案须与预检一致。禁止直接传入商品体或外部图片。
+- 工作台使用 `POST /publication-drafts/collect-jobs`，需 authorizeSubmission 权限。请求为 `{groups: [[CollectDraftTarget]], confirm: true, publish: false}`。按稿件分组，每稿一个版本、每店一条预检目标。最多 100 组、每组最多 100 店、总计最多 1000 个目标。整批占位与审计在同一事务中完成。HTTP 202 返回 `state=queued` 和按组排序的 `job_ids`，收到回执后可以关闭工作台。遇到冲突整批回滚。
+- API 进程从已提交的采集箱记录领取整组任务，重新核实提交人权限、预检摘要、图片和店铺设置。每组创建一条商品。只有整组回读核验通过并保存回执，且本次显式选择上架，才会提交一次上架申请。后续按店铺和详情号自动查询发布记录，最多 10 轮，仍不明确时允许手动查询。历史同步记录不进入后台队列。
+- 任务中心读取 `GET /collect-box-items`，按 `job_id` 汇总，逐店显示 `shop_name`、`print_code`、`phase`、`image_done`、`image_total`、`reused`、`error_code`、`last_error`、`message` 和上架结果。只在 `published=true` 且 `publish_status=published` 时确认上架。失败后重新预检提交时，可复用相同妙手账号、稿件修订和传输资产在 24 小时内的有效转存回执。领取后中断超过 15 分钟，创建前标记失败，可能已创建则标记待核实，不重发。
+- 兼容入口 `POST /publication-drafts/collect-one` 需要 authorizeSubmission 权限。每次请求只处理一份泰国 TK 发布稿。传 `confirm:true`，单店使用 `target`，多店使用 `targets` 数组（二选一）。数组包含 2～100 个同稿同版本、店铺各不相同的预检目标，必填 `draft_id`、`shop_id`、`revision` 和 `expected_digest`。店铺使用工作台 UUID，价格、库存及方案须与预检一致。禁止直接传入商品体或外部图片。
 - 服务端逐店核对授权、修订、类目属性、规格、价格、库存、仓库和成品，按组织、稿件和店铺防重。同稿同次勾选的店铺共用一次图片转存和一次创建。多店请求的 `shop_ids` 返回所选店铺 UUID，`id` 为首店工作台回执编号。每家店独立记录回执并共用一个妙手 `detail_id`。另一次提交剩余店铺会新建商品，不改动此前的商品。
 - 多店按生产货号对应各店仓库和库存。逐店回读核对本次详情编号、店铺集合、标题和类目，在同一条新商品上按需保存各店差异并再次核验。省略 `publish` 或传 false 时只入箱。开启上架时，工作台须确认全部目标支持 `publish_supported=true`，经用户明确确认后传 `publish:true`。全部店铺核验通过且保存回执后复查授权，以本次详情编号和全部所选店号调用一次妙手 446814595。
 - `state=created` 和 `verified=true` 表示已核实入箱。上架单独返回 `publish_status`。仅入箱以核验成功且有详情编号为准，开启上架还需要 `accepted` 或 `published` 才能继续下一条。失败、断线、未知结果或未发起上架时停止，先查回执，不自动重发。已入箱商品不会因上架失败而重复创建。
@@ -317,7 +320,7 @@ sequenceDiagram
 - `POST /publication-drafts/preflight`：confirmSources，targets 为 1～400 个 {draft_id, revision, shop_id}，店号为工作台 UUID。按序返回每个目标、reasons 数组和 `collect_only=true`。客户端确认全部目标通过并支持仅入箱后，按稿件分组调用创建接口，按店铺保留预检结果。检查组织、TH 授权、版本、印花审批、成品与重复记录。不生成任务，不改写原稿。核验通过不代表妙手已创建商品。
 - 稿内已核对方案和店铺刊登方案共用服务端规则核验。类目、仓库和品牌资料缓存有效期为 15 分钟，缺失或过期时自动读取妙手，刷新失败时返回 `RULES_UNAVAILABLE`，不接受过期的回退数据。当前店铺的规格样板按原有范围匹配，不跨店借用。
 - `findings` 按字段说明拦截原因，包括商品属性及选项（`ATTRIBUTE_INVALID`）、销售规格（`SALES_INVALID`）、发货仓库（`WAREHOUSE_INVALID`）、品牌（`BRAND_INVALID`）和尺码图（`CHART_REQUIRED`）。创建前和图片转存后再次复核。仅排除 `miaoshou_metadata.fetched_at` 和 `dictionary_times` 对摘要的影响，保留稿件版本、店铺版本、价格、库存、映射及其他业务配置的校验。刷新后实际条件不满足时停止，不自动重发创建请求。
-- `POST /publications/collect-box`：旧的直传商品体入口固定 403 `PREVIEW_ONLY`，不调用第三方。创建采集箱商品使用 `/publication-drafts/collect-one`，以保证逐店预检、资产转存、回读核验和幂等保护。预览中的 `asset:` 标记不是可发送的 URL。
+- `POST /publications/collect-box`：旧的直传商品体入口固定 403 `PREVIEW_ONLY`，不调用第三方。工作台创建采集箱商品使用 `/publication-drafts/collect-jobs`，以保证逐店预检、资产转存、回读核验和幂等保护。预览中的 `asset:` 标记不是可发送的 URL。
 - `PUT /styles/{id}`：带 expected_version_id 时校验当前商品版本，沿用最新登记的 product_materials；素材仍从专用接口更新。
 - P09 的 `POST /generations` 还支持算舟 gpt-image-2、gpt-image-2.5-sunburst（1024×1024、1024×1536、1536×1024）。从组织 image_generation 读取 api_key，缺少密钥时拒绝受理。真实请求走 API 进程后台队列，已提交但结果未知的步骤标为 uncertain，不自动重试；只重试 failed。模拟仍由 Worker 消费。
 - 生图兼容内联图片及 HTTPS 下载地址。仅按响应给出的同源 /v1/ 查询地址（202 Location 或 status_url）或图片地址发 GET，下载不携带密钥。可恢复的暂时错误按 5、10、20、40、60、60 秒间隔排队，最多自动回查 6 次；双面必须有完整的两面回执才可整组回查。没有地址时不能凭请求号推测接口。

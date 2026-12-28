@@ -219,15 +219,16 @@ type DeliverySelection struct {
 }
 
 type DraftTarget struct {
-	Delivery *DeliverySelection `json:"delivery,omitempty"`
-	Draft    uuid.UUID          `json:"draft_id"`
-	Shop     uuid.UUID          `json:"shop_id"`
-	Revision int                `json:"revision"`
-	Price    string             `json:"price,omitempty"`
-	PriceTHB string             `json:"price_thb,omitempty"`
-	Stock    *int               `json:"stock,omitempty"`
-	Rate     string             `json:"cny_thb_rate,omitempty"`
-	Expected string             `json:"expected_digest,omitempty"`
+	Reservation uuid.UUID          `json:"-"` // 仅后台领取时设置，排除自己已锁定的入箱记录。
+	Delivery    *DeliverySelection `json:"delivery,omitempty"`
+	Draft       uuid.UUID          `json:"draft_id"`
+	Shop        uuid.UUID          `json:"shop_id"`
+	Revision    int                `json:"revision"`
+	Price       string             `json:"price,omitempty"`
+	PriceTHB    string             `json:"price_thb,omitempty"`
+	Stock       *int               `json:"stock,omitempty"`
+	Rate        string             `json:"cny_thb_rate,omitempty"`
+	Expected    string             `json:"expected_digest,omitempty"`
 }
 type DraftAssessment struct {
 	Plan   *ShopProduct    `json:"-"`
@@ -284,7 +285,7 @@ func (q *Queries) preflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
 			 a.mime_type NOT IN ('image/png','image/jpeg','image/webp','image/avif') OR
 				 coalesce(a.width_px,0)<=0 OR coalesce(a.height_px,0)<=0 OR coalesce(a.dpi_x,0) NOT BETWEEN 72 AND 150 OR coalesce(a.dpi_y,0) NOT BETWEEN 72 AND 150 OR
                  (i.kind<>'detail' AND (a.width_px<>1000 OR a.height_px<>1000)))),
- EXISTS(SELECT 1 FROM app.collect_box_items b WHERE b.org_id=$1 AND b.draft_id=p.id AND b.shop_id=$3 AND b.state<>'failed'),
+ EXISTS(SELECT 1 FROM app.collect_box_items b WHERE b.org_id=$1 AND b.draft_id=p.id AND b.shop_id=$3 AND b.state<>'failed' AND b.id<>$5),
 	 coalesce(rev.selection->>'title_th',p.title_th),
 	 coalesce(rev.selection->>'description_th',base.selection->>'description_th',''),
      coalesce(rev.selection->'settings'->'attributes',s.input->'style'->'attributes','{}'::jsonb),
@@ -309,7 +310,7 @@ func (q *Queries) preflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
  JOIN app.reviews r ON r.org_id=p.org_id AND r.id=pc.review_id AND r.design_version_id=pc.design_version_id
  JOIN app.design_versions dv ON dv.org_id=p.org_id AND dv.id=pc.design_version_id
  JOIN app.designs d ON d.org_id=p.org_id AND d.id=dv.design_id
-  WHERE p.org_id=$1 AND p.id=$2 AND ($4::boolean OR base.selection->'shop_product' IS NULL OR base.selection#>>'{shop_product,shop}'=(SELECT external_shop_id FROM app.shops WHERE org_id=$1 AND id=$3))`, org, t.Draft, t.Shop, plan != nil).Scan(&current, &approved, &assets, &duplicate, &title, &description, &config, &skuCount, &mainCount, &detailCount, &skuPictures)
+  WHERE p.org_id=$1 AND p.id=$2 AND ($4::boolean OR base.selection->'shop_product' IS NULL OR base.selection#>>'{shop_product,shop}'=(SELECT external_shop_id FROM app.shops WHERE org_id=$1 AND id=$3))`, org, t.Draft, t.Shop, plan != nil, t.Reservation).Scan(&current, &approved, &assets, &duplicate, &title, &description, &config, &skuCount, &mainCount, &detailCount, &skuPictures)
 	if err == pgx.ErrNoRows {
 		out.Reasons = append(out.Reasons, "DRAFT_MISSING")
 		out.Findings = append(out.Findings, DraftFinding{"DRAFT_MISSING", "draft", "发布稿不存在或不可访问"})

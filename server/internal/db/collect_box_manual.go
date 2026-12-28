@@ -11,17 +11,18 @@ import (
 )
 
 type CollectBoxItem struct {
-	ID               uuid.UUID
-	DraftID          uuid.UUID
-	ShopID           uuid.UUID
-	State            string
-	DetailID         string
-	RequestSnapshot  json.RawMessage
-	ResponseSnapshot json.RawMessage
-	LastError        string
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	RowVersion       int64
+	ShopName, PrintCode string
+	ID                  uuid.UUID
+	DraftID             uuid.UUID
+	ShopID              uuid.UUID
+	State               string
+	DetailID            string
+	RequestSnapshot     json.RawMessage
+	ResponseSnapshot    json.RawMessage
+	LastError           string
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	RowVersion          int64
 }
 
 // BeginCollectBoxItem 以请求键幂等地创建或恢复一条采集箱创建记录。
@@ -40,8 +41,8 @@ func (q *Queries) BeginCollectBoxItem(ctx context.Context, org, member, draft, s
 			return item, true, nil
 		}
 		updated, updateErr := q.db.Exec(ctx, `
-			UPDATE app.collect_box_items SET state='submitting',request_hash=$3,request_snapshot=$4,response_snapshot=NULL,last_error=NULL,updated_at=clock_timestamp(),row_version=row_version+1
-			WHERE org_id=$1 AND id=$2 AND state='failed' AND row_version=$5`, org, item.ID, requestHash, snapshot, item.RowVersion)
+			UPDATE app.collect_box_items SET state='submitting',request_hash=$3,request_snapshot=$4,response_snapshot=jsonb_build_object('reuse',response_snapshot->'reuse'),last_error=NULL,updated_at=clock_timestamp(),row_version=row_version+1
+			WHERE org_id=$1 AND id=$2 AND state='failed' AND detail_id IS NULL AND row_version=$5`, org, item.ID, requestHash, snapshot, item.RowVersion)
 		if updateErr != nil || updated.RowsAffected() != 1 {
 			return CollectBoxItem{}, false, errors.Join(updateErr, pgx.ErrNoRows)
 		}
@@ -92,16 +93,21 @@ func (q *Queries) FailCollectBoxItem(ctx context.Context, org, id uuid.UUID, sta
 	if state != "failed" && state != "uncertain" {
 		state = "failed"
 	}
-	_, err := q.db.Exec(ctx, `
+	tag, err := q.db.Exec(ctx, `
 		UPDATE app.collect_box_items SET state=$3,response_snapshot=$4,last_error=$5,updated_at=clock_timestamp(),row_version=row_version+1
-		WHERE org_id=$1 AND id=$2`, org, id, state, response, message)
+		WHERE org_id=$1 AND id=$2 AND state='submitting'`, org, id, state, response, message)
+	if err == nil && tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
 	return err
 }
 
 func (q *Queries) ListCollectBoxItems(ctx context.Context, org uuid.UUID, draftID *uuid.UUID) ([]CollectBoxItem, error) {
 	rows, err := q.db.Query(ctx, `
-		SELECT id,draft_id,shop_id,state,COALESCE(detail_id,''),request_snapshot,COALESCE(response_snapshot,'null'::jsonb),COALESCE(last_error,''),created_at,updated_at,row_version
-		FROM app.collect_box_items
+		SELECT id,draft_id,shop_id,state,COALESCE(detail_id,''),request_snapshot,COALESCE(response_snapshot,'null'::jsonb),COALESCE(last_error,''),created_at,updated_at,row_version,
+        coalesce((SELECT name FROM app.shops WHERE org_id=$1 AND id=b.shop_id),''),
+        coalesce((SELECT pc.code::text FROM app.products p JOIN app.print_codes pc ON pc.id=p.print_code_id AND pc.org_id=p.org_id WHERE p.org_id=$1 AND p.id=b.draft_id),'')
+		FROM app.collect_box_items b
 		WHERE org_id=$1 AND ($2::uuid IS NULL OR draft_id=$2)
 		ORDER BY updated_at DESC,id`, org, draftID)
 	if err != nil {
@@ -111,7 +117,7 @@ func (q *Queries) ListCollectBoxItems(ctx context.Context, org uuid.UUID, draftI
 	result := make([]CollectBoxItem, 0)
 	for rows.Next() {
 		var item CollectBoxItem
-		if err := rows.Scan(&item.ID, &item.DraftID, &item.ShopID, &item.State, &item.DetailID, &item.RequestSnapshot, &item.ResponseSnapshot, &item.LastError, &item.CreatedAt, &item.UpdatedAt, &item.RowVersion); err != nil {
+		if err := rows.Scan(&item.ID, &item.DraftID, &item.ShopID, &item.State, &item.DetailID, &item.RequestSnapshot, &item.ResponseSnapshot, &item.LastError, &item.CreatedAt, &item.UpdatedAt, &item.RowVersion, &item.ShopName, &item.PrintCode); err != nil {
 			return nil, err
 		}
 		result = append(result, item)

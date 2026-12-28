@@ -14,8 +14,10 @@ export function draftEvents(receipts:Receipt[],publications:Publication[],shops:
   let label=labels[state]
   let queryID:string|undefined
   if(r.state==='created'&&r.verified&&r.publish_status){
-   const pending=r.publish_status==='submitting'||r.publish_status==='unknown'
-   if(pending||r.publish_status==='accepted'){
+   const pending=r.publish_status==='unknown'
+   if(r.publish_status==='submitting'){
+    queryID=r.id;state='submitting';label='已入箱 · 正在提交上架'
+   }else if(pending||r.publish_status==='accepted'){
     queryID=r.id
     state=pending?'uncertain':'accepted'
     label=pending?'已入箱 · 上架待核实':'已入箱 · 上架已受理'
@@ -26,7 +28,7 @@ export function draftEvents(receipts:Receipt[],publications:Publication[],shops:
   }
   if(r.state==='created'&&r.published){
    state='published';label=labels.published
-  }else if(r.state==='created'&&r.publish_status!=='skipped'&&(r.publish_error||r.publish_status==='failed')){
+  }else if(r.state==='created'&&r.publish_status!=='skipped'&&r.publish_status!=='unknown'&&(r.publish_error||r.publish_status==='failed')){
    state='publish_failed';label=labels.publish_failed
   }
   return {id:'box:'+r.id,shop:shops.find(s=>s.id===r.shop_id)?.name||r.shop_id,kind:'妙手采集箱',

@@ -2,7 +2,7 @@ package miaoshou
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"maps"
 	"strconv"
 	"strings"
@@ -77,7 +77,7 @@ func (c Client) CompleteCollectShops(ctx context.Context, detailID int64, ids []
 		item.BrandID = normalizedBrand(item.CollectBoxDetailShopList[0].BrandID)
 		data, err := c.readCollectReceipt(ctx, expected)
 		if err != nil {
-			return err
+			return fmt.Errorf("店铺 %d 回读失败 · %w", item.ShopID, err)
 		}
 		if _, err := verifyCollectItem(expected, data.Info); err == nil {
 			continue
@@ -85,7 +85,7 @@ func (c Client) CompleteCollectShops(ctx context.Context, detailID int64, ids []
 		// 初建时各店可能仍是共用的首店标题。拒绝覆盖创建后由他人改写的陌生标题。
 		knownTitle := data.Info.Title == item.Title || data.Info.Title == items[0].Title
 		if strings.TrimSpace(data.ETag) == "" || !knownTitle || data.Info.CID != item.CID {
-			return errors.New("无法确认本次创建的店铺资料")
+			return fmt.Errorf("店铺 %d 无法确认本次创建的店铺资料", item.ShopID)
 		}
 		item.Site, item.DetailID, item.Version = "TH", detailID, data.Info.Version
 		item.CollectBoxDetailShopList = nil
@@ -103,10 +103,10 @@ func (c Client) CompleteCollectShops(ctx context.Context, detailID int64, ids []
 			} `json:"data"`
 		}
 		if err := c.doSignedJSON(ctx, "/open/v1/product/collect_box/tiktok/collect_box/save_shop_collect_item_info", body, &reply); err != nil {
-			return err
+			return fmt.Errorf("店铺 %d 保存失败 · %w", item.ShopID, err)
 		}
 		if !writeAccepted(reply.Result, reply.Code) || reply.Data.ETag == "" {
-			return errors.New("店铺资料保存结果待核实")
+			return fmt.Errorf("店铺 %d 资料保存结果待核实", item.ShopID)
 		}
 	}
 	return nil

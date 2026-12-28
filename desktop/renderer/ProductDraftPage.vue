@@ -82,9 +82,10 @@ function productLabel(d:Draft){
 function deliverySummary(d:Draft){
  const rows=collectBoxItems.value.filter(r=>r.draft_id===d.id)
  const verified=new Set(rows.filter(r=>r.state==='created'&&r.verified).map(r=>r.shop_id))
- const pending=new Set(rows.filter(r=>r.state!=='failed'&&!verified.has(r.shop_id)).map(r=>r.shop_id))
+ const running=new Set(rows.filter(r=>r.state==='submitting').map(r=>r.shop_id))
+ const pending=new Set(rows.filter(r=>r.state!=='failed'&&!running.has(r.shop_id)&&!verified.has(r.shop_id)).map(r=>r.shop_id))
  const failed=new Set(rows.filter(r=>r.state==='failed'&&!verified.has(r.shop_id)&&!pending.has(r.shop_id)).map(r=>r.shop_id))
- return [verified.size?'已入箱 '+verified.size+' 家':'',pending.size?'待核实 '+pending.size+' 家':'',failed.size?'失败 '+failed.size+' 家':''].filter(Boolean).join(' · ')
+ return [running.size?'后台处理中 '+running.size+' 家':'',verified.size?'已入箱 '+verified.size+' 家':'',pending.size?'待核实 '+pending.size+' 家':'',failed.size?'失败 '+failed.size+' 家':''].filter(Boolean).join(' · ')
 }
 function draftShop(d:Draft){
  return d.shop_product?shops.value.find(shop=>d.shop_product?.shop===shop.external_shop_id)?.name||d.shop_product.name:'未绑定'
@@ -193,13 +194,14 @@ function templateSummary(template:Template):string {
 }
 async function api<T>(op:string,params:object={}){
  const r=await window.pod.source<T>('composition',JSON.parse(JSON.stringify({op,...params})))
+ if(!r.ok&&op==='collectJobs')throw Error(r.detail||'未收到排队回执，请到任务中心核实，勿重复提交。')
  if(!r.ok&&op==='preflight')throw Error('店铺核验未完成，请稍后重新核对。未触发创建。')
  if(!r.ok)throw Error('组合处理失败，请核对服务器连接、原图及权限。')
  return r.value
 }
 async function run(fn:()=>Promise<void>){
  if(busy.value)return
- busy.value=true;error.value=notice.value=''
+ busy.value=true;queuedNotice.value=false;error.value=notice.value=''
  try{await fn()}catch(e){error.value=e instanceof Error?e.message:'操作失败'}finally{busy.value=false}
 }
 let chooseToken=0
@@ -450,14 +452,12 @@ const readyToCollect=computed(()=>!publishUnsupported.value&&targets.value.lengt
   const r=assessments.value[t.key]
   return t.shop&&validShop(t.shop)&&!t.issues.length&&r?.collect_only===true&&r.digest&&!r.reasons.length
  }))
-type RecordedBox=CollectBoxItem&{verified?:boolean}
-function collectRows(value:unknown):RecordedBox[]{
+function collectRows(value:unknown):CollectBoxItem[]{
  const rows=Array.isArray(value)?value:record(value).items
  return Array.isArray(rows)?rows:[]
 }
 let closed=false
 onUnmounted(()=>{closed=true})
-type CollectTarget=ReturnType<typeof targetPayload>
 const collectGroups=computed(()=>{
  const groups=new Map<string,Cell[]>()
  for(const t of targets.value){
@@ -467,41 +467,26 @@ const collectGroups=computed(()=>{
  }
  return [...groups.values()]
 })
-// 超时后只读各店新增的回执。所有店必须对应同一条妙手详情，不能拿首店结果代替整组。
-async function collectWithReceipt(rows:CollectTarget[],publish:boolean){
- const known=new Map(collectBoxItems.value.map(r=>[r.id,r]))
- const deadline=Date.now()+205000+5000*(rows.length-1)
- const ids=new Set(rows.map(t=>t.shop_id))
- const first=rows[0]
- try{
-  const scope=rows.length===1?{target:first}:{targets:rows}
-  const result=await api<RecordedBox&{shop_ids?:string[]}>('collectOne',{...scope,confirm:true,...(publish?{publish:true}:{})})
-  if(result.verified&&rows.length>1){
-   const received=result.shop_ids||[]
-   if(received.length!==ids.size||new Set(received).size!==ids.size||received.some(id=>!ids.has(id)))throw Error('回执店铺不匹配')
-  }
-  return result
- }catch(error){
-  while(!closed&&Date.now()<deadline){
-   const reply=await window.pod.publications('collectBoxList',{draft_id:first.draft_id})
-   if(!reply.ok)throw error
-   const matches=collectRows(reply.value).filter(row=>{
-    if(row.draft_id!==first.draft_id||!ids.has(row.shop_id))return false
-    const prior=known.get(row.id)
-    return !prior||(prior.state==='failed'&&prior.row_version!==undefined&&row.row_version!==undefined&&row.row_version>prior.row_version)
-   })
-   if(matches.length!==ids.size||new Set(matches.map(r=>r.shop_id)).size!==ids.size)throw error
-   if(matches.every(r=>r.state!=='submitting'&&r.publish_status!=='submitting')){
-    const row=matches[0]
-    if(matches.some(r=>r.detail_id!==row.detail_id||r.state!==row.state||r.verified!==row.verified||r.published!==row.published||r.publish_status!==row.publish_status))throw error
-    return {...row,message:row.message||row.publish_error||row.last_error}
-   }
-   notice.value='正在核对原采集箱任务的图片和创建回执，请勿重复提交'
-   await new Promise(resolve=>setTimeout(resolve,3000))
-  }
-  throw error
- }
+const queuedNotice=ref(false)
+let refreshingBoxes:Promise<void>|undefined
+async function refreshBoxes(){
+ if(closed)return
+ if(refreshingBoxes)await refreshingBoxes
+ if(closed)return
+ refreshingBoxes=readBoxes()
+ try{await refreshingBoxes}finally{refreshingBoxes=undefined}
 }
+async function readBoxes(){
+ try{
+  const reply=await window.pod.publications('collectBoxList',{})
+  if(reply.ok&&!closed)collectBoxItems.value=collectRows(reply.value)
+  else if(!closed)historyMissing.value=true
+ }catch{historyMissing.value=true}
+}
+const boxTimer=window.setInterval(()=>{
+ if(!busy.value&&!historyMissing.value&&collectBoxItems.value.some(r=>r.state==='submitting'||['accepted','submitting'].includes(r.publish_status||'')))void refreshBoxes()
+},3500)
+onUnmounted(()=>window.clearInterval(boxTimer))
 async function collectSelected(){
  if(!readyToCollect.value)return
  const batch=collectGroups.value.map(group=>({
@@ -513,43 +498,26 @@ async function collectSelected(){
   (publish?'入箱核验通过后，将立即向以下 TikTok 店铺提交正式上架申请。':'仅入箱，不上架。')
  if(!window.confirm(question+'\n'+batch.map(t=>t.label).join('\n')))return
  submitting.value=true
+ queuedNotice.value=false
  assessments.value={}
- let done=0,sent=0,accepted=0
+ notice.value='正在提交后台任务…'
  try{
-  for(const {rows,label} of batch){
-   notice.value='正在创建并回读 '+(done+1)+' / '+batch.length+' · '+label
-   if(closed)return
-   sent++
-   const r=await collectWithReceipt(rows,publish)
-   if(r.state!=='created'||!r.verified||!r.detail_id||(!publish&&(r.published!==false||r.publish_status))){
-    error.value=label+' · '+(r.message||'回执不完整')+(r.detail_id?' · 详情编号 '+r.detail_id:'')
-    break
-   }
-   done++
+  const receipt=await api<{state:string;job_ids:string[]}>('collectJobs',{groups:batch.map(b=>b.rows),confirm:true,publish})
+  if(receipt?.state!=='queued'||receipt.job_ids?.length!==batch.length)throw Error('未取得完整的排队回执，请到任务中心核实。')
+  for(const {rows} of batch){
    const submitted=new Set(rows.map(t=>t.shop_id))
    const id=rows[0].draft_id
    draftShopSelections.value[id]=(draftShopSelections.value[id]||[]).filter(shop=>!submitted.has(shop))
-   if(publish){
-    if(r.publish_status!=='accepted'&&!(r.publish_status==='published'&&r.published===true)){
-     error.value=label+' · 已入箱 · '+(r.publish_error||r.message||'上架结果待核实')+' · 详情编号 '+r.detail_id
-     break
-    }
-    accepted+=rows.length
-   }
   }
- }catch{
-  error.value=batch[Math.max(0,sent-1)].label+' · 未取得完整回执，请核对采集箱和投店记录，勿重复提交。'
+  publishAfterCreate.value=false
+  notice.value='已提交 '+batch.length+' 个后台任务，涉及 '+batch.flatMap(b=>b.rows).length+' 个店铺目标。可离开本页或关闭工作台。'
+  queuedNotice.value=true
+ }catch(e){
+  notice.value=''
+  error.value=e instanceof Error?e.message:'未收到排队回执，请到任务中心核实。'
  }finally{
   submitting.value=false
-  publishAfterCreate.value=false
-  notice.value='采集箱已创建并核验 '+done+' / '+batch.length+
-   (publish?'，上架已受理 '+accepted+' 条。请在「预览 → 投店记录」查询上架结果':done===batch.length?'，未上架':'')+
-   (sent<batch.length?'，已停止，另有 '+(batch.length-sent)+' 条未发送':'')
-  const reply=await window.pod.publications('collectBoxList',{}).catch(()=>undefined)
-  if(reply?.ok){
-   collectBoxItems.value=collectRows(reply.value)
-   draftShopSelections.value=Object.fromEntries(publishDrafts.value.map(d=>[d.id,(draftShopSelections.value[d.id]||[]).filter(id=>shops.value.some(s=>s.id===id&&compatible(d,s)))]))
-  }else{historyMissing.value=true;error.value+=' 创建记录刷新失败，请先核实结果。'}
+  await refreshBoxes()
  }
 }
 async function checkTargets(only?:string){
@@ -860,7 +828,8 @@ function lockReason(d:Draft){
  if(!receipt)return '已有发布记录'
  if(receipt.published)return '已发布'
  if(receipt.publish_status==='accepted')return '上架已受理，等待妙手发布结果'
- if(receipt.publish_status==='unknown'||receipt.publish_status==='submitting')return '上架结果待核实'
+ if(receipt.publish_status==='submitting')return '正在提交上架'
+ if(receipt.publish_status==='unknown')return '上架结果待核实'
  if(receipt.publish_error)return receipt.publish_error
  if(receipt.state==='created'&&receipt.verified)return '已入箱'
  return receipt.state==='submitting'?'正在提交':'结果待核实'
@@ -931,7 +900,7 @@ async function revise(d:Draft){
   <a href="#/inbox">任务中心<span v-if="active.length"> · {{active.filter(j=>j.state==='saved').length}} / {{active.length}}</span></a>
   <button v-if="history" title="刷新发布稿" aria-label="刷新发布稿" :disabled="busy" @click="run(load)"><RefreshCw :size="16"/></button>
  </header>
- <p v-if="notice" role="status">{{notice}}</p><p v-if="error" role="alert">{{error}}</p>
+ <p v-if="notice" role="status">{{notice}} <a v-if="queuedNotice" href="#/inbox">查看任务进度</a></p><p v-if="error" role="alert">{{error}}</p>
  <PendingTitle v-for="job in active.filter(j=>j.state==='needsTitle')" :key="job.key" :job="job" :busy="busy"/>
  <template v-if="!history">
  <div class="layout"><div class="selection-panel">
@@ -1120,10 +1089,10 @@ async function revise(d:Draft){
      <label class="publish-toggle" :class="{enabled:publishAfterCreate}">
       <input v-model="publishAfterCreate" type="checkbox" :disabled="busy||!profile.permissions.includes('authorizeSubmission')">开启上架
      </label>
-     <button :class="{'publish-live':publishAfterCreate}" :disabled="busy||!readyToCollect" @click="run(collectSelected)">{{submitting?(publishAfterCreate?'正在创建并提交上架…':'正在创建采集箱商品…'):submitLabel}}</button>
+     <button :class="{'publish-live':publishAfterCreate}" :disabled="busy||!readyToCollect" @click="run(collectSelected)">{{submitting?'正在提交任务…':submitLabel}}</button>
     </div>
    </div>
-   <p class="muted" role="status">{{checking||(submitting?'正在逐条处理，请留在本页，勿重复提交。':publishUnsupported?'服务端未确认支持上架，请更新服务或关闭上架。':readyToCollect?(publishAfterCreate?'核验通过。入箱后将立即向所选店铺提交正式上架申请。':'核验通过，可创建采集箱商品。仅入箱，不上架。'):targets.some(t=>assessments[t.key]?.digest&&!assessments[t.key].collect_only)?'服务端未确认仅入箱能力，已禁用创建。':issueGroups.length?'请处理上方问题后重新核对。':'请先核对所有选中目标。')}}</p>
+   <p class="muted" role="status">{{checking||(submitting?'正在保存任务，收到排队回执后即可离开。':publishUnsupported?'服务端未确认支持上架，请更新服务或关闭上架。':readyToCollect?(publishAfterCreate?'核验通过。入箱后将立即向所选店铺提交正式上架申请。':'核验通过，可创建采集箱商品。仅入箱，不上架。'):targets.some(t=>assessments[t.key]?.digest&&!assessments[t.key].collect_only)?'服务端未确认仅入箱能力，已禁用创建。':issueGroups.length?'请处理上方问题后重新核对。':'请先核对所有选中目标。')}}</p>
  </div>
  </template>
 </section>

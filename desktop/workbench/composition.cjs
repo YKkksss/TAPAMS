@@ -479,14 +479,13 @@ function createComposition(options,jobs,publish){
   if(!uuid.test(input.id)||!uuid.test(input.draft_id))throw Error('invalid')
   return api('/collect-box-items/publish-result','POST',{id:input.id,draft_id:input.draft_id})
  }
- if(input.op==='collectOne'){
+ if(input.op==='collectOne'||input.op==='collectJobs'){
   if(!allowed('authorizeSubmission')||!allowed('confirmSources'))throw Error('denied')
   if(input.confirm!==true||input.publish!==undefined&&typeof input.publish!=='boolean')throw Error('invalid')
-  const multi=input.targets!==undefined
-  const rows=multi?input.targets:[input.target]
-  if(!Array.isArray(rows)||multi&&(input.target!==undefined||rows.length<2||rows.length>100))throw Error('invalid')
-  const shops=new Set()
-  const targets=rows.map(t=>{
+  function validateGroup(rows){
+   if(!Array.isArray(rows)||!rows.length||rows.length>100)throw Error('invalid')
+   const shops=new Set()
+   return rows.map(t=>{
    if(!uuid.test(t?.draft_id)||!uuid.test(t?.shop_id)||!Number.isInteger(t.revision)||t.revision<1||
       t.draft_id!==rows[0].draft_id||t.revision!==rows[0].revision||shops.has(t.shop_id)||
       !/^[0-9a-f]{64}$/.test(t.expected_digest)||t.stock!==undefined&&(!Number.isSafeInteger(t.stock)||t.stock<0||t.stock>99999999))throw Error('invalid')
@@ -494,7 +493,17 @@ function createComposition(options,jobs,publish){
    const {draft_id,shop_id,revision,price,price_thb,stock,expected_digest,cny_thb_rate,delivery}=t
    return {draft_id,shop_id,revision,price,stock,expected_digest,...(delivery?{delivery}:{}),
     ...(price_thb===undefined?{}:{price_thb}),...(cny_thb_rate===undefined?{}:{cny_thb_rate})}
-  })
+   })
+  }
+  if(input.op==='collectJobs'){
+   if(!Array.isArray(input.groups)||!input.groups.length||input.groups.length>100||input.target!==undefined||input.targets!==undefined)throw Error('invalid')
+   const groups=input.groups.map(validateGroup)
+   if(groups.flat().length>1000||new Set(groups.map(rows=>rows[0].draft_id)).size!==groups.length)throw Error('invalid')
+   return api('/publication-drafts/collect-jobs','POST',{groups,confirm:true,publish:input.publish===true})
+  }
+  const multi=input.targets!==undefined
+  const targets=validateGroup(multi?input.targets:[input.target])
+  if(multi&&(input.target!==undefined||targets.length<2))throw Error('invalid')
   try{
    return await api('/publication-drafts/collect-one','POST',{...(multi?{targets}:{target:targets[0]}),confirm:true,...(input.publish===true?{publish:true}:{})})
   }catch(error){

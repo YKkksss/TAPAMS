@@ -112,9 +112,9 @@ func groupRequest(entries []collectEntry) (m.CollectBoxCreateRequest, []m.Collec
 }
 
 // 多店只创建一次。全部店铺设置完成后再逐店终检，不接受部分通过就上架。
-func createCollectGroup(ctx context.Context, cache tkCache, org string, client m.Client, entries []collectEntry) (int64, bool, error) {
+func createCollectGroup(ctx context.Context, cache tkCache, org string, client m.Client, entries []collectEntry, created ...func(int64) error) (int64, bool, error) {
 	if len(entries) == 1 {
-		return createAndVerifyBox(ctx, cache, org, client, entries[0].plan)
+		return createAndVerifyBox(ctx, cache, org, client, entries[0].plan, created...)
 	}
 	req, items, err := groupRequest(entries)
 	if err != nil {
@@ -124,13 +124,18 @@ func createCollectGroup(ctx context.Context, cache tkCache, org string, client m
 	if err != nil || id <= 0 {
 		return id, false, err
 	}
+	if len(created) > 0 {
+		if err := created[0](id); err != nil {
+			return id, false, err
+		}
+	}
 	if err := client.CompleteCollectShops(ctx, id, req.ShopIDs, items); err != nil {
 		return id, false, err
 	}
 	for i, item := range items {
 		got, err := client.VerifyCollectReceipt(ctx, m.CollectReceipt{DetailID: id, ShopIDs: req.ShopIDs, ShopID: item.ShopID, Title: item.Title, CID: item.CID, SKUCount: len(item.SKUMap), Expected: &item})
 		if !checkSaleReceipt(ctx, cache, org, client, entries[i].plan.profile, item, got, err) {
-			return id, false, errors.New("店铺 " + strconv.FormatInt(item.ShopID, 10) + " 回读未通过")
+			return id, false, errors.New("店铺 " + strconv.FormatInt(item.ShopID, 10) + " 回读未通过 · " + collectDiagnostic(err))
 		}
 	}
 	return id, true, nil

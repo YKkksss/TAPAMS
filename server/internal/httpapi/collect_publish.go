@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"log/slog"
 	"maps"
 	"net/http"
 	"strconv"
@@ -57,7 +60,7 @@ func sendCollectPublish(ctx context.Context, client m.Client, shopIDs []int64, d
 		return failedPublish("failed", "上架请求被拒绝，请检查妙手发布记录。"+err.Error())
 	}
 	if err != nil {
-		return publishOutcome{Status: "unknown", Message: "已入箱，上架结果待核实，请查询投店记录，勿重复提交"}
+		return failedPublish("unknown", "上架结果待核实，勿重复提交 · "+collectDiagnostic(err))
 	}
 	return publishOutcome{Status: "accepted", Message: "已入箱，妙手已受理上架，请在投店记录中查询结果"}
 }
@@ -100,6 +103,7 @@ func finishCollectRequest(reply gin.H, publish bool, entries []collectEntry, det
 		receipts[i], _ = json.Marshal(receipt)
 	}
 	delete(reply, "picture_ids")
+	delete(reply, "reuse")
 	if err := save(receipts); err != nil {
 		reply["verified"] = false
 		reply["message"] = "入箱回执未能确认保存，未提交上架，请人工核实，禁止重复创建"
@@ -118,11 +122,14 @@ func finishCollectRequest(reply gin.H, publish bool, entries []collectEntry, det
 	result.apply(reply)
 }
 
-func resolvePublishStatus(state string) publishOutcome {
+func resolvePublishStatus(state string, reason ...string) publishOutcome {
 	switch state {
 	case "success":
 		return publishOutcome{Status: "published", Published: true, Message: "妙手已确认发布成功"}
 	case "fail":
+		if len(reason) > 0 && reason[0] != "" {
+			return failedPublish("failed", "上架失败 · "+reason[0])
+		}
 		return failedPublish("failed", "上架失败，请查看妙手发布记录中的失败原因")
 	case "cancel":
 		return failedPublish("failed", "妙手上架任务已取消")
@@ -178,11 +185,11 @@ func collectPublishResultHandler(service *identity.Service) gin.HandlerFunc {
 					return err
 				}
 				id, _ := strconv.ParseInt(stored.Shop, 10, 64)
-				status, err := client.CollectPublishStatus(ctx, id, item.DetailID)
+				status, reason, err := client.CollectPublishResult(ctx, id, item.DetailID)
 				if err != nil {
 					return err
 				}
-				result = resolvePublishStatus(status)
+				result = resolvePublishStatus(status, reason)
 				if result.Status == "" || result.Status == stored.Status {
 					return nil
 				}
@@ -196,4 +203,76 @@ func collectPublishResultHandler(service *identity.Service) gin.HandlerFunc {
 		}
 		c.JSON(http.StatusOK, result)
 	}
+}
+
+func watchCollectPublish(ctx context.Context, pool *pgxpool.Pool) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			orgs, err := db.New(pool).RuntimeOrganizations(ctx)
+			if err != nil {
+				continue
+			}
+			for _, o := range orgs {
+				j := &collectJobRun{pool: pool, work: db.CollectWork{Org: uuid.UUID(o.Bytes)}}
+				if err := j.pollPublish(ctx); err != nil && !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
+					slog.Warn("上架结果查询未完成", "org", j.work.Org)
+				}
+			}
+		}
+	}
+}
+
+func (j *collectJobRun) pollPublish(parent context.Context) error {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	var p db.PublishCheck
+	err := j.transaction(ctx, false, func(sc *identity.Scope) error {
+		var e error
+		p, e = sc.Queries().ClaimPublishCheck(ctx, j.work.Org)
+		return e
+	})
+	if err != nil {
+		return err
+	}
+	j.work.Member = p.Member
+	var client m.Client
+	err = j.transaction(ctx, true, func(sc *identity.Scope) error {
+		if _, e := publishShop(ctx, sc, p.Shop, p.External); e != nil {
+			return e
+		}
+		var e error
+		client, e = miaoshouClient(ctx, sc)
+		return e
+	})
+	var status, reason string
+	if err == nil {
+		external, _ := strconv.ParseInt(p.External, 10, 64)
+		status, reason, err = client.CollectPublishResult(ctx, external, p.Detail)
+	}
+	result := resolvePublishStatus(status, reason)
+	finished := p.Attempts >= 10 && result.Status != "published" && result.Status != "failed"
+	if finished {
+		msg := "多次查询仍未确认上架结果，请手动查询或到妙手核实"
+		if err != nil {
+			msg += " · " + collectDiagnostic(err)
+		}
+		result = failedPublish("unknown", msg)
+	} else if result.Status == "" || result.Status == p.Previous {
+		return nil
+	}
+	patch := result.patch()
+	if finished {
+		patch, _ = json.Marshal(struct {
+			publishOutcome
+			Finished bool `json:"poll_finished"`
+		}{result, true})
+	}
+	return j.transaction(parent, false, func(sc *identity.Scope) error {
+		return sc.Queries().UpdateCollectPublish(parent, j.work.Org, p.ID, p.Detail, p.Previous, patch)
+	})
 }

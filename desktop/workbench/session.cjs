@@ -42,6 +42,7 @@ const sameAccess = (a,b) => same(a,b) && a.role === b.role;
 // 客户端不能继续使用默认 8 秒，否则会在分析完成前主动取消请求。
 function requestTimeoutMs(path) {
   if (path === '/publication-drafts/collect-one') return 200000;
+  if (path === '/publication-drafts/collect-jobs') return 20000;
   // 服务端预检会按需更新妙手字典，等待其 25 秒超时后再结束请求。
   if (path === '/publication-drafts/preflight') return 30000;
   if (path === '/collect-box-items/publish-result') return 25000;
@@ -150,7 +151,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
     };
     try { return await send(); }
     catch (error) {
-      if (error.message !== 'unauthorized' || path === '/publication-drafts/collect-one') throw error;
+      if (error.message !== 'unauthorized' || path === '/publication-drafts/collect-one' || path === '/publication-drafts/collect-jobs') throw error;
     }
     try {
       // SSE、设备和文件共享一次刷新，迟到的 401 不能再次轮换。

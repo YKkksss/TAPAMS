@@ -34,6 +34,7 @@ try{
     const design={label:'AI 创作 · 印花裂变',print_code:'100024',version_id:'flower',face_mode:'front',state:'approved',origin:'generated',review_decision:'approve',faces:[{side:'front',art_asset_id:'art'}]}
     const back={...design,label:'海边日落与椰子树夏季限定系列背面印花.png',version_id:'reverse',face_mode:'back',print_code:'100030',faces:[{side:'back',art_asset_id:'reverse'}]}
     const extra=Array.from({length:18},(_,i)=>({...design,version_id:'extra'+i,print_code:i?String(100100+i):'00001234567890123456',label:i?'':'LongUnbrokenPrintNameToCheckWrapping.png'}))
+    extra[2].label='AI 抠图 · 这是一张名称很长的复古夏季限定款短袖印花示例图'.repeat(3)
     const ok=value=>({ok:true,value})
     const photo=id=>{
       const c=document.createElement('canvas')
@@ -75,25 +76,41 @@ try{
  const grid=page.locator('.print-tiles')
  await grid.locator('.print-name').first().waitFor()
  const checkCards=async()=>{
-  const layout=await grid.evaluate(el=>({
-   height:el.clientHeight,scroll:el.scrollHeight>el.clientHeight,width:el.firstElementChild.clientWidth,
-   fits:el.scrollWidth<=el.clientWidth&&[...el.querySelectorAll('.print-meta,.print-meta b,.print-meta em,.print-name')].every(v=>
-    v.scrollWidth<=v.clientWidth+1&&v.scrollHeight<=v.clientHeight+1)
-  }))
+  const layout=await grid.evaluate(el=>{
+   const cards=[...el.children]
+   return {
+    height:el.clientHeight,scroll:el.scrollHeight>el.clientHeight,width:el.firstElementChild.clientWidth,
+    fits:el.scrollWidth<=el.clientWidth&&[...el.querySelectorAll('.print-meta,.print-meta b,.print-meta em')].every(v=>
+     v.scrollWidth<=v.clientWidth+1&&v.scrollHeight<=v.clientHeight+1&&v.clientHeight<=parseFloat(getComputedStyle(v).lineHeight)+1),
+    even:cards.every(card=>card.clientHeight===cards[0].clientHeight),
+    names:cards.every(card=>{
+     const name=card.querySelector('.print-name')
+     return name.clientHeight<=2*parseFloat(getComputedStyle(name).lineHeight)+1&&
+      name.scrollWidth<=name.clientWidth+1&&card.title===name.textContent
+    }),
+   }
+  })
   assert.equal(layout.height,386)
-  assert.ok(layout.scroll&&layout.width>=124&&layout.fits,JSON.stringify(layout))
+  assert.ok(layout.scroll&&layout.width>=128&&layout.fits&&layout.even&&layout.names,JSON.stringify(layout))
  }
  await checkCards()
  assert.equal(await grid.locator('.print-name').nth(1).innerText(),'海边日落与椰子树夏季限定系列背面印花.png')
  assert.equal(await grid.locator('.print-name').nth(3).innerText(),'未命名印花')
+ assert.ok(await grid.locator('.print-name').nth(4).evaluate(name=>name.scrollHeight>name.clientHeight))
  assert.equal(await grid.locator('b').nth(2).innerText(),'00001234567890123456')
+ for(const width of [390,768,1024,1440]){
+  await page.setViewportSize({width,height:820})
+  await checkCards()
+ }
  await page.setViewportSize({width:2560,height:1369})
  await page.evaluate(()=>{document.querySelector('.compose').style.maxWidth='2060px';document.documentElement.dataset.cockpitTheme='dark'})
  await checkCards()
- assert.equal(await grid.evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),6)
+ assert.equal(await grid.evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),5)
+ assert.ok(await grid.locator('label').first().evaluate(el=>el.clientWidth>=150))
  await page.evaluate(()=>{document.querySelector('.compose').style.maxWidth='';document.documentElement.dataset.cockpitTheme='light'})
  await page.setViewportSize({width:1366,height:820})
- await page.locator('.print-tiles input').first().check()
+ await grid.locator('.print-name').first().click()
+ assert.ok(await grid.locator('input').first().isChecked())
  const sets=page.locator('.template-tiles input')
  await sets.nth(1).click()
  assert.equal(await sets.nth(1).isChecked(),false)
@@ -168,6 +185,7 @@ try{
  await button('退出放大').click()
  await button('添加背面印花').click()
  assert.match(await grid.locator('button').innerText(),/海边日落与椰子树夏季限定系列背面印花.png/)
+ assert.equal(await grid.locator('button').getAttribute('title'),'海边日落与椰子树夏季限定系列背面印花.png')
  await page.locator('.print-tiles button').click()
  await page.locator('.large .layer').nth(1).waitFor()
  await button('取消配对').click()

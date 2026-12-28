@@ -486,9 +486,9 @@ async function submit(){
  <div v-if="!picking" class="tiles print-tiles">
   <label v-for="p in prints" :key="p.version_id" :title="printName(p)">
    <AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/>
-   <span class="print-meta">
-    <input type="checkbox" :value="p.version_id" v-model="art">
-    <b>{{p.print_code}}</b><em>{{designParts(p)}}</em>
+   <input type="checkbox" :value="p.version_id" v-model="art">
+   <span class="print-meta" :class="{'long-code':(p.print_code?.length||0)>8}">
+    <b :title="p.print_code">{{p.print_code}}</b><em :title="designParts(p)">{{designParts(p)}}</em>
    </span>
    <small class="print-name">{{printName(p)}}</small>
   </label>
@@ -496,9 +496,11 @@ async function submit(){
  <template v-else>
   <div class="section-heading"><b>选择{{sideNames[picking]}}印花</b><button @click="picking=undefined">取消</button></div>
   <div class="tiles print-tiles">
-   <button v-for="p in choices" :key="p.version_id" type="button" @click="addOpposite(p)">
+   <button v-for="p in choices" :key="p.version_id" type="button" :title="printName(p)" @click="addOpposite(p)">
     <AssetPreview :id="p.faces[0].art_asset_id" alt="印花"/>
-    <span class="print-meta"><b>{{p.print_code}}</b><em>{{designParts(p)}}</em></span>
+    <span class="print-meta" :class="{'long-code':(p.print_code?.length||0)>8}">
+     <b :title="p.print_code">{{p.print_code}}</b><em :title="designParts(p)">{{designParts(p)}}</em>
+    </span>
     <small class="print-name">{{printName(p)}}</small>
    </button>
   </div>
@@ -594,7 +596,10 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
  .color-option{display:flex;align-items:center;gap:7px;min-width:0;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-bg);cursor:pointer;font-size:12px;transition:border-color .15s,background .15s}
  .color-option:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-bg));color:var(--accent)}.color-option input{margin:0}.color-swatch{width:13px;height:13px;flex:none;border:1px solid #8a969d;border-radius:50%;background:#85919a}.color-swatch[data-color*=black]{background:#17191c;border-color:#17191c}.color-swatch[data-color*=white]{background:#fff}.color-swatch[data-color*=red]{background:#d85858;border-color:#d85858}.color-swatch[data-color*=pink]{background:#e7a7b9;border-color:#e7a7b9}.color-swatch[data-color*=blue]{background:#718fb9;border-color:#718fb9}.color-swatch[data-color*=green]{background:#77a38d;border-color:#77a38d}.color-swatch[data-color*=yellow]{background:#e1bf67;border-color:#e1bf67}
   .selection-section .tiles{gap:10px;padding:1px;scrollbar-width:thin}
-  .selection-section .print-tiles{grid-template-columns:repeat(auto-fill,minmax(min(100%,126px),1fr));max-height:386px;align-content:start}
+  .selection-section .print-tiles{
+   grid-template-columns:repeat(auto-fill,minmax(min(100%,clamp(130px,18%,154px)),1fr));
+   max-height:386px;align-content:start;scrollbar-gutter:stable
+  }
   .selection-section .template-tiles{grid-template-columns:repeat(auto-fill,minmax(180px,220px));justify-content:start;max-height:280px}
   .selection-section .template-tiles>label{min-width:0}
  .selection-section .tiles label,.selection-section .tiles>div{gap:5px;padding:5px;border:1px solid transparent;border-radius:7px;background:var(--cockpit-bg);transition:border-color .15s,background .15s}
@@ -612,12 +617,27 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
 .pairing button{display:flex;align-items:center;gap:6px}
 .pairing .merge{color:var(--accent);border-color:currentColor}
 .pairing .section-heading{margin-bottom:0}
-.print-tiles>button{display:grid;align-content:start;gap:5px;padding:5px;text-align:left}
-.print-tiles>label,.print-tiles>button{min-width:0;grid-template-columns:minmax(0,1fr)}
-.print-meta{display:flex;align-items:center;gap:5px;min-width:0}
-.print-meta b{font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.print-meta em{flex:none;margin-left:auto;padding:2px 5px;border-radius:4px;background:var(--cockpit-input);color:var(--muted);font-style:normal;font-size:11px;line-height:1.35}
-.print-name{font-size:12px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
+.selection-section .print-tiles>:is(label,button){
+ position:relative;container-type:inline-size;display:grid;grid-template-columns:minmax(0,1fr);align-content:start;
+ min-width:0;gap:0;padding:0 0 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);text-align:left
+}
+.selection-section .print-tiles>:is(label,button):is(:hover,:focus-within){border-color:var(--accent)}
+.selection-section .print-tiles>label:has(:checked){border-color:var(--accent);background:var(--soft);box-shadow:inset 0 0 0 1px var(--accent)}
+.selection-section .print-tiles .asset-preview{
+ aspect-ratio:1.16;grid-template:minmax(0,1fr)/minmax(0,1fr);padding:5px;border-radius:7px 7px 0 0;
+ background:repeating-conic-gradient(#8595a115 0 25%,transparent 0 50%) 0 0/20px 20px,color-mix(in srgb,var(--panel) 92%,var(--muted))
+}
+.print-tiles :deep(.asset-preview img){min-width:0;min-height:0;background:none}
+.print-tiles input[type=checkbox]{position:absolute;top:7px;left:7px;padding:0;appearance:none;border:1px solid #c6d2d9a6;border-radius:4px;background:#10191dbb}
+.print-tiles input[type=checkbox]:checked{appearance:auto;accent-color:var(--accent)}
+.print-meta{display:flex;align-items:center;gap:6px;min-width:0;margin:8px 8px 4px;line-height:20px}
+.print-meta b,.print-meta em{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.print-meta b{flex:none;max-width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+.print-meta em{margin-left:auto;padding:0 5px;border-radius:4px;background:var(--soft);color:var(--accent);font-style:normal;font-size:11px}
+/* 长编号独占整行，部位移至预览右上角，避免挤压数字。 */
+.print-meta.long-code b{font:600 clamp(10px,7cqi,13px)/20px Consolas,monospace}
+.print-meta.long-code em{position:absolute;top:7px;right:7px;max-width:calc(100% - 40px);background:#081215d9;color:#ecf3f5}
+.print-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:0 8px;height:34px;font-size:12px;line-height:17px;white-space:normal;overflow-wrap:anywhere}
 .list{max-height:300px;overflow:auto;margin-bottom:12px}
  .blocked{color:#bd3f3f}
  @media(max-width:760px){.compose-head h1{font-size:25px}.selection-panel-head{align-items:flex-start;flex-direction:column;padding:14px}.selection-product{grid-template-columns:1fr;gap:8px;padding:12px 14px}.selection-product>strong{justify-self:start}.selection-section{padding:13px 14px}.section-heading{align-items:flex-start}}

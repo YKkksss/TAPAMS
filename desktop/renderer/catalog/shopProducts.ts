@@ -29,12 +29,26 @@ export function copyFields(to:ShopProduct,from:ShopProduct,keys:Section[]){
     else Object.assign(to,{[field]:JSON.parse(JSON.stringify(from[field]))})
   }
 }
+// 已有店铺只自动跟随内容一致的字段组，避免把同类目不同售价、包装等差异覆盖掉。
+export function matchingSections(shop:ShopProduct,plan:ShopProduct){
+  return sectionsList.filter(key=>fields[key].every(field=>JSON.stringify(shop[field])===JSON.stringify(plan[field])))
+}
+export function linkPlan(shop:ShopProduct,plan?:ShopProduct,keys:Section[]=[]){
+  if(!plan){
+    delete shop.plan
+    delete shop.inherit
+    return
+  }
+  shop.plan=plan.shop
+  shop.inherit=[...keys]
+  copyFields(shop,plan,keys)
+}
 export async function shopCatalog(style:string,document?:ShopCatalog){
   const r=await window.pod.source<ShopCatalog>('composition',JSON.parse(JSON.stringify({
     op:document?'saveShopCatalog':'shopCatalog',style,document
   })))
-  if(!r.ok)throw Error(r.detail||'店铺商品读取或保存失败，请检查权限和版本后重试')
-  if(!Array.isArray(r.value?.shops)||!Array.isArray(r.value?.templates))throw Error('未读到店铺商品，请检查工作台版本')
+  if(!r.ok)throw Error(r.detail||'刊登配置读取或保存失败，请检查权限和版本后重试')
+  if(!Array.isArray(r.value?.shops)||!Array.isArray(r.value?.templates))throw Error('未读到刊登配置，请检查工作台版本')
   return r.value
 }
 export function variantProblem(p:ShopProduct,variants:{color_code:string;size_code:string}[],templates:{template_version_id:string}[]){

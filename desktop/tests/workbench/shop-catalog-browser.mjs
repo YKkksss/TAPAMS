@@ -14,7 +14,11 @@ try{
  const page=await browser.newPage({viewport:{width:1440,height:900}})
  const errors=[]
  page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
- page.on('dialog',dialog=>dialog.accept())
+ let cancelNext=false
+ page.on('dialog',dialog=>{
+  if(cancelNext){cancelNext=false;return dialog.dismiss()}
+  return dialog.accept()
+ })
  page.setDefaultTimeout(7000)
  await page.route('**/*',route=>{
   const url=route.request().url()
@@ -34,7 +38,9 @@ try{
    const items=shops.map(({name,external_shop_id:shop},i)=>({name,shop,template,chart:'',title:'เสื้อยืดแขนสั้นสำหรับเด็กผู้ชาย {print_code}',description:'คำอธิบาย',cid:String(91+i),colors:['black'],sizes:['100'],price:'17.28',cost:'15.28',stock:0,brand:'0',warehouse:'9'+shop,weight:300,length:36,width:28,height:2,cod:false,attributes:{}}))
    const categories=items.map(p=>({cid:p.cid,name:'类别'+p.cid,path:'儿童时尚 / 女童服装 / 上衣 / 女童 T 恤',disabled:false,parents:[]}))
    const doc={revision:1,templates:[],shops:items}
-   if(location.search==='?plans')doc.templates.push({...items[0],shop:crypto.randomUUID(),name:'女童短袖 · 样板 1',warehouse:'',brand:''})
+   if(['?plans','?links','?compose'].includes(location.search))doc.templates.push({...items[0],shop:crypto.randomUUID(),name:'女童短袖 · 样板 1',warehouse:'',brand:''})
+   if(location.search==='?links'){doc.shops[0].price='19.50';doc.shops[0].brand='7';doc.shops[0].sales_ref='f'.repeat(64)}
+   if(location.search==='?compose')doc.shops[0].plan=doc.templates[0].shop
    const templates=[{name:'共用模板',set_key:'key',version_no:1,template_version_id:template,slots:['main','sku','detail'].map(kind=>({kind,slot_key:kind,base_asset_id:'base',color_code:'black',side:'front',regions:{placements:[{side:'front',x:0.3,y:0.3,width:0.4,height:0.4}]}}))}]
    const product={id:crypto.randomUUID(),name:'短袖',style_code:'TEST',style_version_id:crypto.randomUUID(),templates,price:17.28,currency:'CNY',category_id:'91',weight_g:200,attributes:{product_detail:{title:'เสื้อใหม่',layout:[{kind:'p',runs:[{text:'ข้อมูลใหม่',bold:true}]},{kind:'template'}]}},logistics:{originCurrency:'CNY',originPrice:'12.00'},variants:[{color_code:'black',color_label:'黑',size_code:'100',garment_code:'TEST+black+100'}]}
    const drafts=items.map(p=>({id:crypto.randomUUID(),revision:1,shop_product:{name:p.name,shop:p.shop,group,revision:1},title_th:p.title.replace('{print_code}','22'),description_th:p.description,print_code:'22',template_version_id:template,
@@ -58,6 +64,7 @@ try{
      if(action==='designs')return ok([design])
      window.calls.push(v.op)
      if(v.op==='shopCatalog')return ok(structuredClone(doc))
+     if(v.op==='saveShopCatalog'&&window.rejectSave)return {ok:false,detail:'版本冲突，请重新核对'}
      if(v.op==='saveShopCatalog'){window.config=v.document;return ok({...v.document,revision:2})}
      if(v.op==='templateUsage'||v.op==='preflight')return ok([])
      if(v.op==='list')return ok(drafts)
@@ -68,7 +75,7 @@ try{
    const profile={permissions:['confirmSources','manageCatalog'],runtime:{},username:'test'}
    if(location.search==='?draft')createApp(Drafts,{profile}).mount('#app')
    else if(location.search==='?compose')createApp(Compose,{profile,initial:[design.version_id]}).mount('#app')
-   else createApp(Products,{product,mode:location.search==='?plans'?'plans':'shops',categories,loading:false}).mount('#app')
+   else createApp(Products,{product,categories,loading:false}).mount('#app')
   `})
  })
  // 工作台侧栏会挤占实际表单宽度，同一窗口内分别验证宽、窄容器。
@@ -136,9 +143,86 @@ try{
  assert.ok(extra.scheme)
  assert.equal(extra.shop,'12')
  assert.equal(extra.sales_ref,'f'.repeat(64))
+ // 同类目关联不覆盖本店定价、品牌和仓库，允许单独覆盖及同店第二套方案。
+ await page.goto(origin+'?links')
+ const button=name=>page.getByRole('button',{name,exact:typeof name==='string'})
+ const saveConfig=async check=>{
+  await page.evaluate(()=>{window.config=null})
+  await button('保存本款配置').click()
+  await page.waitForFunction(()=>window.config!==null)
+  const data=await page.evaluate(()=>window.config)
+  check(data)
+ }
+ const stores=button(/^适用店铺/)
+ await stores.click()
+ await button('选同类目同重量的独立方案').click()
+ assert.equal(await page.locator('.candidate input:checked').count(),1)
+ await button('关联所选方案 · 1').click()
+ assert.ok(await button('删除模板').isDisabled())
+ await button('模板参数').click()
+ await page.getByLabel('税前售价').fill('21.00')
+ await page.getByLabel('重量（克）').fill('280')
+ await saveConfig(({shops,templates})=>{
+  assert.equal(shops[0].plan,templates[0].shop)
+  assert.equal(shops[0].weight,280)
+  assert.equal(shops[0].price,'19.50')
+  assert.equal(shops[0].warehouse,'911')
+  assert.equal(shops[0].brand,'7')
+  assert.equal(shops[0].sales_ref,'f'.repeat(64))
+  assert.equal(shops[1].plan,undefined)
+  assert.equal(shops[1].weight,300)
+ })
+ await stores.click()
+ await button('单独设置').click()
+ await page.getByRole('checkbox',{name:'包装与货到付款'}).uncheck()
+ await page.getByLabel('重量（克）').fill('320')
+ await button('返回模板').click()
+ await page.getByLabel('新增方案的店铺').selectOption('12')
+ await button('新增并设置').click()
+ await button('返回模板').click()
+ await saveConfig(({shops,templates})=>{
+  assert.equal(shops[0].weight,320)
+  assert.equal(shops[1].cid,'92')
+  assert.ok(shops[2].scheme)
+  assert.equal(shops[2].shop,'12')
+  assert.equal(shops[2].cid,'91')
+  assert.equal(shops[2].warehouse,'912')
+  assert.equal(shops[2].plan,templates[0].shop)
+ })
+ await button('解除全部关联').click()
+ assert.ok(await button('删除模板').isEnabled())
+ cancelNext=true
+ await button('删除模板').click()
+ assert.ok(await button('删除模板').isVisible())
+ assert.equal(cancelNext,false)
+ await button('删除模板').click()
+ await page.evaluate(()=>{window.rejectSave=true})
+ await button('保存本款配置').click()
+ await page.getByText(/版本冲突/).waitFor()
+ assert.ok(await button('保存本款配置').isEnabled())
+ assert.equal(await page.evaluate(()=>window.config.templates.length),1)
+ await page.evaluate(()=>{window.rejectSave=false})
+ await saveConfig(({shops,templates})=>{
+  assert.equal(templates.length,0)
+  assert.equal(shops.length,3)
+  assert.ok(shops.every(p=>!p.plan&&!p.inherit))
+  assert.equal(shops[0].weight,320)
+  assert.equal(shops[2].weight,280)
+  assert.equal(shops[2].price,'21.00')
+  assert.equal(shops[2].warehouse,'912')
+ })
  await page.goto(origin+'?compose')
  await page.getByRole('button',{name:'按店铺生成'}).click()
  await page.locator('.store-options label').first().waitFor()
+ const filter=page.getByLabel('按刊登模板筛选店铺')
+ await filter.selectOption({label:'女童短袖 · 样板 1'})
+ await button('全选可用').click()
+ assert.equal(await page.locator('.store-options label').count(),1)
+ assert.equal(await page.locator('.store-options input:checked').inputValue(),'11')
+ await filter.selectOption('independent')
+ assert.equal(await page.locator('.store-options input:checked').count(),0)
+ assert.equal(await page.locator('.store-options input').inputValue(),'12')
+ await filter.selectOption('')
  await page.getByRole('button',{name:'全选可用',exact:true}).click()
  await page.getByRole('button',{name:/生成 2 份发布稿/}).click()
  assert.deepEqual(await page.evaluate(()=>window.intent.stores),['11','12'])
@@ -154,6 +238,6 @@ try{
  assert.equal(await page.locator('.matrix-cell input').count(),2)
  assert.equal((await page.evaluate(()=>window.calls)).includes('collectOne'),false)
  assert.deepEqual(errors,[])
- console.log('店铺商品、独立价格、模板隔离、按店合成、分组核对与跨店拦截通过')
+ console.log('刊登配置、字段跟随与单店覆盖、删除保护、版本冲突、按模板选店、分组核对与跨店拦截通过')
 }catch(e){if(browser){const page=browser.contexts()[0]?.pages()[0];console.log((await page?.locator('body').innerText())?.slice(0,390))}throw e}
 finally{await browser?.close();await vite.close()}

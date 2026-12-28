@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,defineAsyncComponent,onMounted,ref,watch} from 'vue'
-import {Copy,RefreshCw,Save,Store} from '@lucide/vue'
+import {Copy,RefreshCw,Save,Store,Trash2,ArrowLeft} from '@lucide/vue'
 import type {Shop,Result,MiaoshouCategoryAttribute} from '../model'
 import {defaultChartAsset} from '../../workbench/composition-layout.mjs'
 import {productFields} from './catalogCopy'
@@ -10,23 +10,23 @@ import type {DetailBlock} from './listing'
 import type {ProductMaterial,ProductRecord} from './page'
 import type {MiaoshouCategoryOption} from './category'
 import {appliesTH,flag,normalizeAttributes,record,list,validShop,warehouses,options,type Option,type Data} from './tk'
-import {copyFields,schemeKey,sections,sectionsList,shopCatalog,variantProblem,type Section,type ShopCatalog,type ShopProduct} from './shopProducts'
+import {copyFields,matchingSections,linkPlan,schemeKey,sections,sectionsList,shopCatalog,variantProblem,type Section,type ShopCatalog,type ShopProduct} from './shopProducts'
 import CategoryCascader from './CategoryCascader.vue'
 import ProductAttribute from './ProductAttribute.vue'
 
-const props=defineProps<{product:ProductRecord;mode:'shops'|'plans';categories:MiaoshouCategoryOption[];loading:boolean}>()
+const props=defineProps<{product:ProductRecord;categories:MiaoshouCategoryOption[];loading:boolean}>()
 defineEmits<{reload:[]}>()
 const doc=ref<ShopCatalog>({revision:0,shops:[],templates:[]}),shops=ref<Shop[]>([])
 const ready=ref(false),busy=ref(false),error=ref(''),message=ref(''),baseline=ref('')
 const dirty=computed(()=>ready.value&&JSON.stringify(doc.value)!==baseline.value)
 function canLeave(){
  if(busy.value)return false
- return !dirty.value||window.confirm('本款的店铺商品或刊登模板尚未保存，确认放弃修改并离开？')
+ return !dirty.value||window.confirm('本款的刊登配置尚未保存，确认放弃修改并离开？')
 }
 defineExpose({canLeave})
-const plans=computed(()=>props.mode==='plans')
-const search=ref(''),current=ref(''),batch=ref<string[]>([]),bind=ref('')
-const selectedSections=ref<Section[]>(['title','description','pricing','images'])
+const search=ref(''),current=ref(''),storeSearch=ref(''),storePanel=ref(false)
+const batch=ref<string[]>([]),selectedSections=ref<Section[]>([]),customFields=ref(false)
+const savedShops=ref(new Set<string>())
 const templates=computed(()=>props.product.templates.filter(t=>!props.product.templates.some(n=>n.set_key===t.set_key&&n.version_no>t.version_no)))
 const variants=computed(()=>props.product.variants.filter(v=>{
  const excluded=props.product.attributes.excluded_variants
@@ -35,44 +35,106 @@ const variants=computed(()=>props.product.variants.filter(v=>{
 const charts=computed(()=>list(props.product.attributes.product_materials).filter(v=>v.kind==='size'&&v.asset_id))
 const colors=computed(()=>[...new Set(variants.value.map(v=>v.color_code))])
 const sizes=computed(()=>[...new Set(variants.value.map(v=>v.size_code))])
-const rows=computed(()=>plans.value?doc.value.templates:doc.value.shops)
-const active=computed(()=>rows.value.find(p=>schemeKey(p)===current.value))
+const active=computed(()=>[...doc.value.templates,...doc.value.shops].find(p=>schemeKey(p)===current.value))
+const plans=computed(()=>!!active.value&&doc.value.templates.includes(active.value))
 const label=(id:string)=>shops.value.find(s=>s.external_shop_id===id)?.name||id
-const visible=computed(()=>rows.value.filter(p=>[p.name,p.cid,label(p.shop)].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
+const matches=(p:ShopProduct,q:string)=>[p.name,p.cid,label(p.shop)].join(' ').toLowerCase().includes(q.trim().toLowerCase())
+const visiblePlans=computed(()=>doc.value.templates.filter(p=>matches(p,search.value)||linked(p.shop).some(s=>matches(s,search.value))))
+const independent=computed(()=>doc.value.shops.filter(p=>!p.plan))
+const visibleShops=computed(()=>independent.value.filter(p=>matches(p,search.value)))
+const linked=(id:string)=>doc.value.shops.filter(p=>p.plan===id)
+const storeCount=(id:string)=>new Set(linked(id).map(p=>p.shop)).size
+const linkedRows=computed(()=>plans.value?linked(current.value):[])
+const available=computed(()=>doc.value.shops.filter(p=>p.plan!==current.value&&matches(p,storeSearch.value)))
+const picked=computed(()=>available.value.filter(p=>batch.value.includes(schemeKey(p))))
+const planName=(p:ShopProduct)=>doc.value.templates.find(t=>t.shop===p.plan)?.name||'独立维护'
+const differences=(p:ShopProduct)=>sectionsList.filter(k=>!p.inherit?.includes(k)).map(k=>sections[k])
+function open(p?:ShopProduct,showStores=false){
+ current.value=p?schemeKey(p):''
+ storePanel.value=showStores;newShop.value=''
+ batch.value=[];selectedSections.value=[];customFields.value=false;storeSearch.value=''
+}
+function focusFirst(){
+ search.value='';open(doc.value.templates[0]||doc.value.shops[0])
+}
 const unlinked=computed(()=>shops.value.filter(s=>!doc.value.shops.some(p=>p.shop===s.external_shop_id)))
 const newShop=ref('')
 const category=computed(()=>props.categories.find(c=>c.cid===active.value?.cid))
-const warning=(p:ShopProduct)=>variantProblem(p,variants.value,templates.value)||(!p.warehouse&&!plans.value?'待选仓库':p.source?.review?.length?'样板待核对':'')
+const warning=(p:ShopProduct)=>variantProblem(p,variants.value,templates.value)||(!p.warehouse&&doc.value.shops.includes(p)?'待选仓库':p.source?.review?.length?'样板待核对':'')
 const count=computed(()=>variants.value.filter(v=>active.value?.colors.includes(v.color_code)&&active.value.sizes.includes(v.size_code)).length)
 const inherited=(k:Section)=>!!active.value?.inherit?.includes(k)
 const bound=computed(()=>doc.value.templates.find(t=>t.shop===active.value?.plan))
-function attach(p:ShopProduct,id:string,keys:Section[]){
+function changePlan(p:ShopProduct,id:string){
  const t=doc.value.templates.find(t=>t.shop===id)
- p.plan=t?.shop
- p.inherit=t?[...keys]:[]
- if(t)copyFields(p,t,keys)
+ linkPlan(p,t,t?matchingSections(p,t):[])
+ message.value=t?'已关联，仅相同字段跟随模板，其他字段可单独设置。':'已解除关联，当前参数保留。'
 }
-function toggle(k:Section){
+function deletePlan(p:ShopProduct){
+ if(!doc.value.templates.includes(p)||linked(p.shop).length)return
+ if(!window.confirm('删除刊登模板「'+p.name+'」？保存本款配置后生效。图片模板、店铺方案及已有发布稿均会保留。'))return
+ doc.value.templates=doc.value.templates.filter(t=>t.shop!==p.shop)
+ focusFirst()
+ error.value='';message.value='模板已移出，保存后生效。重新读取可放弃本次未保存的修改。'
+}
+function unlink(rows:ShopProduct[]){
+ if(!rows.length||!window.confirm('解除 '+rows.length+' 个方案与本模板的关联？各店保留当前参数，改为独立维护。'))return
+ for(const p of rows)linkPlan(p)
+ message.value='已解除关联，保存后生效。'
+}
+function selectMatching(){
+ const t=active.value
+ if(!t)return
+ batch.value=available.value.filter(p=>!p.plan&&p.cid===t.cid&&p.weight===t.weight).map(schemeKey)
+ message.value=batch.value.length?'已选 '+batch.value.length+' 个同类目同重量的独立方案，请核对后关联。':'当前列表没有同类目同重量的独立方案。'
+}
+function addStore(t:ShopProduct){
+ const shop=newShop.value
+ if(!shop||!shops.value.some(s=>s.external_shop_id===shop))return
+ const prior=doc.value.shops.find(p=>p.shop===shop)
+ const p:ShopProduct={...t,shop,name:(label(shop)+' · '+t.name).slice(0,120),warehouse:prior?.warehouse||'',brand:'0'}
+ if(prior)p.scheme=crypto.randomUUID()
+ linkPlan(p,t,sectionsList)
+ doc.value.shops.push(p)
+ newShop.value='';open(p)
+ message.value='已建立新方案，请核对本店仓库、品牌和规格后保存。'
+}
+function discardNew(p:ShopProduct){
+ if(savedShops.value.has(schemeKey(p))||!window.confirm('放弃这个尚未保存的店铺方案？'))return
+ const t=bound.value
+ doc.value.shops=doc.value.shops.filter(s=>s!==p)
+ if(t)open(t,true)
+ else focusFirst()
+}
+function toggle(k:(typeof sectionsList)[number]){
  const p=active.value
  if(!p||!bound.value)return
  if(inherited(k))p.inherit=p.inherit?.filter(v=>v!==k)
- else{copyFields(p,bound.value,[k]);p.inherit=[...(p.inherit||[]),k]}
+ else{
+  if(!matchingSections(p,bound.value).includes(k)&&!window.confirm('跟随模板将替换本店的「'+sections[k]+'」，继续吗？'))return
+  copyFields(p,bound.value,[k]);p.inherit=[...(p.inherit||[]),k]
+ }
 }
 function applyBatch(){
- if(!bind.value||!batch.value.length||!selectedSections.value.length)return
- if(!window.confirm('将所选字段改为跟随模板，影响 '+batch.value.length+' 个方案。仓库、品牌及已有发布稿保持不变。保存后生效。'))return
- for(const p of doc.value.shops)if(batch.value.includes(schemeKey(p)))attach(p,bind.value,selectedSections.value)
- batch.value=[]
+ const t=active.value,rows=picked.value
+ if(!t||!plans.value||!rows.length||customFields.value&&!selectedSections.value.length)return
+ const change=customFields.value?'用模板覆盖并跟随「'+selectedSections.value.map(k=>sections[k]).join('、')+'」':'仅跟随内容相同的字段，差异保留'
+ const replacing=rows.filter(p=>p.plan).length
+ const cross=rows.filter(p=>p.cid!==t.cid).length
+ if(!window.confirm('将 '+rows.length+' 个方案关联到「'+t.name+'」？'+change+'。'+(replacing?'其中 '+replacing+' 个将更换模板。':'')+(cross?'其中 '+cross+' 个类目不同，请核对规格。':'')+'仓库、品牌和已有发布稿保持不变。'))return
+ for(const p of rows)linkPlan(p,t,customFields.value?selectedSections.value:matchingSections(p,t))
+ message.value='已关联 '+rows.length+' 个方案，保存后生效。'
+ batch.value=[];storeSearch.value='';customFields.value=false;selectedSections.value=[]
 }
 function follow(){
- for(const p of doc.value.shops)if(p.plan)attach(p,p.plan,p.inherit||[])
+ for(const p of doc.value.shops){
+  const t=doc.value.templates.find(t=>t.shop===p.plan)
+  if(t)copyFields(p,t,p.inherit||[])
+ }
 }
-function focusFirst(){
- search.value='';current.value=rows.value.length?schemeKey(rows.value[0]):'';batch.value=[]
+function showStores(){
+ follow();storePanel.value=true;newShop.value=''
 }
-watch(plans,()=>{follow();focusFirst()})
-function create(from?:ShopProduct){
- const asPlan=plans.value||!!from
+function create(from?:ShopProduct,asPlan=true){
  const id=asPlan?crypto.randomUUID():newShop.value
  if(!id)return
  const base=props.product
@@ -85,8 +147,8 @@ function create(from?:ShopProduct){
  else Object.assign(p,productFields(base,materials.value,colors.value,sizes.value,templates.value.map(t=>t.template_version_id),p,['description']).values)
  if(asPlan)doc.value.templates.push(p)
  else doc.value.shops.push(p)
- if(!from){current.value=id;search.value=''}
- else message.value='已复制通用字段，可在「刊登模板」编辑后保存。'
+ if(!from){open(p);search.value=''}
+ else message.value='已另存为刊登模板，可从左侧选择并关联店铺。'
  newShop.value=''
 }
 async function load(){
@@ -97,7 +159,7 @@ async function load(){
   if(!r.ok||!Array.isArray(r.value))throw Error('店铺列表读取失败')
   shops.value=(r.value as Shop[]).filter(validShop)
   for(const p of data.shops)if(p.inherit?.includes('text'))p.inherit=p.inherit.flatMap(k=>k==='text'?['title','description'] as Section[]:[k])
-  doc.value=data;editorVersion.value++;baseline.value=JSON.stringify(data);ready.value=true;focusFirst()
+  savedShops.value=new Set(data.shops.map(schemeKey));doc.value=data;editorVersion.value++;baseline.value=JSON.stringify(data);ready.value=true;focusFirst()
  }catch(e){error.value=String(e)}finally{busy.value=false}
 }
 onMounted(load)
@@ -117,6 +179,7 @@ async function save(){
  busy.value=true;error.value=message.value=''
  try{
   doc.value=await shopCatalog(props.product.id,doc.value)
+  savedShops.value=new Set(doc.value.shops.map(schemeKey))
   editorVersion.value++
   baseline.value=JSON.stringify(doc.value)
   message.value='已保存 v'+doc.value.revision+'，仅用于后续生成的店铺子稿。'
@@ -150,7 +213,7 @@ function cloneScheme(p:ShopProduct){
  copy.scheme=crypto.randomUUID()
  copy.name=p.name.slice(0,100)+' · 新方案'
  doc.value.shops.push(copy)
- current.value=schemeKey(copy);search.value=''
+ open(copy);search.value=''
  message.value='已复制为独立方案，可切换类目或关联其他模板。'
 }
 const snapshot=ref<Data>({})
@@ -271,57 +334,115 @@ async function sample(){
 <template>
 <section class="shop-products">
  <header class="toolbar">
-  <div><h2><Store :size="17"/> {{plans?'刊登模板':'店铺商品'}} · {{product.style_code}}</h2>
-   <small>{{plans?'可按字段共享，品牌与仓库始终按店维护。':'各店独立保存，生成发布稿时按版本取用。'}} {{new Set(doc.shops.map(p=>p.shop)).size}} 家已配置 · v{{doc.revision}} {{dirty?' · 未保存':''}}</small></div>
-  <button v-if="plans&&active" :disabled="busy" @click="copyBase(...sectionsList)"><Copy :size="15"/> 一键复制全部商品资料</button>
+  <div><h2><Store :size="17"/> 刊登配置 · {{product.style_code}}</h2>
+   <small>{{doc.templates.length}} 个模板 · {{new Set(doc.shops.map(p=>p.shop)).size}} 家店铺 · v{{doc.revision}} {{dirty?' · 未保存':''}}</small></div>
+  <button v-if="plans&&!storePanel" :disabled="busy" @click="copyBase(...sectionsList)"><Copy :size="15"/> 一键复制全部商品资料</button>
   <button :disabled="busy" @click="load" title="重新读取已保存资料"><RefreshCw :size="15"/> 重新读取</button>
   <button class="primary" :disabled="busy||!dirty||reading" @click="save"><Save :size="15"/> 保存本款配置</button>
  </header>
  <p v-if="error" role="alert">{{error}}</p><p v-else-if="message" role="status">{{message}}</p>
  <div v-if="ready" class="work" :inert="busy">
   <aside>
-   <input type="search" placeholder="搜索名称或类目" v-model="search"/>
-   <button v-if="plans" @click="create()">＋ 新建刊登模板</button>
-   <template v-else>
-    <div v-if="unlinked.length" class="line"><select v-model="newShop"><option value="">未配置店铺</option><option v-for="s in unlinked" :value="s.external_shop_id" :key="s.id">{{s.name}}</option></select><button @click="create()" :disabled="!newShop">新增</button></div>
-    <div class="line"><button @click="batch=batch.length?[]:visible.map(schemeKey)">{{batch.length?'清空':'全选当前'}}</button><small>已选 {{batch.length}}</small></div>
-   </template>
+   <input type="search" placeholder="搜索模板、店铺或类目" v-model="search"/>
+   <button @click="create()">＋ 新建刊登模板</button>
    <div class="directory">
-    <div v-for="p in visible" :key="schemeKey(p)" class="entry" :class="{on:current===schemeKey(p)}">
-     <input v-if="!plans" type="checkbox" :aria-label="'批量选择 '+label(p.shop)" v-model="batch" :value="schemeKey(p)"/>
-     <button @click="current=schemeKey(p)"><b>{{plans||p.scheme?p.name:label(p.shop)}}</b><small>{{p.cid||'未选类目'}} · {{p.colors.length}} 色 {{p.sizes.length}} 码</small>
+    <div v-for="p in visiblePlans" :key="p.shop" class="entry" :class="{on:current===p.shop}">
+     <button @click="open(p)"><b>{{p.name}}</b><small>{{storeCount(p.shop)}} 家店 · {{p.colors.length}} 色 {{p.sizes.length}} 码</small>
      <small v-if="warning(p)" class="warn">{{warning(p)}}</small></button>
     </div>
-    <small v-if="!rows.length">{{plans?'可在店铺商品中将现有资料另存为模板。':'请选择店铺并新增本款配置。'}}</small>
+    <small v-if="!doc.templates.length">新建模板，或将独立方案另存为模板。</small>
+    <div class="independent">独立维护 · {{independent.length}} 个方案</div>
+    <div v-for="p in visibleShops" :key="schemeKey(p)" class="entry" :class="{on:current===schemeKey(p)}">
+     <button @click="open(p)"><b>{{p.scheme?p.name:label(p.shop)}}</b><small>{{p.cid||'未选类目'}} · {{p.weight}} g</small>
+     <small v-if="warning(p)" class="warn">{{warning(p)}}</small></button>
+    </div>
+    <small v-if="!visiblePlans.length&&!visibleShops.length&&search">没有匹配的模板或独立方案</small>
    </div>
+   <details v-if="unlinked.length&&!storePanel"><summary>新增独立方案</summary>
+    <select v-model="newShop" aria-label="未配置店铺"><option value="">选择店铺</option><option v-for="s in unlinked" :value="s.external_shop_id" :key="s.id">{{s.name}}</option></select>
+    <button @click="create(undefined,false)" :disabled="!newShop">新增</button>
+   </details>
   </aside>
   <div class="listing-editor">
-   <fieldset v-if="batch.length&&!plans"><legend>批量关联 · {{batch.length}} 个方案</legend>
-    <div class="line"><select v-model="bind"><option value="">选择刊登模板</option><option v-for="t in doc.templates" :key="t.shop" :value="t.shop">{{t.name}}</option></select><button @click="applyBatch" :disabled="!bind||!selectedSections.length">应用所选字段</button></div>
-    <div class="line"><label v-for="k in sectionsList" :key="k"><input type="checkbox" :value="k" v-model="selectedSections"/>{{sections[k]}}</label></div>
-    <small>未勾选的字段保留当前值并独立维护。跨类目请谨慎选择类目与属性。</small>
-   </fieldset>
    <template v-if="active">
-    <div class="line"><strong>{{plans?active.name:label(active.shop)}}</strong>
+    <div class="line editor-head">
+     <button v-if="bound" @click="open(bound,true)"><ArrowLeft :size="14"/>返回模板</button>
+     <strong>{{plans?active.name:label(active.shop)}}</strong>
      <span>{{category?.name||active.cid}} · {{count}} SKU</span>
      <button v-if="!plans" title="复制当前内容，新方案独立维护" @click="cloneScheme(active)">复制为新方案</button>
-     <button v-if="!plans" @click="create(active)"><Copy :size="14"/> 另存为模板</button>
-     <button :disabled="reading" @click="dictionaries(true)">刷新妙手资料</button>
+     <button v-if="!plans" @click="create(active)"><Copy :size="14"/>另存为模板</button>
+     <button v-if="!plans&&!savedShops.has(current)" class="danger" @click="discardNew(active)">放弃新方案</button>
+     <button v-if="!storePanel" :disabled="reading" @click="dictionaries(true)">刷新妙手资料</button>
+     <button v-if="plans" class="danger" :disabled="!!linkedRows.length" :title="linkedRows.length?'请先解除全部关联或换绑模板':'仅删除本款刊登模板'" @click="deletePlan(active)"><Trash2 :size="14"/>删除模板</button>
     </div>
+    <div v-if="plans" class="line views">
+     <button :aria-pressed="!storePanel" @click="storePanel=false;newShop=''">模板参数</button>
+     <button :aria-pressed="storePanel" @click="showStores"><Store :size="15"/>适用店铺 · {{storeCount(active.shop)}} 家</button>
+     <small v-if="linkedRows.length">删除前需解除关联或换绑模板</small>
+    </div>
+    <template v-if="plans&&storePanel">
+     <fieldset><legend>已关联 · {{linkedRows.length}} 个方案</legend>
+      <div class="line"><small>品牌、仓库和规格映射按店维护。修改只影响新发布稿。</small>
+       <button v-if="linkedRows.length" @click="unlink(linkedRows)">解除全部关联</button>
+      </div>
+      <div v-if="linkedRows.length" class="store-list">
+       <div v-for="p in linkedRows" :key="schemeKey(p)" class="store-row">
+        <div><b>{{label(p.shop)}}</b><small>{{p.name}} · {{p.cid}}</small></div>
+        <div><span :class="{warn:!!warning(p)}">{{warning(p)||'仓库已选'}} · {{p.brand==='0'?'无品牌':'已选品牌'}}</span>
+         <small>{{differences(p).length?'单独设置 · '+differences(p).join('、'):'全部跟随模板'}}</small></div>
+        <div class="line"><button @click="open(p)">单独设置</button><button @click="unlink([p])">解除关联</button></div>
+       </div>
+      </div>
+      <small v-else>尚未关联店铺。可关联下方已有方案，或为店铺新增一套方案。</small>
+     </fieldset>
+     <fieldset><legend>关联已有方案</legend>
+      <div class="line">
+       <input type="search" placeholder="搜索店铺、方案或类目" v-model="storeSearch" @input="batch=[]"/>
+       <button @click="selectMatching" title="仅选择同类目、同重量的独立方案">选同类目同重量的独立方案</button>
+       <button @click="batch=batch.length?[]:available.map(schemeKey)">{{batch.length?'清空选择':'全选当前'}}</button>
+      </div>
+      <div class="store-list">
+       <label v-for="p in available" :key="schemeKey(p)" class="store-row candidate" :class="{selected:batch.includes(schemeKey(p))}">
+        <input type="checkbox" v-model="batch" :value="schemeKey(p)" :aria-label="'关联 '+p.name"/>
+        <span><b>{{label(p.shop)}}</b><small>{{p.name}} · {{planName(p)}}</small></span>
+        <span :class="{warn:p.cid!==active.cid}">{{p.cid===active.cid?'同类目':'不同类目'}} · {{p.cid}} · {{p.weight}} g</span>
+        <span>{{p.colors.length}} 色 / {{p.sizes.length}} 码 · CNY {{p.price}}<small v-if="batch.includes(schemeKey(p))&&!customFields">跟随 {{matchingSections(p,active).length}} / {{sectionsList.length}} 组</small></span>
+       </label>
+       <small v-if="!available.length">没有可关联的方案</small>
+      </div>
+      <div class="line"><label><input type="checkbox" v-model="customFields"/>指定要覆盖并跟随的字段</label>
+       <small v-if="!customFields">默认仅跟随内容一致的字段，保留各店差异。</small>
+      </div>
+      <div class="line" v-if="customFields"><label v-for="k in sectionsList" :key="k"><input type="checkbox" :value="k" v-model="selectedSections"/>{{sections[k]}}</label></div>
+      <button class="primary apply" :disabled="!picked.length||(customFields&&!selectedSections.length)" @click="applyBatch">关联所选方案 · {{picked.length}}</button>
+     </fieldset>
+     <fieldset><legend>从模板新增店铺方案</legend>
+      <div class="line"><select v-model="newShop" aria-label="新增方案的店铺"><option value="">选择店铺</option><option v-for="s in shops" :value="s.external_shop_id" :key="s.id">{{s.name}}</option></select>
+       <button @click="addStore(active)" :disabled="!newShop">新增并设置</button></div>
+      <small>同一家店可以使用多套方案。新增方案默认跟随本模板，不替换原方案。</small>
+     </fieldset>
+    </template>
+    <template v-else>
     <p v-if="dictError" role="alert">{{dictError}}</p><small v-if="reading">正在核对店铺资料…</small>
     <fieldset><legend>基础资料</legend><button class="copy" v-if="plans" @click="copyBase('title')">复制商品资料</button>
      <div class="grid">
       <label>{{plans?'模板名称':'店铺商品名'}}<input v-model.trim="active.name" maxlength="120"/></label>
-      <label v-if="!plans">关联刊登模板<select :value="active.plan||''" @change="attach(active,($event.target as HTMLSelectElement).value,[])"><option value="">独立维护</option><option v-for="p in doc.templates" :key="p.shop" :value="p.shop">{{p.name}}</option></select></label>
-      <small v-else>{{new Set(doc.shops.filter(s=>s.plan===active?.shop).map(s=>s.shop)).size}} 家店关联本模板</small>
+      <label v-if="!plans">关联刊登模板<select :value="active.plan||''" @change="changePlan(active,($event.target as HTMLSelectElement).value)"><option value="">独立维护</option><option v-for="p in doc.templates" :key="p.shop" :value="p.shop">{{p.name}}</option></select></label>
+      <small v-else>在「适用店铺」中选择共享此模板的店铺。</small>
      </div>
-     <template v-if="bound"><small>勾选后跟随「{{bound.name}}」，取消后保留当前值供本店编辑。</small>
-     <div class="line"><label v-for="k in sectionsList" :key="k"><input type="checkbox" :checked="inherited(k)" @change="toggle(k)"/>{{sections[k]}}</label></div></template>
-     <label>泰语标题 · 用 {print_code} 插入印花编号<input v-model.trim="active.title" :disabled="inherited('title')" maxlength="255"/></label>
+     <template v-if="bound"><small>勾选的字段跟随「{{bound.name}}」。取消勾选后可在下方单独编辑，原值会保留。</small>
+     <div class="line"><label v-for="k in sectionsList" :key="k"><input type="checkbox" :checked="inherited(k)" @change="toggle(k);($event.target as HTMLInputElement).checked=inherited(k)"/>{{sections[k]}}</label></div></template>
+     <label v-if="!inherited('title')">泰语标题 · 用 {print_code} 插入印花编号<input v-model.trim="active.title" :disabled="inherited('title')" maxlength="255"/></label>
     </fieldset>
-    <fieldset class="description"><legend>商品描述</legend>
+    <fieldset v-if="!plans"><legend>本店绑定</legend><div class="grid">
+     <label>发货仓库<select v-model="active.warehouse"><option value="">请选择仓库</option>
+      <option v-if="active.warehouse&&!locations.some(w=>w.id===active?.warehouse)" disabled :value="active.warehouse">原仓库待核对</option>
+      <option v-for="w in locations" :key="w.id" :value="w.id" :disabled="w.disabled">{{w.name}}</option></select></label>
+     <label>品牌<select v-model="active.brand"><option value="0">无品牌</option><option v-for="b in brands" :key="b.id" :value="b.id">{{b.name}}</option></select></label>
+    </div></fieldset>
+    <fieldset v-if="!inherited('description')" class="description"><legend>商品描述</legend>
      <button class="copy" v-if="plans" @click="copyBase('description')">复制商品资料</button>
-     <small v-if="inherited('description')">跟随刊登模板，取消跟随后可独立编辑。</small>
+
      <div :inert="inherited('description')">
       <DetailEditor ref="editor" embedded :key="schemeKey(active)+':'+editorVersion+':'+inherited('description')+':'+(active.plan||'')" :name="product.name" :materials="materials" :value="{description:active.description,layout:active.layout}" :chart="chartFor(active)" :saving="busy" @change="changeDescription"/>
      </div>
@@ -331,7 +452,7 @@ async function sample(){
      <template v-if="active.source"><small>样板 {{active.source.detail}} · 历史货源价 / 售价 {{active.source.prices.join('，')}} · 历史库存 {{active.source.stocks.join('、')}}</small>
       <p>{{active.source.title}}</p><small>{{active.source.notes}}</small></template>
     </details>
-    <fieldset :disabled="inherited('category')"><legend>类目与产品属性</legend>
+    <fieldset v-if="!inherited('category')"><legend>类目与产品属性</legend>
      <button class="copy" v-if="plans" @click="copyBase('category')">复制商品资料</button>
      <div v-if="!plans&&Object.keys(recommendations).length" class="line"><small>本店同款历史类目</small>
       <button v-for="(name,id) in recommendations" :key="id" :disabled="String(id)===active.cid" @click="setCategory(String(id))">{{name}}</button>
@@ -370,31 +491,39 @@ async function sample(){
       </div>
      </template>
     </fieldset>
-    <fieldset :disabled="inherited('pricing')"><legend>价格与库存</legend><button class="copy" v-if="plans" @click="copyBase('pricing')">复制商品资料</button><div class="grid">
+    <fieldset v-if="!inherited('pricing')"><legend>价格与库存</legend><button class="copy" v-if="plans" @click="copyBase('pricing')">复制商品资料</button><div class="grid">
      <label>货源价格 · CNY<input v-model.trim="active.cost" inputmode="decimal"/></label>
      <label>税前售价 · CNY<input v-model.trim="active.price" inputmode="decimal"/></label>
      <label>各 SKU 默认库存<input type="number" min="0" v-model.number="active.stock"/></label>
      <small v-if="active.stock===0" class="warn">默认库存为 0，请按实际可售量设置。</small>
     </div></fieldset>
-    <fieldset v-if="!plans"><legend>本店绑定</legend><div class="grid">
-     <label>发货仓库<select v-model="active.warehouse"><option value="">请选择仓库</option>
-      <option v-if="active.warehouse&&!locations.some(w=>w.id===active?.warehouse)" disabled :value="active.warehouse">原仓库待核对</option>
-      <option v-for="w in locations" :key="w.id" :value="w.id" :disabled="w.disabled">{{w.name}}</option></select></label>
-     <label>品牌<select v-model="active.brand"><option value="0">无品牌</option><option v-for="b in brands" :key="b.id" :value="b.id">{{b.name}}</option></select></label>
-    </div></fieldset>
-    <fieldset :disabled="inherited('shipping')"><legend>物流资料</legend><button class="copy" v-if="plans" @click="copyBase('shipping')">复制商品资料</button><div class="grid">
+
+    <fieldset v-if="!inherited('shipping')"><legend>物流资料</legend><button class="copy" v-if="plans" @click="copyBase('shipping')">复制商品资料</button><div class="grid">
      <label>重量（克）<input type="number" v-model.number="active.weight" min="1"/></label>
      <label>长（厘米）<input type="number" v-model.number="active.length" min="1"/></label>
      <label>宽（厘米）<input type="number" v-model.number="active.width" min="1"/></label>
      <label>高（厘米）<input type="number" v-model.number="active.height" min="1"/></label>
     </div><label class="check"><input type="checkbox" v-model="active.cod"/>货到付款</label></fieldset>
    </template>
-   <p v-else>选择左侧记录进行编辑。相同资料可通过刊登模板复用，各店仍独立核对授权和销售规格。</p>
+   </template>
+   <p v-else>新建刊登模板，或选择左侧独立方案开始配置。</p>
   </div>
  </div>
 </section>
 </template>
 <style scoped>
+.editor-head{min-height:36px;overflow-wrap:anywhere}
+.views{border-bottom:1px solid var(--line);padding-bottom:10px}
+.views button[aria-pressed=true]{background:var(--soft);color:var(--accent);border-color:var(--accent)}
+button.danger{color:#ed8478}
+.independent{padding:18px 8px 8px;color:var(--muted);font-weight:600}
+.store-list{max-height:340px;overflow:auto;min-width:0}
+.store-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) auto;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:10px 8px;overflow-wrap:anywhere}
+.store-row:last-child{border-bottom:none}
+.candidate{grid-template-columns:auto minmax(0,1.3fr) 1fr 1fr;cursor:pointer}
+.candidate:hover,.candidate.selected{background:var(--soft)}
+.apply{justify-self:end}
+@container(max-width:810px){.store-row{grid-template-columns:minmax(0,1fr)}.candidate{grid-template-columns:auto minmax(0,1fr);gap:5px 10px}.candidate span{grid-column:2}.store-row input{grid-row:1 / 4}}
 button.copy{justify-self:end;color:var(--accent)}.description>div{min-width:0}.description{grid-template-columns:minmax(0,1fr)}
 .shop-products{padding:18px 0;min-width:0;container-type:inline-size}
 .toolbar,.line,.entry,.toolbar h2,button,.line label,.check{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
@@ -406,7 +535,7 @@ aside,.listing-editor,fieldset,label{display:grid;min-width:0;align-content:star
 .category-row>button{min-height:37px;padding-block:6px;white-space:nowrap}
 aside{position:sticky;top:12px;align-self:start}
 .directory{max-height:60vh;overflow:auto}.entry{flex-wrap:nowrap;border-bottom:1px solid var(--line);padding:4px 8px;border-radius:5px}
-.entry button{display:grid;text-align:left;flex:1;gap:3px;border:0;background:none;overflow-wrap:anywhere;min-width:0;justify-items:start}
+.entry button{display:grid;text-align:left;flex:1;gap:3px;border:0;background:none;overflow-wrap:anywhere;min-width:0;justify-items:start;justify-content:stretch}
 .entry.on{background:var(--soft);color:var(--accent)}.entry.on button{color:var(--accent)}
 fieldset,details{border:1px solid var(--line);border-radius:8px;padding:14px;margin:0}
 legend{padding:0 7px;font-weight:600}summary{cursor:pointer}details[open] summary{margin-bottom:12px}

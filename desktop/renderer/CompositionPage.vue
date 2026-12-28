@@ -60,6 +60,9 @@ const variants=computed(()=>availableVariants.value.filter(v=>colors.value.inclu
 const missingTitles=ref<Record<string,string>>({})
 const active=computed(()=>props.profile.runtime.imports?.filter(j=>j.kind==='compose')||[])
 const storeMode=ref(false),shopDoc=ref<ShopCatalog>(),storeIds=ref<string[]>([])
+const listingPlan=ref('')
+const storeOptions=computed(()=>shopDoc.value?.shops.filter(p=>!listingPlan.value||(p.plan||'independent')===listingPlan.value)||[])
+const planLabel=(p:ShopProduct)=>shopDoc.value?.templates.find(t=>t.shop===p.plan)?.name||'独立维护'
 const chosen=computed(()=>shopDoc.value?.shops.filter(p=>storeIds.value.includes(schemeKey(p)))||[])
 function selectStore(p:ShopProduct,checked:boolean){
  const ids=chosen.value.filter(v=>v.shop!==p.shop).map(schemeKey)
@@ -68,7 +71,7 @@ function selectStore(p:ShopProduct,checked:boolean){
 function selectAllStores(){
  if(storeIds.value.length){storeIds.value=[];return}
  const ids=new Map<string,string>()
- for(const p of shopDoc.value?.shops||[])if(!storeProblem(p)&&!ids.has(p.shop))ids.set(p.shop,schemeKey(p))
+ for(const p of storeOptions.value)if(!storeProblem(p)&&!ids.has(p.shop))ids.set(p.shop,schemeKey(p))
  storeIds.value=[...ids.values()]
 }
 const storeTemplates=computed(()=>[...new Set(chosen.value.map(p=>p.template))])
@@ -194,7 +197,7 @@ async function choose(){
  const token=++chooseToken
  const selectedStyleID=styleID.value
  templates.value=[];sets.value=[];usage.value=[];positions.value={};focus.value='';picking.value=undefined
- storeIds.value=[];shopDoc.value=undefined;storeMode.value=false
+ listingPlan.value='';storeIds.value=[];shopDoc.value=undefined;storeMode.value=false
  colors.value=shades.value.map(s=>s[0])
  if(!selectedStyleID)return
  const [r,owners]=await Promise.all([
@@ -264,10 +267,16 @@ function submit(){
  <div class="selection-panel-head"><div><span class="section-kicker">素材组合</span><h2>选择印花与模板</h2></div><small>{{art.length}} 印花 · {{storeMode?storeTemplates.length:sets.length}} 模板</small></div>
   <div class="selection-product bar"><div><b>基础商品</b><small>先确定款式和可用颜色</small></div><select :disabled="busy" v-model="styleID" @change="run(choose)"><option value="" disabled>请选择基础商品</option><option v-for="p in products" :key="p.id" :value="p.id">{{p.style_code}} · {{p.name}}</option></select><strong v-if="storeMode">{{chosen.length}} 家店</strong><strong v-else>{{colors.length}} 色 · {{variants.length}} SKU</strong></div>
  <div class="mode-switch bar"><button :aria-pressed="!storeMode" @click="run(()=>changeMode(false))">手动选模板</button><button :disabled="!product||busy" :aria-pressed="storeMode" @click="run(()=>changeMode(true))">按店铺生成</button></div>
- <section v-if="storeMode" class="selection-section"><div class="section-heading"><b>店铺商品 · {{chosen.length}} 家</b><button @click="selectAllStores">{{storeIds.length?'清空':'全选可用'}}</button></div>
- <small v-if="!busy&&!shopDoc?.shops.length">请先在商品库的「店铺商品」配置本款资料。</small>
+ <section v-if="storeMode" class="selection-section"><div class="section-heading"><b>适用店铺 · 已选 {{chosen.length}} 家</b>
+ <select v-if="shopDoc?.templates.length" aria-label="按刊登模板筛选店铺" v-model="listingPlan" @change="storeIds=[];focus=''">
+  <option value="">全部刊登配置</option>
+  <option v-for="p in shopDoc.templates" :key="p.shop" :value="p.shop">{{p.name}}</option>
+  <option value="independent">独立维护</option>
+ </select><button @click="selectAllStores">{{storeIds.length?'清空':'全选可用'}}</button></div>
+ <small v-if="!busy&&!shopDoc?.shops.length">请先在商品库的「刊登配置」配置适用店铺。</small>
+ <small v-else-if="listingPlan&&!storeOptions.length">该选项下暂无可用方案，请在刊登配置中关联店铺。</small>
  <small v-if="shopDoc?.shops.some(p=>p.scheme)">同店每次选用一套方案，切换会替换本店选择。全选优先使用原方案。</small>
- <div class="store-options"><label v-for="p in shopDoc?.shops" :key="schemeKey(p)"><input type="checkbox" :checked="storeIds.includes(schemeKey(p))" :value="p.shop" @change="selectStore(p,($event.target as HTMLInputElement).checked)" :disabled="!!storeProblem(p)"/><span>{{p.name}}<small>{{storeProblem(p)||['类目 '+p.cid,templates.find(t=>t.template_version_id===p.template)?.name,p.colors.length+' 色',p.sizes.length+' 码','CNY '+p.price].join(' · ')}}</small></span></label></div>
+ <div class="store-options"><label v-for="p in storeOptions" :key="schemeKey(p)"><input type="checkbox" :checked="storeIds.includes(schemeKey(p))" :value="p.shop" @change="selectStore(p,($event.target as HTMLInputElement).checked)" :disabled="!!storeProblem(p)"/><span>{{p.name}}<small>{{storeProblem(p)||[planLabel(p),'类目 '+p.cid,templates.find(t=>t.template_version_id===p.template)?.name,p.colors.length+' 色',p.sizes.length+' 码','CNY '+p.price].join(' · ')}}</small></span></label></div>
  <small>各店沿用自己的类目、规格和文案。相同图片模板和颜色的子稿共享一次贴图。</small>
  </section>
  <section v-else class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div><div class="color-options"><label v-for="[code,label] in shades" :key="code" class="color-option"><input type="checkbox" v-model="colors" :value="code"><span class="color-swatch" :data-color="code"></span><span>{{label||code}}</span></label></div></section>

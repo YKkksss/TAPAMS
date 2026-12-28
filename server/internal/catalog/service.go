@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -87,6 +88,7 @@ type PrintRegionPlacement struct {
 // PrintRegion 是可印区域方案中的单个区域，显式标明正面或背面以支持双面/拼图底图。
 type PrintRegion struct {
 	Side      string               `json:"side"`
+	Part      string               `json:"part,omitempty"`
 	Placement PrintRegionPlacement `json:"placement"`
 }
 
@@ -695,7 +697,7 @@ func validateProductMaterialsWrite(in ProductMaterialsWrite) error {
 			return ErrInvalid
 		}
 		for _, region := range scheme.Regions {
-			if region.Side != "front" && region.Side != "back" {
+			if region.Side != "front" && region.Side != "back" || !validPartName(region.Part) {
 				return ErrInvalid
 			}
 			p := region.Placement
@@ -717,6 +719,11 @@ func validateProductMaterialsWrite(in ProductMaterialsWrite) error {
 		}
 	}
 	return nil
+}
+
+// 旧框未记录部位时仍按原来的正背面处理。
+func validPartName(part string) bool {
+	return part == strings.TrimSpace(part) && len([]rune(part)) <= 24 && strings.IndexFunc(part, unicode.IsControl) < 0
 }
 
 // UpdateMaterials 只更新商品素材登记及可选的可印区域方案，避免旧商品的无关字段阻塞图片保存。
@@ -846,9 +853,23 @@ func validateTemplate(in TemplateWrite) error {
 		if len(slot.Regions) == 0 {
 			slot.Regions = []byte(`{"placements":[]}`)
 		}
-		var v any
-		if json.Unmarshal(slot.Regions, &v) != nil {
+		raw := slot.Regions
+		var wrapped struct {
+			Placements json.RawMessage `json:"placements"`
+		}
+		if json.Unmarshal(raw, &wrapped) == nil {
+			raw = wrapped.Placements
+		}
+		var regions []struct {
+			Part string `json:"part"`
+		}
+		if len(raw) > 0 && json.Unmarshal(raw, &regions) != nil {
 			return ErrInvalid
+		}
+		for _, r := range regions {
+			if !validPartName(r.Part) {
+				return ErrInvalid
+			}
 		}
 	}
 	return nil

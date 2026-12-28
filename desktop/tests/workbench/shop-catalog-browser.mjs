@@ -63,6 +63,10 @@ try{
    }
    if(location.search==='?protected')drafts[0].revision=3
    window.saved=[];window.calls=[]
+   if(location.search==='?compose')for(const slot of templates[0].slots){
+    slot.regions.placements[0].part='前胸大图'
+    slot.regions.placements.push({side:'front',part:'左胸小标',x:.55,y:.3,width:.12,height:.12})
+   }
    const design={version_id:crypto.randomUUID(),origin:'uploaded',state:'approved',print_code:'22',review_decision:'approve',face_mode:'front',faces:[{side:'front',art_asset_id:'art'}]}
    window.pod={
     catalog:async op=>ok(op==='listStyles'?[product]:templates),shops:async()=>ok(shops),assetPreview:async()=>({ok:false}),
@@ -419,7 +423,10 @@ try{
  await button('全选可用').click()
  await filter.fill('')
  assert.equal(await page.locator('.store-options input:checked').count(),2)
+ await page.getByRole('checkbox',{name:'前胸大图',exact:true}).uncheck()
+ await page.getByRole('checkbox',{name:'左胸小标',exact:true}).check()
  await page.getByRole('button',{name:/生成 2 份发布稿/}).click()
+ assert.deepEqual(await page.evaluate(()=>window.intent.pairs.map(p=>p.parts.map(c=>c.part))),[['左胸小标']])
  assert.deepEqual(await page.evaluate(()=>window.intent.stores),[await page.evaluate(()=>window.secondary),'12'])
  assert.equal(await page.evaluate(()=>window.intent.generateTitle),true)
  assert.ok(await page.evaluate(()=>window.intent.pairs.every(p=>!p.title)))

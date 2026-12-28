@@ -26,7 +26,7 @@ onMounted(()=>{
  }
 })
 onUnmounted(()=>{resize.disconnect();observer?.disconnect()})
-const assets=computed(()=>[props.frame.slot.base_asset_id,...props.frame.transforms.map(t=>(t.side==='back'&&props.frame.back||props.frame.face).art_asset_id)])
+const assets=computed(()=>[props.frame.slot.base_asset_id,...props.frame.transforms.map(t=>t.art_asset_id||(t.side==='back'&&props.frame.back||props.frame.face).art_asset_id)])
 watch([()=>assets.value.join(','),visible,retry],async(_,prev,onCleanup)=>{
  let stale=false
  onCleanup(()=>{stale=true})

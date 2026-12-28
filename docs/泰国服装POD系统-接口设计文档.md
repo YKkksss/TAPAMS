@@ -204,7 +204,10 @@ sequenceDiagram
 | 查询本机提取印花库 | `GET /designs?state=candidate\|approved\|rejected` | 返回 `LocalDesign[]` | `draft` 在接口外映射为 `candidate`；每个正/背面返回私有下载签名地址。 |
 | 保存提取候选 | `POST /designs` | `LocalDesignCreate` -> `LocalDesign` | 仅接受已核验的 `print_art` 资产；AI 抠图完成后自动登记，人工上传仍可复用；同一版本最多正、背两面；初始为候选，不代表合规或最终通过。 |
 | 双面配对 | `POST /designs/pair` | `{front_version_id,back_version_id,confirm:true}` → `{version_id,print_code}` | confirmSources。仅确认双面并生成时调用。同组织、有效已审核编号的上传或 AI 单面印花按面别配对，复用资产，各面 quality 记录来源版本、编号和来源类型。新组合执行合规检查后发号，原配对复用编号；面别错误、未通过或已停用返回 409。双面稿实贴图须包含正背两面，每色至少一个选色图，可只展示一面。 |
+| 指定部位组合 | `POST /designs/pair` | `{parts:[{part,side,version_id,source_side}],confirm:true}` → `{version_id,print_code}` | 与旧双面参数互斥。部位名唯一，1～32 个。side 是目标面，source_side 是来源印花面。同一部位的多个框共用一张图。仅可用本组织已审核发号的原印花，不能嵌套生产组合。服务端冻结各部位的来源版本、面、原编号和资产，选择顺序不影响组合编号。 |
 | 人工审核 | `POST /designs/{version_id}/review` | `{ "decision": "approve"\|"reject" }` | 通过写入 `approved` 并冻结版本；驳回写入 `rejected`，AI 抠图结果可从印花中心重新发起处理。 |
+
+商品素材方案和模板图位中的 `regions[]` 可附带 `part`（去除首尾空白后 1～24 个字符）。未命名的正背框分别对应前胸大图和后背大图。命名模板按部位选择，原样图跳过贴图。发布稿的 `transform.placements[]` 记录实际部位与来源印花。沿用原面默认大图时复用原编号或旧双面配对，其他位置在生成时确认组合。
 
 桌面端上传的透明 `print.png` 仍复用 `POST /assets/uploads`、对象存储直传和 `POST /assets/{id}/complete` 的完整性核验链路，服务端不会把 data URL 或未经核验的文件直接写入印花库。
 

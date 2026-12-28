@@ -454,17 +454,17 @@ function finiteOr(value: unknown, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback
 }
 
-function normalizeTemplateRegions(raw: any): Array<{side: 'front' | 'back'; placement: typeof DEFAULT_REGION_PLACEMENT}> {
-  const candidates = Array.isArray(raw)
-    ? raw
-    : (raw && Array.isArray(raw.placements) ? raw.placements : [])
-  return candidates.map((region: any) => {
-    const source = region && typeof region === 'object' ? region : {}
+function normalizeTemplateRegions(raw: unknown): TemplateRegionIn[] {
+  const rows = Array.isArray(raw) ? raw : record(raw).placements
+  if (!Array.isArray(rows)) return []
+  return rows.map((region: unknown) => {
+    const source = record(region)
     const rawPlacement = source.placement && typeof source.placement === 'object'
-      ? source.placement
+      ? record(source.placement)
       : source
     return {
       side: source.side === 'back' ? 'back' : 'front',
+      ...(typeof source.part === 'string' && source.part.trim() ? {part:source.part.trim()} : {}),
       placement: {
         x: finiteOr(rawPlacement.x, DEFAULT_REGION_PLACEMENT.x),
         y: finiteOr(rawPlacement.y, DEFAULT_REGION_PLACEMENT.y),
@@ -2084,11 +2084,7 @@ function copyRegionsToSimilarSlots(index: number): void {
     return
   }
   if (!window.confirm(`将 ${source.regions.length} 个可印区复制到 ${targets.length} 个同用途底图槽位吗？`)) return
-  const regions = source.regions.map(region => ({
-    side: region.side,
-    placement: {...region.placement},
-  }))
-  for (const target of targets) target.regions = regions.map(region => ({side: region.side, placement: {...region.placement}}))
+  for (const target of targets) target.regions = cloneSchemeRegions(source.regions)
   templateMessage.value = `已复制可印区到 ${targets.length} 个相似底图槽位，请逐个核对衣服版型。`
 }
 function moveSlot(index: number, direction: -1 | 1): void {
@@ -2496,7 +2492,7 @@ function variantDraftSummary(): string {
               <div class="scheme-library-head">
                 <div>
                   <h3 id="region-schemes-title">可印区域方案</h3>
-                  <small>在 1 张代表底图上框定正面/背面印花区域，批量绑定同款不同颜色素材；加入模板时自动继承。</small>
+                  <small>选部位，在一张底图上画框，再勾选同姿势的其他颜色。模板套系会继承这些区域。</small>
                 </div>
                 <button
                   type="button"
@@ -2878,7 +2874,7 @@ function variantDraftSummary(): string {
                       <div class="form-grid region-grid">
                         <label>
                           <span>面别</span>
-                          <select v-model="region.side" :aria-label="`槽位 ${slotIndex + 1} 区域 ${regionIndex + 1} 面别`">
+                          <select v-model="region.side" :disabled="!!region.part" :aria-label="`槽位 ${slotIndex + 1} 区域 ${regionIndex + 1} 面别`">
                             <option value="front">正面 front</option>
                             <option value="back">背面 back</option>
                           </select>
@@ -3043,6 +3039,7 @@ function variantDraftSummary(): string {
     :slot-scheme-name="editingSlotEntry?.schemeName || ''"
     :materials="productMaterials"
     :schemes="printRegionSchemes"
+    :known-regions="[...templateSets.flatMap(set=>set.latest.slots.flatMap(slot=>slot.regions)), ...(activeDraft?.slots.flatMap(slot=>slot.regions) || [])]"
     :known-colors="knownColorTokens"
     :initial-bound-asset-ids="editingSchemeBoundIds"
     :unfrozen-template-count="unfrozenTemplateSets.length"

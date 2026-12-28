@@ -84,4 +84,45 @@ func TestPairApprovedDesigns(t *testing.T) {
 		AND quality->>'paired_from_version_id'=art_asset_id::text`, org, pair.VersionID).Scan(&count); err != nil || count != 2 {
 		t.Fatal("两面应保留原编号对应的资产", err)
 	}
+	left := PartInput{"左胸小标", "front", in.Front, "front"}
+	sleeve := PartInput{"右袖", "front", in.Back, "back"}
+	parts := PairInput{Confirm: true, Parts: []PartInput{left, sleeve}}
+	custom, err := svc.Pair(ctx, scope, checks, parts)
+	if err != nil || custom.PrintCode == "" || custom.PrintCode == pair.PrintCode {
+		t.Fatal("同面多个部位使用独立编号", custom, err)
+	}
+	parts.Parts = []PartInput{sleeve, left}
+	if again, err := svc.Pair(ctx, scope, checks, parts); err != nil || again != custom {
+		t.Fatal("选择顺序不改变生产编号", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT jsonb_array_length(quality->'print_parts') FROM app.design_faces
+		WHERE org_id=$1 AND design_version_id=$2 AND side='front'`, org, custom.VersionID).Scan(&count); err != nil || count != 2 {
+		t.Fatal("必须保留每个部位的原图快照", err)
+	}
+	parts.Parts[0].Version = custom.VersionID
+	parts.Parts[0].SourceSide = "front"
+	if _, err := svc.Pair(ctx, scope, checks, parts); !errors.Is(err, ErrConflict) {
+		t.Fatal("不可嵌套生产组合", err)
+	}
+	parts.Parts = []PartInput{left, {"后领小标", "back", in.Front, "front"}}
+	if both, err := svc.Pair(ctx, scope, checks, parts); err != nil || both.PrintCode == custom.PrintCode {
+		t.Fatal("同图跨面", err)
+	}
+}
+
+func TestPartInputs(t *testing.T) {
+	p := PartInput{"左胸", "front", uuid.New(), "front"}
+	if _, err := orderedParts(PairInput{Confirm: true, Parts: []PartInput{p}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []PairInput{
+		{Confirm: true, Parts: []PartInput{}}, {Parts: []PartInput{p}},
+		{Confirm: true, Parts: []PartInput{p, p}}, {Confirm: true, Front: p.Version, Parts: []PartInput{p}},
+		{Confirm: true, Parts: []PartInput{{" 左胸", "front", p.Version, "front"}}},
+		{Confirm: true, Parts: []PartInput{{"左袖", "wrong", p.Version, "front"}}},
+	} {
+		if _, err := orderedParts(in); !errors.Is(err, ErrInvalid) {
+			t.Fatal("无效部位应拒绝", in)
+		}
+	}
 }

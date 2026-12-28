@@ -214,6 +214,36 @@ try{
  await sets.first().click()
  assert.equal(await sets.first().isChecked(),false)
  assert.match(await page.locator('.limit-note').first().innerText(),/100024.*衣架展示/)
+ // 同一张底图上有大图和小标。选择部位应立即改变预览，并将每个部位的版本传到生成任务。
+ await page.evaluate(()=>{
+  window.testData.history=[]
+  for(const s of window.testData.template.slots){
+   s.regions[0].part='前胸大图'
+   s.regions.push({side:'front',part:'左胸小标',x:.56,y:.30,width:.11,height:.1})
+   s.regions.push({side:'front',part:'袖口',x:.14,y:.30,width:.08,height:.08})
+  }
+ })
+ await button('刷新商品与素材').click()
+ const picker=page.locator('.placement-picker')
+ await picker.waitFor()
+ assert.equal(await picker.getByRole('checkbox',{name:'前胸大图'}).isChecked(),true)
+ assert.equal(await page.locator('.large .layer').count(),1)
+ await picker.getByRole('checkbox',{name:'前胸大图'}).uncheck()
+ await page.getByText(/请选择要贴图的部位/).waitFor()
+ await picker.getByRole('checkbox',{name:'左胸小标'}).check()
+ await layer.waitFor()
+ await picker.getByRole('checkbox',{name:'袖口'}).check()
+ await picker.getByLabel('袖口的印花').selectOption('reverse:back')
+ await page.locator('.large .layer').nth(1).waitFor()
+ assert.equal(await page.locator('.large .layer').count(),2)
+ assert.ok(await picker.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+ await page.setViewportSize({width:1440,height:960})
+ await picker.scrollIntoViewIfNeeded()
+ await screenshot('部位选择')
+ await page.getByRole('button',{name:/生成.*1.*发布稿/}).click()
+ await page.waitForFunction(()=>window.testData.calls.length===2)
+ const req=await page.evaluate(()=>window.testData.calls[1].pairs[0].parts)
+ assert.deepEqual(req.map(c=>[c.part,c.version_id,c.source_side]),[['左胸小标','flower','front'],['袖口','reverse','back']])
  assert.deepEqual(errors,[])
  console.log('通过：选完即预览、12 张缩略图、拖动、撤回重做、缩放旋转、单图隔离、窄屏、仅生成一次、高清成品位置核对')
 }finally{

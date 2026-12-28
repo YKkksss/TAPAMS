@@ -8,13 +8,15 @@ import {usePrintTemplates} from './catalog/usePrintTemplates'
 import {computed,inject,onMounted,ref,watch} from 'vue'
 import {compositionProgressKey,createCompositionProgress} from './compositionProgress'
 import {Layers,RefreshCw,Image,Link2,Unlink,Plus,X} from '@lucide/vue'
-import {pairDesign,shopPlan} from '../workbench/composition-layout.mjs'
+import {pairDesign,shopPlan,plan} from '../workbench/composition-layout.mjs'
 import AssetPreview from './AssetPreview.vue'
+import PrintPartPicker from './catalog/PrintPartPicker.vue'
+import {bindParts,partKey,partProblem,printParts,namedTemplate,sourceFaces,initialParts,needsPartCode,type PartChoice} from '../workbench/print-parts.mjs'
 import PrintStudio from './catalog/PrintStudio.vue'
 import type {Design,Profile,Shop} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
 type Style={category_id?:string;currency?:string;price?:number|string;id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
-type TemplateRegion={side?:string;placement?:Partial<Placement>;x?:number;y?:number;width?:number;height?:number;rotation_deg?:number}
+type TemplateRegion={part?:string;side?:string;placement?:Partial<Placement>;x?:number;y?:number;width?:number;height?:number;rotation_deg?:number}
 export type TemplateSlot={id?:string;slot_key:string;base_asset_id:string;color_code?:string;kind?:string;processing?:'print'|'original'|'pending';side?:string;regions?:TemplateRegion[]|{placements?:TemplateRegion[]}}
 export type Template={name:string;template_version_id:string;version_no:number;slots:TemplateSlot[]}
 type ProductDetail={title:string;description:string;asset_ids:string[]}
@@ -24,7 +26,7 @@ export type Draft={sku_covers?:Record<string,string>;chart_cover?:string;setting
 export type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
 export type RegionAdjustment={slot_key:string;region_index?:number;side:'front'|'back';color_code?:string;placement:Placement;source?:'default'|'manual'}
 export type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number};adjustments:RegionAdjustment[]}
-type Pair=Edit&{template:string;design:string;back?:string;key:string;name:string;code:string;label:string}
+type Pair=Edit&{parts?:PartChoice[];template:string;design:string;back?:string;key:string;name:string;code:string;label:string}
 const props=defineProps<{profile:Profile;initial:string[]}>()
 const emit=defineEmits<{consumed:[]}>()
 const busy=ref(false),notice=ref(''),error=ref('')
@@ -35,7 +37,8 @@ const colors=ref<string[]>([]),art=ref([...props.initial]),sets=ref<string[]>([]
 const focus=ref(''),positions=ref<Record<string,RegionAdjustment[]>>({})
 const links=ref<Record<string,string>>({})
 // 配对只属于当前商品，不带入另一款商品。
-watch(styleID,()=>{links.value={}})
+const partChoices=ref<Record<string,PartChoice[]>>({})
+watch(styleID,()=>{links.value={};partChoices.value={}})
 const byId=computed(()=>new Map(prints.value.map(d=>[d.version_id,d])))
 const sides=['front','back'] as const
 type Side=typeof sides[number]
@@ -113,9 +116,10 @@ const pairs=computed<Pair[]>(()=>groups.value.flatMap(({source:d,back,preview})=
  const key=preview.version_id+':'+t.template_version_id
  const garment=product.value?.name||''
  const noun=/裤/.test(garment)?'กางเกง':/长袖/.test(garment)?'เสื้อแขนยาว':/短袖/.test(garment)?'เสื้อแขนสั้น':'เสื้อผ้า'
- const code=back?'{print_code}':d.print_code||''
+ const parts=namedTemplate(t)?partChoices.value[key]??initialParts(t,preview):undefined
+ const code=back||parts&&needsPartCode(parts,preview)?'{print_code}':d.print_code||''
  const frontKey=d.version_id+':'+t.template_version_id,backKey=back?.version_id+':'+t.template_version_id
- return {key,code:d.print_code||'',label:back?preview.label||'双面':code,design:d.version_id,back:back?.version_id,template:t.template_version_id,name:t.name,
+ return {key,parts,code:d.print_code||'',label:back?preview.label||'双面':d.print_code||'',design:d.version_id,back:back?.version_id,template:t.template_version_id,name:t.name,
   title:'',
   description:description(product.value?.attributes||{},noun+' รุ่น '+product.value?.style_code+' ลาย '+code+' เลือกสีและขนาดตามตัวเลือกสินค้า'),
   adjust:{original:false,scale:100,x:0,y:0},
@@ -135,6 +139,25 @@ const included=computed(()=>storeMode.value?pairs.value:manual.value)
 const draftCount=computed(()=>storeMode.value?chosen.value.length*groups.value.length:included.value.length)
 const activeColors=computed(()=>storeMode.value?[...new Set(chosen.value.flatMap(p=>p.colors))]:colors.value)
 const composeWarning=computed(()=>{
+ const chosenParts=new Set<string>()
+ for(const p of included.value){
+  if(!p.parts)continue
+  const source=groups.value.find(g=>g.source.version_id===p.design)?.preview
+  const t=templates.value.find(t=>t.template_version_id===p.template)
+  if(!source||!t)return '模板或印花已变化，请重新选择'
+  const problem=partProblem(p.parts,source)
+  if(problem)return p.name+' · '+problem
+  const key=p.template+':'+partKey(p.parts)
+  if(chosenParts.has(key))return p.name+' 中有两组完全相同的部位和印花，请保留一组'
+  chosenParts.add(key)
+  try{
+   const bound=bindParts(t,source,p.parts,prints.value)
+   if(!storeMode.value)plan(t,bound,colors.value,p.adjust,p.adjustments)
+  }catch(err){
+   const missing=err instanceof Error&&'missing' in err&&Array.isArray(err.missing)?err.missing.join('、'):''
+   return p.label+' · '+p.name+(missing?' 缺少 '+missing+' 的可印区域':' 请重新选择部位或印花')
+  }
+ }
  if(!storeMode.value)return compositionIssue(variants.value,included.value,product.value?.price,record(product.value?.attributes?.template_prices))
  if(draftCount.value>100)return '每批最多生成 100 份店铺子稿，请减少印花或店铺。'
  for(const p of chosen.value){
@@ -145,7 +168,7 @@ const composeWarning=computed(()=>{
   for(const pair of pairs.value.filter(t=>t.template===p.template)){
    const design=groups.value.find(g=>g.source.version_id===pair.design)?.preview
    if(!design)continue
-   try{shopPlan(template,design,p.colors,pair.adjust,pair.adjustments)}
+   try{shopPlan(template,bindParts(template,design,pair.parts,prints.value),p.colors,pair.adjust,pair.adjustments)}
    catch(error){
     const missing=error instanceof Error&&'missing' in error&&Array.isArray(error.missing)?error.missing.join('、'):'对应面别的可印区域'
     return p.name+' · '+pair.label+' · '+template.name+' 缺少'+missing+'，请更换印花或模板。'
@@ -156,7 +179,29 @@ const composeWarning=computed(()=>{
 })
 const item=computed(()=>pairs.value.find(p=>p.key===focus.value)||pairs.value[0])
 const group=computed(()=>groups.value.find(g=>g.source.version_id===item.value?.design)||groups.value[0])
-const selectedDesign=computed(()=>group.value?.preview)
+const selectedDesign=computed(()=>{
+ const d=group.value?.preview
+ if(!d||!item.value?.parts||!selectedTemplate.value)return d
+ try{return bindParts(selectedTemplate.value,d,item.value.parts,prints.value,true)}
+ catch{return {...d,parts:[]}}
+})
+const others=computed(()=>pairs.value.filter(p=>p.key!==item.value?.key&&p.template===item.value?.template&&
+ groups.value.find(g=>g.source.version_id===p.design)?.preview.face_mode===group.value?.preview.face_mode))
+function applyParts(){
+ if(!item.value?.parts||!group.value)return
+ const faces=sourceFaces(group.value.preview)
+ for(const p of others.value){
+  const g=groups.value.find(g=>g.source.version_id===p.design)
+  if(!g)continue
+  // 跟随主印花替换，单独指定的副图保持不变。
+  const next=sourceFaces(g.preview)
+  partChoices.value[p.key]=item.value.parts.map(c=>{
+   const linked=faces.some(f=>f.version_id===c.version_id&&f.source_side===c.source_side)
+   return linked?{...c,version_id:next.find(f=>f.source_side===c.source_side)!.version_id}:{...c}
+  })
+ }
+ notice.value='已同步到同模板的 '+others.value.length+' 组印花'
+}
 const currentFaces=computed(()=>({
  front:group.value?.source.face_mode==='front'?group.value.source:undefined,
  back:group.value?.back||(group.value?.source.face_mode==='back'?group.value.source:undefined)
@@ -193,7 +238,7 @@ function replace(side:Side,id?:string){
 }
 const selectedTemplate=computed(()=>templates.value.find(t=>t.template_version_id===item.value?.template))
 const colorLabels=computed(()=>new Map(shades.value))
-watch(()=>group.value?.source.version_id,()=>{picking.value=undefined})
+watch([()=>group.value?.source.version_id,()=>item.value?.template],()=>{picking.value=undefined})
 function templateSummary(template:Template):string {
  const mainCount=template.slots.filter(slot=>slot.kind==='main').length
  const skuColors=new Set(template.slots.filter(slot=>slot.kind==='sku'&&slot.color_code).map(slot=>slot.color_code))
@@ -201,7 +246,7 @@ function templateSummary(template:Template):string {
   const raw=Array.isArray(slot.regions)?slot.regions:slot.regions?.placements||[]
   return raw.map(region=>region?.side==='back'?'背面':'正面')
  }))
- const sideText=sides.size?[...sides].join(' / '):'未设置可印区'
+ const sideText=namedTemplate(template)?printParts(template).length+' 个部位':sides.size?[...sides].join(' / '):'未设置可印区'
  return `${mainCount} 张主图 · SKU ${skuColors.size} 色 · ${sideText}`
 }
 async function api<T>(op:string,params:object={},categoryIds?:string[]){
@@ -260,6 +305,9 @@ async function load(){
  if(!a.ok)throw Error('无法读取印花')
   const approved=a.value.filter(p=>p.state==='approved'&&p.print_code&&p.review_decision==='approve')
   prints.value=approved.filter(composableDesign)
+ for(const [key,choices] of Object.entries(partChoices.value)){
+  if(choices.some(c=>!byId.value.has(c.version_id)))delete partChoices.value[key]
+ }
  const valid=art.value.filter(id=>prints.value.some(p=>p.version_id===id))
  if(valid.length!==art.value.length)notice.value='部分印花已不可用，已从选择中移除。'
  art.value=valid
@@ -268,7 +316,7 @@ async function load(){
 }
 onMounted(()=>{emit('consumed');void run(load)})
 const feedback=inject(compositionProgressKey,()=>createCompositionProgress(()=>active.value),true)
-const selection=computed(()=>JSON.stringify([styleID.value,storeMode.value?storeIds.value:[],activeColors.value,included.value.map(p=>[p.design,p.back,p.template,p.adjustments])]))
+const selection=computed(()=>JSON.stringify([styleID.value,storeMode.value?storeIds.value:[],activeColors.value,included.value.map(p=>[p.design,p.back,p.template,p.parts,p.adjustments])]))
 const generating=computed(()=>{
  const kind=feedback.status?.kind
  if(kind==='preparing')return true
@@ -307,10 +355,11 @@ async function submit(){
   const output=await api<{error?:string;message?:string;missing?:string[];count:number;ids:string[]}>('create',{
    style:styleID.value,version:product.value?.style_version_id,materials:product.value?.attributes?.product_materials,
    ...(storeMode.value?{stores:storeIds.value,catalogRevision:shopDoc.value?.revision}:{}),
-   pairs:rows,confirmPair:rows.some(r=>r.back),colors:activeColors.value,includeIds:true,adjust:rows[0].adjust,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart,
+   pairs:rows,confirmPair:rows.some(r=>r.back||r.parts?.length),colors:activeColors.value,includeIds:true,adjust:rows[0].adjust,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart,
    shufflePictures:shufflePictures.value,generateTitle,category,titleProfile:generateTitle&&!storeMode.value?titleProfile:undefined},generateTitle?ids:undefined)
   if(output.error==='stale')throw Error('店铺配置或图片模板已变化，请刷新商品后重新选择。')
-  if(output.error==='pair')throw Error('双面印花未能确认，请检查印花审核状态或连接后重试。相同配对会复用编号。')
+  if(output.error==='parts')throw Error('部位或印花已变化，请重新选择部位和印花。')
+  if(output.error==='pair')throw Error('印花组合未能确认，请检查审核状态或连接后重试。相同组合会复用编号。')
   if(output.error==='duplicate')throw Error('已选择相同的双面款和模板，请取消重复组合。')
   if(output.error==='templateConflict')throw Error(output.message||'同一商品的每个印花只能选一套模板。')
   if(output.error)throw Error(output.missing?.length?'缺少可印区域：'+output.missing.join('、'):'选中颜色缺少对应面别的模板图位，请调整颜色或模板。')
@@ -376,7 +425,7 @@ async function submit(){
   </div>
   <small v-if="!choices.length">暂无可选的{{sideNames[picking]}}印花</small>
  </template>
- <div v-if="group&&group.source.face_mode!=='pair'" class="pairing">
+ <div v-if="!item?.parts&&group&&group.source.face_mode!=='pair'" class="pairing">
   <small v-if="group.back" class="pair-note">正面 {{group.source.print_code}} · 背面 {{group.back.print_code}}　仅用于商品生产，原印花保持独立。生成发布稿时使用组合编号。</small>
   <div class="section-heading"><b>当前组合</b>
    <button v-if="group.back" @click="separate"><Unlink :size="14"/>取消配对</button>
@@ -407,6 +456,7 @@ async function submit(){
   <small v-if="conflicts.get(p.key)" class="limit-note" style="grid-column:2">{{conflicts.get(p.key)}}</small>
  </div></div>
  </section>
+ <PrintPartPicker v-if="item?.parts&&selectedTemplate&&group" :key="item.key" :choices="item.parts" :template="selectedTemplate" :design="group.preview" :prints="prints" :other-count="others.length" @change="partChoices[item.key]=$event" @apply="applyParts"/>
  </div>
  <PrintStudio v-if="item&&selectedDesign&&selectedTemplate" :key="item.key" :edit="item" :design="selectedDesign" :template="selectedTemplate" :colors="storeMode?[...new Set(chosen.filter(p=>p.template===item?.template).flatMap(p=>p.colors))]:colors" :labels="colorLabels"/>
  <div v-else class="empty-preview"><Image :size="38"/>{{!product?'请选择基础商品':!art.length?'请选择印花':'请选择模板套系'}}</div>
@@ -421,7 +471,7 @@ async function submit(){
   <small v-if="feedback.status?.kind==='error'" class="blocked" role="alert">{{feedback.status.detail}}</small>
   <a v-else-if="feedback.status?.kind==='saved'" href="#/drafts">查看发布稿</a>
   <a v-else-if="feedback.status" href="#/inbox" class="batch-status">{{feedback.status.title}}<small>{{feedback.status.detail}}</small></a>
-  <button class="primary" :disabled="busy||generating||!!picking||!included.length||(!storeMode&&!variants.length)||draftCount>100||!!composeWarning" @click="submit"><Layers :size="16"/><template v-if="generating">正在生成…</template><template v-else>{{included.some(p=>p.back)?'确认双面并':''}}生成 {{draftCount}} 份发布稿</template></button>
+  <button class="primary" :disabled="busy||generating||!!picking||!included.length||(!storeMode&&!variants.length)||draftCount>100||!!composeWarning" @click="submit"><Layers :size="16"/><template v-if="generating">正在生成…</template><template v-else>{{included.some(p=>p.back)?'确认双面并':included.some(p=>p.parts?.length)?'确认部位并':''}}生成 {{draftCount}} 份发布稿</template></button>
  </div>
 </section>
 </template>

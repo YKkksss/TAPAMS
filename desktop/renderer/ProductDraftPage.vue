@@ -3,6 +3,7 @@ import PendingTitle from './catalog/PendingTitle.vue'
 import {record,validShop,saleLookupKey,previousSales,type DraftSKU} from './catalog/tk'
 import {compositionIssue,previewListing,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
+import {draftParts,productionParts} from '../workbench/print-parts.mjs'
 import {productionPair,draftPictures} from '../workbench/composition-layout.mjs'
 import {computed,nextTick,onMounted,onUnmounted,provide,ref,watch} from 'vue'
 import {Layers,Download,RefreshCw,Image,RotateCcw,Search,Store,CheckSquare,Trash2,Ellipsis,Eye,Pencil,SlidersHorizontal,X} from '@lucide/vue'
@@ -64,7 +65,7 @@ const summaries=computed(()=>drafts.value.map(d=>{
 const filtered=computed(()=>summaries.value.filter(({draft:d,pair:codes,events,status})=>{
  const term=search.value.trim().toLowerCase()
  if(draftFilter.value==='未投店'?events.length:draftFilter.value!=='全部状态'&&draftFilter.value!==status)return false
- return !term||[d.base.style_code,draftShop(d),d.shop_product?.name,d.shop_product?.shop,d.settings?.category_id,String(record(d.base.style.attributes?.miaoshou).cid||""),d.id,d.print_code,codes?.front,codes?.back,d.base.name,d.title_th,d.description_th,d.base.template_name].some(v=>v?.toLowerCase().includes(term))||
+ return !term||[d.base.style_code,draftShop(d),d.shop_product?.name,d.shop_product?.shop,d.settings?.category_id,String(record(d.base.style.attributes?.miaoshou).cid||""),d.id,d.print_code,...draftParts(d).flatMap(p=>[p.part,p.print_code]),codes?.front,codes?.back,d.base.name,d.title_th,d.description_th,d.base.template_name].some(v=>v?.toLowerCase().includes(term))||
   d.skus.some(s=>s.sku.toLowerCase().includes(term))||events.some(e=>e.shop.toLowerCase().includes(term))
 }))
 function productLabel(d:Draft){
@@ -525,6 +526,7 @@ function submit(){
   const output=await api<{error?:string;message?:string;missing?:string[];count:number;ids:string[]}>('create',{
    style:styleID.value,version:product.value?.style_version_id,materials:product.value?.attributes?.product_materials,
    pairs:rows,colors:colors.value,includeIds:true,adjust:rows[0].adjust,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart})
+  if(output.error==='parts')throw Error('请到组合贴图选择要使用的部位。')
   if(output.error==='templateConflict')throw Error(output.message||'同一商品的每个印花只能选一套模板。')
   if(output.error)throw Error(output.missing?.length?'缺少可印区域：'+output.missing.join('、'):'选中颜色缺少对应面别的模板图位，请调整颜色或模板。')
   notice.value='已提交 '+output.count+' 份发布稿，进度见任务中心。'
@@ -823,7 +825,7 @@ async function revise(d:Draft){
  <section class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div><div class="color-options"><label v-for="[code,label] in shades" :key="code" class="color-option"><input type="checkbox" v-model="colors" :value="code"><span class="color-swatch" :data-color="code"></span><span>{{label||code}}</span></label></div></section>
  <section class="selection-section"><div class="section-heading"><div><b>已审核印花</b><small>只显示可用于组合的已编号版本</small></div><button @click="art=art.length?[]:prints.map(p=>p.version_id)">{{art.length?'清空':'全选'}}</button></div>
  <p v-if="!prints.length&&!busy">暂无已通过且已编号的印花 · <a href="#/prints">印花中心</a></p>
- <div class="tiles print-tiles"><label v-for="p in prints" :key="p.version_id"><AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/><span><input type="checkbox" :value="p.version_id" v-model="art"><b>{{p.print_code}}</b><em>{{productionPair(p)?'原稿双面组合':printOriginLabels[p.origin]||'其他来源'}}</em></span></label></div></section>
+ <div class="tiles print-tiles"><label v-for="p in prints" :key="p.version_id"><AssetPreview v-if="p.faces[0]" :id="p.faces[0].art_asset_id" alt="印花"/><span><input type="checkbox" :value="p.version_id" v-model="art"><b>{{p.print_code}}</b><em>{{productionParts(p)?'原稿部位组合':productionPair(p)?'原稿双面组合':printOriginLabels[p.origin]||'其他来源'}}</em></span></label></div></section>
  <section class="selection-section"><div class="section-heading"><div><b>模板套系</b><small>同一商品的每个印花只能选一套模板</small></div><button v-if="sets.length" @click="sets=[]">清空模板</button></div>
  <p v-if="hint" role="alert" class="limit-note">{{hint}}</p>
  <p v-if="!templates.length&&!busy">暂无匹配模板</p>
@@ -890,7 +892,8 @@ async function revise(d:Draft){
    <div class="cover" @click="showPreview(d)"><AssetPreview v-if="main(d)" :id="main(d)!.asset_id" alt="主图" @availability="imageAvailability"/><Image v-else :size="18"/></div>
    <button class="draft-name" :title="'查看 '+d.base.name+' · '+d.print_code" @click="showPreview(d)">
     <b>{{productLabel(d)}} · {{pair?'组合 ':''}}{{d.print_code}}</b>
-    <small v-if="pair" class="source-codes">正面 {{pair.front}} · 背面 {{pair.back}}</small>
+    <small v-if="draftParts(d).length" class="source-codes">{{draftParts(d).map(p=>p.part+' '+p.print_code).join(' · ')}}</small>
+    <small v-else-if="pair" class="source-codes">正面 {{pair.front}} · 背面 {{pair.back}}</small>
     <small>{{d.base.template_name}} · v{{d.base.template_version}}</small>
    </button>
   </div>

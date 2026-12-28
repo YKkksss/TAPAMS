@@ -2,7 +2,7 @@ import {chromium} from 'playwright'
 import {createServer} from 'vite'
 import vue from '@vitejs/plugin-vue'
 import assert from 'node:assert/strict'
-import {existsSync} from 'node:fs'
+import {existsSync,readFileSync} from 'node:fs'
 
 const vite = await createServer({
   root: 'renderer',
@@ -44,7 +44,7 @@ try {
     if (url === origin) {
       return route.fulfill({
         contentType: 'text/html',
-        body: '<style>*{box-sizing:border-box}</style><div id="app"></div><script type="module" src="/test.js"></script>',
+        body: '<!doctype html><html class="workspace-shell-enabled" data-cockpit-theme="dark"><style>'+readFileSync("public/local/workspace-shell.css","utf8")+'</style><body><div id="app"></div><script type="module" src="/test.js"></script>',
       })
     }
     if (url === origin + 'test.js') {
@@ -224,11 +224,30 @@ try {
 
   // 2. 正常流程：创建「正面+背面」多区域方案，手动选择同姿势图，并同步未冻结模板
   await page.getByLabel('方案名称').fill('女童模特2-正背同框')
+  const canvas=page.getByTestId('region-scheme-canvas')
+  const draw=async(name,x,y,w,h)=>{
+    await page.locator('.part-options button',{hasText:name}).click()
+    await canvas.scrollIntoViewIfNeeded()
+    const box=await canvas.boundingBox()
+    await page.mouse.move(box.x+box.width*x,box.y+box.height*y)
+    await page.mouse.down()
+    await page.mouse.move(box.x+box.width*(x+w),box.y+box.height*(y+h),{steps:4})
+    await page.mouse.up()
+  }
+  assert.equal(await page.locator('.region-row').count(),0)
+  await draw('前胸大图',.1,.1,.3,.4)
   await page.getByLabel('区域 1 X').fill('0.12')
   await page.getByLabel('区域 1 Y').fill('0.24')
   await page.getByLabel('区域 1 宽').fill('0.3')
   await page.getByLabel('区域 1 高').fill('0.36')
-  await page.getByRole('button', {name: '新增背面区'}).click()
+  await page.getByRole('button',{name:'新增部位'}).click()
+  await page.getByLabel('新部位名称').fill('口袋上方')
+  await page.locator('.part-create button').click()
+  assert.equal(await page.locator('.region-row').count(),1)
+  await draw('口袋上方',.17,.29,.1,.1)
+  assert.equal(await page.getByLabel('区域 2 部位').inputValue(),'口袋上方')
+  await page.getByLabel('删除区域 2').click()
+  await draw('后背大图',.5,.25,.25,.3)
   await page.getByLabel('区域 2 X').fill('0.56')
   await page.getByLabel('区域 2 Y').fill('0.22')
   await page.getByLabel('区域 2 宽').fill('0.3')
@@ -237,6 +256,7 @@ try {
   assert.equal(await selected.count(), 0)
   await page.getByRole('button', {name: '智能勾选同姿势'}).click()
   await page.getByText('已选 3 张').waitFor()
+  if(process.env.TAPAMS_UI_DIR)await page.screenshot({path:process.env.TAPAMS_UI_DIR+'/regions.png'})
   await page.getByRole('button', {name: '保存方案并应用'}).click()
   await page.getByText('已保存可印区域方案「女童模特2-正背同框」，绑定 3 张素材，已同步更新 1 套未冻结模板。').waitFor()
 
@@ -251,7 +271,7 @@ try {
   // 只有未冻结的 set-open 被更新，已冻结的 set-frozen 绝对没有被触碰
   assert.equal(stateAfterSave.savedTemplateCalls.length, 1)
   assert.equal(stateAfterSave.savedTemplateCalls[0].set_key, 'set-open')
-  assert.equal(stateAfterSave.savedTemplateCalls[0].slots[0].regions.length, 2)
+  assert.deepEqual(stateAfterSave.savedTemplateCalls[0].slots[0].regions.map(r=>r.part),['前胸大图','后背大图'])
   assert.equal(stateAfterSave.savedTemplateCalls[0].slots[0].regions[1].side, 'back')
   const frozenTpl = stateAfterSave.templates.find(t => t.set_key === 'set-frozen')
   assert.equal(frozenTpl.slots[0].regions.length, 1)
@@ -297,7 +317,7 @@ try {
   await page.waitForFunction(() => window.stateMock.syncDoneCount >= 2)
   await page.getByRole('button', {name: '图片与模板'}).click()
   await page.getByText('女童模特2-正背同框').first().waitFor()
-  await page.getByText('正面 1 · 背面 1 · 已绑定 3 张').waitFor()
+  await page.getByText('前胸大图 · 后背大图 · 已绑定 3 张').waitFor()
 
   // 4. 新建模板套系并从素材库加入粉色模特图 -> 自动继承正背双区域，且允许单槽位微调不污染共享方案
   await page.getByRole('button', {name: '新增模板套系'}).click()
@@ -323,7 +343,7 @@ try {
   await page.locator('.template-builder-section').first().getByRole('button', {name: '从素材库添加'}).click()
   await page.locator('.template-picker-card', {hasText: '女童短袖模板-2高清版-粉色'}).click()
   await page.getByRole('button', {name: '添加到模板'}).click()
-  await page.locator('.template-image-card .slot-region-badge', {hasText: '正面 1 · 背面 1'}).waitFor()
+  await page.locator('.template-image-card .slot-region-badge', {hasText: '前胸大图 · 后背大图'}).waitFor()
 
   // 单槽位微调：仅改第 1 个区域的 X 为 0.15
   await page.locator('.template-image-card').getByRole('button', {name: '调整区域'}).click()

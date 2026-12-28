@@ -14,6 +14,7 @@ import type {
   TemplateSlotIn,
 } from './templates'
 import type {PrintRegionScheme, ProductMaterial} from './page'
+import {partName,validPart} from '../../workbench/print-parts.mjs'
 
 export const DEFAULT_FRONT_PLACEMENT: Placement = Object.freeze({
   x: 0.25,
@@ -66,6 +67,7 @@ export function clonePlacement(placement: Placement): Placement {
 export function cloneSchemeRegions(regions: readonly TemplateRegionIn[]): TemplateRegionIn[] {
   return regions.map((region) => ({
     side: region.side === 'back' ? 'back' : 'front',
+    ...(region.part ? {part:region.part} : {}),
     placement: clonePlacement(region.placement),
   }))
 }
@@ -139,7 +141,8 @@ export function normalizeRegionSchemes(raw: unknown): PrintRegionScheme[] {
       if (!side || !isRecord(rawRegion.placement)) continue
       if (validateSchemePlacement(rawRegion.placement) !== null) continue
       const rawPlacement = rawRegion.placement as unknown as Placement
-      regions.push({side, placement: clonePlacement(rawPlacement)})
+      if (rawRegion.part !== undefined && !validPart(rawRegion.part)) continue
+      regions.push({side, ...(rawRegion.part ? {part: rawRegion.part} : {}), placement: clonePlacement(rawPlacement)})
     }
     if (!regions.length) continue
     seen.add(id)
@@ -160,6 +163,7 @@ export function validateRegionScheme(scheme: PrintRegionScheme): string | null {
     if (region.side !== 'front' && region.side !== 'back') {
       return `第 ${index + 1} 个区域必须标明正面或背面`
     }
+    if (region.part !== undefined && !validPart(region.part)) return `第 ${index+1} 个区域的部位名称无效`
     const placementError = validateSchemePlacement(region.placement)
     if (placementError) {
       return `第 ${index + 1} 个区域：${placementError}`
@@ -197,6 +201,7 @@ export function summarizeRegionSides(regions: readonly TemplateRegionIn[]): {
   const parts: string[] = []
   if (front > 0) parts.push(`正面 ${front}`)
   if (back > 0) parts.push(`背面 ${back}`)
+  if (regions.some(r=>r.part)) return {front,back,label:[...new Set(regions.map(partName))].join(' · ')}
   return {front, back, label: parts.join(' · ') || '未配置区域'}
 }
 
@@ -318,7 +323,7 @@ function regionsEqual(a: readonly TemplateRegionIn[], b: readonly TemplateRegion
   for (let i = 0; i < a.length; i += 1) {
     const left = a[i]
     const right = b[i]
-    if (left.side !== right.side) return false
+    if (left.side !== right.side || left.part !== right.part) return false
     if (
       roundCoord(left.placement.x) !== roundCoord(right.placement.x) ||
       roundCoord(left.placement.y) !== roundCoord(right.placement.y) ||

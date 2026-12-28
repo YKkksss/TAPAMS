@@ -1,3 +1,4 @@
+import {partName,productionParts,namedTemplate,initialParts,sourceFaces} from './print-parts.mjs'
 export const clamp=(v,a,b)=>Math.max(a,Math.min(v,b))
 // 仅推导尚未选过的默认图。保留手动选择和明确取消，多个候选不猜测。
 export function defaultChartAsset(chart,materials){
@@ -6,11 +7,11 @@ export function defaultChartAsset(chart,materials){
  return charts.length===1?charts[0].asset_id:''
 }
 const box=v=>v && [v.x,v.y,v.width,v.height].every(Number.isFinite) && v.width>0 && v.height>0 && v.x>=0 && v.y>=0 && v.x+v.width<=1.001 && v.y+v.height<=1.001
-export function layout(slot,face,adjust,adjustments=[],color=''){
+export function layout(slot,face,adjust,adjustments=[],color='',part){
  const raw=slot.regions?.placements||slot.regions
  const regions=Array.isArray(raw)?raw:[]
  return regions.map((region,regionIndex)=>{
-  if(region?.side!==face.side)return null
+  if(region?.side!==face.side||part&&partName(region)!==part)return null
   const base=region?.placement||region
   if(!box(base))return null
    // 新建组合时会把模板默认区域同步到编辑器，但默认值不能屏蔽整体微调。
@@ -28,7 +29,7 @@ export function layout(slot,face,adjust,adjustments=[],color=''){
 // 只有组合贴图确认的生产配对才带有两面的原版本和原编号。原生双面印花仍是素材。
 const validPair=codes=>[codes?.front,codes?.back].every(code=>typeof code==='string'&&/^\d{1,64}$/.test(code))
 export function productionPair(design){
- if(design?.face_mode!=='pair')return
+ if(design?.face_mode!=='pair'||productionParts(design))return
  const source=side=>design.faces.find(face=>face.side===side)?.quality
  const front=source('front'),back=source('back')
  if(!front?.paired_from_version_id||!back?.paired_from_version_id||front.paired_from_version_id===back.paired_from_version_id)return
@@ -58,18 +59,39 @@ export function shopPlan(template,design,colors,adjust,adjustments=[]){
  }
  return items
 }
+// 按底图上的框序合成。一个部位可以有多个框，调整仍定位到原来的框序号。
+export function partLayers(slot,parts,adjust,adjustments,color){
+ return parts.flatMap(p=>layout(slot,{side:p.side},adjust,adjustments,color,p.part)
+  .map(t=>({...t,...p}))).sort((a,b)=>a.region_index-b.region_index)
+}
 export function plan(template,design,colors,adjust,adjustments=[],preview=false){
  if(design.state!=='approved'||(!design.pendingPair&&!/^\d+$/.test(design.print_code))||!design.faces.length)throw Error('approval')
+ let parts=design.parts??productionParts(design)
+ if(!parts&&namedTemplate(template)){
+  const faces=sourceFaces(design)
+  parts=initialParts(template,design).map(p=>({...p,...faces.find(f=>f.source_side===p.source_side)}))
+  if(!preview&&parts.length!==faces.length)throw Error('coverage')
+ }
  const images=[]
  for(const slot of template.slots){
  if(slot.color_code&&!colors.includes(slot.color_code))continue
   if(slot.processing==='original'){
-   const face=design.faces.find(item=>item.side===slot.side)||design.faces.find(item=>item.side==='front')||design.faces[0]
+   const face=parts?.length?(parts.find(p=>p.side===slot.side)||parts[0]):design.faces.find(item=>item.side===slot.side)||design.faces.find(item=>item.side==='front')||design.faces[0]
    const keys=slot.color_code?[slot.color_code]:slot.kind==='sku'?colors:['']
     const transform={x:.5,y:.5,width:1,height:1,angle:0,side:face?.side||'front',original:true,adjustment:{original:true,x:0,y:0,scale:100}}
     for(const color of keys)images.push({slot,face,transforms:[],transform,kind:slot.kind,color,original:true})
    continue
   }
+ if(parts){
+  const keys=slot.color_code?[slot.color_code]:slot.kind==='sku'?colors:['']
+  for(const color of keys){
+   const transforms=partLayers(slot,parts,adjust,adjustments,color)
+   if(!transforms.length)continue
+   const face=parts.find(p=>p.part===transforms[0].part)
+   images.push({slot,face,transforms,transform:{...transforms[0],placements:transforms},kind:slot.kind,color})
+  }
+  continue
+ }
  for(const face of design.faces){
  const keys=slot.color_code?[slot.color_code]:slot.kind==='sku'?colors:['']
  for(const color of keys){
@@ -80,7 +102,16 @@ export function plan(template,design,colors,adjust,adjustments=[],preview=false)
  }
  }
  if(!preview){
- if(design.faces.length>1){
+ if(parts){
+  const printed=new Set(images.flatMap(i=>i.transforms.map(t=>t.part)))
+  const missing=parts.filter(p=>!printed.has(p.part)).map(p=>p.part)
+  if(!parts.length||missing.length)throw Object.assign(Error('coverage'),{missing})
+  for(const color of colors){
+   const visible=new Set(images.filter(i=>!i.color||i.color===color).flatMap(i=>i.transforms.map(t=>t.part)))
+   const absent=parts.filter(p=>!visible.has(p.part)).map(p=>color+' '+p.part)
+   if(absent.length)throw Object.assign(Error('coverage'),{missing:absent})
+  }
+ }else if(design.faces.length>1){
   const missing=['front','back'].filter(side=>!images.some(i=>!i.original&&i.face.side===side))
   if(missing.length)throw Object.assign(Error('coverage'),{missing:missing.map(s=>s==='front'?'正面':'背面')})
  }
@@ -103,7 +134,7 @@ export function plan(template,design,colors,adjust,adjustments=[],preview=false)
  }
  }
  // 同一图位的正背印花一次合成，不能把两个半成品当成两张成品。
- for(const item of images.slice()){
+ for(const item of parts?[]:images.slice()){
   if(item.original||item.face.side!=='front')continue
   const back=images.find(i=>i.face.side==='back'&&i.slot===item.slot&&i.kind===item.kind&&i.color===item.color)
   if(!back)continue
@@ -113,7 +144,7 @@ export function plan(template,design,colors,adjust,adjustments=[],preview=false)
   images.splice(images.indexOf(back),1)
  }
  if(!preview&&images.length>300)throw Error('limit')
- const codes=productionPair(design)
+ const codes=parts?undefined:productionPair(design)
  if(codes)for(const image of images)if(!image.original)image.transform.paired_print_codes=codes
  return images
 }

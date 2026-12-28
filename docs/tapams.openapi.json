@@ -2601,11 +2601,28 @@
     "/designs/pair": {
       "post": {
         "tags": ["印花与二创"],
-        "summary": "确认双面配对并取得生产编号",
+        "summary": "确认双面配对或指定部位组合并取得生产编号",
         "operationId": "confirmDesignPair",
         "x-actor": "运营",
-        "description": "同组织、已审核发号的上传或 AI 创作单面版本可配对。相同组合复用编号，新组合检查与发号同事务。",
-        "requestBody": {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["front_version_id","back_version_id","confirm"],"properties":{"front_version_id":{"type":"string","format":"uuid"},"back_version_id":{"type":"string","format":"uuid"},"confirm":{"type":"boolean","enum":[true]}}}}}},
+        "description": "同组织已审核发号的上传或 AI 创作印花可组合。传统双面配对传正背两个单面版本。自定义部位按唯一部位名指定目标面、原版本和原印花面，服务端核对每张原图，禁止组合嵌套。选择顺序不影响编号，新组合检查与发号同事务。",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{
+          "type":"object","additionalProperties":false,"required":["confirm"],
+          "oneOf":[{"required":["front_version_id","back_version_id"],"not":{"required":["parts"]}},{"required":["parts"],"not":{"anyOf":[{"required":["front_version_id"]},{"required":["back_version_id"]}]}}],
+          "properties":{
+            "front_version_id":{"type":"string","format":"uuid"},
+            "back_version_id":{"type":"string","format":"uuid"},
+            "confirm":{"type":"boolean","enum":[true]},
+            "parts":{"type":"array","minItems":1,"maxItems":32,"items":{
+              "type":"object","additionalProperties":false,"required":["part","side","version_id","source_side"],
+              "properties":{
+                "part":{"type":"string","minLength":1,"maxLength":24},
+                "side":{"$ref":"#/components/schemas/Side"},
+                "version_id":{"type":"string","format":"uuid"},
+                "source_side":{"$ref":"#/components/schemas/Side"}
+              }
+            }}
+          }
+        }}}},
         "responses": {
           "200":{"description":"双面版本与生产编号","content":{"application/json":{"schema":{"type":"object","required":["version_id","print_code"],"properties":{"version_id":{"type":"string","format":"uuid"},"print_code":{"type":"string","pattern":"^[0-9]+$"}}}}}},
           "400":{"$ref":"#/components/responses/Error400"},"401":{"$ref":"#/components/responses/Error401"},"403":{"$ref":"#/components/responses/Error403"},"409":{"$ref":"#/components/responses/Error409"},"503":{"$ref":"#/components/responses/Error503"}
@@ -10673,6 +10690,18 @@
                     "height"
                   ],
                   "properties": {
+                    "placements": {
+                      "type": "array",
+                      "description": "逐框合成记录。指定部位时保存部位名、原编号、原版本和来源面。",
+                      "items": {"type":"object","properties":{
+                        "part":{"type":"string","maxLength":24},
+                        "print_code":{"type":"string"},
+                        "version_id":{"type":"string","format":"uuid"},
+                        "art_asset_id":{"type":"string","format":"uuid"},
+                        "side":{"$ref":"#/components/schemas/Side"},
+                        "source_side":{"$ref":"#/components/schemas/Side"}
+                      }}
+                    },
                     "paired_print_codes": {
                       "type": "object",
                       "description": "组合贴图的双面生产配对快照。原生双面和单面印花省略，生产仍使用发布稿的 print_code。",
@@ -12290,6 +12319,7 @@
                       "placement"
                     ],
                     "properties": {
+                      "part": {"type": "string", "minLength": 1, "maxLength": 24, "description": "同款各底图按部位名匹配。旧框省略时按正背面大图处理。"},
                       "side": {
                         "type": "string",
                         "enum": [
@@ -12602,6 +12632,7 @@
                 "placement"
               ],
               "properties": {
+                "part": {"type": "string", "minLength": 1, "maxLength": 24, "description": "同款各底图按部位名匹配。旧框省略时按正背面大图处理。"},
                 "side": {
                   "$ref": "#/components/schemas/Side"
                 },
@@ -12659,6 +12690,7 @@
                 "placement"
               ],
               "properties": {
+                "part": {"type": "string", "minLength": 1, "maxLength": 24, "description": "同款各底图按部位名匹配。旧框省略时按正背面大图处理。"},
                 "side": {
                   "$ref": "#/components/schemas/Side"
                 },

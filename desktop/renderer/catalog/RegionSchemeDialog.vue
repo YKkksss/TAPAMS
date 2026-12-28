@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, reactive, ref, watch} from 'vue'
 import {Check, Plus, RotateCcw, Save, Sparkles, Trash2, X} from '@lucide/vue'
+import {presets,partName,validPart,type PrintPart} from '../../workbench/print-parts.mjs'
 import AssetPreview from '../AssetPreview.vue'
 import type {Placement, Side, TemplateRegionIn} from './templates'
 import {displayFileName, type PrintRegionScheme, type ProductMaterial} from './page'
 import {
-  DEFAULT_BACK_PLACEMENT,
-  DEFAULT_FRONT_PLACEMENT,
   cloneSchemeRegions,
   roundCoord,
   similarMaterialIds,
-  summarizeRegionSides,
   validateRegionScheme,
 } from './region-schemes'
 
@@ -56,6 +54,7 @@ const props = withDefaults(
     materials: ProductMaterial[]
     schemes: PrintRegionScheme[]
     knownColors: string[]
+    knownRegions: TemplateRegionIn[]
     initialBoundAssetIds?: string[]
     unfrozenTemplateCount?: number
     saving?: boolean
@@ -94,8 +93,40 @@ const draft = reactive<{
   regions: [],
 })
 
-const selectedRegionIndex = ref(0)
-const drawSide = ref<Side>('front')
+const selectedRegionIndex = ref(-1)
+const drawing = ref<PrintPart | null>(null)
+const extra = ref<PrintPart[]>([])
+const naming = ref(false)
+const newName = ref('')
+const newSide = ref<Side>('front')
+const parts = computed(() => {
+  const map = new Map(presets.map(p=>[p.part,p]))
+  for (const row of [...props.schemes.flatMap(s=>s.regions), ...props.knownRegions, ...draft.regions, ...extra.value]) {
+    if (row.part && !map.has(row.part)) map.set(row.part, {part:row.part,side:row.side})
+  }
+  return [...map.values()]
+})
+const currentPart = computed(() => drawing.value?.part ?? (draft.regions[selectedRegionIndex.value] ? partName(draft.regions[selectedRegionIndex.value]) : ''))
+const countPart = (part:string) => draft.regions.filter(r=>partName(r)===part).length
+function choosePart(p:PrintPart, another=false) {
+  localError.value=''
+  naming.value=false
+  selectedRegionIndex.value=another ? -1 : draft.regions.findIndex(r=>partName(r)===p.part)
+  drawing.value=selectedRegionIndex.value<0 ? p : null
+}
+function createPart(){
+  const part=newName.value.trim()
+  if (!validPart(part)) {localError.value='请输入 1 至 24 个字符的部位名称';return}
+  if (parts.value.some(p=>p.part.toLowerCase()===part.toLowerCase())) {localError.value='已有这个部位，请直接选择';return}
+  const next={part,side:newSide.value}
+  extra.value.push(next)
+  newName.value=''
+  choosePart(next)
+}
+function assignPart(region:TemplateRegionIn,event:Event){
+  const target=parts.value.find(p=>p.part===(event.target as HTMLSelectElement).value)
+  if(target)Object.assign(region,target)
+}
 const boundIds = ref<string[]>([])
 const materialFilter = ref<'all' | 'model' | 'blank' | 'detail'>('all')
 const materialSearch = ref('')
@@ -135,7 +166,6 @@ const filteredBindableMaterials = computed(() => {
   })
 })
 
-const regionSummary = computed(() => summarizeRegionSides(draft.regions))
 
 const displayError = computed(() => localError.value || props.error)
 
@@ -144,7 +174,11 @@ function initState(): void {
   materialSearch.value = ''
   materialFilter.value = 'all'
   selectedRegionIndex.value = 0
-  drawSide.value = 'front'
+  naming.value = false
+  newName.value = ''
+  newSide.value = 'front'
+  extra.value=[]
+  drawing.value=null
   syncUnfrozenTemplates.value = props.unfrozenTemplateCount > 0
 
   if (props.mode === 'slot') {
@@ -153,7 +187,8 @@ function initState(): void {
     draft.sample_asset_id = props.slotAssetId
     draft.regions = props.slotRegions.length
       ? cloneSchemeRegions(props.slotRegions)
-      : [{side: 'front', placement: {...DEFAULT_FRONT_PLACEMENT}}]
+      : []
+    if (!draft.regions.length) choosePart(presets[0])
     boundIds.value = []
     return
   }
@@ -168,7 +203,8 @@ function initState(): void {
   draft.sample_asset_id = fallbackAsset
   draft.regions = props.scheme?.regions.length
     ? cloneSchemeRegions(props.scheme.regions)
-    : [{side: 'front', placement: {...DEFAULT_FRONT_PLACEMENT}}]
+    : []
+  if (!draft.regions.length) choosePart(presets[0])
 
   boundIds.value = Array.from(new Set(props.initialBoundAssetIds))
 }
@@ -176,6 +212,7 @@ function initState(): void {
 watch(
   () => [props.open, props.mode, props.scheme?.id, props.slotAssetId],
   ([open]) => {
+    cancelDraw()
     if (open) initState()
   },
   {immediate: true},
@@ -195,35 +232,17 @@ function placementStyle(placement: Placement): Record<string, string> {
   }
 }
 
-function addRegion(side: Side): void {
-  localError.value = ''
-  const count = draft.regions.length
-  const base = side === 'back' ? DEFAULT_BACK_PLACEMENT : DEFAULT_FRONT_PLACEMENT
-  const offset = count === 0 ? 0 : Math.min(0.18, count * 0.06)
-  const width = count === 0 ? base.width : Math.min(0.38, base.width)
-  const height = count === 0 ? base.height : Math.min(0.42, base.height)
-  const x = clampUnit(side === 'back' && count > 0 ? 0.56 : base.x + offset, 0.02, 1 - width)
-  const y = clampUnit(base.y + (count > 1 ? 0.05 : 0), 0.02, 1 - height)
-  draft.regions.push({
-    side,
-    placement: {x, y, width, height, rotation_deg: 0},
-  })
-  selectedRegionIndex.value = draft.regions.length - 1
-  drawSide.value = side
-}
-
-function removeRegion(index: number): void {
-  if (draft.regions.length <= 1) {
-    localError.value = '至少保留 1 个可印区域'
-    return
-  }
-  draft.regions.splice(index, 1)
-  selectedRegionIndex.value = Math.min(selectedRegionIndex.value, draft.regions.length - 1)
-  localError.value = ''
+function removeRegion(index:number) {
+  draft.regions.splice(index,1)
+  drawing.value=null
+  selectedRegionIndex.value=Math.min(index,draft.regions.length-1)
+  if(!draft.regions.length) choosePart(presets[0])
+  localError.value=''
 }
 
 function restoreFromScheme(): void {
   if (!props.slotSchemeRegions.length) return
+  drawing.value=null
   draft.regions = cloneSchemeRegions(props.slotSchemeRegions)
   selectedRegionIndex.value = 0
   localError.value = ''
@@ -246,7 +265,7 @@ function updatePrintWidth(index: number, event: Event): void {
 function startBoxDrag(index: number, handle: RegionHandle, event: PointerEvent): void {
   const canvas = canvasEl.value
   const region = draft.regions[index]
-  if (!canvas || !region) return
+  if (!canvas || !region || drawing.value || event.button!==0) return
   selectedRegionIndex.value = index
   const rect = canvas.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0) return
@@ -268,11 +287,12 @@ function startBoxDrag(index: number, handle: RegionHandle, event: PointerEvent):
   event.stopPropagation()
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp, {once: true})
+  window.addEventListener('pointercancel', cancelDraw, {once:true})
 }
 
 function startCanvasDraw(event: PointerEvent): void {
   const canvas = canvasEl.value
-  if (!canvas || event.button !== 0) return
+  if (!canvas || event.button !== 0 || !drawing.value) return
   if (draft.regions.length >= 20) {
     localError.value = '单个方案最多支持 20 个可印区域'
     return
@@ -282,14 +302,14 @@ function startCanvasDraw(event: PointerEvent): void {
   const startNormX = clampUnit((event.clientX - rect.left) / rect.width, 0, 0.96)
   const startNormY = clampUnit((event.clientY - rect.top) / rect.height, 0, 0.96)
   const newRegion: TemplateRegionIn = {
-    side: drawSide.value,
+    ...drawing.value,
     placement: {x: startNormX, y: startNormY, width: 0.04, height: 0.04, rotation_deg: 0},
   }
   draft.regions.push(newRegion)
   const regionIndex = draft.regions.length - 1
   selectedRegionIndex.value = regionIndex
   drawState.value = {
-    side: drawSide.value,
+    side: drawing.value.side,
     startNormX,
     startNormY,
     canvasLeft: rect.left,
@@ -301,6 +321,7 @@ function startCanvasDraw(event: PointerEvent): void {
   event.preventDefault()
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp, {once: true})
+  window.addEventListener('pointercancel', cancelDraw, {once:true})
 }
 
 function onPointerMove(event: PointerEvent): void {
@@ -357,16 +378,35 @@ function onPointerMove(event: PointerEvent): void {
   }
 }
 
-function onPointerUp(): void {
+function cancelDraw():void{
+  if(drawState.value){
+    draft.regions.splice(drawState.value.regionIndex,1)
+    selectedRegionIndex.value=-1
+  }
+  drawState.value=null
+  onPointerUp()
+}
+
+function onPointerUp(event?:PointerEvent): void {
+  if(drawState.value){
+    const d=drawState.value
+    if (!event || Math.abs(event.clientX-d.canvasLeft-d.startNormX*d.canvasWidth)<5 || Math.abs(event.clientY-d.canvasTop-d.startNormY*d.canvasHeight)<5){
+      draft.regions.splice(d.regionIndex,1)
+      selectedRegionIndex.value=-1
+      localError.value='请按住鼠标拖动，画出部位范围'
+    }else{
+      drawing.value=null
+      localError.value=''
+    }
+  }
+  window.removeEventListener('pointercancel', cancelDraw)
+  window.removeEventListener('pointerup', onPointerUp)
   window.removeEventListener('pointermove', onPointerMove)
   dragState.value = null
   drawState.value = null
 }
 
-onBeforeUnmount(() => {
-  window.removeEventListener('pointermove', onPointerMove)
-  window.removeEventListener('pointerup', onPointerUp)
-})
+onBeforeUnmount(cancelDraw)
 
 function toggleBindAsset(assetId: string): void {
   if (boundIds.value.includes(assetId)) {
@@ -410,6 +450,7 @@ function materialKindText(kind: ProductMaterial['kind']): string {
 
 function submitDialog(): void {
   localError.value = ''
+  if (drawState.value || dragState.value) return
   const cleanedRegions = cloneSchemeRegions(draft.regions)
   if (props.mode === 'slot') {
     const check = validateRegionScheme({
@@ -478,6 +519,22 @@ function submitDialog(): void {
       </header>
 
       <div class="scheme-body" :class="{'two-col': isSchemeMode}">
+        <aside class="part-pane">
+          <div class="part-head"><strong>可印部位</strong><button type="button" @click="naming=!naming;localError=''"><Plus :size="14"/>新增部位</button></div>
+          <div v-if="naming" class="part-create">
+            <input v-model="newName" placeholder="例如：口袋上方" aria-label="新部位名称" @keydown.enter.prevent="createPart"/>
+            <select v-model="newSide" aria-label="新部位所在面"><option value="front">正面</option><option value="back">背面</option></select>
+            <button type="button" class="primary" @click="createPart">添加</button>
+          </div>
+          <div class="part-options">
+            <button v-for="p in parts" :key="p.part" type="button" :aria-pressed="currentPart===p.part"
+              :title="p.part" @click="choosePart(p)">
+              <i :class="{done:countPart(p.part)}"/><span>{{p.part}}</span>
+              <small>{{countPart(p.part) ? '已画 '+countPart(p.part) : '未画'}}</small>
+            </button>
+          </div>
+          <small>只画需要的部位。左右按穿衣人区分。自定义部位画好并保存后，同款其他底图也能选用。</small>
+        </aside>
         <div class="scheme-canvas-pane">
           <div v-if="isSchemeMode" class="scheme-meta-row">
             <label>
@@ -509,41 +566,19 @@ function submitDialog(): void {
           </div>
 
           <div class="canvas-toolbar">
-            <div class="canvas-toolbar-group">
-              <button type="button" class="side-btn front" @click="addRegion('front')">
-                <Plus :size="14" />新增正面区
-              </button>
-              <button type="button" class="side-btn back" @click="addRegion('back')">
-                <Plus :size="14" />新增背面区
-              </button>
-              <button
-                v-if="!isSchemeMode && slotSchemeRegions.length"
-                type="button"
-                class="ghost-btn"
-                @click="restoreFromScheme"
-              >
-                <RotateCcw :size="14" />还原自方案{{ slotSchemeName ? `（${slotSchemeName}）` : '' }}
-              </button>
-            </div>
-            <div class="draw-mode-toggle" title="在空白画布直接拖动画出新框时的默认面别">
-              <span>拖拽画框：</span>
-              <button
-                type="button"
-                :aria-pressed="drawSide === 'front'"
-                @click="drawSide = 'front'"
-              >正面</button>
-              <button
-                type="button"
-                :aria-pressed="drawSide === 'back'"
-                @click="drawSide = 'back'"
-              >背面</button>
-            </div>
+            <strong v-if="drawing">在图上拖动画出「{{drawing.part}}」</strong>
+            <template v-else-if="draft.regions[selectedRegionIndex]">
+              <strong>{{currentPart}} · 可拖动调整</strong>
+              <button type="button" class="icon-btn small" title="删除当前框" aria-label="删除当前框" @click="removeRegion(selectedRegionIndex)"><Trash2 :size="15"/></button>
+              <button type="button" class="ghost-btn" @click="choosePart({part:currentPart,side:draft.regions[selectedRegionIndex].side},true)"><Plus :size="14"/>同部位再画一处</button>
+            </template>
+            <button v-if="!isSchemeMode && slotSchemeRegions.length" type="button" class="ghost-btn" @click="restoreFromScheme"><RotateCcw :size="14"/>还原自方案{{slotSchemeName}}</button>
           </div>
-
           <div class="canvas-stage-wrap">
             <div
               ref="canvasEl"
               class="scheme-canvas"
+              :class="{drawing}"
               data-testid="region-scheme-canvas"
               @pointerdown="startCanvasDraw"
             >
@@ -562,7 +597,7 @@ function submitDialog(): void {
                 @pointerdown.stop="startBoxDrag(idx, 'move', $event)"
               >
                 <span class="region-tag">
-                  {{ region.side === 'front' ? '正面' : '背面' }} #{{ idx + 1 }}
+                  {{ partName(region) }}{{ countPart(partName(region))>1 ? ' #'+(idx+1) : '' }}
                 </span>
                 <span
                   v-for="handle in (['nw','n','ne','e','se','s','sw','w'] as RegionHandle[])"
@@ -574,7 +609,7 @@ function submitDialog(): void {
               </div>
             </div>
             <small class="canvas-hint">
-              已框定 {{ draft.regions.length }} 个区域（{{ regionSummary.label }}）。可拖动框体移动/缩放，或在空白处直接拖拽新增矩形。
+              已画 {{ draft.regions.length }} 个框 · 可在已有框内画其他部位。下方可精调位置与印刷宽度。
             </small>
           </div>
 
@@ -584,31 +619,25 @@ function submitDialog(): void {
               :key="`editor-region-${idx}`"
               class="region-row"
               :class="[region.side, {active: selectedRegionIndex === idx}]"
-              @click="selectedRegionIndex = idx"
+              @click="drawing=null;selectedRegionIndex = idx"
             >
               <div class="region-row-head">
                 <span class="region-dot" :class="region.side" />
                 <strong>区域 #{{ idx + 1 }}</strong>
-                <select
-                  v-model="region.side"
-                  class="region-side-select"
-                  :aria-label="`区域 ${idx + 1} 面别`"
-                >
-                  <option value="front">正面 (front)</option>
-                  <option value="back">背面 (back)</option>
+                <select :value="partName(region)" class="region-side-select" :aria-label="`区域 ${idx+1} 部位`" @change="assignPart(region,$event)">
+                  <option v-for="p in parts" :key="p.part" :value="p.part">{{p.part}}</option>
                 </select>
                 <button
                   type="button"
                   class="icon-btn small"
                   title="删除该区域"
                   :aria-label="`删除区域 ${idx + 1}`"
-                  :disabled="draft.regions.length <= 1"
                   @click.stop="removeRegion(idx)"
                 >
                   <Trash2 :size="14" />
                 </button>
               </div>
-              <div class="region-nums">
+              <div v-if="selectedRegionIndex===idx" class="region-nums">
                 <label>
                   <span>X</span>
                   <input
@@ -801,7 +830,7 @@ function submitDialog(): void {
 }
 
 .scheme-dialog {
-  width: min(1160px, 100%);
+  width: min(1390px, 100%);
   max-height: calc(100vh - 40px);
   display: flex;
   flex-direction: column;
@@ -814,7 +843,7 @@ function submitDialog(): void {
 }
 
 .scheme-dialog.slot-only {
-  width: min(620px, 100%);
+  width: min(850px, 100%);
 }
 
 .scheme-head {
@@ -876,7 +905,7 @@ function submitDialog(): void {
 }
 
 .scheme-body.two-col {
-  grid-template-columns: minmax(360px, 460px) minmax(0, 1fr);
+  grid-template-columns: 200px minmax(370px, 510px) minmax(0, 1fr);
   align-items: start;
 }
 
@@ -931,36 +960,6 @@ function submitDialog(): void {
   flex-wrap: wrap;
 }
 
-.canvas-toolbar-group,
-.draw-mode-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.draw-mode-toggle {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.draw-mode-toggle button {
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--cockpit-input);
-  color: var(--muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.draw-mode-toggle button[aria-pressed='true'] {
-  border-color: var(--accent);
-  background: var(--soft);
-  color: var(--accent);
-}
-
-.side-btn,
 .ghost-btn,
 .bind-quick-actions button {
   display: inline-flex;
@@ -973,16 +972,6 @@ function submitDialog(): void {
   color: var(--cockpit-text);
   font-size: 12px;
   cursor: pointer;
-}
-
-.side-btn.front {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-  color: var(--accent);
-}
-
-.side-btn.back {
-  border-color: rgba(240, 164, 76, 0.55);
-  color: #f3b568;
 }
 
 .smart-btn {
@@ -999,7 +988,8 @@ function submitDialog(): void {
 
 .scheme-canvas {
   position: relative;
-  width: 100%;
+  width: min(100%, max(320px, 100vh - 430px));
+  align-self: center;
   aspect-ratio: 1;
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -1406,10 +1396,43 @@ function submitDialog(): void {
   cursor: not-allowed;
 }
 
-@media (max-width: 900px) {
-  .scheme-body.two-col {
+.scheme-body:not(.two-col){grid-template-columns:200px minmax(0,1fr)}
+.part-pane,.part-options{display:flex;flex-direction:column;gap:7px;min-width:0}
+.part-head,.part-pane button{display:flex;align-items:center;gap:6px;font-size:13px}
+.part-head{justify-content:space-between;margin-bottom:4px}
+.part-pane button{border:1px solid var(--line);border-radius:7px;padding:7px;background:var(--cockpit-input);cursor:pointer;color:inherit}
+.part-head button,.part-create button,.canvas-toolbar strong{color:var(--accent);font-size:12px}
+.part-pane button[aria-pressed=true],.part-pane button:hover{background:var(--soft);border-color:var(--accent);color:var(--accent)}
+.part-options i{width:6px;height:6px;border-radius:50%;background:var(--muted);flex:none}
+.part-options i.done{background:var(--accent)}
+.part-options span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.part-options small{margin-left:auto;white-space:nowrap;font-size:11px}
+.part-create{display:grid;grid-template-columns:1fr auto;gap:6px}
+.part-create input{grid-column:1/-1;min-width:0;width:100%}
+.part-pane>small{line-height:1.7;margin-top:6px}
+.scheme-canvas:not(.drawing){cursor:default}
+.scheme-canvas.drawing .region-box{pointer-events:none;opacity:.45}
+.region-box:not(.active) .region-handle{display:none}
+.region-tag{max-width:160px;overflow:hidden;text-overflow:ellipsis}
+.region-side-select{max-width:65%}
+@media(min-width:761px){
+  .part-pane{position:sticky;top:0;align-self:start;max-height:calc(100vh - 285px);overflow:auto}
+  .part-head{position:sticky;top:0;background:var(--panel);z-index:1}
+}
+@media(min-width:1151px){
+  .scheme-bind-pane{position:sticky;top:0;max-height:calc(100vh - 285px);overflow:auto}
+  .bind-grid{min-height:130px}
+}
+@media(max-width:1150px){
+  .scheme-body.two-col{grid-template-columns:180px minmax(0,1fr)}
+  .scheme-bind-pane{grid-column:1/-1}
+}
+@media (max-width: 760px) {
+  .scheme-body:not(.two-col),.scheme-body.two-col {
     grid-template-columns: 1fr;
   }
+  .part-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .part-options button{min-width:0}
   .region-nums {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

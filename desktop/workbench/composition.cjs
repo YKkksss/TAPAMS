@@ -6,7 +6,8 @@ const path=require('node:path')
 const {createFiles}=require('./files.cjs')
 const {uuid}=require('./executor.cjs')
 
-const {clamp,layout,plan,shopPlan,pairDesign,productionPair,draftPair,draftPictures,defaultChartAsset,newPictureOrder,ordered,insertAssets}=require('./composition-layout.mjs')
+const {bindParts,partKey,draftParts,productionParts,sourceFaces,namedTemplate,initialParts,needsPartCode}=require('./print-parts.mjs')
+const {clamp,layout,partLayers,plan,shopPlan,pairDesign,productionPair,draftPair,draftPictures,defaultChartAsset,newPictureOrder,ordered,insertAssets}=require('./composition-layout.mjs')
 const IMAGE_LIMIT=2_000_000
 const RETRY_TARGET=1_900_000
 const MAX_QUALITY=94
@@ -85,7 +86,7 @@ async function render(base,art,t,kind='main',signal){
  const layers=[]
  for(const transform of transforms){
   if(!art)break
-  const resized=await sharp(art[transform.side]||art,settings).resize(Math.max(1,Math.round(transform.width*width)),Math.max(1,Math.round(transform.height*height)),{fit:'inside'}).png().toBuffer()
+  const resized=await sharp(transform.art_asset_id?art[transform.art_asset_id]:art[transform.side]||art,settings).resize(Math.max(1,Math.round(transform.width*width)),Math.max(1,Math.round(transform.height*height)),{fit:'inside'}).png().toBuffer()
   const {data,info}=await sharp(resized).rotate(transform.angle,{background:'#00000000'}).png().toBuffer({resolveWithObject:true})
   if(info.width>width||info.height>height)throw Error('bounds')
   layers.push({input:data,left:clamp(Math.round(width*transform.x-info.width/2),0,width-info.width),top:clamp(Math.round(height*transform.y-info.height/2),0,height-info.height)})
@@ -137,6 +138,10 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
  }
  xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(draft.skus.map(v=>({稿号:draft.id,修订:draft.revision||1,重量克:draft.weight_g??draft.base.style.weight_g,类目:draft.settings?.category_id??draft.base.style.category_id,商品:draft.base.name,泰语标题:draft.title_th,描述:draft.description_th,颜色:v.color_code,尺码:v.size_code,SKU:v.sku,...exportPrices(v),库存:draft.overrides?.[v.sku]?.stock??draft.settings?.attributes?.miaoshou_metadata?.stock??style.attributes?.miaoshou_metadata?.stock}))),'SKU')
  xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet([...rows,...detailRows]),'图片')
+ const printed=draftParts(draft)
+ if(printed.length)xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(printed.map(p=>({
+  生产编号:draft.print_code,部位:p.part,使用印花:p.print_code,印花面:p.source_side==='back'?'背面':'正面'
+ }))),'印花部位')
  const codes=draftPair(draft)
  if(codes)xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet([
   {组合编号:draft.print_code,正面印花编号:codes.front,背面印花编号:codes.back}
@@ -207,8 +212,14 @@ function createComposition(options,jobs,publish){
  const receive=createFiles({...options,source:{preview:true,job:{id,meta}}})
  return disk?disk.get(meta,'raw',()=>receive(abort),disk.revision):receive(abort)
  }
+ async function readLayers(transforms,abort){
+  const art={}
+  for(const id of new Set(transforms.map(t=>t.art_asset_id)))art[id]=await read(id,abort)
+  return art
+ }
  async function renderItem(item,abort){
   const base=await read(item.slot.base_asset_id,abort)
+  if(item.transforms?.[0]?.art_asset_id)return render(base,await readLayers(item.transforms,abort),item.transforms,item.kind,abort)
   let art=item.original?null:await read(item.face.art_asset_id,abort)
   if(item.back)art={front:art,back:await read(item.back.art_asset_id,abort)}
   return render(base,art,item.transforms||item.transform,item.kind,abort)
@@ -428,10 +439,15 @@ function createComposition(options,jobs,publish){
   const designs=await api('/designs?state=approved')
   const design=designs.find(d=>d.version_id===draft.version_id&&d.print_code===draft.print_code&&['uploaded','generated'].includes(d.origin))
   if(!design||!slot||slot.processing==='original'||style.attributes?.product_materials?.some(m=>m.asset_id===slot.base_asset_id&&(m.kind==='size'||m.processing==='original')))throw Error('invalid')
-  const transforms=design.faces.flatMap(face=>layout(slot,face,{...adjust,original:false},[],old.color_code))
+  const template=templates.find(t=>t.template_version_id===draft.template_version_id)
+  const parts=productionParts(design)??(namedTemplate(template)?initialParts(template,design).map(p=>({
+   ...p,...sourceFaces(design).find(f=>f.source_side===p.source_side)
+  })):undefined)
+  const transforms=parts?partLayers(slot,parts,{...adjust,original:false},[],old.color_code):
+   design.faces.flatMap(face=>layout(slot,face,{...adjust,original:false},[],old.color_code))
   if(!transforms.length)throw Error('bounds')
-  const art={}
-  for(const face of design.faces)if(transforms.some(t=>t.side===face.side))art[face.side]=await read(face.art_asset_id,signal)
+  const art=parts?await readLayers(transforms,signal):{}
+  if(!parts)for(const face of design.faces)if(transforms.some(t=>t.side===face.side))art[face.side]=await read(face.art_asset_id,signal)
   const data=await render(await read(slot.base_asset_id,signal),art,transforms,old.kind,signal)
   const asset_id=await save(data,old.kind,signal,'rerender-'+draft.id+'-'+index+'-')
   const codes=productionPair(design)
@@ -544,7 +560,7 @@ function createComposition(options,jobs,publish){
  }
  const templates=await api('/styles/'+style+'/templates')
  const designs=await api('/designs?state=approved')
- const batch=[],planned=[],seen=new Map()
+ const batch=[],planned=[],seen=new Map(),shopLayouts=new Set()
  for(const pair of pairs){
  let design=designs.find(d=>d.version_id===pair.design)
  let template=templates.find(t=>t.template_version_id===pair.template)
@@ -560,6 +576,19 @@ function createComposition(options,jobs,publish){
    const material=materials.get(slot.base_asset_id)
    return {...slot,processing:material?.kind==='size'?'original':material?.processing||slot.processing||(slot.kind==='detail'?'original':'print'),side:material?.side||slot.side}
  })}
+ let bindings
+ const frozen=productionParts(design)
+ if(frozen&&pair.parts!==undefined)return {error:'parts'}
+ if(!frozen&&(!productionPair(design)||design.pendingPair)&&(pair.parts!==undefined||namedTemplate(template))){
+  try{
+   const choices=pair.parts??initialParts(template,design)
+   design=bindParts(template,design,choices,designs)
+   if(needsPartCode(choices,design)){
+    if(input.op==='create'&&input.confirmPair!==true)return {error:'parts'}
+    bindings=design.parts.map(({part,side,version_id,source_side})=>({part,side,version_id,source_side}))
+   }
+  }catch{return {error:'parts'}}
+ }
  let items
    try{items=(scoped?shopPlan:plan)(template,design,scoped?pair.colors:colors,pair.adjust||adjust,pair.adjustments||input.adjustments||[])}catch(error){return {error:'coverage',missing:Array.isArray(error?.missing)?error.missing:[]}}
  if(input.op==='preview'){
@@ -568,26 +597,32 @@ function createComposition(options,jobs,publish){
  return {url:'data:image/jpeg;base64,'+data.toString('base64'),count:items.length,original:item.transform.original,fallback:items.some(i=>i.transform.fallback)}
  }
  if(input.op!=='create')throw Error('invalid')
- const id=pair.back?design.version_id:design.print_code
+ const id=bindings?partKey(bindings):pair.back?design.version_id:design.print_code
+ if(scoped)for(const profile of pair.profiles){
+  const key=profile.shop+':'+id
+  if(shopLayouts.has(key))return {error:'duplicate'}
+  shopLayouts.add(key)
+ }
  const prior=seen.get(id)
  if(!scoped&&prior)return prior.template_version_id===pair.template?{error:'duplicate'}:conflict(design.print_code,prior.name)
  seen.set(id,template)
- planned.push({pair,template,design,items})
+ planned.push({pair,template,design,items,bindings,id})
  }
  // 全部模板先通过排版检查，再为每组印花确认一次编号；预览不产生写入。
  const paired=new Map()
  const titleGroups=new Map()
- for(const {pair,template,design,items} of planned){
+ for(const {pair,template,design,items,bindings,id} of planned){
  let identity=design
- if(pair.back){
+ if(bindings||pair.back){
   try{
-   identity=paired.get(design.version_id)||await api('/designs/pair','POST',{front_version_id:pair.design,back_version_id:pair.back,confirm:true})
-   paired.set(design.version_id,identity)
+   const request=bindings?{parts:bindings,confirm:true}:{front_version_id:pair.design,back_version_id:pair.back,confirm:true}
+   identity=paired.get(id)||await api('/designs/pair','POST',request)
+   paired.set(id,identity)
    if(!uuid.test(identity?.version_id)||!/^\d+$/.test(identity.print_code))return {error:'pair'}
   }catch{return {error:'pair'}}
  }
  const code=identity.print_code
- const fill=text=>pair.back||scoped?text?.replaceAll('{print_code}',code):text
+ const fill=text=>bindings||pair.back||scoped?text?.replaceAll('{print_code}',code):text
  const productDetail=input.product_detail&&typeof input.product_detail==='object'&&!Array.isArray(input.product_detail)?{
   title:typeof input.product_detail.title==='string'?input.product_detail.title.trim():'',
   description:typeof input.product_detail.description==='string'?input.product_detail.description.trim():'',
@@ -623,9 +658,9 @@ function createComposition(options,jobs,publish){
  if(titleSpec.auto){
   const profiles=scoped?pair.profiles:[{...input.titleProfile,cid:input.category,colors:draft.colors,description:draft.description_th}]
   titleSpec.plans=planTitles(draft,profiles,input,titleGroups)
-  titleSpec.faces=design.faces.map(({side,art_asset_id})=>({side,art_asset_id}))
+  titleSpec.faces=(design.parts||productionParts(design)||design.faces).map(({side,art_asset_id})=>({side,art_asset_id}))
  }
- batch.push({titleSpec,children,key:draft.id,style,templateName:template.name,pairKey:pair.back?design.version_id:undefined,name:(children?children.length+' 家店 · ':'')+code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})
+ batch.push({titleSpec,children,key:draft.id,style,templateName:template.name,pairKey:bindings||pair.back?id:undefined,name:(children?children.length+' 家店 · ':'')+code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})
  }
  // 配对可能复用已有编号。入队前再次核对真实编号，整批通过后才允许合成和上传。
  if(!scoped){

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {draftParts} from '../../workbench/print-parts.mjs'
 import {computed,onMounted,ref,watch} from 'vue'
 import {ChevronLeft,ChevronRight,X,ZoomIn,Pencil,Store,Search,ImageOff} from '@lucide/vue'
 import AssetPreview from '../AssetPreview.vue'
@@ -78,7 +79,8 @@ onMounted(()=>drawer.value?.showModal())
    </header>
    <div class="identity">
     <div><h2>{{d.base.name}} · {{row.pair?'组合 ':''}}{{d.print_code}}</h2>
-     <small v-if="row.pair">正面 {{row.pair.front}} · 背面 {{row.pair.back}}</small>
+     <small v-if="draftParts(d).length">{{draftParts(d).map(p=>p.part+' '+p.print_code).join(' · ')}}</small>
+     <small v-else-if="row.pair">正面 {{row.pair.front}} · 背面 {{row.pair.back}}</small>
      <small>{{d.base.template_name}} · v{{d.base.template_version}}　{{row.colors}} 色 / {{d.skus.length}} SKU</small>
     </div>
     <div><b>{{row.price}}</b><small>{{row.status}}</small></div>

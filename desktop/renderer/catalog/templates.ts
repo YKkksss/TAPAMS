@@ -10,6 +10,8 @@
  * 校验问题用中文 message 与字段 path 定位；可印区覆盖按 side 汇总，不自动补面或补槽位。
  */
 
+import {validPart} from '../../workbench/print-parts.mjs';
+
 export type Side = 'front' | 'back';
 export type ImageKind = 'main' | 'sku' | 'detail';
 
@@ -23,6 +25,7 @@ export interface Placement {
 }
 
 export interface TemplateRegionIn {
+  part?: string;
   side: Side;
   placement: Placement;
 }
@@ -111,7 +114,7 @@ const SIDES: readonly Side[] = ['front', 'back'];
 const KINDS: readonly ImageKind[] = ['main', 'sku', 'detail'];
 const KIND_SET = new Set<string>(KINDS);
 const PLACEMENT_FIELDS: readonly string[] = ['x', 'y', 'width', 'height', 'rotation_deg', 'print_width_mm'];
-const REGION_FIELDS: readonly string[] = ['side', 'placement'];
+const REGION_FIELDS: readonly string[] = ['side', 'placement', 'part'];
 const SLOT_FIELDS: readonly string[] = ['slot_key', 'kind', 'base_asset_id', 'color_code', 'sort_no', 'regions'];
 const TEMPLATE_FIELDS: readonly string[] = ['set_key', 'name', 'slots'];
 const BOUNDS_EPSILON = 1e-9;
@@ -491,7 +494,9 @@ function validateSlotInto(
       }
 
       if (issues.length === regionStart && side !== null && placement !== null) {
-        list.push({side, placement});
+        if (rawRegion.part !== undefined && !validPart(rawRegion.part)) {
+          addIssue(issues, 'INVALID_VALUE', `${regionPath}.part`, '部位名称应为 1 至 24 个字符');
+        } else list.push({side, placement, ...(rawRegion.part ? {part: rawRegion.part} : {})});
       }
     }
     regions = list.length === rawRegions.length ? list : null;

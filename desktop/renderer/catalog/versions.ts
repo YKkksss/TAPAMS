@@ -4,6 +4,8 @@
  * 不生成服务端 ID，不修改输入，不执行存储或网络动作。
  */
 
+import {validPart} from '../../workbench/print-parts.mjs'
+
 export type TemplateSide = 'front' | 'back'
 export type TemplateSlotKind = 'main' | 'sku' | 'detail'
 export type TemplateProductState = 'draft' | 'rendering' | 'ready' | 'frozen' | 'retired'
@@ -18,6 +20,7 @@ export type TemplatePlacement = {
 }
 
 export type TemplateRegion = {
+  part?: string
   side: TemplateSide
   placement: TemplatePlacement
 }
@@ -198,7 +201,7 @@ const SLOT_KEYS: ReadonlySet<string> = new Set([
   'sort_no',
   'regions',
 ])
-const REGION_KEYS: ReadonlySet<string> = new Set(['side', 'placement'])
+const REGION_KEYS: ReadonlySet<string> = new Set(['side', 'placement', 'part'])
 const PLACEMENT_KEYS: ReadonlySet<string> = new Set([
   'x',
   'y',
@@ -446,7 +449,12 @@ function readRegion(
   const placement = readPlacement(own(raw, 'placement'), `${path}.placement`, errors)
   if (placement === null) ok = false
   if (!ok || side === null || placement === null) return null
-  return {side, placement}
+  const part = own(raw, 'part')
+  if (part !== undefined && !validPart(part)) {
+    errors.push({path: `${path}.part`, code: 'INVALID_INPUT', message: '部位名称应为 1 至 24 个字符'})
+    return null
+  }
+  return {side, placement, ...(part ? {part} : {})}
 }
 
 function readSlot(

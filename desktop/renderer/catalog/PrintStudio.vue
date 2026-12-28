@@ -11,7 +11,7 @@ const props=defineProps<{template:Template;design:Design;colors:string[];edit:Ed
 const load=imageLoader()
 const current=ref(0),selected=ref(0),full=ref(false),menu=ref<HTMLDetailsElement>()
 const undo=ref<RegionAdjustment[][]>([]),redo=ref<RegionAdjustment[][]>([])
-const keyOf=(f:Frame)=>JSON.stringify([f.slot.slot_key,f.color,f.face.side])
+const keyOf=(f:Frame)=>JSON.stringify([f.slot.slot_key,f.color,f.face.side,f.transforms.map(t=>t.region_index)])
 const frames=computed(()=>{
  if(!props.colors.length||!props.design.faces.length)return []
  const rows=plan(props.template,props.design,props.colors,props.edit.adjust,props.edit.adjustments,true)
@@ -26,7 +26,12 @@ const frame=computed(()=>frames.value[current.value])
 const layer=computed(()=>frame.value?.transforms[selected.value])
 const missing=(f:Frame)=>!f.original&&!f.transforms.length
 const changed=(f:Frame)=>props.edit.adjustments.some(a=>a.source==='manual'&&f.transforms.some(t=>match(a,f,t)))
-const label=(f:Frame,i:number)=>[props.labels.get(f.color)||f.color,f.original?'原图':missing(f)?'无匹配区域':f.back?'正背同框':f.face.side==='front'?'正面':'背面'].filter(Boolean).join(' · ')+' · '+(i+1)
+const partLabel=(f:Frame)=>[...new Set(f.transforms.map(t=>t.part).filter(Boolean))].join('、')
+watch(()=>JSON.stringify(frames.value.map(f=>f.transforms.map(t=>t.part))),()=>{
+ selected.value=0
+ if(!frame.value?.transforms.length)current.value=Math.max(0,frames.value.findIndex(f=>f.transforms.length))
+})
+const label=(f:Frame,i:number)=>[props.labels.get(f.color)||f.color,f.original?'原图':missing(f)?'无匹配区域':partLabel(f)||(f.back?'正背同框':f.face.side==='front'?'正面':'背面')].filter(Boolean).join(' · ')+' · '+(i+1)
 watch(()=>props.colors.join('|'),()=>{current.value=selected.value=0})
 watch(current,()=>{selected.value=0})
 function apply(next:RegionAdjustment[]){
@@ -54,7 +59,7 @@ function copy(same:boolean){
  const p={x:src.x-src.width/2,y:src.y-src.height/2,width:src.width,height:src.height,rotation_deg:src.angle}
  const next=[...props.edit.adjustments]
  for(const f of frames.value)for(const t of f.transforms){
-  if(t===src||t.side!==src.side)continue
+  if(t===src||t.side!==src.side||t.part!==src.part)continue
   const target=region(f,t)
   if(same&&(['x','y','width','height','rotation_deg'] as const).some(k=>base[k]!==target[k]))continue
   const index=next.findIndex(a=>match(a,f,t))
@@ -75,8 +80,8 @@ function copy(same:boolean){
     <details ref="menu" @focusout="!menu?.contains($event.relatedTarget as Node)&&menu?.removeAttribute('open')">
      <summary title="批量调整" aria-label="批量调整"><Copy/></summary>
      <div>
-      <button :disabled="!layer" @click="copy(true)">应用到相同位置的同面区域</button>
-      <button :disabled="!layer" @click="copy(false)">应用到全部同面区域</button>
+      <button :disabled="!layer" @click="copy(true)">{{layer?.part?'应用到同位置的「'+layer.part+'」':'应用到相同位置的同面区域'}}</button>
+      <button :disabled="!layer" @click="copy(false)">{{layer?.part?'应用到所有「'+layer.part+'」':'应用到全部同面区域'}}</button>
       <button :disabled="!edit.adjustments.length" @click="apply([]);menu?.removeAttribute('open')">重置整套图片</button>
      </div>
     </details>

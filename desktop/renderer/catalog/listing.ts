@@ -140,7 +140,7 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;pri
  const meta=record(attrs.miaoshou_metadata)
  if(attrs.pending_tk)issues.push('发布配置尚未确认')
  if(Array.isArray(attrs.plain_colors)&&attrs.plain_colors.length)issues.push('光板原款履约规则待确认')
- if(meta.version!==2||!(Date.parse(String(meta.fetched_at))>Date.now()-86400000))issues.push('请重新核对类目、属性及店铺资料')
+ if(meta.version!==2)issues.push('请补齐类目、属性及店铺资料')
  const title=d.title_th.trim()
  if(!/[ก-ฮ]/u.test(title)||Array.from(title).length<25||Array.from(title).length>255)issues.push('泰语标题须为 25～255 字符')
  const weight=Number(d.weight_g??style.weight_g)/1000

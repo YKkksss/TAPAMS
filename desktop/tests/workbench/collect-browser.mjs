@@ -26,7 +26,7 @@ try{
     const miaoshou={cid,editModel:'shop',deliveryOptionSetType:'default',packageLength:36,packageWidth:28,packageHeight:2,
      skuImageColorByValue:{abc:'BK'},skuPropertyList:[{attrId:'100000',attrName:'สี',attrValueList:[{attrValueId:'abc',attrValue:'สีดำ'}]},{attrId:'100007',attrName:'ขนาด',attrValueList:[{attrValueId:'def',attrValue:'100'}]}],
      collectBoxDetailShopList:[{shopId:Number(key),site:'TH'}]}
-    const miaoshou_metadata={version:2,sales_mapping_source:'miaoshou_category',stock:7,fetched_at:new Date().toISOString(),warehouses:{[key]:'90000000000000001'},sample_keys:[';abc;def;'],sample_shop:key,sample_cid:cid,
+    const miaoshou_metadata={version:2,sales_mapping_source:'miaoshou_category',stock:7,fetched_at:'2020-01-01T00:00:00Z',warehouses:{[key]:'90000000000000001'},sample_keys:[';abc;def;'],sample_shop:key,sample_cid:cid,
      choices:{color:{values:{BK:'abc'}},size:{values:{100:'def'}}}}
     const draft={id:crypto.randomUUID(),revision:1,title_th:'เสื้อยืดแขนสั้นสำหรับเด็กผู้ชาย',description_th:'ทดสอบ',print_code:'1',
      base:{name:'测试短袖',template_name:'测试模板',style:{price:88,currency:'THB',weight_g:300,logistics:{originCurrency:'CNY',originPrice:'17.28'},attributes:{miaoshou,miaoshou_metadata}}},
@@ -73,7 +73,13 @@ try{
       source:async(_,v)=>{
         if(v.op==='shopCatalog')return ok(doc)
         if(v.op==='list')return ok([draft,{...draft,id:'second-draft',print_code:'2',title_th:draft.title_th+' สอง',skus:[{...draft.skus[0],sku:'DS+BK+100+@2'}]}])
-        if(v.op==='preflight')return ok(v.targets.map(t=>({...t,collect_only:!window.legacy,reasons:[],digest:'a'.repeat(64)})))
+        if(v.op==='preflight'){
+          if(window.staleOption){
+            await new Promise(resolve=>{window.finishCheck=resolve})
+            return ok(v.targets.map(t=>({...t,collect_only:true,reasons:['ATTRIBUTE_INVALID'],findings:[{code:'ATTRIBUTE_INVALID',path:'settings.attributes.1',message:'商品属性「材质」的选项「棉」已失效'}]})))
+          }
+          return ok(v.targets.map(t=>({...t,collect_only:!window.legacy,reasons:[],digest:'a'.repeat(64)})))
+        }
         if(v.op==='collectOne'){window.sends.push(v);if(location.hash==='#cny'&&window.sends.length===1)throw Error('模拟超时');if(window.sends.length===window.stopAt)return ok({state:'uncertain',message:'等待核实'});return ok({message:'采集箱已创建并核验',verified:true,state:'created',detail_id:'1',published:false})}
         return ok([])
       }}
@@ -111,6 +117,16 @@ try{
  await page.setViewportSize({width:1360,height:850})
  const check=page.getByRole('button',{name:'重新核对',exact:true})
  await check.scrollIntoViewIfNeeded()
+ await page.evaluate(()=>{window.staleOption=true})
+ await check.click()
+ await page.getByText(/正在核对店铺、类目、仓库和 1 个 SKU/).waitFor()
+ assert.ok(await create.isDisabled())
+ await page.evaluate(()=>{window.staleOption=false;window.finishCheck()})
+ const summary=page.locator('.target-review>summary')
+ await summary.filter({hasText:'商品属性「材质」的选项「棉」已失效'}).waitFor()
+ assert.doesNotMatch(await summary.innerText(),/本地检查通过/)
+ assert.ok(await create.isDisabled())
+ assert.equal(await page.evaluate(()=>window.sends.length),0)
  await check.click()
  await page.getByText(/服务器已核对通过/).first().waitFor()
  assert.ok(await create.isEnabled(),await page.locator('.target-review').innerText())

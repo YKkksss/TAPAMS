@@ -22,9 +22,26 @@ func TestListingCheck(t *testing.T) {
 		t.Fatal(good)
 	}
 	target.Expected = good.Digest
+	var changed map[string]json.RawMessage
+	var meta map[string]json.RawMessage
+	if json.Unmarshal(raw, &changed) != nil || json.Unmarshal(changed["miaoshou_metadata"], &meta) != nil {
+		t.Fatal("预检样本无效")
+	}
+	meta["fetched_at"] = json.RawMessage(`"2020-01-01T00:00:00Z"`)
+	meta["dictionary_times"] = json.RawMessage(`["2020-01-01T00:00:00Z","2020-01-01T00:00:01Z"]`)
+	changed["miaoshou_metadata"], _ = json.Marshal(meta)
+	raw, _ = json.Marshal(changed)
 	if next := run(); len(next.Reasons) != 0 {
 		t.Fatal(next)
 	}
+	original := raw
+	meta["warehouses"] = json.RawMessage(`{"9223372036854775807":"200"}`)
+	changed["miaoshou_metadata"], _ = json.Marshal(meta)
+	raw, _ = json.Marshal(changed)
+	if next := run(); len(next.Reasons) != 1 || next.Reasons[0] != "STALE_DIGEST" {
+		t.Fatal("变更仓库应要求重新核对", next)
+	}
+	raw = original
 	target.Price = "24.20"
 	if next := run(); len(next.Reasons) != 1 || next.Reasons[0] != "STALE_DIGEST" {
 		t.Fatal(next)

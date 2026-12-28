@@ -189,6 +189,7 @@ function templateSummary(template:Template):string {
 }
 async function api<T>(op:string,params:object={}){
  const r=await window.pod.source<T>('composition',JSON.parse(JSON.stringify({op,...params})))
+ if(!r.ok&&op==='preflight')throw Error('店铺核验未完成，请稍后重新核对。未触发创建。')
  if(!r.ok)throw Error('组合处理失败，请核对服务器连接、原图及权限。')
  return r.value
 }
@@ -395,7 +396,7 @@ function changeException(key:string,field:'price'|'stock',event:Event){
  exceptions.value[key]={...exceptions.value[key],[field]:(event.target as HTMLInputElement).value}
  delete assessments.value[key]
 }
-const reasons:Record<string,string>={DELIVERY_INVALID:'本店方案或字典已变化，请重新检测',SINGLE_CONFIG:'本店发布配置不完整',STALE_DIGEST:'预检条件已变化',RULES_STALE:'类目规则需刷新',SHOP_CONFIG:'本店配置不完整',PRICE_INVALID:'本店售价无效',STOCK_INVALID:'本店库存无效',SHOP_UNAVAILABLE:'店铺授权或启用状态已变',INVALID_TARGET:'预检目标无效',LOCAL_INVALID:'本地校验未通过',INVALID_ASSETS:'图片或 SKU 不可用',DUPLICATE:'已提交或结果待核实',DESIGN_OR_DRAFT_LOCKED:'印花或发布稿不可用',DRAFT_MISSING:'未找到稿件',STALE_REVISION:'稿件版本已变化，请刷新',TITLE_INVALID:'泰语标题不符合长度要求',DESCRIPTION_INVALID:'商品描述为空或超过长度限制',NO_SKU:'没有可售 SKU',MAIN_IMAGE_COUNT:'主图数量不符合要求',NO_DETAIL_IMAGE:'缺少详情图',MISSING_SKU_IMAGE:'缺少选色图'}
+const reasons:Record<string,string>={DELIVERY_INVALID:'本店方案或字典已变化，请重新检测',SINGLE_CONFIG:'本店发布配置不完整',STALE_DIGEST:'预检条件已变化',RULES_STALE:'请核对类目规则',RULES_UNAVAILABLE:'暂时无法更新资料',WAREHOUSE_INVALID:'仓库不可用',BRAND_INVALID:'请核对品牌授权',SALES_INVALID:'请核对销售规格',ATTRIBUTE_INVALID:'请核对商品属性',CHART_REQUIRED:'缺少尺码图',SHOP_CONFIG:'本店配置不完整',PRICE_INVALID:'本店售价无效',STOCK_INVALID:'本店库存无效',SHOP_UNAVAILABLE:'店铺授权或启用状态已变',INVALID_TARGET:'预检目标无效',LOCAL_INVALID:'本地校验未通过',INVALID_ASSETS:'图片或 SKU 不可用',DUPLICATE:'已提交或结果待核实',DESIGN_OR_DRAFT_LOCKED:'印花或发布稿不可用',DRAFT_MISSING:'未找到稿件',STALE_REVISION:'稿件版本已变化，请刷新',TITLE_INVALID:'泰语标题不符合长度要求',DESCRIPTION_INVALID:'商品描述为空或超过长度限制',NO_SKU:'没有可售 SKU',MAIN_IMAGE_COUNT:'主图数量不符合要求',NO_DETAIL_IMAGE:'缺少详情图',MISSING_SKU_IMAGE:'缺少选色图'}
 const issueGroups=computed(()=>{
  const groups=new Map<string,string[]>()
  for(const t of targets.value){
@@ -417,6 +418,14 @@ function targetPayload(t:Cell,digest?:string){
    stock:v.stock&&/^\d{1,8}$/.test(v.stock)?Number(v.stock):undefined,expected_digest:digest}
 }
 const submitting=ref(false)
+const checking=ref('')
+function targetStatus(t:Cell){
+ const result=assessments.value[t.key]
+ if(t.issues.length)return t.issues[0]+(t.issues.length>1?' 等 '+t.issues.length+' 项':'')
+ if(result?.reasons.length)return result.findings?.[0]?.message||reasons[result.reasons[0]]||'核验未通过'
+ if(result?.digest&&result.collect_only)return '服务器已核对通过'
+ return result?'服务端未确认可入箱':'本地检查通过，待服务器核对'
+}
 const readyToCollect=computed(()=>targets.value.length>0&&targets.value.length===matrixTaskCount.value&&
  props.profile.permissions.includes('authorizeSubmission')&&targets.value.every(t=>{
   const r=assessments.value[t.key]
@@ -487,6 +496,13 @@ async function collectSelected(){
  }
 }
 async function checkTargets(only?:string){
+ try{
+  await inspectTargets(only)
+ }finally{
+  checking.value=''
+ }
+}
+async function inspectTargets(only?:string){
  const snapshot=targets.value
  const batch=snapshot.filter(t=>!only||t.key===only)
  const eligible=batch.filter(t=>t.shop&&validShop(t.shop))
@@ -497,6 +513,8 @@ async function checkTargets(only?:string){
  for(let offset=0;offset<eligible.length;offset+=80){
   const cells=eligible.slice(offset,offset+80)
   const requests=cells.map(t=>targetPayload(t))
+  const count=cells.reduce((n,t)=>n+t.draft.skus.length,0)
+  checking.value='正在核对店铺、类目、仓库和 '+count+' 个 SKU，过期资料将自动更新'+(eligible.length>80?'（'+(offset+cells.length)+' / '+eligible.length+'）':'')
   const results=await api<(Assessment&{draft_id:string;shop_id:string;revision:number})[]>('preflight',{targets:requests})
   if(current!==assessments.value||targets.value!==snapshot)return
   if(!Array.isArray(results)||results.length!==cells.length)throw Error('预检未完成')
@@ -509,7 +527,8 @@ async function checkTargets(only?:string){
    if(cell?.draft.shop_product?.shop===cell?.shop?.external_shop_id&&cell?.draft.shop_product&&!exceptions.value[key])checks.recordAssessment(result)
   }
  }
- notice.value='服务器已复核 '+eligible.length+' 个目标，仍有 '+batch.filter(t=>t.issues.length||current[t.key]?.reasons.length).length+' 个需处理，未触发创建'
+ const blocked=batch.filter(t=>t.issues.length||current[t.key]?.reasons.length||!current[t.key]?.digest||!current[t.key]?.collect_only)
+ notice.value=blocked.length?'已核对 '+eligible.length+' 个目标，仍有 '+blocked.length+' 个需处理，未触发创建':'服务器已核对通过 '+eligible.length+' 个目标，未触发创建'
 }
 function switchTab(value:boolean){
  history.value=value
@@ -1019,20 +1038,20 @@ async function revise(d:Draft){
      <div class="bar" v-for="[label,keys] in issueGroups" :key="label"><button @click="revealIssue(keys[0])">{{label}} · {{keys.length}}</button></div>
     </details>
     <details v-for="t in targets" :key="t.key" :id="t.key" class="target-review">
-     <summary>{{t.draft.print_code}} · {{t.shop?.name||'店铺不可用'}} · <strong v-if="t.thb">{{t.thb}} · </strong><span v-if="t.preview" :class="{blocked:!t.imageCount}">描述插图 {{t.imageCount}} / 30 · </span><span :class="(t.issues.length||assessments[t.key]?.reasons.length)?'blocked':'ready'">{{t.issues[0]||'本地检查通过'}}{{t.issues.length>1?' 等 '+t.issues.length+' 项':''}}</span><small v-if="assessments[t.key]"> · {{assessments[t.key].reasons.length?assessments[t.key].reasons.map(r=>reasons[r]||r).join('；'):'服务器已核对通过'}}</small></summary>
+     <summary>{{t.draft.print_code}} · {{t.shop?.name||'店铺不可用'}} · <strong v-if="t.thb">{{t.thb}} · </strong><span v-if="t.preview" :class="{blocked:!t.imageCount}">描述插图 {{t.imageCount}} / 30 · </span><span :class="(t.issues.length||assessments[t.key]?.reasons.length)?'blocked':'ready'">{{targetStatus(t)}}</span></summary>
      <small v-if="t.plan">{{t.plan.name}} · 仓库 {{t.plan.warehouse}} · {{t.plan.brand==='0'?'无品牌':'品牌 '+t.plan.brand}} · {{t.plan.weight}} g · 库存 {{t.plan.stock}}</small>
      <div class="bar"><label>本店税前售价 THB<input :value="exceptions[t.key]?.price" inputmode="decimal" :placeholder="t.plan?(t.plan.priceTHB||'请补填泰铢价'):range(t.draft)==='待补泰铢价'?'请补填泰铢价':'跟随发布稿'" @input="changeException(t.key,'price',$event)"></label>
      <label>本店库存<input :value="exceptions[t.key]?.stock" type="number" min="0" :placeholder="t.plan?String(t.plan.stock):'跟随发布稿'" @input="changeException(t.key,'stock',$event)"></label>
      <button :disabled="busy" @click="run(()=>checkTargets(t.key))">单独复测</button><button :disabled="busy||locked(t.draft)" @click="startEdit(t.draft)">修正本稿</button>
      <button @click="delete exceptions[t.key];delete assessments[t.key]">恢复继承</button><button @click="toggleDraftShop(t.draft.id,t.id)">取消选择</button></div>
      <p v-for="issue in t.issues" :key="issue" class="blocked">{{issue}}</p>
-      <p v-for="finding in assessments[t.key]?.findings||[]" :key="finding.code+'-'+finding.path" class="blocked">{{finding.path}}：{{finding.message}}</p>
+      <p v-for="finding in assessments[t.key]?.findings||[]" :key="finding.code+'-'+finding.path" class="blocked">{{finding.message}}</p>
      <details v-if="t.preview"><summary>请求预览 · 图片未转存</summary><pre>{{JSON.stringify(t.preview,null,2)}}</pre></details>
     </details>
    </div>
    <div class="publish-footer"><b>{{selectedPublishShopIDs.length}} 家店铺 · {{matrixTaskCount}} 个目标 · {{selectedPublishShopIDs.filter(id=>!availableShops.some(s=>s.id===id)).length}} 家已隐藏</b>
-    <div class="publish-actions"><button :disabled="busy||!matrixTaskCount" @click="run(checkTargets)">重新核对</button><button :disabled="busy||!readyToCollect" @click="run(collectSelected)">{{submitting?'正在创建到采集箱…':'创建到采集箱'}}</button></div></div>
-   <p class="muted">{{submitting?'正在逐条核验，勿重复提交。':readyToCollect?'仅创建到妙手采集箱，不上架。回读未通过时停止后续任务。':targets.some(t=>assessments[t.key]?.digest&&!assessments[t.key].collect_only)?'服务端未确认仅入箱能力，已禁用创建。':'请先核对所有选中目标。'}}</p>
+    <div class="publish-actions"><button :disabled="busy||!matrixTaskCount" @click="run(checkTargets)">{{checking?'正在核对…':'重新核对'}}</button><button :disabled="busy||!readyToCollect" @click="run(collectSelected)">{{submitting?'正在创建到采集箱…':'创建到采集箱'}}</button></div></div>
+   <p class="muted" role="status">{{checking||(submitting?'正在逐条核验并创建，勿重复提交。':readyToCollect?'核验通过，可创建采集箱商品。仅入箱，不上架。':targets.some(t=>assessments[t.key]?.digest&&!assessments[t.key].collect_only)?'服务端未确认仅入箱能力，已禁用创建。':issueGroups.length?'请处理上方问题后重新核对。':'请先核对所有选中目标。')}}</p>
  </div>
  </template>
 </section>

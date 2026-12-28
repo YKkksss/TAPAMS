@@ -48,6 +48,16 @@ const key=';112;bba45cffeb;'
    assert.throws(()=>buildSKUMap(rows,choices,meta.warehouses,0,88,0.3,keys))
  }
 })
+test('创建前规则变化只提示明确的拦截原因，未知冲突按原路径核查回执',async()=>{
+ const request={op:'collectOne',confirm:true,target:{draft_id:randomUUID(),shop_id:randomUUID(),revision:1,expected_digest:'a'.repeat(64)}}
+ let code='WAREHOUSE_INVALID'
+ const send=createComposition({allowed:()=>true,api:async()=>{throw Object.assign(Error('conflict'),{status:409,code,detail:'原发货仓库不可用'})}},[],()=>{})
+ const result=await send(request)
+ assert.equal(result.state,'not_submitted')
+ assert.match(result.message,/原发货仓库不可用/)
+ code='DUPLICATE'
+ await assert.rejects(send(request),/conflict/)
+})
 test('单稿创建必须再次确认，断线不重发，不透传外来字段',async()=>{
  const target={revision:2,draft_id:randomUUID(),shop_id:randomUUID(),stock:1,price:'17.28',cny_thb_rate:'5.099',expected_digest:'a'.repeat(64)}
  const calls=[]

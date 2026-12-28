@@ -481,7 +481,16 @@ function createComposition(options,jobs,publish){
       !/^[0-9a-f]{64}$/.test(t.expected_digest)||t.stock!==undefined&&(!Number.isSafeInteger(t.stock)||t.stock<0||t.stock>99999999))throw Error('invalid')
   const {draft_id,shop_id,revision,price,price_thb,stock,expected_digest,cny_thb_rate,delivery}=t
   const rate=cny_thb_rate===undefined?{}:{cny_thb_rate}
-  return api('/publication-drafts/collect-one','POST',{target:{draft_id,shop_id,revision,price,stock,expected_digest,...(delivery?{delivery}:{}),...(price_thb===undefined?{}:{price_thb}),...rate},confirm:true})
+  try{
+   return await api('/publication-drafts/collect-one','POST',{target:{draft_id,shop_id,revision,price,stock,expected_digest,...(delivery?{delivery}:{}),...(price_thb===undefined?{}:{price_thb}),...rate},confirm:true})
+  }catch(error){
+   // 仅对占位和图片上传之前明确返回的核验错误展示原因。断线及未知响应仍走原回执查询逻辑。
+   const blocked=['RULES_UNAVAILABLE','ATTRIBUTE_INVALID','WAREHOUSE_INVALID','BRAND_INVALID','SALES_INVALID','CHART_REQUIRED','RULES_STALE','STALE_DIGEST','DELIVERY_INVALID','PRICE_INVALID','STOCK_INVALID','SINGLE_CONFIG','SHOP_UNAVAILABLE','STALE_REVISION']
+   if(error.status===409&&blocked.includes(error.code)&&error.detail){
+    return {state:'not_submitted',message:'未创建，'+error.detail,verified:false,published:false}
+   }
+   throw error
+  }
  }
   if(input.op==='delete'){
    if(!allowed('confirmSources')||!uuid.test(input.id))throw Error('denied')

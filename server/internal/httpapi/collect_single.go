@@ -83,6 +83,8 @@ type storedListing struct {
 		COD        string                         `json:"isCodOpen"`
 	} `json:"miaoshou"`
 	Meta struct {
+		CID                string   `json:"cid"`
+		Shops              []string `json:"shop_ids"`
 		Stock              *int
 		Warehouses         map[string]string
 		ChartRequired      bool   `json:"size_chart_required"`
@@ -349,7 +351,10 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 			}
 		}
 	}
-	if len(p.main) < 1 || len(p.main) > 9 || len(p.detail) > 30 || a.Meta.ChartRequired && p.chart == uuid.Nil {
+	if a.Meta.ChartRequired && p.chart == uuid.Nil {
+		return p, chartProblem()
+	}
+	if len(p.main) < 1 || len(p.main) > 9 || len(p.detail) > 30 {
 		return p, bad
 	}
 	item.SKUMap = map[string]m.CollectBoxSKU{}
@@ -530,6 +535,31 @@ func (p *singlePlan) materialize(pictures map[uuid.UUID]m.PictureReceipt) error 
 	return nil
 }
 
+func chartProblem() *listingProblem {
+	return problem("CHART_REQUIRED", "settings.size_chart", "当前类目要求尺码图，请补充尺码图")
+}
+
+func (l *listingCheck) checkedPlan(ctx context.Context, sc *identity.Scope, check db.DraftAssessment, shopID int64) (singlePlan, *listingProblem) {
+	required, issue := l.validate(ctx, strconv.FormatInt(shopID, 10), check.Config)
+	if issue != nil {
+		return singlePlan{}, issue
+	}
+	plan, err := loadSinglePlan(ctx, sc, check, shopID)
+	if err == errListingMoney {
+		return plan, problem("PRICE_INVALID", "target.price_thb", err.Error())
+	}
+	if errors.As(err, &issue) {
+		return plan, issue
+	}
+	if err != nil {
+		return plan, problem("SINGLE_CONFIG", "settings", "请检查本店商品规格、包装、库存及图片配置")
+	}
+	if required && plan.chart == uuid.Nil {
+		return plan, chartProblem()
+	}
+	return plan, nil
+}
+
 func loadSinglePlan(ctx context.Context, sc *identity.Scope, assessment db.DraftAssessment, shopID int64) (singlePlan, error) {
 	target := assessment.DraftTarget
 	rows, err := sc.Queries().DraftPage(ctx, sc.OrganizationID(), target.Draft, target.Revision, 1, 0)
@@ -620,25 +650,27 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 			if e != nil || shopID <= 0 || !(tkQuery{site: "TH", shops: []int64{shopID}}).allowed([]db.ShopRow{shop}) {
 				return identity.ErrDenied
 			}
-			check, e := checkDelivery(ctx, sc, cache, target, shop, map[string]tkSnapshot{})
-			if e != nil {
-				return e
-			}
-			if len(check.Reasons) > 0 || check.Digest != target.Expected {
-				return identity.ErrInput
-			}
 			client, e = miaoshouClient(ctx, sc)
 			if e != nil {
 				return e
 			}
-			if !currentListingRules(ctx, cache, client, org.String(), shop.ExternalShopID, check.Config, map[string]tkSnapshot{}) {
+			rules := newListingCheck(org.String(), client, cache, shops)
+			check, e := checkDelivery(ctx, sc, rules, target, shop)
+			if e != nil {
+				return e
+			}
+			if len(check.Reasons) > 0 || check.Digest != target.Expected {
+				if len(check.Findings) > 0 {
+					return problem(check.Findings[0].Code, check.Findings[0].Path, check.Findings[0].Message)
+				}
 				return identity.ErrInput
 			}
 			initialShop = shop
 			initialConfig = check.Config
-			plan, e = loadSinglePlan(ctx, sc, check, shopID)
-			if e != nil {
-				return e
+			var issue *listingProblem
+			plan, issue = rules.checkedPlan(ctx, sc, check, shopID)
+			if issue != nil {
+				return issue
 			}
 			for _, id := range plan.pictures() {
 				if id == uuid.Nil {
@@ -677,6 +709,11 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 			return e
 		})
 		if err != nil {
+			var issue *listingProblem
+			if errors.As(err, &issue) {
+				fail(c, 409, issue.Code, issue.Message, "refresh")
+				return
+			}
 			writeCollectBoxError(c, err)
 			return
 		}
@@ -703,21 +740,34 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 					if !(tkQuery{site: "TH", shops: []int64{shopID}}).allowed([]db.ShopRow{s}) {
 						return identity.ErrDenied
 					}
+					current, e := miaoshouClient(ctx, sc)
+					if e != nil || current.AppKey != client.AppKey || current.BaseURL != client.BaseURL {
+						return identity.ErrInput
+					}
+					rules := newListingCheck(sc.OrganizationID().String(), current, cache, shops)
 					if target.Delivery != nil {
-						// 图片转存期间若改动了方案或规则，不再尝试创建。
-						_, config, e := deliveryConfig(ctx, sc, cache, target, s, map[string]tkSnapshot{})
-						if e != nil || string(config) != string(initialConfig) {
+						// 转存时只允许字典时间变化，方案和实际提交内容必须一致。
+						_, config, e := deliveryConfig(ctx, sc, rules, target, s)
+						if e != nil {
+							return e
+						}
+						before, err1 := db.ListingContent(initialConfig)
+						after, err2 := db.ListingContent(config)
+						if err1 != nil || err2 != nil || string(before) != string(after) {
 							return identity.ErrInput
 						}
 					}
-					current, e := miaoshouClient(ctx, sc)
-					if e != nil || current.AppKey != client.AppKey || !currentListingRules(ctx, cache, current, sc.OrganizationID().String(), s.ExternalShopID, initialConfig, map[string]tkSnapshot{}) {
-						return identity.ErrInput
+					if issue := rules.validatePlan(ctx, s.ExternalShopID, initialConfig, plan); issue != nil {
+						return issue
 					}
 					return nil
 				}
 				return identity.ErrDenied
 			})
+		}
+		var issue *listingProblem
+		if errors.As(err, &issue) {
+			message = "图片已转存，未发起商品创建：" + issue.Message
 		}
 		if err == nil {
 			if err = plan.materialize(pictures); err != nil {

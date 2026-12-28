@@ -42,6 +42,8 @@ const sameAccess = (a,b) => same(a,b) && a.role === b.role;
 // 客户端不能继续使用默认 8 秒，否则会在分析完成前主动取消请求。
 function requestTimeoutMs(path) {
   if (path === '/publication-drafts/collect-one') return 200000;
+  // 服务端预检会按需更新妙手字典，等待其 25 秒超时后再结束请求。
+  if (path === '/publication-drafts/preflight') return 30000;
   // 等待服务端完成妙手读取及历史快照回退，不能早于服务端的 20 秒超时。
   if (path.startsWith('/miaoshou/category-') || path.startsWith('/miaoshou/tk/')) return 25000;
   if (path === '/ai/general/chat') return 125000;

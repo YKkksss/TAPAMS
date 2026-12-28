@@ -36,6 +36,8 @@ func (r redisTKCache) save(ctx context.Context, key string, value []byte, ttl ti
 	return r.client.Set(ctx, key, value, ttl).Err()
 }
 
+const listingDictionaryTTL = 15 * time.Minute
+
 type tkSnapshot struct {
 	Data   json.RawMessage `json:"data"`
 	At     time.Time       `json:"fetched_at"`
@@ -189,7 +191,7 @@ func (q tkQuery) resolve(ctx context.Context, org string, client miaoshou.Client
 		return cached, errTKStorage
 	}
 	valid := err == nil && json.Unmarshal(raw, &cached) == nil && len(cached.Data) > 0 && cached.Data[0] == '{' && !cached.At.IsZero()
-	if valid && !q.refresh && time.Since(cached.At) < 15*time.Minute {
+	if age := time.Since(cached.At); valid && !q.refresh && age >= 0 && age < listingDictionaryTTL {
 		cached.Source = "cache"
 		return cached, nil
 	}

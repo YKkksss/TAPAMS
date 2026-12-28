@@ -2,18 +2,14 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
-	"tapams/server/internal/miaoshou"
 	"time"
 )
 
@@ -107,7 +103,8 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 						allowed[shop.ID.String()] = shop
 					}
 				}
-				checked := map[string]tkSnapshot{}
+				client, clientErr := miaoshouClient(ctx, sc)
+				rules := newListingCheck(sc.OrganizationID().String(), client, cache, shops)
 				type assessment struct {
 					db.DraftAssessment
 					CollectOnly bool `json:"collect_only"`
@@ -119,28 +116,20 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 						list = append(list, assessment{db.DraftAssessment{DraftTarget: t, Reasons: []string{"SHOP_UNAVAILABLE"}, Findings: []db.DraftFinding{{Code: "SHOP_UNAVAILABLE", Path: "shop", Message: "授权已变化或无权访问"}}}, true})
 						continue
 					}
-					check, err := checkDelivery(ctx, sc, cache, t, shop, checked)
+					if clientErr != nil {
+						check := db.DraftAssessment{DraftTarget: t}
+						dictionaryProblem("妙手账号资料").addTo(&check)
+						list = append(list, assessment{check, true})
+						continue
+					}
+					check, err := checkDelivery(ctx, sc, rules, t, shop)
 					if err != nil {
 						return err
 					}
 					if len(check.Reasons) == 0 {
-						client, e := miaoshouClient(ctx, sc)
-						if e != nil || !currentListingRules(ctx, cache, client, sc.OrganizationID().String(), shop.ExternalShopID, check.Config, checked) {
-							check.Reasons = append(check.Reasons, "RULES_STALE")
-							check.Findings = append(check.Findings, db.DraftFinding{Code: "RULES_STALE", Path: "settings.category", Message: "请刷新类目和仓库资料，核对产品属性、选项及本店规格后保存"})
-						}
-					}
-					if len(check.Reasons) == 0 {
-						shopID, parseErr := strconv.ParseInt(shop.ExternalShopID, 10, 64)
-						if parseErr != nil || shopID <= 0 {
-							check.Reasons = append(check.Reasons, "SINGLE_CONFIG")
-							check.Findings = append(check.Findings, db.DraftFinding{Code: "SINGLE_CONFIG", Path: "settings.shop", Message: "店铺外部编号无效"})
-						} else if _, err := loadSinglePlan(ctx, sc, check, shopID); err == errListingMoney {
-							check.Reasons = append(check.Reasons, "PRICE_INVALID")
-							check.Findings = append(check.Findings, db.DraftFinding{Code: "PRICE_INVALID", Path: "target.price_thb", Message: err.Error()})
-						} else if err != nil {
-							check.Reasons = append(check.Reasons, "SINGLE_CONFIG")
-							check.Findings = append(check.Findings, db.DraftFinding{Code: "SINGLE_CONFIG", Path: "settings", Message: "请检查店铺类目、属性、售价、库存、仓库及图片配置"})
+						shopID, _ := strconv.ParseInt(shop.ExternalShopID, 10, 64)
+						if _, issue := rules.checkedPlan(ctx, sc, check, shopID); issue != nil {
+							issue.addTo(&check)
 						}
 					}
 					list = append(list, assessment{check, true})
@@ -211,58 +200,4 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 	r.POST("/api/v1/publication-drafts/revisions", handle)
 	r.POST("/api/v1/publication-drafts/preflight", handle)
 	r.POST("/api/v1/publication-drafts/delete", handle)
-}
-
-// 只查本组织当前账号的缓存，不在预检中触发外部读取或续期。
-func currentListingRules(ctx context.Context, cache tkCache, client miaoshou.Client, org, shop string, config json.RawMessage, seen map[string]tkSnapshot) bool {
-	var attrs struct {
-		Item struct {
-			CID        string                                `json:"cid"`
-			Attributes []miaoshou.CollectBoxProductAttribute `json:"productAttributes"`
-		} `json:"miaoshou"`
-		Meta struct {
-			Shops      []string             `json:"shop_ids"`
-			CID        string               `json:"cid"`
-			Times      []time.Time          `json:"dictionary_times"`
-			Warehouses map[string]string    `json:"warehouses"`
-			Profiles   map[string]shopSales `json:"shop_sales"`
-		} `json:"miaoshou_metadata"`
-	}
-	if cache == nil || json.Unmarshal(config, &attrs) != nil || len(attrs.Meta.Times) != 2 || !slices.Contains(attrs.Meta.Shops, shop) {
-		return false
-	}
-	if !currentShopSales(ctx, cache, org, client, shop, attrs.Meta.CID, attrs.Meta.Profiles) {
-		return false
-	}
-	for i, kind := range []string{"category-metadata", "warehouses"} {
-		args := url.Values{"shop_ids": {strings.Join(attrs.Meta.Shops, ",")}}
-		if i == 0 {
-			args.Set("site", "TH")
-			args.Set("cid", attrs.Meta.CID)
-		}
-		query, err := parseTKQuery(kind, args)
-		if err != nil {
-			return false
-		}
-		key := query.key(org, client)
-		snapshot, found := seen[key]
-		if !found {
-			raw, e := cache.load(ctx, key)
-			if e != nil || json.Unmarshal(raw, &snapshot) != nil || len(snapshot.Data) == 0 || snapshot.Data[0] != '{' {
-				return false
-			}
-			seen[key] = snapshot
-		}
-		if i == 0 && (attrs.Item.CID != attrs.Meta.CID || !productSelectionsValid(snapshot.Data, attrs.Item.Attributes)) {
-			return false
-		}
-		if i == 1 && !warehouseAvailable(snapshot.Data, shop, attrs.Meta.Warehouses[shop]) {
-			return false
-		}
-		at := snapshot.At
-		if !at.Equal(attrs.Meta.Times[i]) || time.Since(at) < 0 || time.Since(at) >= 15*time.Minute {
-			return false
-		}
-	}
-	return true
 }

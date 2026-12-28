@@ -3031,6 +3031,7 @@
       "post": {
         "operationId": "createSingleDraftCollectBox",
         "summary": "单稿单店创建并回读 TK 采集箱商品，不上架",
+        "description": "创建前及图片转存后复核当前刊登规则。仅字典抓取时间变化不影响预检摘要，业务配置变化需要重新核对。结果未知时禁止自动重发。",
         "x-actor": "authorizeSubmission",
         "requestBody": {
           "required": true,
@@ -3144,7 +3145,7 @@
             }
           },
           "default": {
-            "description": "未授权、目标错误、预检变化或提交失败，先核对创建记录"
+            "description": "未授权、目标错误、预检变化或提交失败。创建前明确的规则拦截返回 409 和具体原因，未知结果须核对创建记录"
           }
         }
       }
@@ -3152,7 +3153,8 @@
     "/publication-drafts/preflight": {
       "post": {
         "operationId": "checkDraftTargets",
-        "summary": "只读核对发布稿目标",
+        "summary": "核对发布稿与各目标店铺的当前刊登规则",
+        "description": "按组织和授权店铺复用 15 分钟内的类目、仓库和品牌资料。缺失或过期时只读刷新妙手并更新字典缓存，不改写发布稿、不生成任务。刷新失败或实际选项失效时返回逐项问题。",
         "x-actor": "登录成员",
         "requestBody": {
           "required": true,

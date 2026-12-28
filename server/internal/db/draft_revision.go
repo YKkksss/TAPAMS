@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -343,6 +342,28 @@ func (q *Queries) preflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
 	}
 	return out, nil
 }
+
+// 对比实际刊登内容，忽略字典抓取时间。保留原始数字精度，不改写稿件或店铺方案。
+func ListingContent(raw json.RawMessage) (json.RawMessage, error) {
+	var config, meta map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &config); err != nil {
+		return nil, err
+	}
+	if data, ok := config["miaoshou_metadata"]; ok {
+		if err := json.Unmarshal(data, &meta); err != nil {
+			return nil, err
+		}
+		delete(meta, "fetched_at")
+		delete(meta, "dictionary_times")
+		encoded, err := json.Marshal(meta)
+		if err != nil {
+			return nil, err
+		}
+		config["miaoshou_metadata"] = encoded
+	}
+	return json.Marshal(config)
+}
+
 func (out *DraftAssessment) checkConfiguration(org uuid.UUID, shop ShopRow, raw json.RawMessage) {
 	add := func(code, path, message string) {
 		out.Reasons = append(out.Reasons, code)
@@ -363,7 +384,6 @@ func (out *DraftAssessment) checkConfiguration(org uuid.UUID, shop ShopRow, raw 
 			Version    int               `json:"version"`
 			CID        string            `json:"cid"`
 			Site       string            `json:"site"`
-			At         time.Time         `json:"fetched_at"`
 			Warehouses map[string]string `json:"warehouses"`
 		} `json:"miaoshou_metadata"`
 		Config struct {
@@ -379,8 +399,8 @@ func (out *DraftAssessment) checkConfiguration(org uuid.UUID, shop ShopRow, raw 
 		return
 	}
 	meta := &attrs.Meta
-	if json.Unmarshal(raw, &attrs) != nil || len(attrs.Pending) > 0 || meta.Version != 2 || meta.Site != "TH" || meta.CID == "" || meta.CID != attrs.Config.CID || time.Since(meta.At) > 24*time.Hour || time.Since(meta.At) < 0 {
-		add("RULES_STALE", "settings.category", "类目或店铺规则已失效，请刷新确认")
+	if json.Unmarshal(raw, &attrs) != nil || len(attrs.Pending) > 0 || meta.Version != 2 || meta.Site != "TH" || meta.CID == "" || meta.CID != attrs.Config.CID {
+		add("RULES_STALE", "settings.category", "稿内类目、站点或发布配置不完整，请修正本稿")
 	}
 	n := 0
 	for _, v := range attrs.Config.Shops {
@@ -394,7 +414,12 @@ func (out *DraftAssessment) checkConfiguration(org uuid.UUID, shop ShopRow, raw 
 	// 每个目标独立成组，摘要只用于发现变更，不替代实时授权。
 	target := out.DraftTarget
 	target.Expected = ""
-	payload, err := json.Marshal([]interface{}{"single-th-v1", org, target, shop.ExternalShopID, shop.RowVersion, raw})
+	content, err := ListingContent(raw)
+	if err != nil {
+		add("RULES_STALE", "settings", "配置无法读取")
+		return
+	}
+	payload, err := json.Marshal([]interface{}{"single-th-v1", org, target, shop.ExternalShopID, shop.RowVersion, content})
 	if err != nil {
 		add("RULES_STALE", "settings", "配置无法读取")
 		return

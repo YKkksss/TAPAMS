@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,12 +16,18 @@ import (
 )
 
 // 历史单店稿继续按原修订校验。跨店仅接受本组织当前版本的同款方案。
-func checkDelivery(ctx context.Context, sc *identity.Scope, cache tkCache, t db.DraftTarget, shop db.ShopRow, seen map[string]tkSnapshot) (db.DraftAssessment, error) {
+func checkDelivery(ctx context.Context, sc *identity.Scope, rules *listingCheck, t db.DraftTarget, shop db.ShopRow) (db.DraftAssessment, error) {
 	if t.Delivery == nil {
 		return sc.Queries().PreflightDraft(ctx, sc.OrganizationID(), t, shop)
 	}
-	p, config, err := deliveryConfig(ctx, sc, cache, t, shop, seen)
+	p, config, err := deliveryConfig(ctx, sc, rules, t, shop)
 	if err != nil {
+		var issue *listingProblem
+		if errors.As(err, &issue) {
+			check := db.DraftAssessment{DraftTarget: t}
+			issue.addTo(&check)
+			return check, nil
+		}
 		message := "未匹配当前店铺方案，请刷新并核对类目、模板和规格"
 		if errors.Is(err, errTKStorage) {
 			message = "店铺资料已变化或失效，请刷新后重新检测"
@@ -83,11 +88,11 @@ func applyDelivery(d *singleDraft, p db.ShopProduct) {
 	}
 }
 
-func deliveryConfig(ctx context.Context, sc *identity.Scope, cache tkCache, t db.DraftTarget, shop db.ShopRow, seen map[string]tkSnapshot) (db.ShopProduct, json.RawMessage, error) {
+func deliveryConfig(ctx context.Context, sc *identity.Scope, rules *listingCheck, t db.DraftTarget, shop db.ShopRow) (db.ShopProduct, json.RawMessage, error) {
 	var p db.ShopProduct
 	sel, org := t.Delivery, sc.OrganizationID()
 	bad := identity.ErrInput
-	if sel == nil || sel.CatalogRevision < 1 || len(sel.Scheme) > 36 || len(sel.SalesRef) > 64 || len(sel.DictionaryShops) > 100 || !slices.Contains(sel.DictionaryShops, shop.ExternalShopID) || cache == nil {
+	if sel == nil || sel.CatalogRevision < 1 || len(sel.Scheme) > 36 || len(sel.SalesRef) > 64 || len(sel.DictionaryShops) > 100 || !slices.Contains(sel.DictionaryShops, shop.ExternalShopID) || rules.cache == nil {
 		return p, nil, bad
 	}
 	rows, err := sc.Queries().DraftPage(ctx, org, t.Draft, t.Revision, 1, 0)
@@ -108,50 +113,11 @@ func deliveryConfig(ctx context.Context, sc *identity.Scope, cache tkCache, t db
 	if p.Shop == "" || !deliveryFits(d, p) || (p.SalesRef != "" && sel.SalesRef != p.SalesRef) {
 		return p, nil, bad
 	}
-	client, err := miaoshouClient(ctx, sc)
-	if err != nil {
-		return p, nil, errTKStorage
+	cat, wh, issue := rules.dictionaries(ctx, sel.DictionaryShops, p.CID, p.Shop, p.Warehouse)
+	if issue != nil {
+		return p, nil, issue
 	}
-	load := func(kind string, args url.Values) (tkSnapshot, bool) {
-		q, err := parseTKQuery(kind, args)
-		if err != nil {
-			return tkSnapshot{}, false
-		}
-		key := q.key(org.String(), client)
-		snap, ok := seen[key]
-		if !ok {
-			raw, e := cache.load(ctx, key)
-			if e != nil || json.Unmarshal(raw, &snap) != nil {
-				return tkSnapshot{}, false
-			}
-			seen[key] = snap
-		}
-		return snap, time.Since(snap.At) >= 0 && time.Since(snap.At) < 15*time.Minute
-	}
-	group := strings.Join(sel.DictionaryShops, ",")
-	cat, ok := load("category-metadata", url.Values{"shop_ids": {group}, "site": {"TH"}, "cid": {p.CID}})
-	wh, ready := load("warehouses", url.Values{"shop_ids": {group}})
-	if !ok || !ready || !warehouseAvailable(wh.Data, p.Shop, p.Warehouse) {
-		return p, nil, errTKStorage
-	}
-	if p.Brand != "0" && p.Brand != "" {
-		brands, ok := load("brands", url.Values{"shop_id": {p.Shop}})
-		var b struct {
-			BrandList []struct {
-				BrandID          json.Number
-				AuthorizedStatus string
-			}
-		}
-		valid := false
-		if ok && json.Unmarshal(brands.Data, &b) == nil {
-			for _, brand := range b.BrandList {
-				valid = valid || (brand.BrandID.String() == p.Brand && brand.AuthorizedStatus == "AUTHORIZED")
-			}
-		}
-		if !valid {
-			return p, nil, errTKStorage
-		}
-	}
+	cache, client := rules.cache, rules.client
 	id, _ := strconv.ParseInt(p.Shop, 10, 64)
 	cid, _ := strconv.ParseInt(p.CID, 10, 64)
 	style := strings.ToUpper(strings.TrimSpace(d.Base.StyleCode))
@@ -170,7 +136,7 @@ func deliveryConfig(ctx context.Context, sc *identity.Scope, cache tkCache, t db
 		sales, _, err = loadShopSales(ctx, cache, org.String(), client, id, cid, style)
 	}
 	if err != nil || sales.Shop != p.Shop || sales.CID != p.CID || sales.Style != style {
-		return p, nil, errTKStorage
+		return p, nil, problem("SALES_INVALID", "settings.sales", "本店销售规格样板不可用，请重新检测颜色和尺码")
 	}
 	config, err := assembleDelivery(p, sales, cat, wh, sel.DictionaryShops)
 	return p, config, err
@@ -188,7 +154,7 @@ func assembleDelivery(p db.ShopProduct, sales shopSales, cat, wh tkSnapshot, gro
 	}
 	rules := dictionary.CategoryMetadata.CategoryConfig
 	if ruleEnabled(rules["manufacturerIsRequired"]) || ruleEnabled(rules["responsiblePersonIsRequired"]) || ruleEnabled(rules["eprIsRequired"]) {
-		return nil, identity.ErrInput
+		return nil, problem("RULES_STALE", "settings.category", "当前类目要求提供制造商、责任人或 EPR 资料，请核实资质")
 	}
 	var attrs []m.CollectBoxProductAttribute
 	count := 0
@@ -212,12 +178,15 @@ func assembleDelivery(p db.ShopProduct, sales shopSales, cat, wh tkSnapshot, gro
 			}
 		}
 		if len(a.AttributeValues) != len(ids) {
-			return nil, identity.ErrInput
+			return nil, attributeProblem(r.ID, r.label(), "存在失效的选项，请重新选择")
 		}
 		attrs = append(attrs, a)
 	}
-	if len(attrs) != count || !productSelectionsValid(cat.Data, attrs) {
-		return nil, identity.ErrInput
+	if len(attrs) != count {
+		return nil, problem("ATTRIBUTE_INVALID", "settings.attributes", "店铺方案含有当前类目已移除的商品属性，请核对刊登配置")
+	}
+	if issue := productSelectionProblem(cat.Data, attrs); issue != nil {
+		return nil, issue
 	}
 	id, _ := strconv.ParseInt(p.Shop, 10, 64)
 	brand := p.Brand
@@ -230,7 +199,7 @@ func assembleDelivery(p db.ShopProduct, sales shopSales, cat, wh tkSnapshot, gro
 	if ruleEnabled(rules["codIsSupported"]) || ruleEnabled(rules["isSuppCod"]) {
 		item["isCodOpen"] = map[bool]string{true: "1", false: "0"}[p.COD]
 	} else if p.COD {
-		return nil, identity.ErrInput
+		return nil, problem("RULES_STALE", "settings.cod", "当前类目不支持货到付款，请核对配送配置")
 	}
 	meta := map[string]interface{}{"cid": p.CID, "version": 2, "site": "TH", "shop_ids": group,
 		"stock": p.Stock, "warehouses": map[string]string{p.Shop: p.Warehouse}, "fetched_at": cat.At,

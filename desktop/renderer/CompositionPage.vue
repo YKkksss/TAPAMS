@@ -4,7 +4,7 @@ import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/
 import {deliveryLayout} from '../workbench/delivery-layout.mjs'
 import {useDeliveryChecks} from './catalog/delivery'
 import {groupSchemes,shopCatalog,schemeKey,variantProblem,type ShopCatalog,type ShopProduct} from './catalog/shopProducts'
-import {validShop,record,normalizeAttributes,appliesTH,type DraftSKU} from './catalog/tk'
+import {validShop,record,normalizeAttributes,appliesTH,colorName,type DraftSKU} from './catalog/tk'
 import {compositionIssue,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
 import {computed,inject,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
@@ -64,6 +64,13 @@ const availableVariants=computed(()=>{
  return (product.value?.variants||[]).filter(v=>!Array.isArray(excluded)||!excluded.includes(v.color_code+'+'+v.size_code))
 })
 const shades=computed(()=>Array.from(new Map(availableVariants.value.map(v=>[v.color_code,v.color_label])).entries()))
+// 色点只用于预览，勾选和生成仍使用原始颜色编码。
+const swatches=new Map([
+ ['black','#191b20'],['white','#ffffff'],['lightgrey','#cbd0d4'],['grey','#90979e'],
+ ['apricot','#f1d4ae'],['beige','#e6d9c5'],['khaki','#c2aa80'],['brown','#88583d'],['darkbrown','#623d30'],
+ ['pink','#efa8bf'],['purple','#ae8fdb'],['red','#e45154'],['orange','#f29549'],['yellow','#efc35b'],
+ ['green','#53a878'],['blue','#4988da'],['lightblue','#94caf1'],['darkblue','#254577'],['royalblue','#3368de']
+])
 const variants=computed(()=>availableVariants.value.filter(v=>colors.value.includes(v.color_code)))
 const active=computed(()=>props.profile.runtime.imports?.filter(j=>j.kind==='compose')||[])
 const storeMode=ref(false),shopDoc=ref<ShopCatalog>(),storeIds=ref<string[]>([])
@@ -520,7 +527,19 @@ async function submit(){
    </div>
   </div>
  </section>
- <section v-else class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div><div class="color-options"><label v-for="[code,label] in shades" :key="code" class="color-option"><input type="checkbox" v-model="colors" :value="code"><span class="color-swatch" :data-color="code"></span><span>{{label||code}}</span></label></div></section>
+ <section v-else class="selection-section color-section">
+  <div class="section-heading">
+   <div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div>
+   <button :disabled="!shades.length" @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button>
+  </div>
+  <div class="color-options" role="group" aria-label="适用颜色">
+   <label v-for="[code,label] in shades" :key="code" class="color-option" :title="label||code">
+    <span class="color-swatch" aria-hidden="true" :style="{backgroundColor:swatches.get(colorName(label||''))??swatches.get(colorName(code))}"></span>
+    <span class="color-name">{{label||code}}</span>
+    <input type="checkbox" v-model="colors" :value="code">
+   </label>
+  </div>
+ </section>
  <section class="selection-section"><div class="section-heading"><div><b>已审核印花</b><small>每个勾选的印花单独成组。同一件衣服贴多张图，请在「当前组合」里选图。</small></div><button @click="art=art.length?[]:prints.map(p=>p.version_id)">{{art.length?'清空':'全选'}}</button></div>
  <p v-if="!prints.length&&!busy">暂无已通过且已编号的印花 · <a href="#/prints">印花中心</a></p>
  <div v-if="!picking" class="tiles print-tiles">
@@ -635,9 +654,17 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
  .section-heading{display:flex;align-items:center;gap:12px;margin-bottom:11px}
  .section-heading>div{display:grid;gap:3px;min-width:0}.section-heading b{font-size:13px}.section-heading small{font-size:11px}.section-heading button{margin-left:auto;padding:5px 8px;color:var(--muted);background:var(--cockpit-input);border-color:var(--line);font-size:11px}.section-heading button:hover{color:var(--accent);background:var(--cockpit-bg);border-color:var(--accent)}
  .selection-count{margin-left:auto;color:var(--accent);font-size:12px;font-variant-numeric:tabular-nums}.selection-count+button{margin-left:0}
- .color-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:7px}
- .color-option{display:flex;align-items:center;gap:7px;min-width:0;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-bg);cursor:pointer;font-size:12px;transition:border-color .15s,background .15s}
- .color-option:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--cockpit-bg));color:var(--accent)}.color-option input{margin:0}.color-swatch{width:13px;height:13px;flex:none;border:1px solid #8a969d;border-radius:50%;background:#85919a}.color-swatch[data-color*=black]{background:#17191c;border-color:#17191c}.color-swatch[data-color*=white]{background:#fff}.color-swatch[data-color*=red]{background:#d85858;border-color:#d85858}.color-swatch[data-color*=pink]{background:#e7a7b9;border-color:#e7a7b9}.color-swatch[data-color*=blue]{background:#718fb9;border-color:#718fb9}.color-swatch[data-color*=green]{background:#77a38d;border-color:#77a38d}.color-swatch[data-color*=yellow]{background:#e1bf67;border-color:#e1bf67}
+ .color-options{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(110px,18%)),1fr));gap:8px}
+ .color-option{
+  display:grid;grid-template-columns:16px minmax(0,1fr) 16px;align-items:center;gap:7px;
+  height:40px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:var(--panel);
+  cursor:pointer;transition:border-color .15s,background .15s
+ }
+ .color-option:has(:checked){border-color:color-mix(in srgb,var(--accent) 48%,var(--line));background:var(--soft)}
+ .color-option:is(:hover,:focus-within){border-color:var(--accent)}
+ .color-swatch{width:16px;height:16px;border:1px solid color-mix(in srgb,var(--cockpit-text) 26%,transparent);border-radius:50%;background:var(--muted)}
+ .color-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:500}
+ .color-option input{width:16px;height:16px;margin:0;padding:0}
   .selection-section .tiles{gap:10px;padding:1px;scrollbar-width:thin}
   .selection-section .print-tiles{
    grid-template-columns:repeat(auto-fill,minmax(min(100%,clamp(130px,18%,154px)),1fr));

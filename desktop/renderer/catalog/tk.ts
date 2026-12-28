@@ -103,7 +103,7 @@ export function suggest(d:ProductDraft,axis:Axis,attrs:Attribute[],mapping:Mappi
 }
 
 function compact(s:string){return s.trim().toLowerCase().replace(/[\s_-]+/g,'')}
-function colorName(s:string){
+export function colorName(s:string){
   const key=compact(s).replace(/色$/,'')
   return basicColors.get(key)??key
 }

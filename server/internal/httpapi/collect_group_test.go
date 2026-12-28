@@ -161,3 +161,23 @@ func TestCollectGroupMismatch(t *testing.T) {
 		}
 	}
 }
+
+func TestCollectGroupWarehouseStock(t *testing.T) {
+	a, b := groupFixture(12, 88), groupFixture(33, 99)
+	first := a.plan.item.SKUMap[";12;3;"]
+	first.Stock = 0
+	first.ShopIDToWarehouseIDAndStockMap["12"]["W12"] = "0"
+	a.plan.item.SKUMap[";12;3;"] = first
+	second := b.plan.item.SKUMap[";33;3;"]
+	second.ShopIDToWarehouseIDAndStockMap["33"] = map[string]string{"W1": "11", "W2": "22"}
+	req, _, err := groupRequest([]collectEntry{a, b})
+	if err != nil || req.ItemDetail.SKUMap[";12;3;"].Stock != 33 {
+		t.Fatalf("零库存和多仓库存合并错误: %v", err)
+	}
+	for _, invalid := range []string{"", "-1", "10", "11.5"} {
+		second.ShopIDToWarehouseIDAndStockMap["33"]["W1"] = invalid
+		if _, _, err := groupRequest([]collectEntry{a, b}); err == nil {
+			t.Errorf("未拦截非法或与本店总数不符的仓库库存 %q", invalid)
+		}
+	}
+}

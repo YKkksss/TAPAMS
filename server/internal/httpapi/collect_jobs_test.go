@@ -91,11 +91,14 @@ func TestCollectJobThreeShops(t *testing.T) {
 	entries := []collectEntry{}
 	for _, id := range ids {
 		e := groupFixture(id, 88)
-		sku := e.plan.item.SKUMap[";"+strconv.FormatInt(id, 10)+";3;"]
+		sid := strconv.FormatInt(id, 10)
+		sku := e.plan.item.SKUMap[";"+sid+";3;"]
 		e.plan.item.SKUMap = map[string]m.CollectBoxSKU{}
 		for k := 0; k < 70; k++ {
 			sku.ItemNum = "SKU-" + strconv.Itoa(k)
-			e.plan.item.SKUMap[";"+strconv.FormatInt(id, 10)+";"+strconv.Itoa(k+1)+";"] = sku
+			sku.Stock = int(id) + k
+			sku.ShopIDToWarehouseIDAndStockMap = map[string]map[string]string{sid: {"W" + sid: strconv.Itoa(sku.Stock)}}
+			e.plan.item.SKUMap[";"+sid+";"+strconv.Itoa(k+1)+";"] = sku
 		}
 		entries = append(entries, e)
 	}
@@ -118,10 +121,19 @@ func TestCollectJobThreeShops(t *testing.T) {
 					t.Error("创建与逐店核验的模式或店铺范围不正确")
 				}
 			}
-			for _, sku := range req.ItemDetail.SKUMap {
-				if len(sku.ShopIDToWarehouseIDAndStockMap) != 3 {
-					t.Error("未合并各店仓库")
-					break
+			for k := 0; k < 70; k++ {
+				sku := d.SKUMap[";21;"+strconv.Itoa(k+1)+";"]
+				if len(sku.ShopIDToWarehouseIDAndStockMap) != 3 || sku.Stock != 21+29+32+3*k {
+					t.Errorf("第 %d 个 SKU 的站点库存 %d 未按三店仓库累加", k+1, sku.Stock)
+					return
+				}
+				for i, id := range ids {
+					sid := strconv.FormatInt(id, 10)
+					original := entries[i].plan.item.SKUMap[";"+sid+";"+strconv.Itoa(k+1)+";"]
+					if original.Stock != int(id)+k || sku.ShopIDToWarehouseIDAndStockMap[sid]["W"+sid] != strconv.Itoa(original.Stock) {
+						t.Errorf("第 %d 个 SKU 的店铺 %d 库存被改写", k+1, id)
+						return
+					}
 				}
 			}
 			w.Write([]byte(`{"result":"success","data":{"detailId":77}}`))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -24,6 +25,8 @@ func SharedCollectRequest(items []CollectBoxItemDetail) (CollectBoxCreateRequest
 			return req, fmt.Errorf("合并失败，首店 SKU 缺少规格键或生产货号重复")
 		}
 		keys[row.ItemNum] = key
+		// 站点库存是该货号在所有目标店铺的仓库合计，不能沿用首店库存。
+		row.Stock = 0
 		row.ShopIDToWarehouseIDAndStockMap = make(map[string]map[string]string, len(items))
 		base.SKUMap[key] = row
 	}
@@ -51,12 +54,28 @@ func SharedCollectRequest(items []CollectBoxItemDetail) (CollectBoxCreateRequest
 		sid := strconv.FormatInt(id, 10)
 		for _, row := range item.SKUMap {
 			key := keys[row.ItemNum]
-			dst := base.SKUMap[key].ShopIDToWarehouseIDAndStockMap
+			merged := base.SKUMap[key]
 			stock := row.ShopIDToWarehouseIDAndStockMap[sid]
-			if key == "" || len(stock) == 0 || dst[sid] != nil {
+			if key == "" || len(stock) == 0 || merged.ShopIDToWarehouseIDAndStockMap[sid] != nil {
 				return req, fmt.Errorf("店铺 %d 的生产货号或仓库库存无法对应", id)
 			}
-			dst[sid] = maps.Clone(stock)
+			total := 0
+			for warehouse, value := range stock {
+				n, err := strconv.Atoi(value)
+				if warehouse == "" || err != nil || n < 0 || n > math.MaxInt-total {
+					return req, fmt.Errorf("店铺 %d 的 SKU %s 仓库库存无效", id, row.ItemNum)
+				}
+				total += n
+			}
+			if total != row.Stock {
+				return req, fmt.Errorf("店铺 %d 的 SKU %s 库存与本店仓库合计不一致", id, row.ItemNum)
+			}
+			if total > math.MaxInt-merged.Stock {
+				return req, fmt.Errorf("SKU %s 的合并库存超出范围", row.ItemNum)
+			}
+			merged.Stock += total
+			merged.ShopIDToWarehouseIDAndStockMap[sid] = maps.Clone(stock)
+			base.SKUMap[key] = merged
 		}
 	}
 	req.ItemDetail = base

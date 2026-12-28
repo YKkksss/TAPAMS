@@ -99,7 +99,7 @@ function save(mode:string){
     <small v-if="tk?.reloading">正在读取店铺…</small>
     <small v-else-if="!tk?.shops.length">暂无可用店铺</small>
     <label v-for="s in tk?.shops" :key="s.id" :class="{chosen:tk?.ids.includes(s.external_shop_id)}">
-     <input type="checkbox" :checked="tk?.ids.includes(s.external_shop_id)" @change="tk?.toggleShop(s.external_shop_id)"/>{{s.name}}
+     <input type="checkbox" :disabled="!!draft.shop_product" :checked="tk?.ids.includes(s.external_shop_id)" @change="tk?.toggleShop(s.external_shop_id)"/>{{s.name}}
     </label>
    </aside>
    <div class="page">
@@ -124,7 +124,7 @@ function save(mode:string){
       <div class="row"><span>详情图</span><DraftPictures :draft="draft" kind="detail" :busy="busy" @replace="replace"/></div>
      </section>
      <div data-part="1"></div>
-     <TkPublish ref="tk" embedded revision :draft="config" :receipts="receipts" :categories="categories" :busy="busy" :tree-error="treeError" :tree-busy="treeBusy" :stale-tree="staleTree" @reload="emit('reload')">
+     <TkPublish ref="tk" :bound-shop="draft.shop_product?.shop" embedded revision :draft="config" :receipts="receipts" :categories="categories" :busy="busy" :tree-error="treeError" :tree-busy="treeBusy" :stale-tree="staleTree" @reload="emit('reload')">
       <template #before-pricing>
        <div class="draft-block" @change.stop>
         <section data-part="2">

@@ -250,7 +250,7 @@ func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
  JOIN app.reviews r ON r.org_id=p.org_id AND r.id=pc.review_id AND r.design_version_id=pc.design_version_id
  JOIN app.design_versions dv ON dv.org_id=p.org_id AND dv.id=pc.design_version_id
  JOIN app.designs d ON d.org_id=p.org_id AND d.id=dv.design_id
-  WHERE p.org_id=$1 AND p.id=$2`, org, t.Draft, t.Shop).Scan(&current, &approved, &assets, &duplicate, &title, &description, &config, &skuCount, &mainCount, &detailCount, &skuPictures)
+  WHERE p.org_id=$1 AND p.id=$2 AND (base.selection->'shop_product' IS NULL OR base.selection#>>'{shop_product,shop}'=(SELECT external_shop_id FROM app.shops WHERE org_id=$1 AND id=$3))`, org, t.Draft, t.Shop).Scan(&current, &approved, &assets, &duplicate, &title, &description, &config, &skuCount, &mainCount, &detailCount, &skuPictures)
 	if err == pgx.ErrNoRows {
 		out.Reasons = append(out.Reasons, "DRAFT_MISSING")
 		out.Findings = append(out.Findings, DraftFinding{"DRAFT_MISSING", "draft", "发布稿不存在或不可访问"})

@@ -4,6 +4,7 @@ import {PackagePlus,PackageOpen,Plus,Save,Trash2,Pencil,Snowflake,Layers,X,Check
 import TkPublish from './catalog/TkPublish.vue'
 import {defaultChartAsset} from '../workbench/composition-layout.mjs'
 import {record} from './catalog/tk'
+import ShopProducts from './catalog/ShopProducts.vue'
 import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
 import type {MiaoshouCategoryNode, Profile, Result} from './model'
 import AssetPreview from './AssetPreview.vue'
@@ -99,6 +100,9 @@ const draftGeneration = ref(0)
 const productRecord = computed(() => selectedProduct(state))
 const isNew = computed(() => state.selected_key === 'new')
 const activeTab = computed(() => state.selected_tab)
+const shopTab=ref<''|'plans'|'shops'>('')
+const shopEditor=ref<InstanceType<typeof ShopProducts>>()
+watch(()=>state.selected_key,()=>{shopTab.value=''})
 const productErrors = ref<CatalogFieldError[]>([])
 const productWarnings = ref<CatalogFieldError[]>([])
 const productMessage = ref('')
@@ -1486,6 +1490,7 @@ function variantGeneralErrors(): CatalogFieldError[] {
 
 function chooseProduct(key: string): void {
   if(remoteSyncing.value)return
+  if(key!==state.selected_key&&shopEditor.value&&!shopEditor.value.canLeave())return
   productActionMenuId.value = null
   bulkColors.value=bulkSizes.value=''
   if (materialUploading.value) {
@@ -1693,6 +1698,8 @@ async function importProductWorkbook(event: Event): Promise<void> {
   }
 }
 function switchTab(tab: 'product' | 'template'): void {
+  if(shopEditor.value&&!shopEditor.value.canLeave())return
+  shopTab.value=''
   if (!selectCatalogTab(state, tab)) {
     productMessage.value = '请先保存商品，再维护模板。'
     return
@@ -2252,17 +2259,20 @@ function variantDraftSummary(): string {
 
       <div class="catalog-main">
         <div class="tabs" role="tablist" aria-label="商品区域">
-          <button type="button" :aria-pressed="activeTab==='product'" @click="switchTab('product')"><PackageOpen/>商品资料</button>
+          <button type="button" :aria-pressed="!shopTab&&activeTab==='product'" @click="switchTab('product')"><PackageOpen/>商品资料</button>
           <button
             type="button"
-            :aria-pressed="activeTab==='template'"
+            :aria-pressed="!shopTab&&activeTab==='template'"
             :disabled="!productRecord"
             :title="!productRecord ? '请先保存商品' : '维护本商品图片、可印区和展示模板'"
             @click="switchTab('template')"
           ><Layers/>图片与模板</button>
+          <button :disabled="!productRecord" :aria-pressed="shopTab==='plans'" @click="shopTab='plans'"><Copy/>刊登模板</button>
+          <button :disabled="!productRecord" :aria-pressed="shopTab==='shops'" @click="shopTab='shops'"><PackageOpen/>店铺商品</button>
         </div>
 
-        <template v-if="activeTab==='product'">
+        <ShopProducts v-if="shopTab&&productRecord" ref="shopEditor" :key="productRecord.id" :product="productRecord" :mode="shopTab" :categories="miaoshouCategoryOptions" :loading="miaoshouCategoryTreeBusy" @reload="loadMiaoshouCategoryTree(true)"/>
+        <template v-else-if="activeTab==='product'">
           <div class="editor-head">
             <h2>{{ isNew ? '新建商品' : `编辑商品 · ${draft.style_code || '未命名'}` }}</h2>
             <div class="editor-head-meta">

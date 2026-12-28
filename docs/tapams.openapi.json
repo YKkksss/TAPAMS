@@ -2919,6 +2919,26 @@
         }
       }
     },
+    "/publication-drafts/shop-catalog": {
+      "parameters": [{"in":"query","name":"style","required":true,"schema":{"type":"string","format":"uuid"}}],
+      "get": {
+        "operationId": "getShopCatalog",
+        "summary": "读取本款店铺商品和刊登模板",
+        "responses": {
+          "200":{"description":"当前组织和款式的最新配置，未配置时版本为 0","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ShopCatalog"}}}}
+        }
+      },
+      "post": {
+        "operationId": "saveShopCatalog",
+        "summary": "按当前版本追加本款店铺配置，保留已有店铺和旧稿",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ShopCatalog"}}}},
+        "responses": {
+          "200":{"description":"新版本及继承后的配置","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ShopCatalog"}}}},
+          "400":{"description":"店铺不可用或请求无效"},
+          "409":{"description":"配置版本冲突或字段不合法"}
+        }
+      }
+    },
     "/publication-drafts/collect-one": {
       "post": {
         "operationId": "createSingleDraftCollectBox",
@@ -10400,6 +10420,37 @@
           }
         }
       },
+      "ShopCatalog": {
+        "type":"object","required":["revision","shops","templates"],
+        "properties":{
+          "revision":{"type":"integer","minimum":0},
+          "shops":{"type":"array","maxItems":200,"items":{"$ref":"#/components/schemas/ShopProduct"}},
+          "templates":{"type":"array","maxItems":100,"items":{"$ref":"#/components/schemas/ShopProduct"}}
+        }
+      },
+      "ShopProduct": {
+        "type":"object",
+        "required":["shop","name","template","title","description","cid","attributes","colors","sizes","warehouse","brand","cod","cost","price","stock","weight","length","width","height"],
+        "properties":{
+          "shop":{"type":"string","description":"店铺外部编号，刊登模板使用 UUID"},
+          "name":{"type":"string","maxLength":120},
+          "template":{"type":"string","format":"uuid","description":"图片模板版本"},
+          "chart":{"type":"string","description":"尺码图素材编号，空值沿用商品库"},
+          "title":{"type":"string","maxLength":255},"description":{"type":"string","maxLength":10000},
+          "cid":{"type":"string"},"attributes":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}}},
+          "colors":{"type":"array","items":{"type":"string"}},"sizes":{"type":"array","items":{"type":"string"}},
+          "warehouse":{"type":"string"},"brand":{"type":"string"},"cod":{"type":"boolean"},
+          "cost":{"type":"string","description":"货源价 CNY"},"price":{"type":"string","description":"税前售价 CNY"},
+          "stock":{"type":"integer","minimum":0,"maximum":99999999},"weight":{"type":"integer","description":"克"},
+          "length":{"type":"integer"},"width":{"type":"integer"},"height":{"type":"integer"},
+          "plan":{"type":"string","format":"uuid"},
+          "inherit":{"type":"array","items":{"type":"string","enum":["text","category","variants","images","pricing","shipping"]}},
+          "source":{"type":"object","description":"历史样板参考，禁止直接用于提交","properties":{
+            "detail":{"type":"string"},"title":{"type":"string"},"notes":{"type":"string"},"count":{"type":"integer"},
+            "prices":{"type":"array","items":{"type":"string"}},"stocks":{"type":"array","items":{"type":"integer"}},"review":{"type":"array","items":{"type":"string"}}
+          }}
+        }
+      },
       "PublicationDraftInput": {
         "type": "object",
         "required": [
@@ -10414,6 +10465,9 @@
           "images"
         ],
         "properties": {
+          "shop_product":{"type":"object","required":["shop","group","revision","name"],"properties":{
+            "shop":{"type":"string"},"group":{"type":"string","format":"uuid"},"revision":{"type":"integer","minimum":1},"name":{"type":"string"}
+          }},
           "id": {
             "type": "string",
             "format": "uuid"

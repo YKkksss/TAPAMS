@@ -309,6 +309,7 @@ RETURNING next_value - 1 AS allocated_number, min_width;
 
 | 操作 | 单个事务内 | 事务外 |
 | --- | --- | --- |
+| 店铺商品与刊登模板 | 复用 `app.batches` 的 shop_sync 已完成记录，组织内按 `store-catalog:<款式 UUID>:<版本>` 唯一，selection 保存完整配置，版本从 1 递增 | 追加写入并校验前版，保留旧快照。店铺子稿在 compose 批次的 selection.shop_product 关联店铺、配置版本和组号，步骤 input 保存生成时资料，不更新历史稿 |
 | 生成发布稿 | 固定 `style_version_id`，在 `batches.selection` 保存选中的印花版本与模板版本配对、规格和规则版本；每对独立建稿 | 分片重放沿用相同步骤键，不能把两个独立列表相乘；`compose_only` 不产生逐店记录 |
 | 选择店铺 | 按稿固化有效商品版本和勾选店铺，创建发布步骤与逐店记录；每个非空行的请求单独防重 | 见[接口设计第 4.3 节](./泰国服装POD系统-接口设计文档.md)，只展开显式格，空行不派发，不能因其中一行失败而重发其他行 |
 | 生成商品 | 按稳定 `product_key` 建版本，写入 SKU 映射和本地合图步骤 | 客户端领取合图，上传成图后由服务端核验 |

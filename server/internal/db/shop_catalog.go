@@ -1,0 +1,266 @@
+package db
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// 每次保存追加一个款式级配置版本。已排队的任务可继续按原版本生成，不修改生产资料和历史稿。
+type ShopCatalog struct {
+	Revision  int           `json:"revision"`
+	Shops     []ShopProduct `json:"shops"`
+	Templates []ShopProduct `json:"templates"`
+}
+
+type ShopProduct struct {
+	Shop        string              `json:"shop"`
+	Name        string              `json:"name"`
+	Template    uuid.UUID           `json:"template"`
+	Chart       string              `json:"chart"`
+	Title       string              `json:"title"`
+	Description string              `json:"description"`
+	CID         string              `json:"cid"`
+	Attributes  map[string][]string `json:"attributes"`
+	Colors      []string            `json:"colors"`
+	Sizes       []string            `json:"sizes"`
+	Warehouse   string              `json:"warehouse"`
+	Brand       string              `json:"brand"`
+	COD         bool                `json:"cod"`
+	Cost        string              `json:"cost"`
+	Price       string              `json:"price"`
+	Stock       int                 `json:"stock"`
+	Weight      int                 `json:"weight"`
+	Length      int                 `json:"length"`
+	Width       int                 `json:"width"`
+	Height      int                 `json:"height"`
+	Plan        string              `json:"plan,omitempty"`
+	Inherit     []string            `json:"inherit,omitempty"`
+	Source      *ShopReference      `json:"source,omitempty"`
+}
+
+type ShopReference struct {
+	Detail string   `json:"detail"`
+	Title  string   `json:"title"`
+	Notes  string   `json:"notes"`
+	Prices []string `json:"prices"`
+	Stocks []int    `json:"stocks"`
+	Count  int      `json:"count"`
+	Review []string `json:"review"`
+}
+
+type ShopLink struct {
+	Shop     string    `json:"shop"`
+	Group    uuid.UUID `json:"group"`
+	Revision int       `json:"revision"`
+	Name     string    `json:"name"`
+}
+
+func catalogPrefix(style uuid.UUID) string { return "store-catalog:" + style.String() + ":" }
+
+func (q *Queries) ShopCatalog(ctx context.Context, org, style uuid.UUID, revision int) (ShopCatalog, error) {
+	var raw []byte
+	out := ShopCatalog{Shops: []ShopProduct{}, Templates: []ShopProduct{}}
+	err := q.db.QueryRow(ctx, `SELECT selection FROM app.batches
+ WHERE org_id=$1 AND kind='shop_sync' AND request_key LIKE $2||'%'
+ AND ($3::int=0 OR request_key=$2||$3::int::text)
+ ORDER BY (selection->>'revision')::int DESC LIMIT 1`, org, catalogPrefix(style), revision).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) && revision == 0 {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	err = json.Unmarshal(raw, &out)
+	return out, err
+}
+
+var shopNumber = regexp.MustCompile("^[1-9][0-9]{0,19}$")
+var shopAmount = regexp.MustCompile("^(0|[1-9][0-9]{0,7})([.][0-9]{1,2})?$")
+
+func validSelection(group []string) bool {
+	if len(group) == 0 || len(group) > 100 {
+		return false
+	}
+	seen := make(map[string]bool)
+	for _, id := range group {
+		if id == "" || len(id) > 128 || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
+func (p ShopProduct) valid(plan bool) bool {
+	if p.Chart != "" {
+		if _, err := uuid.Parse(p.Chart); err != nil {
+			return false
+		}
+	}
+	if !plan && (!shopNumber.MatchString(p.Shop) || !shopNumber.MatchString(p.Warehouse) || p.Brand != "0" && !shopNumber.MatchString(p.Brand)) {
+		return false
+	}
+	if strings.TrimSpace(p.Name) == "" || utf8.RuneCountInString(p.Name) > 120 || p.Template == uuid.Nil || !shopNumber.MatchString(p.CID) || !validSelection(p.Colors) || !validSelection(p.Sizes) {
+		return false
+	}
+	if strings.TrimSpace(p.Title) == "" || utf8.RuneCountInString(p.Title) > 255 || strings.TrimSpace(p.Description) == "" || utf8.RuneCountInString(p.Description) > 10000 || p.Stock < 0 || p.Stock > 99999999 {
+		return false
+	}
+	for _, n := range []int{p.Weight, p.Length, p.Width, p.Height} {
+		if n < 1 || n > 100000 {
+			return false
+		}
+	}
+	for _, v := range []string{p.Price, p.Cost} {
+		n, e := strconv.ParseFloat(v, 64)
+		if e != nil || n <= 0 || !shopAmount.MatchString(v) {
+			return false
+		}
+	}
+	for k, vs := range p.Attributes {
+		if !shopNumber.MatchString(k) || len(vs) > 0 && !validSelection(vs) {
+			return false
+		}
+	}
+	return true
+}
+
+// 只允许引用通用字段，仓库、品牌、样板来源与销售规格编号始终属于目标店。
+func (c *ShopCatalog) resolve() bool {
+	if len(c.Shops) > 200 || len(c.Templates) > 100 || c.Revision < 0 || c.Revision > 1000000 {
+		return false
+	}
+	plans := map[string]ShopProduct{}
+	for _, v := range c.Templates {
+		if _, err := uuid.Parse(v.Shop); err != nil || plans[v.Shop].Shop != "" || !v.valid(true) || v.Source != nil || v.Plan != "" || v.Warehouse != "" || v.Brand != "" {
+			return false
+		}
+		plans[v.Shop] = v
+	}
+	seen := map[string]bool{}
+	for i := range c.Shops {
+		p := &c.Shops[i]
+		if seen[p.Shop] {
+			return false
+		}
+		seen[p.Shop] = true
+		t, ok := plans[p.Plan]
+		if !ok && (p.Plan != "" || len(p.Inherit) > 0) {
+			return false
+		}
+		for _, k := range p.Inherit {
+			switch k {
+			case "text":
+				p.Title, p.Description = t.Title, t.Description
+			case "category":
+				p.CID, p.Attributes = t.CID, t.Attributes
+			case "variants":
+				p.Colors, p.Sizes = t.Colors, t.Sizes
+			case "images":
+				p.Template, p.Chart = t.Template, t.Chart
+			case "pricing":
+				p.Cost, p.Price, p.Stock = t.Cost, t.Price, t.Stock
+			case "shipping":
+				p.Weight, p.Length, p.Width, p.Height, p.COD = t.Weight, t.Length, t.Width, t.Height, t.COD
+			default:
+				return false
+			}
+		}
+		if !p.valid(false) {
+			return false
+		}
+	}
+	return true
+}
+
+func (q *Queries) AppendShopCatalog(ctx context.Context, org, member, style uuid.UUID, c ShopCatalog) (ShopCatalog, error) {
+	if !c.resolve() {
+		return c, pgx.ErrNoRows
+	}
+	prior, err := q.ShopCatalog(ctx, org, style, 0)
+	if err != nil {
+		return c, err
+	}
+	if prior.Revision != c.Revision {
+		return c, pgx.ErrNoRows
+	}
+	for _, old := range prior.Shops {
+		if !slices.ContainsFunc(c.Shops, func(v ShopProduct) bool { return v.Shop == old.Shop }) {
+			return c, pgx.ErrNoRows
+		}
+	}
+	c.Revision++
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return c, err
+	}
+	sum := sha256.Sum256(raw)
+	tag, err := q.db.Exec(ctx, `INSERT INTO app.batches(id,org_id,kind,request_key,request_hash,created_by,selection,state,finished_at)
+ SELECT gen_random_uuid(),$1,'shop_sync',$2,$3,$4,$5,'succeeded',now()
+ FROM app.styles s WHERE s.org_id=$1 AND s.id=$6 AND s.archived_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(($5::jsonb->'shops') || ($5::jsonb->'templates')) x
+ WHERE NOT EXISTS (SELECT 1 FROM app.template_sets ts JOIN app.template_versions tv ON tv.org_id=ts.org_id AND tv.set_id=ts.id
+ WHERE ts.org_id=s.org_id AND ts.style_id=s.id AND tv.id=(x->>'template')::uuid))
+ ON CONFLICT(org_id,request_key) DO NOTHING`, org, catalogPrefix(style)+strconv.Itoa(c.Revision), sum[:], member, raw, style)
+	if err == nil && tag.RowsAffected() != 1 {
+		err = pgx.ErrNoRows
+	}
+	return c, err
+}
+
+func (c ShopCatalog) snapshot(raw json.RawMessage, d Draft) (json.RawMessage, []string, error) {
+	link := d.ShopProduct
+	for _, p := range c.Shops {
+		if p.Shop != link.Shop {
+			continue
+		}
+		if link.Group == uuid.Nil || c.Revision != link.Revision || p.Template != d.Template || !slices.Equal(p.Colors, d.Colors) || !p.valid(false) {
+			break
+		}
+		var base map[string]interface{}
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if err := decoder.Decode(&base); err != nil {
+			return nil, nil, err
+		}
+		style, ok := base["style"].(map[string]interface{})
+		if !ok {
+			break
+		}
+		attrs, _ := style["attributes"].(map[string]interface{})
+		if attrs == nil {
+			attrs = map[string]interface{}{}
+		}
+		delete(attrs, "miaoshou_metadata")
+		delete(attrs, "option_prices")
+		if p.Chart != "" && (d.SizeChart == nil || d.SizeChart.Asset == nil || d.SizeChart.Asset.String() != p.Chart) {
+			break
+		}
+		attrs["miaoshou"] = map[string]interface{}{"cid": p.CID, "isCodOpen": p.COD}
+		axis := func(id string) interface{} { return map[string]interface{}{"attr": id, "values": map[string]string{}} }
+		brand := p.Brand
+		if brand == "0" {
+			brand = ""
+		}
+		attrs["pending_tk"] = map[string]interface{}{"version": 2, "cid": p.CID, "shop_ids": []string{p.Shop}, "stock": p.Stock, "cod": p.COD,
+			"warehouses": map[string]string{p.Shop: p.Warehouse}, "values": map[string]map[string]string{p.Shop: {"brand": brand, "manufacturer": "", "person": ""}},
+			"choices": map[string]interface{}{"product": p.Attributes, "color": axis("100000"), "size": axis("100007")}}
+		style["attributes"], style["category_id"], style["price"], style["currency"], style["weight_g"] = attrs, p.CID, json.Number(p.Price), "CNY", p.Weight
+		style["logistics"] = map[string]interface{}{"originPrice": json.Number(p.Cost), "originCurrency": "CNY", "packageLength": p.Length, "packageWidth": p.Width, "packageHeight": p.Height}
+		base["name"] = p.Name
+		result, err := json.Marshal(base)
+		return result, p.Sizes, err
+	}
+	return nil, nil, pgx.ErrNoRows
+}

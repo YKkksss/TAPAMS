@@ -37,6 +37,7 @@ type DraftSizeChart struct {
 	Rows  []DraftSizeRow `json:"rows"`
 }
 type Draft struct {
+	ShopProduct   *ShopLink           `json:"shop_product,omitempty"`
 	ID            uuid.UUID           `json:"id"`
 	Style         uuid.UUID           `json:"style_version_id"`
 	Template      uuid.UUID           `json:"template_version_id"`
@@ -102,6 +103,17 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
   AND pricing.amount>0 AND pc.retired_at IS NULL AND v.state='approved' AND d.origin IN ('uploaded','generated') FOR SHARE OF sv,tv,pc,v`, org, d.Style, d.Template, d.Design, d.Code).Scan(&printID, &styleID, &mode, &snapshot)
 	if e != nil {
 		return e
+	}
+	var sizes []string
+	if link := d.ShopProduct; link != nil {
+		catalog, err := q.ShopCatalog(ctx, org, styleID, link.Revision)
+		if err != nil {
+			return err
+		}
+		snapshot, sizes, e = catalog.snapshot(snapshot, d)
+		if e != nil {
+			return e
+		}
 	}
 	_, e = q.db.Exec(ctx, `INSERT INTO app.title_rules(id,org_id,rule_key,version_no,locale,phrases,patterns,restrictions)
  VALUES(gen_random_uuid(),$1,'pod-th',1,'th-TH','[]','["type design style code"]','{}') ON CONFLICT DO NOTHING`, org)
@@ -176,30 +188,30 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
 	// 多套模板共享相同生产 SKU，商品稿及图片按独立稿号保存。
 	_, e = q.db.Exec(ctx, `INSERT INTO app.production_skus(id,org_id,variant_id,print_code_id,sku)
  SELECT gen_random_uuid(),org_id,id,$3,garment_code||'+@'||$4 FROM app.variants
- WHERE org_id=$1 AND style_id=$2 AND archived_at IS NULL AND color_code=ANY($5::text[])
+ WHERE org_id=$1 AND style_id=$2 AND archived_at IS NULL AND color_code=ANY($5::text[]) AND ($7::text[] IS NULL OR size_code=ANY($7::text[]))
  AND NOT EXISTS(SELECT 1 FROM app.style_versions sv WHERE sv.org_id=$1 AND sv.id=$6
    AND (sv.attributes->'excluded_variants') ? (color_code||'+'||size_code)) ORDER BY id
- ON CONFLICT(org_id,variant_id,print_code_id) DO NOTHING`, org, styleID, printID, d.Code, d.Colors, d.Style)
+ ON CONFLICT(org_id,variant_id,print_code_id) DO NOTHING`, org, styleID, printID, d.Code, d.Colors, d.Style, sizes)
 	if e != nil {
 		return e
 	}
 	var variants json.RawMessage
 	e = q.db.QueryRow(ctx, `WITH added AS(
  INSERT INTO app.product_skus(id,org_id,product_id,production_sku_id,price,currency,sort_no)
- SELECT gen_random_uuid(),v.org_id,$2,p.id,($6::jsonb->'style'->>'price')::numeric,sv.currency,row_number() OVER(ORDER BY v.color_code,v.size_code)::int
+ SELECT gen_random_uuid(),v.org_id,$2,p.id,($6::jsonb->'style'->>'price')::numeric,$6::jsonb->'style'->>'currency',row_number() OVER(ORDER BY v.color_code,v.size_code)::int
  FROM app.variants v JOIN app.production_skus p ON p.org_id=v.org_id AND p.variant_id=v.id AND p.print_code_id=$3 AND p.retired_at IS NULL
  JOIN app.style_versions sv ON sv.org_id=v.org_id AND sv.style_id=v.style_id AND sv.id=$4
- WHERE v.org_id=$1 AND v.archived_at IS NULL AND v.color_code=ANY($5::text[])
+ WHERE v.org_id=$1 AND v.archived_at IS NULL AND v.color_code=ANY($5::text[]) AND ($7::text[] IS NULL OR v.size_code=ANY($7::text[]))
  AND NOT coalesce((sv.attributes->'excluded_variants') ? (v.color_code||'+'||v.size_code),false)
  RETURNING production_sku_id)
  SELECT jsonb_agg(jsonb_build_object('color_code',v.color_code,'size_code',v.size_code,'sku',p.sku) ORDER BY v.color_code,v.size_code)
  FROM added JOIN app.production_skus p ON p.id=added.production_sku_id AND p.org_id=$1 JOIN app.variants v ON v.org_id=p.org_id AND v.id=p.variant_id
- HAVING count(distinct v.color_code)=cardinality($5::text[])
+ HAVING count(distinct v.color_code)=cardinality($5::text[]) AND ($7::text[] IS NULL OR count(distinct v.size_code)=cardinality($7::text[]))
  AND bool_and(char_length(p.sku)<=50 AND p.sku !~ '[[:space:]]' AND p.sku=v.garment_code||'+@'||(SELECT code FROM app.print_codes WHERE id=$3 AND org_id=$1))
  AND count(*)=count(distinct p.sku)
  AND count(*)=(SELECT count(*) FROM app.variants vv JOIN app.style_versions vs ON vs.org_id=vv.org_id AND vs.style_id=vv.style_id AND vs.id=$4
- WHERE vv.org_id=$1 AND vv.archived_at IS NULL AND vv.color_code=ANY($5::text[])
- AND NOT coalesce((vs.attributes->'excluded_variants') ? (vv.color_code||'+'||vv.size_code),false))`, org, d.ID, printID, d.Style, d.Colors, snapshot).Scan(&variants)
+ WHERE vv.org_id=$1 AND vv.archived_at IS NULL AND vv.color_code=ANY($5::text[]) AND ($7::text[] IS NULL OR vv.size_code=ANY($7::text[]))
+ AND NOT coalesce((vs.attributes->'excluded_variants') ? (vv.color_code||'+'||vv.size_code),false))`, org, d.ID, printID, d.Style, d.Colors, snapshot, sizes).Scan(&variants)
 	if e != nil {
 		return e
 	}

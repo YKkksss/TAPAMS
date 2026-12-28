@@ -1,0 +1,49 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+import {createComposition} from '../../workbench/composition.cjs'
+
+const style=randomUUID(),version=randomUUID()
+const front={side:'front',x:0.3,y:0.3,width:0.4,height:0.4}
+const slot={id:randomUUID(),base_asset_id:randomUUID(),kind:'sku',color_code:'black',regions:{placements:[front]}}
+const designs=['101','102'].map(print_code=>({print_code,state:'approved',version_id:randomUUID(),faces:[{side:'front',placement:front,art_asset_id:randomUUID()}]}))
+const templates=['A','B'].map(name=>({name,template_version_id:randomUUID(),slots:[slot]}))
+const shops=['1','2','3'].map((shop,i)=>({shop,name:'门店'+shop,colors:['black'],template:templates[i===2?1:0].template_version_id,
+ title:shop+' 版 {print_code}',description:'详情 {print_code}'}))
+const doc={revision:3,shops,templates:[]}
+const input={op:'create',style,version,stores:shops.map(p=>p.shop),catalogRevision:3,includeIds:true,
+ pairs:designs.flatMap(d=>templates.map(t=>({design:d.version_id,template:t.template_version_id}))),
+ colors:['black'],adjust:{original:true,x:0,y:0,scale:100}}
+function setup(allow=true){
+ const jobs=[]
+ const api=async route=>{
+  if(route.startsWith('/styles/'))return templates
+  if(route.startsWith('/designs?'))return designs
+  if(route==='/publication-drafts/shop-catalog?style='+style)return doc
+  throw Error('不允许发送 '+route)
+ }
+ const run=createComposition({api,allowed:name=>allow||name!=='manageCatalog',signal:AbortSignal.abort()},jobs,()=>{})
+ return {run,jobs}
+}
+test('两印花三店四次排版，产生六个独立子稿和两个分组',async()=>{
+ const {run,jobs}=setup()
+ const result=await run(input)
+ assert.equal(result.count,6)
+ assert.equal(result.ids.length,4)
+ const children=jobs.flatMap(t=>t.children)
+ assert.equal(new Set(children.map(c=>c.id)).size,6)
+ assert.equal(new Set(children.map(c=>c.shop_product.group)).size,2)
+ assert.equal(new Set(children.map(c=>c.title_th)).size,6)
+ for(const job of jobs)for(const child of job.children){
+  assert.equal(child.title_th,child.shop_product.shop+' 版 '+job.draft.print_code)
+  assert.equal(child.shop_product.revision,3)
+  assert.equal(job.draft.template_version_id,shops.find(s=>s.shop===child.shop_product.shop).template)
+ }
+})
+test('陈旧版本、缺失模板及无权保存都不会排队',async()=>{
+ const {run,jobs}=setup(false)
+ assert.equal((await run({...input,catalogRevision:2})).error,'stale')
+ assert.equal((await run({...input,pairs:[input.pairs[0]]})).error,'stale')
+ await assert.rejects(run({op:'saveShopCatalog',style,document:doc}),/denied/)
+ assert.equal(jobs.length,0)
+})

@@ -1,0 +1,41 @@
+export type ShopReference = {
+  detail:string; title:string; notes:string; prices:string[]; stocks:number[]; count:number; review:string[]
+}
+export type ShopProduct = {
+  shop:string; name:string; template:string; chart:string; title:string; description:string; cid:string
+  attributes:Record<string,string[]>; colors:string[]; sizes:string[]
+  warehouse:string; brand:string; cod:boolean; cost:string; price:string; stock:number
+  weight:number; length:number; width:number; height:number
+  plan?:string; inherit?:Section[]; source?:ShopReference
+}
+export type ShopCatalog = {revision:number; shops:ShopProduct[]; templates:ShopProduct[]}
+export type ShopLink = {shop:string; name:string; group:string; revision:number}
+export const sections = {
+  text:'标题与描述', category:'类目与属性', variants:'颜色与尺码',
+  images:'图片模板', pricing:'价格与库存', shipping:'包装与货到付款'
+}
+export type Section = keyof typeof sections
+export const fields:Record<Section,(keyof ShopProduct)[]> = {
+  text:['title','description'],category:['cid','attributes'],variants:['colors','sizes'],
+  images:['template','chart'],pricing:['cost','price','stock'],shipping:['weight','length','width','height','cod']
+}
+export const sectionsList=Object.keys(sections) as Section[]
+export function copyFields(to:ShopProduct,from:ShopProduct,keys:Section[]){
+  for(const key of keys)for(const field of fields[key]){
+    Object.assign(to,{[field]:JSON.parse(JSON.stringify(from[field]))})
+  }
+}
+export async function shopCatalog(style:string,document?:ShopCatalog){
+  const r=await window.pod.source<ShopCatalog>('composition',JSON.parse(JSON.stringify({
+    op:document?'saveShopCatalog':'shopCatalog',style,document
+  })))
+  if(!r.ok)throw Error(r.detail||'店铺商品读取或保存失败，请检查权限和版本后重试')
+  if(!Array.isArray(r.value?.shops)||!Array.isArray(r.value?.templates))throw Error('未读到店铺商品，请检查工作台版本')
+  return r.value
+}
+export function variantProblem(p:ShopProduct,variants:{color_code:string;size_code:string}[],templates:{template_version_id:string}[]){
+  if(!templates.some(t=>t.template_version_id===p.template))return '图片模板已变更，请重新选择'
+  const rows=variants.filter(v=>p.colors.includes(v.color_code)&&p.sizes.includes(v.size_code))
+  if(!rows.length||new Set(rows.map(r=>r.color_code)).size!==p.colors.length||new Set(rows.map(r=>r.size_code)).size!==p.sizes.length)return '所选颜色或尺码已不可用'
+  return ''
+}

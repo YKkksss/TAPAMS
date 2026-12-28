@@ -26,8 +26,41 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 		if c.Request.Method == "POST" {
 			permission = "confirmSources"
 		}
+		isCatalog := strings.HasSuffix(c.Request.URL.Path, "/shop-catalog")
+		if isCatalog && c.Request.Method == "POST" {
+			permission = "manageCatalog"
+		}
 		var result interface{}
 		err := service.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), permission, func(sc *identity.Scope) error {
+			if isCatalog {
+				style, e := uuid.Parse(c.Query("style"))
+				if e != nil || style == uuid.Nil {
+					return identity.ErrInput
+				}
+				if c.Request.Method == "GET" {
+					result, e = sc.Queries().ShopCatalog(ctx, sc.OrganizationID(), style, 0)
+					return e
+				}
+				var doc db.ShopCatalog
+				if decodeLimitedJSON(c, &doc, 4<<20) != nil {
+					return identity.ErrInput
+				}
+				rows, e := sc.Queries().ListShops(ctx, sc.OrganizationID(), "", false)
+				if e != nil {
+					return e
+				}
+				for _, p := range doc.Shops {
+					id, e := strconv.ParseInt(p.Shop, 10, 64)
+					if e != nil || !(tkQuery{site: "TH", shops: []int64{id}}).allowed(rows) {
+						return identity.ErrInput
+					}
+				}
+				result, e = sc.Queries().AppendShopCatalog(ctx, sc.OrganizationID(), sc.Account().Member, style, doc)
+				if e != nil {
+					return e
+				}
+				return sc.Audit(ctx, "catalog.shop.save", "style", style, []byte("{}"))
+			}
 			if c.Request.Method == "GET" {
 				var e error
 				var id uuid.UUID
@@ -159,12 +192,18 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 		case errors.Is(err, identity.ErrInput):
 			fail(c, 400, "INVALID_ARGUMENT", "发布稿参数无效", "correct")
 		case errors.Is(err, pgx.ErrNoRows):
+			if isCatalog {
+				fail(c, 409, "CATALOG_CONFLICT", "请核对店铺资料和图片模板。若已被其他人修改，请重新读取。", "refresh")
+				return
+			}
 			fail(c, 409, "DRAFT_CONFLICT", "请核对印花、商品版本与图片规格", "refresh")
 		default:
 			fail(c, 503, "UPSTREAM_UNAVAILABLE", "发布稿服务不可用", "wait")
 		}
 	}
 	r.GET("/api/v1/publication-drafts", handle)
+	r.GET("/api/v1/publication-drafts/shop-catalog", handle)
+	r.POST("/api/v1/publication-drafts/shop-catalog", handle)
 	r.POST("/api/v1/publication-drafts", handle)
 	r.POST("/api/v1/publication-drafts/revisions", handle)
 	r.POST("/api/v1/publication-drafts/preflight", handle)

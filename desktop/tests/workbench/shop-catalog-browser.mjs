@@ -1,0 +1,101 @@
+import {chromium} from 'playwright'
+import {createServer} from 'vite'
+import vue from '@vitejs/plugin-vue'
+import assert from 'node:assert/strict'
+import {existsSync} from 'node:fs'
+
+// 全程使用脱敏替身，拒绝本地组件以外的网络请求。
+const vite=await createServer({root:'renderer',configFile:false,plugins:[vue(),{name:'test-vue',resolveId(id){if(id==='/vue-lib.js')return id},load(id){if(id==='/vue-lib.js')return "export * from 'vue'"}}],server:{host:'127.0.0.1',port:0,hmr:false},logLevel:'error'})
+let browser
+try{
+ await vite.listen()
+ const origin=vite.resolvedUrls.local[0]
+ browser=await chromium.launch(existsSync(chromium.executablePath())?{}:{channel:'chrome'})
+ const page=await browser.newPage({viewport:{width:1440,height:900}})
+ const errors=[]
+ page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
+ page.on('dialog',dialog=>dialog.accept())
+ page.setDefaultTimeout(7000)
+ await page.route('**/*',route=>{
+  const url=route.request().url()
+  if(!url.startsWith(origin))return route.abort()
+  if(url===origin||url.startsWith(origin+'?'))return route.fulfill({contentType:'text/html',body:'<div id="app"></div><script type="module" src="/test.js"></script>'})
+  if(url!==origin+'test.js')return route.continue()
+  return route.fulfill({contentType:'text/javascript',body:`
+   import {createApp} from '/vue-lib.js'
+   import Drafts from '/ProductDraftPage.vue'
+   import Compose from '/CompositionPage.vue'
+   import Products from '/catalog/ShopProducts.vue'
+   const ok=value=>({ok:true,value})
+   const data=data=>ok({source:'cache',data,fetched_at:new Date().toISOString()})
+   const shops=['11','12'].map(id=>({id:crypto.randomUUID(),external_shop_id:id,name:'示例店'+id,site:'TH',enabled:true,provider:'miaoshou',platform:'tk',auth_state:'active'}))
+   const group=crypto.randomUUID(),template=crypto.randomUUID()
+   const items=shops.map(({name,external_shop_id:shop},i)=>({name,shop,template,chart:'',title:'เสื้อยืดแขนสั้นสำหรับเด็กผู้ชาย {print_code}',description:'คำอธิบาย',cid:String(91+i),colors:['black'],sizes:['100'],price:'17.28',cost:'15.28',stock:0,brand:'0',warehouse:'9'+shop,weight:300,length:36,width:28,height:2,cod:false,attributes:{}}))
+   const categories=items.map(p=>({cid:p.cid,name:'类别'+p.cid,path:p.cid,disabled:false,parents:[]}))
+   const doc={revision:1,templates:[],shops:items}
+   const templates=[{name:'共用模板',set_key:'key',version_no:1,template_version_id:template,slots:['main','sku','detail'].map(kind=>({kind,slot_key:kind,base_asset_id:'base',color_code:'black',side:'front',regions:{placements:[{side:'front',x:0.3,y:0.3,width:0.4,height:0.4}]}}))}]
+   const product={id:crypto.randomUUID(),name:'短袖',style_code:'TEST',style_version_id:crypto.randomUUID(),templates,price:17.28,attributes:{},logistics:{},variants:[{color_code:'black',color_label:'黑',size_code:'100',garment_code:'TEST+black+100'}]}
+   const drafts=items.map(p=>({id:crypto.randomUUID(),revision:1,shop_product:{name:p.name,shop:p.shop,group,revision:1},title_th:p.title.replace('{print_code}','22'),description_th:p.description,print_code:'22',template_version_id:template,
+    base:{name:p.name,style_code:'TEST',template_name:'共用模板',style:{price:17.28,currency:'CNY',weight_g:300,logistics:{originCurrency:'CNY',originPrice:15.28,packageLength:36,packageWidth:28,packageHeight:2},attributes:{miaoshou:{cid:p.cid},pending_tk:{cid:p.cid,version:2,stock:0,shop_ids:[p.shop],warehouses:{[p.shop]:p.warehouse},choices:{product:{},color:{attr:'100000',values:{}},size:{attr:'100007',values:{}}}}}}},
+    skus:[{sku:'TEST+black+100+@22',color_code:'black',size_code:'100'}],images:['main','sku','detail'].map(kind=>({kind,transform:{},asset_id:crypto.randomUUID(),color_code:'black'}))}))
+   window.saved=[];window.calls=[]
+   const design={version_id:crypto.randomUUID(),origin:'uploaded',state:'approved',print_code:'22',review_decision:'approve',face_mode:'front',faces:[{side:'front',art_asset_id:'art'}]}
+   window.pod={
+    catalog:async op=>ok(op==='listStyles'?[product]:templates),shops:async()=>ok(shops),assetPreview:async()=>({ok:false}),
+    publications:async op=>ok(op==='collectBoxList'?{items:[]}:[]),
+    miaoshouCategoryTree:async()=>data({cateTree:Object.fromEntries(categories.map(c=>[c.cid,{...c,isLastLevel:true}]))}),
+    miaoshouTkWarehouses:async({shop_ids})=>data({shopWarehouseList:shop_ids.map(shopId=>({shopId,warehouseList:[{warehouseName:'默认',warehouseId:'9'+shopId,isDefault:'1'}]}))}),
+    miaoshouTkBrands:async()=>data({brandList:[]}),
+    miaoshouCategoryMetadata:async({shop_ids,cid})=>{
+     const shop=shop_ids[0]
+     return data({categoryMetadata:{categoryProductAttrList:[],categorySaleAttrList:[{attrId:'100000',name:'สี'},{attrId:'100007',name:'ขนาด'}]},
+       shopSales:{[shop]:{shop,style:'TEST',cid:String(cid),colors:{black:{id:'a'+shop,name:'สีดำ'}},sizes:{100:{id:'b'+shop,name:'100'}},keys:[';a'+shop+';b'+shop+';']}}})
+    },
+    source:async(action,v)=>{
+     if(action==='designs')return ok([design])
+     window.calls.push(v.op)
+     if(v.op==='shopCatalog')return ok(structuredClone(doc))
+     if(v.op==='saveShopCatalog'){window.config=v.document;return ok({...v.document,revision:2})}
+     if(v.op==='templateUsage'||v.op==='preflight')return ok([])
+     if(v.op==='list')return ok(drafts)
+     if(v.op==='revision'){window.saved.push(v.revision);return ok({id:v.revision.id,revision:2})}
+     if(v.op==='create'){window.intent=v;return ok({count:2,ids:[]})}
+     return ok([])
+    }}
+   const profile={permissions:['confirmSources','manageCatalog'],runtime:{},username:'test'}
+   if(location.search==='?draft')createApp(Drafts,{profile}).mount('#app')
+   else if(location.search==='?compose')createApp(Compose,{profile,initial:[design.version_id]}).mount('#app')
+   else createApp(Products,{product,mode:'shops',categories,loading:false}).mount('#app')
+  `})
+ })
+ await page.goto(origin)
+ await page.getByRole('button',{name:/示例店12/}).click()
+ await page.getByLabel('税前售价').fill('19.50')
+ await page.getByRole('button',{name:'另存为模板'}).click()
+ await page.getByRole('button',{name:'保存本款配置'}).click()
+ await page.waitForFunction(()=>window.config)
+ const config=await page.evaluate(()=>window.config)
+ assert.equal(config.shops[0].price,'17.28')
+ assert.equal(config.shops[1].price,'19.50')
+ assert.equal(config.templates[0].warehouse,'')
+ assert.equal(config.templates[0].brand,'')
+ await page.goto(origin+'?compose')
+ await page.getByRole('button',{name:'按店铺生成'}).click()
+ await page.locator('.store-options label').first().waitFor()
+ await page.getByRole('button',{name:'全选可用',exact:true}).click()
+ await page.getByRole('button',{name:/生成 2 份发布稿/}).click()
+ assert.deepEqual(await page.evaluate(()=>window.intent.stores),['11','12'])
+ await page.goto(origin+'?draft')
+ await page.getByText('核对并保存 2 份配置').click()
+ await page.getByText(/已保存 2 \/ 2/).waitFor()
+ const saved=await page.evaluate(()=>window.saved)
+ assert.deepEqual(saved.map(s=>s.settings.category_id),['91','92'])
+ assert.deepEqual(saved.map(s=>s.settings.attributes.miaoshou_metadata.warehouses),[{'11':'911'},{'12':'912'}])
+ await page.getByRole('button',{name:'按绑定店铺预检'}).click()
+ assert.equal(await page.locator('.matrix-cell input:checked').count(),2)
+ assert.equal(await page.locator('.matrix-cell input').count(),2)
+ assert.equal((await page.evaluate(()=>window.calls)).includes('collectOne'),false)
+ assert.deepEqual(errors,[])
+ console.log('店铺商品、独立价格、模板隔离、按店合成、分组核对与跨店拦截通过')
+}catch(e){if(browser){const page=browser.contexts()[0]?.pages()[0];console.log((await page?.locator('body').innerText())?.slice(0,390))}throw e}
+finally{await browser?.close();await vite.close()}

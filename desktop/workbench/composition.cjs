@@ -250,7 +250,7 @@ function createComposition(options,jobs,publish){
  try{
  const {draft,items}=task
  // 任务中断或等待标题期间，用户可能已经改用另一套模板。
- if(task.recheck&&draft.print_code){
+ if(!task.children&&task.recheck&&draft.print_code){
   const owners=await templateUsage(task.style,draft.style_version_id)
   const other=owners.find(row=>row.code===draft.print_code&&row.template!==draft.template_version_id)
   if(other){
@@ -297,7 +297,13 @@ function createComposition(options,jobs,publish){
    }
  }
  task.state='savingDraft';publish()
- await api('/publication-drafts','POST',draft)
+ if(task.children){
+  // 相同排版只上传一次。断点重试时沿用每个子稿的稿号，已保存的稿件按服务端幂等键复用。
+  for(const child of task.children){
+   stop.throwIfAborted()
+   await api('/publication-drafts','POST',{...draft,...child})
+  }
+ }else await api('/publication-drafts','POST',draft)
  task.state='saved';task.progress=100
  checkpoint(task)
  delete task.items;delete task.draft
@@ -322,6 +328,13 @@ function createComposition(options,jobs,publish){
   }finally{delete task.controller;publish()}
  }
  return async input=>{
+ if(input.op==='shopCatalog'||input.op==='saveShopCatalog'){
+  if(!allowed('listCatalog')||!uuid.test(input.style))throw Error('denied')
+  const path='/publication-drafts/shop-catalog?style='+input.style
+  if(input.op==='shopCatalog')return api(path)
+  if(!allowed('manageCatalog'))throw Error('denied')
+  return api(path,'POST',input.document)
+ }
  if(!allowed('listCatalog')||!allowed('assetRead')||!allowed('assetDownload'))throw Error('denied')
  if(input.op==='templateUsage'){
   if(!uuid.test(input.style))throw Error('invalid')
@@ -417,9 +430,35 @@ function createComposition(options,jobs,publish){
  }
  publish();void drain();return
  }
- const {style,colors,pairs,adjust}=input
+ const {style,colors,pairs:requested,adjust}=input
  if(input.op==='create'&&(!allowed('confirmSources')||!allowed('assetUpload')||!allowed('assetComplete')))throw Error('denied')
- if(!uuid.test(style)||!colors?.length||!pairs?.length||pairs.length>100||![adjust.scale,adjust.x,adjust.y].every(Number.isFinite))throw Error('invalid')
+ if(!uuid.test(style)||!colors?.length||!requested?.length||requested.length>100||![adjust.scale,adjust.x,adjust.y].every(Number.isFinite))throw Error('invalid')
+ let pairs=requested
+ const scoped=input.op==='create'&&Array.isArray(input.stores)
+ if(scoped){
+  const doc=await api('/publication-drafts/shop-catalog?style='+style)
+  if(doc.revision!==input.catalogRevision)return {error:'stale'}
+  const stores=doc.shops.filter(s=>input.stores.includes(s.shop))
+  if(!stores.length||stores.length!==input.stores.length)throw Error('invalid')
+  const groups=new Map(), assigned=new Set()
+  pairs=[]
+  for(const req of requested){
+   const design=req.design+':'+(req.back||'')
+   if(!groups.has(design))groups.set(design,randomUUID())
+   const layouts=new Map()
+   for(const s of stores.filter(s=>s.template===req.template)){
+    const key=design+':'+s.shop
+    if(assigned.has(key))return {error:'duplicate'}
+    assigned.add(key)
+    if(s.chart&&!input.materials?.some(m=>m.asset_id===s.chart&&m.kind==='size'))return {error:'stale'}
+    const layout=JSON.stringify([s.colors,s.chart||''])
+    if(!layouts.has(layout))layouts.set(layout,{...req,colors:s.colors,profiles:[],group:groups.get(design)})
+    layouts.get(layout).profiles.push(s)
+   }
+   pairs.push(...layouts.values())
+  }
+  if(!pairs.length||assigned.size!==groups.size*stores.length||assigned.size>100)return {error:'stale'}
+ }
  const templates=await api('/styles/'+style+'/templates')
  const designs=await api('/designs?state=approved')
  const batch=[],planned=[],seen=new Map()
@@ -439,7 +478,7 @@ function createComposition(options,jobs,publish){
    return {...slot,processing:material?.kind==='size'?'original':material?.processing||slot.processing||(slot.kind==='detail'?'original':'print'),side:material?.side||slot.side}
  })}
  let items
-   try{items=plan(template,design,colors,pair.adjust||adjust,pair.adjustments||input.adjustments||[])}catch(error){return {error:'coverage',missing:Array.isArray(error?.missing)?error.missing:[]}}
+   try{items=plan(template,design,scoped?pair.colors:colors,pair.adjust||adjust,pair.adjustments||input.adjustments||[])}catch(error){return {error:'coverage',missing:Array.isArray(error?.missing)?error.missing:[]}}
  if(input.op==='preview'){
  const item=items.find(i=>i.color===input.color&&(i.face.side===input.side||i.back?.side===input.side))||items[0]
  const data=await renderItem(item,signal)
@@ -448,21 +487,23 @@ function createComposition(options,jobs,publish){
  if(input.op!=='create')throw Error('invalid')
  const id=pair.back?design.version_id:design.print_code
  const prior=seen.get(id)
- if(prior)return prior.template_version_id===pair.template?{error:'duplicate'}:conflict(design.print_code,prior.name)
+ if(!scoped&&prior)return prior.template_version_id===pair.template?{error:'duplicate'}:conflict(design.print_code,prior.name)
  seen.set(id,template)
  planned.push({pair,template,design,items})
  }
  // 全部模板先通过排版检查，再为每组印花确认一次编号；预览不产生写入。
+ const paired=new Map()
  for(const {pair,template,design,items} of planned){
  let identity=design
  if(pair.back){
   try{
-   identity=await api('/designs/pair','POST',{front_version_id:pair.design,back_version_id:pair.back,confirm:true})
+   identity=paired.get(design.version_id)||await api('/designs/pair','POST',{front_version_id:pair.design,back_version_id:pair.back,confirm:true})
+   paired.set(design.version_id,identity)
    if(!uuid.test(identity?.version_id)||!/^\d+$/.test(identity.print_code))return {error:'pair'}
   }catch{return {error:'pair'}}
  }
  const code=identity.print_code
- const fill=text=>pair.back?text?.replaceAll('{print_code}',code):text
+ const fill=text=>pair.back||scoped?text?.replaceAll('{print_code}',code):text
  const productDetail=input.product_detail&&typeof input.product_detail==='object'&&!Array.isArray(input.product_detail)?{
   title:typeof input.product_detail.title==='string'?input.product_detail.title.trim():'',
   description:typeof input.product_detail.description==='string'?input.product_detail.description.trim():'',
@@ -473,11 +514,23 @@ function createComposition(options,jobs,publish){
   asset_id:uuid.test(chartID)?chartID:undefined,
   rows:Array.isArray(input.size_chart?.rows)?input.size_chart.rows.filter(row=>row&&typeof row==='object').map(row=>({size:String(row.size||''),chest:String(row.chest||''),length:String(row.length||'')})).filter(row=>row.size):[],
  }:undefined
- const draft={id:randomUUID(),style_version_id:input.version,template_version_id:pair.template,version_id:identity.version_id,print_code:code,title_th:fill(pair.title),description_th:fill(pair.description),product_detail:productDetail,size_chart:sizeChart,colors,images:[]}
- batch.push({key:draft.id,style,templateName:template.name,pairKey:pair.back?design.version_id:undefined,name:code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})
+ const chart=scoped&&pair.profiles[0].chart
+ const draft={id:randomUUID(),style_version_id:input.version,template_version_id:pair.template,version_id:identity.version_id,print_code:code,title_th:fill(pair.title),description_th:fill(pair.description),product_detail:productDetail,size_chart:chart?{asset_id:chart,rows:sizeChart?.rows||[]}:sizeChart,colors:scoped?pair.colors:colors,images:[]}
+  const children=scoped?pair.profiles.map((p,index)=>({
+   id:index?randomUUID():draft.id,title_th:fill(p.title),description_th:fill(p.description),
+   shop_product:{shop:p.shop,name:p.name,revision:input.catalogRevision,group:pair.group}
+  })):undefined
+  if(children){
+   draft.title_th=children[0].title_th
+   draft.description_th=children[0].description_th
+   // 不把通用商品的历史描述覆盖到独立店铺文案。
+   if(draft.product_detail)draft.product_detail={...draft.product_detail,title:'',description:''}
+  }
+ batch.push({children,key:draft.id,style,templateName:template.name,pairKey:pair.back?design.version_id:undefined,name:(children?children.length+' 家店 · ':'')+code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})
  }
  // 配对可能复用已有编号。入队前再次核对真实编号，整批通过后才允许合成和上传。
- const owners=await templateUsage(style,input.version)
+ if(!scoped){
+  const owners=await templateUsage(style,input.version)
  seen.clear()
  for(const task of batch){
   const {print_code:code,template_version_id:template}=task.draft
@@ -487,9 +540,10 @@ function createComposition(options,jobs,publish){
   if(prior)return prior.draft.template_version_id===template?{error:'duplicate'}:conflict(code,prior.templateName)
   seen.set(code,task)
  }
+ }
  for(const task of batch)checkpoint(task)
  jobs.push(...batch);publish();void drain()
- return input.includeIds===true?{count:batch.length,ids:batch.map(task=>task.key)}:{count:batch.length}
+ return input.includeIds===true?{count:batch.reduce((n,t)=>n+(t.children?.length||1),0),ids:batch.map(task=>task.key)}:{count:batch.length}
  }
 }
 module.exports={checkOutput,createComposition,render,plan,exportDraft}

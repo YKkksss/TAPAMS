@@ -11,7 +11,7 @@ import type {Choices,Data,Option,Axis} from './tk'
 import {shopSalePlan} from './tk'
 import {saleLookupKey,previousSales,reuseSales,saleAxisLabel,saleOptionLabel,needsThaiSales} from './tk'
 
-const props=defineProps<{embedded?:boolean;revision?:boolean;draft:ProductDraft;receipts?:CollectBoxItem[]; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
+const props=defineProps<{batchCheck?:boolean;boundShop?:string;embedded?:boolean;revision?:boolean;draft:ProductDraft;receipts?:CollectBoxItem[]; busy:boolean; categories:MiaoshouCategoryOption[]; treeError:string; treeBusy:boolean; staleTree:boolean}>()
 const emit=defineEmits<{save:[];reload:[]}>()
 const d=props.draft
 const inDraft=props.embedded&&props.revision
@@ -102,7 +102,7 @@ async function loadShops(){
   try{
     const result=await window.pod.shops('list')
     if(!result.ok||!Array.isArray(result.value))throw Error('店铺列表读取失败')
-    shops.value=(result.value as Shop[]).filter(validShop)
+    shops.value=(result.value as Shop[]).filter(validShop).filter(s=>!props.boundShop||props.boundShop===s.external_shop_id)
     if(!inDraft&&!ids.value.length&&shops.value.length===1)ids.value=[shops.value[0].external_shop_id]
     for(const s of shops.value){
       const key=s.external_shop_id
@@ -118,7 +118,7 @@ async function loadShops(){
   }catch(e){shops.value=[];error.value=String(e)}
   finally{reloading.value=false}
 }
-onMounted(()=>{if(props.revision)void loadShops()})
+onMounted(()=>{if(props.revision&&!props.batchCheck)void loadShops()})
 const missingShops=computed(()=>ids.value.filter(id=>!shops.value.some(s=>s.external_shop_id===id)))
 function matchSales(){
   const current=variants.value
@@ -371,7 +371,7 @@ function stash(){
   emit('save')
 }
 const scope=computed(()=>[category.value?.cid,...selected.value.map(s=>s.external_shop_id).sort(),missingShops.value.length,props.staleTree].join('|'))
-watch(scope,()=>void sync(),{immediate:true})
+if(!props.batchCheck)watch(scope,()=>void sync(),{immediate:true})
 async function refreshAll(){
   emit('reload')
   const before=scope.value
@@ -457,6 +457,7 @@ function prepareProduct():string{
   return ''
 }
 function toggleShop(id:string){
+  if(props.boundShop)return
   markChanged()
   ids.value=ids.value.includes(id)?ids.value.filter(key=>key!==id):[...ids.value,id]
 }
@@ -476,7 +477,21 @@ function prepareRevision(){
   }
   return ''
 }
-defineExpose({prepareProduct,prepareRevision,shops,ids,toggleShop,reloading,modified,form})
+// 与单稿编辑复用同一套店铺和字典校验。批量处理只接受完整的本店映射。
+async function checkBoundShop(){
+  if(!props.batchCheck||!props.boundShop||!inDraft||!category.value)return '类目或店铺不可用'
+  await loadShops()
+  if(error.value||selected.value.length!==1)return error.value||'店铺不可用'
+  const warehouse=warehouseIds[props.boundShop]
+  await sync()
+  if(error.value||!ready.value||warning.value)return error.value||warning.value||'字典尚未就绪'
+  if(!warehouse||warehouse!==warehouseIds[props.boundShop])return '原仓库已变化，请手动核对'
+  if(!hasProfiles.value||!shopSales.value[props.boundShop])return '本店同款规格尚未匹配'
+  if(Object.entries(choices.value.product).some(([key,vs])=>vs.length&&!products.value.some(a=>a.attrId===key)))return '原类目属性已变化'
+  if(form.cod&&!codAllowed.value)return '请核对货到付款选项'
+  return prepareRevision()
+}
+defineExpose({checkBoundShop,prepareProduct,prepareRevision,shops,ids,toggleShop,reloading,modified,form})
 function save(){
   message.value=''
   if(!category.value||!ready.value||warning.value||props.staleTree||props.treeError||loading.value||props.busy)return
@@ -542,7 +557,7 @@ function save(){
 </script>
 
 <template>
-<component :is="embedded?'div':'form'" class="tk" @submit.prevent="save" @change="onFieldChange">
+<component v-if="!batchCheck" :is="embedded?'div':'form'" class="tk" @submit.prevent="save" @change="onFieldChange">
   <header>
     <strong><Store/> {{inDraft?'类目与属性':'TikTok Shop · 泰国'}}</strong>
     <small v-if="checked">资料同步于 {{new Date(checked).toLocaleString('zh-CN')}}</small>

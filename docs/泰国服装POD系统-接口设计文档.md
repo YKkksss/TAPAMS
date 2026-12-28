@@ -282,6 +282,8 @@ sequenceDiagram
 
 以第 4.3 节的两步选择为默认流程。当前工作台实际接口如下，后面的云端批次、发布和独立规则管理接口仍为设计契约，不表示已接入妙手。
 
+- `GET /publication-drafts/shop-catalog?style={款式 UUID}` 需要 listCatalog，返回本组织最新的 ShopCatalog，未配置时 revision 为 0。相同地址的 POST 需要 manageCatalog，接收最多 4 MiB 的完整 ShopCatalog，校验店铺、模板与当前版本后追加新版本，冲突返回 409。刊登模板可共享文案、类目及属性、规格、图片和尺码图、人民币价格和库存、包装和货到付款。仓库、品牌和样板来源始终按店维护。
+- 新增发布稿的可选字段 `shop_product` 保存外部店铺编号、名称、生成组 UUID 和配置版本。服务端按该版本取本店类目、价格、库存、仓库、颜色和尺码。子稿保存为待核对状态，逐店核对后沿用修订接口。预检仅允许绑定店铺，未绑定的历史稿保留原流程。
 - `POST /publication-drafts`：confirmSources，正文 PublicationDraftInput（最多 256 KiB）。桌面端合成、上传后提交稿号、款式/模板/印花版本、编号、标题、描述、详情描述及详情素材、尺码表、颜色与图片变换。每稿 1～100 色、最多 300 张；校验审批、面别、资产及规格。成功 200 返回 id；同稿同内容复用，冲突或图片不合格 409。不能用 SKU 代替稿号。
 - `publish_copies`（可选）仅在公共详情素材、尺码图达到 2,000,000 字节时提供。键为本款原素材 UUID，值为同组织的已就绪 detail JPEG 副本 UUID（小于 2,000,000 字节、72～150 DPI）。保留原图引用和图文顺序，转存时使用副本，不修改商品库。未传时沿用原图及原有大小校验。
 - `GET /publication-drafts`：listCatalog，返回组织内的 PublicationDraft 数组，含商品与模板快照、详情描述、详情素材、尺码表、颜色尺码 SKU 和创建时间。桌面端按完整 SKU 过滤、微调另存和导出；导出资料包包含详情素材和“详情尺码”工作表。 支持 id 单稿、id+revision 历史修订、limit（1～100）和 offset 分页；未指定 limit 兼容旧列表。可选 settings 为本稿类目、属性、包装覆盖，原始 base 不变。

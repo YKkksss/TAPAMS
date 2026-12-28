@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {defaultShops,matrixKey,useDeliveryMatrix} from './catalog/deliveryMatrix'
+import {categoryOf,forDelivery} from './catalog/delivery'
 import PendingTitle from './catalog/PendingTitle.vue'
 import {record,validShop,saleLookupKey,previousSales,type DraftSKU} from './catalog/tk'
 import {compositionIssue,previewListing,description} from './catalog/listing'
@@ -59,7 +61,7 @@ function imageAvailability(id:string,ready:boolean){
 }
 const summaries=computed(()=>drafts.value.map(d=>{
  const events=draftEvents(collectBoxItems.value.filter(r=>r.draft_id===d.id),draftPublications(d),shops.value)
- const shop=d.shop_product?shops.value.find(s=>compatible(d,s)):undefined
+ const shop=d.shop_product?shops.value.find(s=>d.shop_product?.shop===s.external_shop_id):undefined
  return overview(effectiveDraft(d),events,failedImages.value,historyMissing.value,checkFor(d),shop)
 }))
 const filtered=computed(()=>summaries.value.filter(({draft:d,pair:codes,events,status})=>{
@@ -73,8 +75,15 @@ function productLabel(d:Draft){
  const prefix=draftShop(d)+' · '
  return d.shop_product&&name.startsWith(prefix)?name.slice(prefix.length)||name:name
 }
+function deliverySummary(d:Draft){
+ const rows=collectBoxItems.value.filter(r=>r.draft_id===d.id)
+ const verified=new Set(rows.filter(r=>r.state==='created'&&r.verified).map(r=>r.shop_id))
+ const pending=new Set(rows.filter(r=>r.state!=='failed'&&!verified.has(r.shop_id)).map(r=>r.shop_id))
+ const failed=new Set(rows.filter(r=>r.state==='failed'&&!verified.has(r.shop_id)&&!pending.has(r.shop_id)).map(r=>r.shop_id))
+ return [verified.size?'已入箱 '+verified.size+' 家':'',pending.size?'待核实 '+pending.size+' 家':'',failed.size?'失败 '+failed.size+' 家':''].filter(Boolean).join(' · ')
+}
 function draftShop(d:Draft){
- return d.shop_product?shops.value.find(shop=>compatible(d,shop))?.name||d.shop_product.name:'未绑定'
+ return d.shop_product?shops.value.find(shop=>d.shop_product?.shop===shop.external_shop_id)?.name||d.shop_product.name:'未绑定'
 }
 const originalDrafts=computed(()=>new Map(drafts.value.map(d=>[d.id,d])))
 const matches=computed(()=>filtered.value.map(row=>originalDrafts.value.get(row.draft.id)!))
@@ -105,21 +114,30 @@ function toggleVisible(){
  const visible=new Set(matches.value.map(d=>d.id))
  selectedDraftIDs.value=visibleSelected.value===visible.size?selectedDraftIDs.value.filter(id=>!visible.has(id)):[...new Set([...selectedDraftIDs.value,...visible])]
 }
+const matrix=useDeliveryMatrix(publishDrafts,shops,collectBoxItems,historyMissing)
+const {cell,loading:detecting}=matrix
+const onlyCompatible=ref(false)
+function choosePlan(d:Draft,s:Shop,event:Event){
+ matrix.choose(d,s,(event.target as HTMLSelectElement).value)
+ delete exceptions.value[matrixKey(d,s)]
+ assessments.value={}
+}
 const shopGroups=computed(()=>{
  const keyword=shopSearch.value.trim().toLowerCase()
- const visible=shops.value.filter(shop=>validShop(shop)&&(!publishDrafts.value.length||publishDrafts.value.some(d=>compatible(d,shop)))&&(!keyword||[shop.name,shop.platform,shop.site,shop.external_shop_id].some(v=>v.toLowerCase().includes(keyword))))
+ const visible=shops.value.filter(shop=>shop.provider==='miaoshou'&&shop.site.toUpperCase()==='TH'&&/^(tk|tiktok([ _]shop)?)$/i.test(shop.platform)&&!shop.removed&&(!onlyCompatible.value||publishDrafts.value.some(d=>compatible(d,shop)))&&(!keyword||[shop.name,shop.platform,shop.site,shop.external_shop_id].some(v=>v.toLowerCase().includes(keyword))))
  const groups=new Map<string,Shop[]>()
  for(const shop of visible){const key=platformLabel(shop.platform);(groups.get(key)||groups.set(key,[]).get(key)!).push(shop)}
  return [...groups.entries()]
 })
 const availableShops=computed(()=>shopGroups.value.flatMap(([,rows])=>rows))
 const selectedPublishShopIDs=computed(()=>[...new Set(Object.values(draftShopSelections.value).flat())])
-function compatible(d:Draft,shop:Shop){return !d.shop_product||d.shop_product.shop===shop.external_shop_id}
+function compatible(d:Draft,shop:Shop){return !cell(d,shop).problem}
 function eligible(id:string,shop:Shop){
  const d=publishDrafts.value.find(row=>row.id===id)
  return !!d&&compatible(d,shop)
 }
-const allVisibleMatrixSelected=computed(()=>availableShops.value.length>0&&publishDrafts.value.length>0&&publishDrafts.value.every(draft=>availableShops.value.every(shop=>!compatible(draft,shop)||isDraftShopSelected(draft.id,shop.id))))
+const hasSelectable=computed(()=>publishDrafts.value.some(d=>availableShops.value.some(s=>compatible(d,s))))
+const allVisibleMatrixSelected=computed(()=>hasSelectable.value&&publishDrafts.value.every(draft=>availableShops.value.every(shop=>!compatible(draft,shop)||isDraftShopSelected(draft.id,shop.id))))
 const colors=ref<string[]>([]),art=ref<string[]>([]),sets=ref<string[]>([])
 const focus=ref(''),edits=ref<Record<string,Edit>>({})
 const product=computed(()=>products.value.find(p=>p.id===styleID.value))
@@ -247,6 +265,7 @@ async function load(){
    historyMissing.value=!publicationReply.ok||!Array.isArray(publicationReply.value)||!collectBoxReply.ok||
     !(Array.isArray(collectBoxReply.value)||Array.isArray(record(collectBoxReply.value).items))
    checkInitial(drafts.value)
+   if(publishDrafts.value.length)await refreshMatrix()
   return
  }
  const r=await window.pod.catalog('listStyles',{})
@@ -276,27 +295,37 @@ watch(draftShopSelections,value=>{
  for(const d of publishDrafts.value)if(value[d.id])remembered.value[selectionKey(d)]=value[d.id]
  try{sessionStorage.setItem(selectionStorage,JSON.stringify(remembered.value))}catch{notice.value='已选店铺仅保留到关闭本页'}
 },{flush:'sync'})
-function openPublish(rows:Draft[]|Draft){
+async function refreshMatrix(refresh=false,initial=false){
+ const selected=publishDrafts.value
+ assessments.value={}
+ if(!await matrix.detect(refresh)||selected!==publishDrafts.value)return
+ draftShopSelections.value=Object.fromEntries(selected.map(d=>{
+  const defaults=defaultShops(d)
+  const previous=initial?remembered.value[selectionKey(d)]:draftShopSelections.value[d.id]
+  const ids=shops.value.filter(s=>compatible(d,s)&&(previous?previous.includes(s.id):defaults.includes(s.external_shop_id))).map(s=>s.id)
+  return [d.id,ids]
+ }))
+}
+async function openPublish(rows:Draft[]|Draft){
  const selected=Array.isArray(rows)?rows:[rows]
  if(!selected.length)return
  publishDrafts.value=selected
- assessments.value={}
- draftShopSelections.value=Object.fromEntries(selected.map(draft=>{
-   if(draft.shop_product)return [draft.id,shops.value.filter(s=>compatible(draft,s)&&validShop(s)).map(s=>s.id)]
-   const restored=remembered.value[selectionKey(draft)]||[]
-   return [draft.id,restored.filter(id=>shops.value.some(s=>s.id===id))]
- }))
+ draftShopSelections.value={}
+ exceptions.value={}
  shopSearch.value=''
+ onlyCompatible.value=false
+ await refreshMatrix(false,true)
 }
 const publishPanel=ref<HTMLElement>()
 async function showPublish(rows:Draft[]|Draft){
  previewID.value=''
- openPublish(rows)
+ const ready=openPublish(rows)
  await nextTick()
  publishPanel.value?.scrollIntoView({block:'start'})
+ await ready
 }
 function toggleDraftShop(draftID:string,shopID:string){
- if(!availableShops.value.some(s=>s.id===shopID&&eligible(draftID,s)))return
+ if(!isDraftShopSelected(draftID,shopID)&&!availableShops.value.some(s=>s.id===shopID&&eligible(draftID,s)))return
  const current=new Set(draftShopSelections.value[draftID]||[])
  if(current.has(shopID))current.delete(shopID);else current.add(shopID)
  draftShopSelections.value={...draftShopSelections.value,[draftID]:[...current]}
@@ -338,7 +367,7 @@ function storePrice(d:Draft,price?:string){
 const exceptions=ref<Record<string,{price?:string;stock?:string}>>({})
 type Assessment={collect_only?:boolean;digest?:string;reasons:string[];findings?:{code:string;path:string;message:string}[]}
 const assessments=ref<Record<string,Assessment>>({})
-const targets=computed(()=>publishDrafts.value.flatMap(draft=>(draftShopSelections.value[draft.id]||[]).filter(id=>!draft.shop_product||shops.value.some(s=>s.id===id&&compatible(draft,s))).map(id=>{
+const targets=computed(()=>publishDrafts.value.flatMap(draft=>(draftShopSelections.value[draft.id]||[]).filter(id=>shops.value.some(s=>s.id===id&&compatible(draft,s))).map(id=>{
  const shop=shops.value.find(s=>s.id===id)
  const key=[draft.id,draft.revision||1,id].join(':')
  const issues:string[]=[]
@@ -351,19 +380,22 @@ const targets=computed(()=>publishDrafts.value.flatMap(draft=>(draftShopSelectio
  const display=(d:Draft)=>JSON.stringify(draftPictures(d).filter(i=>i.kind==='main').map(i=>[i.asset_id===d.cover,i.slot_id||i.asset_id,i.color_code,i.transform]))
  if(matches.some(o=>o.template_version_id===draft.template_version_id||display(o)===display(draft)))issues.push('同店生产码和展示图重复，请取消一份')
  else if(matches.length)issues.push('同生产码不同展示图，请核对：'+matches.map(o=>o.base.template_name).join('、'))
- const preview=shop?previewListing({...effectiveDraft(draft),images:draftPictures(draft)},shop,{...storePrice(draft,exceptions.value[key]?.price),stock:exceptions.value[key]?.stock},issues):undefined
+ const current=shop?cell(draft,shop).current:undefined
+ const shared={...effectiveDraft(draft),images:draftPictures(draft)}
+ const projected=current?.plan&&current.match?forDelivery(shared,current.plan,current.match):shared
+ const preview=shop?previewListing(projected,shop,{...storePrice(projected,exceptions.value[key]?.price),stock:exceptions.value[key]?.stock},issues):undefined
  const amounts=Object.values(preview?.itemDetail.skuMap||{}).map(v=>Number(record(v).price))
  const min=Math.min(...amounts),max=Math.max(...amounts)
  const thb=amounts.length&&Number.isFinite(min)&&Number.isFinite(max)?'THB '+min.toFixed(2)+(min===max?'':' – '+max.toFixed(2)):''
  const imageCount=preview?.itemDetail.notes.match(/<img /g)?.length??0
- return {key,id,shop,draft,issues,preview,thb,imageCount}
+ return {key,id,shop,draft,projected,plan:current?.plan,delivery:shop?matrix.selection(draft,shop):undefined,issues,preview,thb,imageCount}
 })))
 function changeException(key:string,field:'price'|'stock',event:Event){
  assessments.value={...assessments.value}
  exceptions.value[key]={...exceptions.value[key],[field]:(event.target as HTMLInputElement).value}
  delete assessments.value[key]
 }
-const reasons:Record<string,string>={SINGLE_CONFIG:'本店发布配置不完整',STALE_DIGEST:'预检条件已变化',RULES_STALE:'类目规则需刷新',SHOP_CONFIG:'本店配置不完整',PRICE_INVALID:'本店售价无效',STOCK_INVALID:'本店库存无效',SHOP_UNAVAILABLE:'店铺授权或启用状态已变',INVALID_TARGET:'预检目标无效',LOCAL_INVALID:'本地校验未通过',INVALID_ASSETS:'图片或 SKU 不可用',DUPLICATE:'已提交或结果待核实',DESIGN_OR_DRAFT_LOCKED:'印花或发布稿不可用',DRAFT_MISSING:'未找到稿件',STALE_REVISION:'稿件版本已变化，请刷新',TITLE_INVALID:'泰语标题不符合长度要求',DESCRIPTION_INVALID:'商品描述为空或超过长度限制',NO_SKU:'没有可售 SKU',MAIN_IMAGE_COUNT:'主图数量不符合要求',NO_DETAIL_IMAGE:'缺少详情图',MISSING_SKU_IMAGE:'缺少选色图'}
+const reasons:Record<string,string>={DELIVERY_INVALID:'本店方案或字典已变化，请重新检测',SINGLE_CONFIG:'本店发布配置不完整',STALE_DIGEST:'预检条件已变化',RULES_STALE:'类目规则需刷新',SHOP_CONFIG:'本店配置不完整',PRICE_INVALID:'本店售价无效',STOCK_INVALID:'本店库存无效',SHOP_UNAVAILABLE:'店铺授权或启用状态已变',INVALID_TARGET:'预检目标无效',LOCAL_INVALID:'本地校验未通过',INVALID_ASSETS:'图片或 SKU 不可用',DUPLICATE:'已提交或结果待核实',DESIGN_OR_DRAFT_LOCKED:'印花或发布稿不可用',DRAFT_MISSING:'未找到稿件',STALE_REVISION:'稿件版本已变化，请刷新',TITLE_INVALID:'泰语标题不符合长度要求',DESCRIPTION_INVALID:'商品描述为空或超过长度限制',NO_SKU:'没有可售 SKU',MAIN_IMAGE_COUNT:'主图数量不符合要求',NO_DETAIL_IMAGE:'缺少详情图',MISSING_SKU_IMAGE:'缺少选色图'}
 const issueGroups=computed(()=>{
  const groups=new Map<string,string[]>()
  for(const t of targets.value){
@@ -381,7 +413,7 @@ function revealIssue(key:string){
 type Cell=typeof targets.value[number]
 function targetPayload(t:Cell,digest?:string){
  const v=exceptions.value[t.key]||{}
- return {draft_id:t.draft.id,shop_id:t.id,revision:t.draft.revision||1,...storePrice(t.draft,v.price),
+ return {draft_id:t.draft.id,shop_id:t.id,revision:t.draft.revision||1,delivery:t.delivery,...storePrice(t.projected,v.price),
    stock:v.stock&&/^\d{1,8}$/.test(v.stock)?Number(v.stock):undefined,expected_digest:digest}
 }
 const submitting=ref(false)
@@ -448,8 +480,10 @@ async function collectSelected(){
   submitting.value=false
   notice.value='采集箱已创建并核验 '+done+' / '+batch.length+(done===batch.length?'，未上架':'，已停止，另有 '+(batch.length-done-1)+' 条未发送')
   const reply=await window.pod.publications('collectBoxList',{}).catch(()=>undefined)
-  if(reply?.ok)collectBoxItems.value=collectRows(reply.value)
-  else error.value+=' 创建记录刷新失败，请先核实结果。'
+  if(reply?.ok){
+   collectBoxItems.value=collectRows(reply.value)
+   draftShopSelections.value=Object.fromEntries(publishDrafts.value.map(d=>[d.id,(draftShopSelections.value[d.id]||[]).filter(id=>shops.value.some(s=>s.id===id&&compatible(d,s)))]))
+  }else{historyMissing.value=true;error.value+=' 创建记录刷新失败，请先核实结果。'}
  }
 }
 async function checkTargets(only?:string){
@@ -460,9 +494,9 @@ async function checkTargets(only?:string){
  assessments.value=only?{...prior}:{}
  const current=assessments.value
  for(const t of batch)delete current[t.key]
- for(let offset=0;offset<eligible.length;offset+=400){
-  const cells=eligible.slice(offset,offset+400)
-  const requests=cells.map(t=>targetPayload(t,prior[t.key]?.digest))
+ for(let offset=0;offset<eligible.length;offset+=80){
+  const cells=eligible.slice(offset,offset+80)
+  const requests=cells.map(t=>targetPayload(t))
   const results=await api<(Assessment&{draft_id:string;shop_id:string;revision:number})[]>('preflight',{targets:requests})
   if(current!==assessments.value||targets.value!==snapshot)return
   if(!Array.isArray(results)||results.length!==cells.length)throw Error('预检未完成')
@@ -472,7 +506,7 @@ async function checkTargets(only?:string){
    if(!keys.delete(key)||!Array.isArray(result.reasons))throw Error('预检结果不匹配')
    current[key]=result
    const cell=cells.find(t=>t.key===key)
-   if(cell?.draft.shop_product&&!exceptions.value[key])checks.recordAssessment(result)
+   if(cell?.draft.shop_product?.shop===cell?.shop?.external_shop_id&&cell?.draft.shop_product&&!exceptions.value[key])checks.recordAssessment(result)
   }
  }
  notice.value='服务器已复核 '+eligible.length+' 个目标，仍有 '+batch.filter(t=>t.issues.length||current[t.key]?.reasons.length).length+' 个需处理，未触发创建'
@@ -708,10 +742,9 @@ function finishEdit(mode:string,pending:string){
   else if(mode==='shops')editing.value=undefined
   if(mode==='next'&&next)startEdit(next)
   if(mode==='shops'){
-   openPublish(d)
+   await openPublish(d)
    const ids=record(d.settings?.attributes.miaoshou_metadata).shop_ids
-   const confirmed=!pending&&Array.isArray(ids)?shops.value.filter(s=>validShop(s)&&ids.includes(s.external_shop_id)):[]
-   draftShopSelections.value={[d.id]:confirmed.filter(s=>compatible(d,s)).map(s=>s.id)}
+   if(!d.shop_product&&!pending&&Array.isArray(ids))draftShopSelections.value={[d.id]:shops.value.filter(s=>ids.includes(s.external_shop_id)&&compatible(d,s)).map(s=>s.id)}
   }
   notice.value='已保存修订 v'+d.revision+(pending?' · 已暂存配置：'+pending:'')
  })
@@ -878,7 +911,7 @@ async function revise(d:Draft){
    <button v-if="bulkUndo.length" :disabled="busy" @click="run(revertBatch)" title="撤销上次批量修改" aria-label="撤销上次批量修改"><RotateCcw :size="16"/></button>
    <button v-if="selectedBulk.length" :disabled="busy||!bulkGroups.length" :title="bulkGroups.length?'批量修改售价和库存':'所选稿件均已锁定'" @click="openBulk"><SlidersHorizontal :size="16"/>批量修改</button>
    <button v-if="unchecked(selectedBulk).length" :disabled="busy" @click="run(()=>checkGroup(selectedBulk))">核对并保存 {{unchecked(selectedBulk).length}} 份配置</button>
-   <button class="batch-shop" :disabled="busy||!selectedBulk.length||selectedBulk.some(d=>checkFor(d)?.running)" @click="showPublish(selectedBulk)"><Store :size="16"/>{{selectedBulk.length&&selectedBulk.every(d=>d.shop_product)?'按绑定店铺预检':'批量选择店铺'}}</button>
+   <button class="batch-shop" :disabled="busy||!selectedBulk.length||selectedBulk.some(d=>checkFor(d)?.running)" @click="showPublish(selectedBulk)"><Store :size="16"/>批量选择店铺</button>
   </div>
  </div>
  <div class="draft-grid column-head">
@@ -897,7 +930,11 @@ async function revise(d:Draft){
     <small>{{d.base.template_name}} · v{{d.base.template_version}}</small>
    </button>
   </div>
-  <span class="draft-shop" :title="draftShop(d)">{{draftShop(d)}}<small v-if="d.shop_product">类目 {{d.settings?.category_id||record(d.base.style.attributes?.miaoshou).cid||'待选'}}</small></span>
+  <span class="draft-shop" :title="defaultShops(d).map(id=>shops.find(s=>s.external_shop_id===id)?.name||id).join('、')">
+   {{defaultShops(d).length>1?'默认 '+defaultShops(d).length+' 家店':draftShop(d)}}
+   <small v-if="d.shop_product">类目 {{d.settings?.category_id||record(d.base.style.attributes?.miaoshou).cid||'待选'}}</small>
+   <small v-if="!historyMissing&&deliverySummary(d)">{{deliverySummary(d)}}</small>
+  </span>
   <span class="spec">{{count}} 色 <small>/</small> {{d.skus.length}} SKU</span>
   <strong class="amount">{{price}}<small v-if="d.base.style.currency==='CNY'&&price==='待补泰铢价'">参考 CNY {{d.base.style.price}}</small></strong>
   <DraftStatus :status="status" :issues="issues" :missing-title="!d.title_th.trim()" @inspect="showPreview(d,true)"/>
@@ -906,6 +943,7 @@ async function revise(d:Draft){
    <button :disabled="busy" title="预览发布稿" aria-label="预览" @click="showPreview(d)"><Eye :size="16"/><span>预览</span></button>
    <button :disabled="busy||deleting||checkFor(d)?.running" :popovertarget="'menu-'+d.id" title="更多" aria-label="更多" @click="positionMenu($event,d.id)"><Ellipsis :size="18"/></button>
    <div :id="'menu-'+d.id" popover="auto" class="draft-menu" @click="closeMenu($event)">
+    <button @click="showPublish(d)"><Store/>选择投递店铺</button>
     <button @click="run(()=>revise(d))"><Layers/>微调另存</button>
     <button @click="run(()=>download(d.id))"><Download/>导出资料包</button>
     <button class="remove" @click="deleteDraft(d)"><Trash2/>删除发布稿</button>
@@ -920,6 +958,7 @@ async function revise(d:Draft){
    <label>修改范围<select v-model="bulkGroup" aria-label="批改分组"><option v-for="(key,i) in bulkGroups" :key="key" :value="key">第 {{i+1}} 组 · {{key.split(' / ').slice(0,2).join(' / ')}} · {{selectedBulk.filter(d=>!locked(d)&&groupOf(d)===key).length}} 稿</option></select></label>
    <label>统一税前售价（THB）<input inputmode="decimal" v-model.trim="batchPrice" aria-label="统一售价" pattern="(0|[1-9][0-9]{0,7})([.][0-9]{1,2})?" placeholder="保持原价"></label>
    <label>统一库存<input type="number" min="0" max="99999999" v-model.number="batchStock" aria-label="统一库存" placeholder="保持原库存"></label>
+   <small v-if="editableBulk.some(d=>d.shop_product?.targets?.length)">使用店铺方案投递时，价格和库存取自各店方案。如需临时调整，请在选店后按店修改。</small>
    <small>保留单独设置的 SKU 价格与库存。<template v-if="selectedBulk.length>editableBulk.length">跳过其他分组或已锁定的 {{selectedBulk.length-editableBulk.length}} 份稿件。</template></small>
    <footer><button type="button" @click="bulkDialog?.close()">取消</button><button class="batch-shop" :disabled="busy||!editableBulk.length||(!batchPrice&&batchStock==='')||!!batchPrice&&Number(batchPrice)<=0">保存 {{editableBulk.length}} 份</button></footer>
   </form>
@@ -928,14 +967,48 @@ async function revise(d:Draft){
  </template>
  <div v-if="publishDrafts.length" ref="publishPanel" class="publish-panel" :inert="submitting">
    <div class="bar"><div><b><Store :size="16"/>选择目标店铺</b><small>{{publishDrafts.length}} 份发布稿 · {{selectedPublishShopIDs.length}} 家店铺 · {{matrixTaskCount}} 条任务</small></div><button title="关闭" aria-label="关闭投店面板" @click="publishDrafts=[]">×</button></div>
-   <div class="bar"><label class="search"><Search :size="16"/><input v-model="shopSearch" type="search" placeholder="搜索店铺、平台或站点" aria-label="搜索店铺"/></label><button @click="toggleAllVisibleMatrixShops"><CheckSquare :size="16"/>{{allVisibleMatrixSelected?'清除当前选择':'全选当前店铺'}}</button><small>矩阵已选 {{matrixTaskCount}} 条任务</small></div>
-  <div v-if="!shopGroups.length" class="empty-shops">暂无可投递店铺，请先在店铺库同步或启用店铺。</div>
+   <div class="bar matrix-tools">
+    <label class="search"><Search :size="16"/><input v-model="shopSearch" type="search" placeholder="搜索店铺、平台或站点" aria-label="搜索店铺"/></label>
+    <label><input v-model="onlyCompatible" type="checkbox"/>只看可选店铺</label>
+    <button :disabled="busy||detecting" @click="run(()=>refreshMatrix(true))"><RefreshCw :size="15"/>重新检测</button>
+    <button :disabled="!hasSelectable" @click="toggleAllVisibleMatrixShops"><CheckSquare :size="16"/>{{allVisibleMatrixSelected?'清除当前选择':'全选当前店铺'}}</button>
+    <small role="status">{{detecting?'正在核对类目、仓库和规格…':'已选 '+matrixTaskCount+' 条任务'}}</small>
+   </div>
+   <small>共用发布稿的标题、描述和图片。各店按所选方案匹配属性、规格、仓库和价格。灰色格内显示不可选原因。</small>
+   <div v-if="!shopGroups.length&&!detecting" class="empty-shops">没有匹配的店铺，请检查筛选或刊登配置。</div>
    <div v-if="availableShops.length" class="matrix-wrap" role="table" aria-label="发布稿与目标店铺矩阵">
-    <div class="matrix-row matrix-header" :style="{'--shop-count': availableShops.length}" role="row"><div role="columnheader">发布稿 / 模板</div><div v-for="shop in availableShops" :key="shop.id" role="columnheader"><button class="matrix-shop-head" type="button" @click="toggleGroup([shop])">{{shop.name}}<small>{{platformLabel(shop.platform)}} · {{shop.site}}</small></button></div><div role="columnheader">小计</div></div>
-    <div v-for="draft in publishDrafts" :key="draft.id" class="matrix-row" :style="{'--shop-count': availableShops.length}" role="row">
-     <div class="matrix-draft" role="rowheader"><AssetPreview v-if="main(draft)" :id="main(draft)!.asset_id" alt="发布稿首图"/><span><strong>{{draft.print_code}}</strong><small>{{draft.base.name}} · {{draft.base.template_name}}</small><button type="button" class="link-button" @click="selectAllVisibleForDraft(draft.id)">{{availableShops.filter(s=>compatible(draft,s)).every(shop=>isDraftShopSelected(draft.id,shop.id))?'清除本稿店铺':'本稿全选'}}</button></span></div>
-     <label v-for="shop in availableShops" :key="`${draft.id}-${shop.id}`" class="matrix-cell" :class="{selected:isDraftShopSelected(draft.id,shop.id)}"><small v-if="!compatible(draft,shop)">—</small><template v-else><input type="checkbox" :checked="isDraftShopSelected(draft.id,shop.id)" @change="toggleDraftShop(draft.id,shop.id)"/><span>{{isDraftShopSelected(draft.id,shop.id)?'已选择':'未选择'}}</span></template></label>
-     <strong class="matrix-total">{{(draftShopSelections[draft.id]||[]).length}} 条</strong>
+    <div class="matrix-content" :style="{'--shop-count':publishDrafts.length}">
+     <div class="matrix-row matrix-header" role="row">
+      <div role="columnheader">店铺 / 发布稿</div>
+      <div v-for="draft in publishDrafts" :key="draft.id" class="matrix-draft" role="columnheader">
+       <AssetPreview v-if="main(draft)" :id="main(draft)!.asset_id" alt="发布稿首图"/>
+       <span><strong>{{draft.print_code}} · {{productLabel(draft)}}</strong><small>{{draft.base.template_name}} · 类目 {{categoryOf(draft)||'待选'}}</small>
+        <button type="button" class="link-button" :disabled="!availableShops.some(s=>compatible(draft,s))" @click="selectAllVisibleForDraft(draft.id)">{{availableShops.some(s=>compatible(draft,s)&&!isDraftShopSelected(draft.id,s.id))?'本稿全选':'清除本稿店铺'}} · {{draftShopSelections[draft.id]?.length||0}}</button>
+       </span>
+      </div>
+      <div role="columnheader">小计</div>
+     </div>
+     <div v-for="shop in availableShops" :key="shop.id" class="matrix-row" role="row">
+      <div role="rowheader">
+       <button class="matrix-shop-head" type="button" :disabled="!publishDrafts.some(d=>compatible(d,shop))" @click="toggleGroup([shop])">
+        {{shop.name}}<small>{{platformLabel(shop.platform)}} · {{shop.site}} · {{publishDrafts.some(d=>compatible(d,shop)&&!isDraftShopSelected(d.id,shop.id))?'本店全选':'清除本店'}}</small>
+       </button>
+      </div>
+      <div v-for="d in publishDrafts" :key="d.id" role="cell" class="matrix-cell" :class="{selected:isDraftShopSelected(d.id,shop.id)&&compatible(d,shop)}">
+       <label :title="cell(d,shop).problem||cell(d,shop).current?.name">
+        <input type="checkbox" :aria-label="shop.name+' · '+d.print_code" :disabled="!compatible(d,shop)" :checked="compatible(d,shop)&&isDraftShopSelected(d.id,shop.id)" @change="toggleDraftShop(d.id,shop.id)"/>
+        <span>{{cell(d,shop).problem||cell(d,shop).current?.name}}</span>
+       </label>
+       <select v-if="cell(d,shop).choices.length>1||(!cell(d,shop).current&&cell(d,shop).choices.some(c=>!c.problem))" :aria-label="shop.name+' · '+d.print_code+' 方案'" :value="cell(d,shop).current?.key||''" @change="choosePlan(d,shop,$event)">
+        <option disabled value="">选择本店方案</option>
+        <option v-for="p in cell(d,shop).choices" :key="p.key" :value="p.key" :disabled="!!p.problem">{{p.name}}{{p.problem?' · '+p.problem:''}}</option>
+       </select>
+       <small v-if="assessments[matrixKey(d,shop)]" :class="assessments[matrixKey(d,shop)].reasons.length?'blocked':'ready'">
+        {{assessments[matrixKey(d,shop)].reasons.map(r=>reasons[r]||r).join('；')||'已核对'}}
+       </small>
+      </div>
+      <strong class="matrix-total">{{publishDrafts.filter(d=>isDraftShopSelected(d.id,shop.id)&&compatible(d,shop)).length}} 条</strong>
+     </div>
     </div>
    </div>
    <div v-if="selectedPublishShopIDs.length" class="preflight-list"><strong>店铺预检</strong><div v-for="check in shopChecks" :key="check.shop?.id || 'missing'" class="preflight-row"><span>{{check.shop?.name || '未知店铺'}}</span><span :class="check.ready?'ready':'blocked'">{{check.ready?'已启用且授权有效':check.shop?.removed?'已移除':check.shop?.auth_state!=='active'?'未授权或授权过期':'未启用'}}</span></div></div>
@@ -946,8 +1019,9 @@ async function revise(d:Draft){
     </details>
     <details v-for="t in targets" :key="t.key" :id="t.key" class="target-review">
      <summary>{{t.draft.print_code}} · {{t.shop?.name||'店铺不可用'}} · <strong v-if="t.thb">{{t.thb}} · </strong><span v-if="t.preview" :class="{blocked:!t.imageCount}">描述插图 {{t.imageCount}} / 30 · </span><span :class="(t.issues.length||assessments[t.key]?.reasons.length)?'blocked':'ready'">{{t.issues[0]||'本地检查通过'}}{{t.issues.length>1?' 等 '+t.issues.length+' 项':''}}</span><small v-if="assessments[t.key]"> · {{assessments[t.key].reasons.length?assessments[t.key].reasons.map(r=>reasons[r]||r).join('；'):'服务器已核对通过'}}</small></summary>
-     <div class="bar"><label>本店税前售价 THB<input :value="exceptions[t.key]?.price" inputmode="decimal" :placeholder="range(t.draft)==='待补泰铢价'?'请补填泰铢价':'跟随发布稿'" @input="changeException(t.key,'price',$event)"></label>
-     <label>本店库存<input :value="exceptions[t.key]?.stock" type="number" min="0" placeholder="跟随发布稿" @input="changeException(t.key,'stock',$event)"></label>
+     <small v-if="t.plan">{{t.plan.name}} · 仓库 {{t.plan.warehouse}} · {{t.plan.brand==='0'?'无品牌':'品牌 '+t.plan.brand}} · {{t.plan.weight}} g · 库存 {{t.plan.stock}}</small>
+     <div class="bar"><label>本店税前售价 THB<input :value="exceptions[t.key]?.price" inputmode="decimal" :placeholder="t.plan?(t.plan.priceTHB||'请补填泰铢价'):range(t.draft)==='待补泰铢价'?'请补填泰铢价':'跟随发布稿'" @input="changeException(t.key,'price',$event)"></label>
+     <label>本店库存<input :value="exceptions[t.key]?.stock" type="number" min="0" :placeholder="t.plan?String(t.plan.stock):'跟随发布稿'" @input="changeException(t.key,'stock',$event)"></label>
      <button :disabled="busy" @click="run(()=>checkTargets(t.key))">单独复测</button><button :disabled="busy||locked(t.draft)" @click="startEdit(t.draft)">修正本稿</button>
      <button @click="delete exceptions[t.key];delete assessments[t.key]">恢复继承</button><button @click="toggleDraftShop(t.draft.id,t.id)">取消选择</button></div>
      <p v-for="issue in t.issues" :key="issue" class="blocked">{{issue}}</p>
@@ -1095,4 +1169,13 @@ summary{cursor:pointer;display:block;padding:12px 0}
   @media(max-width:760px){.compose-head{align-items:flex-start;flex-direction:column}.compose-head h1{font-size:25px}.workflow-steps span{display:none}.workflow-steps{gap:6px}.compose-summary{grid-template-columns:1fr 1fr}.compose-summary>div:first-child{grid-column:1/-1}.selection-panel-head{align-items:flex-start;flex-direction:column;padding:14px}.selection-product{grid-template-columns:1fr;gap:8px;padding:12px 14px}.selection-product>strong{justify-self:start}.selection-section{padding:13px 14px}.section-heading{align-items:flex-start}.shop-choice{grid-template-columns:20px 1fr}.shop-choice small{grid-column:2}.publish-footer{align-items:flex-start;gap:12px;flex-direction:column}}
 small{color:var(--muted)}
 @media(max-width:850px){.layout{grid-template-columns:1fr}.editor{border:0;padding:0}}
+.matrix-tools{flex-wrap:wrap;gap:10px}.matrix-tools label,.matrix-cell label{display:flex;align-items:center;gap:8px}
+.matrix-wrap{max-height:55vh;isolation:isolate}
+.matrix-content{min-width:calc(242px + var(--shop-count) * 235px)}
+.matrix-row{grid-template-columns:178px repeat(var(--shop-count),minmax(235px,1fr)) 64px;min-width:0;align-items:stretch}
+.matrix-header{position:sticky;top:0;z-index:2;background:var(--cockpit-panel)}
+.matrix-row>div:first-child{position:sticky;left:0;z-index:1;background:var(--cockpit-panel);border-right:1px solid var(--line)}
+.matrix-shop-head{width:100%;overflow-wrap:anywhere}.matrix-cell{flex-direction:column;align-items:stretch;cursor:default;font-size:12px}
+.matrix-cell label{cursor:pointer;overflow-wrap:anywhere;flex:1}.matrix-cell label:has(:disabled){cursor:not-allowed;opacity:.8}
+.matrix-cell select{width:100%;max-width:300px;min-width:0;font-size:12px}
 </style>

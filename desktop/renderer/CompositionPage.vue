@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import PendingTitle from './catalog/PendingTitle.vue'
 import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
+import {deliveryLayout} from '../workbench/delivery-layout.mjs'
+import {useDeliveryChecks} from './catalog/delivery'
 import {groupSchemes,shopCatalog,schemeKey,variantProblem,type ShopCatalog,type ShopProduct} from './catalog/shopProducts'
 import {validShop,record,normalizeAttributes,appliesTH,type DraftSKU} from './catalog/tk'
 import {compositionIssue,description} from './catalog/listing'
@@ -72,7 +74,19 @@ function storePriceLabel(p:ShopProduct){
  const thb=p.priceTHB||(base?.currency==='THB'?base.price:base?.logistics?.priceTHB)
  return thb?'THB '+thb:'待补泰铢价（参考 CNY '+p.price+'）'
 }
-const chosen=computed(()=>shopDoc.value?.shops.filter(p=>storeIds.value.includes(schemeKey(p)))||[])
+const checks=useDeliveryChecks()
+const chosen=computed(()=>storeIds.value.flatMap(k=>shopDoc.value?.shops.filter(p=>schemeKey(p)===k)||[]))
+const layouts=computed(()=>new Set(chosen.value.map(deliveryLayout)))
+async function detectStores(refresh=false){
+ const style=product.value?.style_code||'',doc=shopDoc.value
+ const ids=stores.value.map(s=>s.external_shop_id)
+ await checks.inspect((shopDoc.value?.shops||[]).filter(p=>ids.includes(p.shop)).map(p=>({style,cid:p.cid,ids:[p.shop],brands:p.brand&&p.brand!=='0'?[p.shop]:[]})),refresh)
+ if(doc===shopDoc.value&&!checks.loading.value){
+  storeIds.value=chosen.value.filter(p=>ids.includes(p.shop)&&!storeProblem(p)).map(schemeKey)
+ }
+}
+const unconfigured=computed(()=>stores.value.filter(s=>s.name.toLowerCase().includes(shopQuery.value.trim().toLowerCase())&&
+ !shopDoc.value?.shops.some(p=>p.shop===s.external_shop_id)))
 const storeOptions=computed(()=>{
  const term=shopQuery.value.trim().toLowerCase()
  return groupSchemes(shopDoc.value?.shops||[],stores.value).flatMap(g=>{
@@ -102,7 +116,8 @@ function selectAllStores(){
  focus.value=''
 }
 const storeTemplates=computed(()=>[...new Set(chosen.value.map(p=>p.template))])
-const storeProblem=(p:ShopProduct)=>variantProblem(p,availableVariants.value,templates.value)
+const storeProblem=(p:ShopProduct)=>variantProblem(p,availableVariants.value,templates.value)||
+ checks.match(p,product.value?.style_code||'',availableVariants.value).problem
 async function changeMode(enabled:boolean){
  storeMode.value=enabled
  focus.value=''
@@ -110,7 +125,7 @@ async function changeMode(enabled:boolean){
   const style=styleID.value
   const [doc,reply]=await Promise.all([shopCatalog(style),window.pod.shops('list')])
   if(!reply.ok||!Array.isArray(reply.value))throw Error('无法读取店铺列表，请稍后重试')
-  if(styleID.value===style){stores.value=(reply.value as Shop[]).filter(validShop);shopDoc.value=doc}
+  if(styleID.value===style){stores.value=(reply.value as Shop[]).filter(validShop);shopDoc.value=doc;await detectStores()}
  }
 }
 const pairs=computed<Pair[]>(()=>groups.value.flatMap(({source:d,back,preview})=>templates.value.filter(t=>(storeMode.value?storeTemplates.value:sets.value).includes(t.template_version_id)).map(t=>{
@@ -137,7 +152,7 @@ const pairs=computed<Pair[]>(()=>groups.value.flatMap(({source:d,back,preview})=
 const {usage,hint,checked,included:manual,conflicts,toggleTemplate,togglePair,toggleAll,remember}=usePrintTemplates(pairs,sets,
  ()=>groups.value.map(({source,back})=>({code:source.print_code||'',design:source.version_id,back:back?.version_id})))
 const included=computed(()=>storeMode.value?pairs.value:manual.value)
-const draftCount=computed(()=>storeMode.value?chosen.value.length*groups.value.length:included.value.length)
+const draftCount=computed(()=>storeMode.value?layouts.value.size*groups.value.length:included.value.length)
 const activeColors=computed(()=>storeMode.value?[...new Set(chosen.value.flatMap(p=>p.colors))]:colors.value)
 const composeWarning=computed(()=>{
  const chosenParts=new Set<string>()
@@ -160,7 +175,7 @@ const composeWarning=computed(()=>{
   }
  }
  if(!storeMode.value)return compositionIssue(variants.value,included.value,product.value?.price,record(product.value?.attributes?.template_prices))
- if(draftCount.value>100)return '每批最多生成 100 份店铺子稿，请减少印花或店铺。'
+ if(draftCount.value>100)return '每批最多生成 100 份发布稿，请减少印花或模板。'
  for(const p of chosen.value){
   const problem=storeProblem(p)||compositionIssue(availableVariants.value.filter(v=>p.colors.includes(v.color_code)&&p.sizes.includes(v.size_code)),pairs.value.filter(t=>t.template===p.template),p.price,{})
   if(problem)return p.name+' · '+problem
@@ -435,11 +450,12 @@ async function submit(){
  <section v-if="storeMode" class="selection-section">
   <div class="section-heading shop-heading"><b>泰国站 · 已选 {{chosen.length}} 家</b>
    <input type="search" v-model="shopQuery" placeholder="搜索店铺或方案"/>
+   <button :disabled="busy||checks.loading.value" @click="detectStores(true)">{{checks.loading.value?'检测中…':'重新检测'}}</button>
    <button :disabled="busy||!selectable.length" @click="selectAllStores">{{allSelected?'清除当前':'全选可用'}}</button>
   </div>
   <small v-if="!busy&&!shopDoc?.shops.length">请在商品库的「刊登配置」中为店铺新增方案。</small>
-  <small v-else-if="!busy&&!storeOptions.length">未找到匹配的店铺或方案</small>
-  <small v-else>每家店选一套刊登方案。全选使用当前显示的方案，筛选不会清除已选店铺。</small>
+  <small v-else-if="!busy&&!storeOptions.length&&!unconfigured.length">未找到匹配的店铺或方案</small>
+  <small v-else>同类目、图片模板、颜色尺码和尺码图共用一稿。每组用首选店的标题和描述，各店独立定价、匹配规格。<strong v-if="layouts.size>1"> 当前每组印花将分 {{layouts.size}} 稿。</strong></small>
   <div class="store-options">
    <div v-for="g in storeOptions" :key="g.shop" class="store-choice">
     <label><input type="checkbox" :checked="storeIds.includes(schemeKey(g.current))" :value="g.shop" @change="selectStore(g.current,($event.target as HTMLInputElement).checked)" :disabled="busy||!!g.problem"/>{{g.name}}</label>
@@ -447,6 +463,10 @@ async function submit(){
      <option v-for="p in g.items" :key="schemeKey(p)" :value="schemeKey(p)" :disabled="!!storeProblem(p)">{{p.name}}{{storeProblem(p)?' · '+storeProblem(p):''}}</option>
     </select>
     <small>{{g.problem||['类目 '+g.current.cid,templates.find(t=>t.template_version_id===g.current.template)?.name,g.current.colors.length+' 色',g.current.sizes.length+' 码',storePriceLabel(g.current)].join(' · ')}}</small>
+   </div>
+   <div v-for="s in unconfigured" :key="s.id" class="store-choice">
+    <label><input type="checkbox" disabled/>{{s.name}}</label>
+    <small>本款尚未配置店铺方案</small>
    </div>
   </div>
  </section>
@@ -497,7 +517,7 @@ async function submit(){
  <p v-if="hint" role="alert" class="limit-note">{{hint}}</p>
  <p v-if="!templates.length&&!busy">暂无匹配模板</p>
   <div class="tiles template-tiles"><label v-for="t in templates" :key="t.template_version_id"><AssetPreview v-if="t.slots[0]" :id="t.slots[0].base_asset_id" alt="光版"/><span><input type="checkbox" :checked="sets.includes(t.template_version_id)" :value="t.template_version_id" @change="toggleTemplate(t.template_version_id,t.name,$event)"><b>{{t.name}}</b><small>{{templateSummary(t)}}</small></span></label></div></section>
- <section v-if="storeMode&&pairs.length" class="selection-section"><div class="section-heading"><b>排版预览</b><small>{{draftCount}} 份店铺子稿</small></div><div class="bar"><button v-for="p in pairs" :key="p.key" :aria-pressed="item?.key===p.key" @click="focus=p.key">{{p.label}} · {{p.name}}</button></div></section>
+ <section v-if="storeMode&&pairs.length" class="selection-section"><div class="section-heading"><b>排版预览</b><small>{{draftCount}} 份发布稿 · {{chosen.length*groups.length}} 个投递目标</small></div><div class="bar"><button v-for="p in pairs" :key="p.key" :aria-pressed="item?.key===p.key" @click="focus=p.key">{{p.label}} · {{p.name}}</button></div></section>
  <section v-if="!storeMode&&pairs.length" class="selection-section combinations-section"><div class="section-heading"><div><b>发布组合</b><small>换模板前请先取消对应的组合</small></div><strong class="selection-count">已选 {{included.length}} 份</strong><button @click="toggleAll">{{included.length?'清空':'全选可用'}}</button></div>
  <div class="list"><div class="combination-row" v-for="p in pairs" :key="p.key">
   <input type="checkbox" :checked="checked.includes(p.key)" :disabled="!!conflicts.get(p.key)" :aria-label="'选择 '+p.label+' '+p.name" @change="togglePair(p)">

@@ -844,6 +844,13 @@ P03 按页重新验证会话并过滤待领取通知。历史无法重放时流�
 
 ### 泰国 TK 提交前检查增量
 
+#### 一份发布稿投递多家店铺
+
+- 相同印花、商品版本、类目、图片模板、颜色尺码集合与尺码图合并生成一稿。首选方案提供描述与图文布局，标题和图片只生成一次。创建稿件时 `shop_product.targets` 保留默认方案键，第一项对应来源方案，不能重复选同一家店。旧稿和旧队列不批量改写。
+- 商品库复制和组合贴图使用同款类目资料、店铺规格样板和仓库字典筛选。未匹配样板表示当前不能自动投递，不等同于平台永久禁止经营。发布稿选店按行选择店铺、按列选择发布稿。同店多方案无默认值时需指定方案。
+- `POST /publication-drafts/preflight` 的每个目标及 `POST /publication-drafts/collect-one` 的 target 可携带相同的 `delivery`。其中 `catalog_revision` 为当前款式刊登配置版本，`scheme` 为目标方案编号，`dictionary_shops` 为字典快照外部店号范围，`sales_ref` 可指定该店样板。外层 shop_id 仍使用内部店铺 UUID。无 delivery 的历史请求沿用原校验。
+- 服务端从本组织稿件与当前配置重建每店的属性、SKU 键、品牌、仓库、包裹、货源价、售价与库存。矩阵例外只影响所在格。店铺无泰铢售价时，新稿继承商品快照的泰铢价。版本或映射失效返回 DELIVERY_INVALID 或 RULES_STALE，需重新检测。预检摘要绑定单店配置。每个目标独立保存回执，已成功、处理中或待核实的格子不能重复提交。仅创建采集箱商品。
+
 - 店铺同步候选保留 parent_shop_id 字符串及 is_cb/is_cnsc 可空标记。店铺主键和外部店号不得混用。
 - GET /creative-prompts 返回组织共享的 cutout_prompt、variation_prompt、title_prompt 和只读 default_title_prompt。PUT 保存前三项，每项 1～6000 字符，旧客户端省略 title_prompt 时保留原设置。
 - POST /ai/general/chat 的 listing 包含 style_version_id、version_id，可选 category_name、attributes（name 和 values）、colors、sizes、description 和 reference。服务端核实组织、款式和审核信息后，使用组织提示词和可选的 image_data_url 生成三条泰语候选。客户端校验每条正文 25～245 字符，加空格及编号后不超过 255 字符。同批按印花和刊登资料复用结果。未生成标题时允许 title_th 为空字符串保存和修订，投店前必须补齐。

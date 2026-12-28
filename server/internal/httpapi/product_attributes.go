@@ -10,6 +10,9 @@ import (
 
 // 选项只在所属属性内有效。不得使用中文别名推断 ID，也不接受样板里已经下线的选项。
 type productRule struct {
+	Name      string              `json:"name"`
+	AttrName  string              `json:"attrName"`
+	Alias     string              `json:"attributeNameAlias"`
 	ID        string              `json:"attrId"`
 	Mandatory json.RawMessage     `json:"isMandatory"`
 	Multiple  json.RawMessage     `json:"isMultipleSelected"`

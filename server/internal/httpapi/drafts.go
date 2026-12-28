@@ -119,7 +119,7 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 						list = append(list, assessment{db.DraftAssessment{DraftTarget: t, Reasons: []string{"SHOP_UNAVAILABLE"}, Findings: []db.DraftFinding{{Code: "SHOP_UNAVAILABLE", Path: "shop", Message: "授权已变化或无权访问"}}}, true})
 						continue
 					}
-					check, err := sc.Queries().PreflightDraft(ctx, sc.OrganizationID(), t, shop)
+					check, err := checkDelivery(ctx, sc, cache, t, shop, checked)
 					if err != nil {
 						return err
 					}

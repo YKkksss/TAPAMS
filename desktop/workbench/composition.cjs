@@ -7,6 +7,7 @@ const {createFiles}=require('./files.cjs')
 const {uuid}=require('./executor.cjs')
 
 const {bindParts,partKey,draftParts,productionParts,sourceFaces,namedTemplate,needsPartPicker,initialParts,needsPartCode}=require('./print-parts.mjs')
+const {deliveryLayout}=require('./delivery-layout.mjs')
 const {clamp,layout,partLayers,plan,shopPlan,pairDesign,productionPair,draftPair,draftPictures,defaultChartAsset,newPictureOrder,ordered,insertAssets}=require('./composition-layout.mjs')
 const IMAGE_LIMIT=2_000_000
 const RETRY_TARGET=1_900_000
@@ -478,9 +479,9 @@ function createComposition(options,jobs,publish){
   if(!allowed('authorizeSubmission')||!allowed('confirmSources'))throw Error('denied')
    if(input.confirm!==true||!uuid.test(t?.draft_id)||!uuid.test(t?.shop_id)||!Number.isInteger(t.revision)||t.revision<1||
       !/^[0-9a-f]{64}$/.test(t.expected_digest)||t.stock!==undefined&&(!Number.isSafeInteger(t.stock)||t.stock<0||t.stock>99999999))throw Error('invalid')
-  const {draft_id,shop_id,revision,price,price_thb,stock,expected_digest,cny_thb_rate}=t
+  const {draft_id,shop_id,revision,price,price_thb,stock,expected_digest,cny_thb_rate,delivery}=t
   const rate=cny_thb_rate===undefined?{}:{cny_thb_rate}
-  return api('/publication-drafts/collect-one','POST',{target:{draft_id,shop_id,revision,price,stock,expected_digest,...(price_thb===undefined?{}:{price_thb}),...rate},confirm:true})
+  return api('/publication-drafts/collect-one','POST',{target:{draft_id,shop_id,revision,price,stock,expected_digest,...(delivery?{delivery}:{}),...(price_thb===undefined?{}:{price_thb}),...rate},confirm:true})
  }
   if(input.op==='delete'){
    if(!allowed('confirmSources')||!uuid.test(input.id))throw Error('denied')
@@ -532,7 +533,9 @@ function createComposition(options,jobs,publish){
  if(scoped){
   const doc=await api('/publication-drafts/shop-catalog?style='+style)
   if(doc.revision!==input.catalogRevision)return {error:'stale'}
-  const stores=doc.shops.filter(s=>input.stores.includes(s.scheme?s.shop+':'+s.scheme:s.shop))
+  const schemeKey=s=>s.scheme?s.shop+':'+s.scheme:s.shop
+  const stores=input.stores.map(key=>doc.shops.find(s=>schemeKey(s)===key))
+  if(stores.length>100||stores.some(s=>!s))return {error:'stale'}
   if(new Set(stores.map(s=>s.shop)).size!==stores.length)throw Error('invalid')
   for(const p of stores)for(const block of p.layout||[]){
    if(block.kind==='asset'&&!input.materials?.some(m=>m.asset_id===block.id))return {error:'stale'}
@@ -550,13 +553,13 @@ function createComposition(options,jobs,publish){
     if(assigned.has(key))return {error:'duplicate'}
     assigned.add(key)
     if(s.chart&&!input.materials?.some(m=>m.asset_id===s.chart&&m.kind==='size'))return {error:'stale'}
-    const layout=JSON.stringify([s.colors,s.chart||''])
+    const layout=deliveryLayout(s)
     if(!layouts.has(layout))layouts.set(layout,{...req,colors:s.colors,profiles:[],group:groups.get(design)})
     layouts.get(layout).profiles.push(s)
    }
    pairs.push(...layouts.values())
   }
-  if(!pairs.length||assigned.size!==groups.size*stores.length||assigned.size>100)return {error:'stale'}
+  if(!pairs.length||assigned.size!==groups.size*stores.length||pairs.length>100)return {error:'stale'}
  }
  const templates=await api('/styles/'+style+'/templates')
  const designs=await api('/designs?state=approved')
@@ -635,10 +638,11 @@ function createComposition(options,jobs,publish){
  }:undefined
  const chart=scoped&&pair.profiles[0].chart
  const draft={id:randomUUID(),style_version_id:input.version,template_version_id:pair.template,version_id:identity.version_id,print_code:code,title_th:scoped?'':fill(pair.title)||'',description_th:fill(pair.description),product_detail:productDetail,size_chart:chart?{asset_id:chart,rows:sizeChart?.rows||[]}:sizeChart,colors:scoped?pair.colors:colors,images:[]}
-  const children=scoped?pair.profiles.map((p,index)=>({
-   id:index?randomUUID():draft.id,description_th:fill(p.description),
+  // 兼容任务中心旧的多子稿队列，新任务每组只保存一个稿号。
+  const children=scoped?pair.profiles.slice(0,1).map(p=>({
+   id:draft.id,description_th:fill(p.description),
    ...(p.layout?.length?{product_detail:{title:'',description:fill(p.description),asset_ids:p.layout.filter(b=>b.kind==='asset').map(b=>b.id)}}:{}),
-   shop_product:{shop:p.shop,...(p.scheme?{scheme:p.scheme}:{}),name:p.name,revision:input.catalogRevision,group:pair.group}
+   shop_product:{targets:pair.profiles.map(s=>s.scheme?s.shop+':'+s.scheme:s.shop),shop:p.shop,...(p.scheme?{scheme:p.scheme}:{}),name:p.name,revision:input.catalogRevision,group:pair.group}
   })):undefined
   if(children){
    draft.description_th=children[0].description_th
@@ -656,11 +660,11 @@ function createComposition(options,jobs,publish){
  }
  const titleSpec={auto:input.generateTitle===true}
  if(titleSpec.auto){
-  const profiles=scoped?pair.profiles:[{...input.titleProfile,cid:input.category,colors:draft.colors,description:draft.description_th}]
+  const profiles=scoped?pair.profiles.slice(0,1):[{...input.titleProfile,cid:input.category,colors:draft.colors,description:draft.description_th}]
   titleSpec.plans=planTitles(draft,profiles,input,titleGroups)
   titleSpec.faces=(design.parts||productionParts(design)||design.faces).map(({side,art_asset_id})=>({side,art_asset_id}))
  }
- batch.push({titleSpec,children,key:draft.id,style,templateName:template.name,pairKey:bindings||pair.back?id:undefined,name:(children?children.length+' 家店 · ':'')+code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})
+ batch.push({titleSpec,children,key:draft.id,style,templateName:template.name,pairKey:bindings||pair.back?id:undefined,name:(children?pair.profiles.length+' 家店 · ':'')+code+' · '+template.name+' · '+draft.id.slice(0,8),state:'composing',progress:0,kind:'compose',draft,items})
  }
  // 配对可能复用已有编号。入队前再次核对真实编号，整批通过后才允许合成和上传。
  if(!scoped){

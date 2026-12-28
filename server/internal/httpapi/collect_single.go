@@ -38,8 +38,11 @@ type singleDraft struct {
 		Size  string `json:"size_code"`
 	} `json:"skus"`
 	Base struct {
-		StyleCode string `json:"style_code"`
-		Style     struct {
+		DefaultTHB string `json:"delivery_price_thb"`
+		StyleCode  string `json:"style_code"`
+		Style      struct {
+			StyleID   uuid.UUID   `json:"style_id"`
+			Category  string      `json:"category_id"`
 			Weight    int         `json:"weight_g"`
 			Currency  string      `json:"currency"`
 			Price     json.Number `json:"price"`
@@ -535,6 +538,9 @@ func loadSinglePlan(ctx context.Context, sc *identity.Scope, assessment db.Draft
 	if len(rows) != 1 || json.Unmarshal(rows[0], &d) != nil {
 		return singlePlan{}, identity.ErrInput
 	}
+	if assessment.Plan != nil {
+		applyDelivery(&d, *assessment.Plan)
+	}
 	plan, err := buildSinglePlan(d, assessment.Config, target, shopID)
 	if err != nil {
 		return singlePlan{}, err
@@ -612,7 +618,7 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 			if e != nil || shopID <= 0 || !(tkQuery{site: "TH", shops: []int64{shopID}}).allowed([]db.ShopRow{shop}) {
 				return identity.ErrDenied
 			}
-			check, e := sc.Queries().PreflightDraft(ctx, org, target, shop)
+			check, e := checkDelivery(ctx, sc, cache, target, shop, map[string]tkSnapshot{})
 			if e != nil {
 				return e
 			}
@@ -694,6 +700,13 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 					}
 					if !(tkQuery{site: "TH", shops: []int64{shopID}}).allowed([]db.ShopRow{s}) {
 						return identity.ErrDenied
+					}
+					if target.Delivery != nil {
+						// 图片转存期间若改动了方案或规则，不再尝试创建。
+						_, config, e := deliveryConfig(ctx, sc, cache, target, s, map[string]tkSnapshot{})
+						if e != nil || string(config) != string(initialConfig) {
+							return identity.ErrInput
+						}
 					}
 					current, e := miaoshouClient(ctx, sc)
 					if e != nil || current.AppKey != client.AppKey || !currentListingRules(ctx, cache, current, sc.OrganizationID().String(), s.ExternalShopID, initialConfig, map[string]tkSnapshot{}) {

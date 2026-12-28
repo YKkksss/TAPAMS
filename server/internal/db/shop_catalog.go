@@ -70,11 +70,49 @@ type ShopReference struct {
 }
 
 type ShopLink struct {
+	Targets  []string  `json:"targets,omitempty"` // 仅记录默认投递方案，不授予任何店铺权限。
 	Scheme   string    `json:"scheme,omitempty"`
 	Shop     string    `json:"shop"`
 	Group    uuid.UUID `json:"group"`
 	Revision int       `json:"revision"`
 	Name     string    `json:"name"`
+}
+
+func (p ShopProduct) SchemeKey() string {
+	if p.Scheme == "" {
+		return p.Shop
+	}
+	return p.Shop + ":" + p.Scheme
+}
+
+func sameOptions(a, b []string) bool {
+	return len(a) == len(b) && len(a) > 0 && slices.Equal(sortedOptions(a), sortedOptions(b))
+}
+
+func sortedOptions(values []string) []string {
+	v := slices.Clone(values)
+	slices.Sort(v)
+	return v
+}
+
+// 不同颜色顺序不影响 SKU 的语义。每店只允许一套默认方案。
+func (c ShopCatalog) validTargets(base ShopProduct, keys []string) bool {
+	if len(keys) > 100 || keys[0] != base.SchemeKey() {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, key := range keys {
+		i := slices.IndexFunc(c.Shops, func(p ShopProduct) bool { return p.SchemeKey() == key })
+		if i < 0 {
+			return false
+		}
+		p := c.Shops[i]
+		if seen[p.Shop] || !p.valid(false) || base.Template != p.Template || base.CID != p.CID || base.Chart != p.Chart || !sameOptions(base.Colors, p.Colors) || !sameOptions(base.Sizes, p.Sizes) {
+			return false
+		}
+		seen[p.Shop] = true
+	}
+	return true
 }
 
 func catalogPrefix(style uuid.UUID) string { return "store-catalog:" + style.String() + ":" }
@@ -257,6 +295,9 @@ func (c ShopCatalog) snapshot(raw json.RawMessage, d Draft) (json.RawMessage, []
 		if link.Group == uuid.Nil || c.Revision != link.Revision || p.Template != d.Template || !slices.Equal(p.Colors, d.Colors) || !p.valid(false) {
 			break
 		}
+		if len(link.Targets) > 0 && !c.validTargets(p, link.Targets) {
+			break
+		}
 		var base map[string]interface{}
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()
@@ -299,7 +340,8 @@ func (c ShopCatalog) snapshot(raw json.RawMessage, d Draft) (json.RawMessage, []
 		// 未指定店铺泰铢价时继承本次选用的商品版本，旧稿快照保持不变。
 		logistics, _ := style["logistics"].(map[string]interface{})
 		priceTHB, costTHB := p.PriceTHB, p.CostTHB
-		if priceTHB == "" {
+		if priceTHB == "" || len(link.Targets) > 0 {
+			priceTHB = ""
 			if style["currency"] == "THB" {
 				basePrice, _ := style["price"].(json.Number)
 				priceTHB = basePrice.String()
@@ -308,6 +350,13 @@ func (c ShopCatalog) snapshot(raw json.RawMessage, d Draft) (json.RawMessage, []
 				}
 			} else {
 				priceTHB, _ = logistics["priceTHB"].(string)
+			}
+		}
+		if len(link.Targets) > 0 {
+			// 单独冻结原商品的泰铢价，其他店不能继承首店的覆盖价。
+			base["delivery_price_thb"] = priceTHB
+			if p.PriceTHB != "" {
+				priceTHB = p.PriceTHB
 			}
 		}
 		if costTHB == "" {

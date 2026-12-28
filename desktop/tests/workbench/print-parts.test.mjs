@@ -67,7 +67,7 @@ test('缺少颜色部位、重复部位、伪造图源和已拒绝印花在入�
 })
 test('两家店共享同一组合编号，提交只引用原版本，未确认时不发号',async()=>{
  const jobs=[],calls=[]
- const stores=['a','b'].map((shop,i)=>({shop,template:template.template_version_id,colors:[colors[i]],name:shop,description:'商品 {print_code}'}))
+ const stores=['a','b'].map((shop,i)=>({shop,template:template.template_version_id,colors:[colors[i]],sizes:['100'],cid:'91',name:shop,description:'商品 {print_code}'}))
  const api=async(route,method,body)=>{
   if(route.includes('/shop-catalog?'))return {revision:1,shops:stores}
   if(route.startsWith('/styles/'))return [template]

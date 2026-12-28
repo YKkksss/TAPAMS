@@ -13,7 +13,7 @@ export type ShopProduct = {
 }
 export type ShopCatalog = {revision:number; shops:ShopProduct[]; templates:ShopProduct[]}
 export const schemeKey=(p:ShopProduct)=>p.scheme?p.shop+':'+p.scheme:p.shop
-export type ShopLink = {scheme?:string;shop:string; name:string; group:string; revision:number}
+export type ShopLink = {targets?:string[];scheme?:string;shop:string; name:string; group:string; revision:number}
 export const sections = {
   description:'商品描述', category:'类目与属性', variants:'颜色与尺码',
   images:'图片模板', pricing:'价格与库存', shipping:'包装与货到付款'

@@ -40,7 +40,7 @@ try{
    const data=data=>ok({source:'cache',data,fetched_at:new Date().toISOString()})
    const shops=['11','12'].map(id=>({id:crypto.randomUUID(),external_shop_id:id,name:'示例店'+id,site:'TH',enabled:true,provider:'miaoshou',platform:'tk',auth_state:'active'}))
    const group=crypto.randomUUID(),template=crypto.randomUUID()
-   const items=shops.map(({name,external_shop_id:shop},i)=>({name,shop,template,chart:'',title:'เสื้อยืดแขนสั้นสำหรับเด็กผู้ชาย {print_code}',description:'คำอธิบาย',cid:String(91+i),colors:['black'],sizes:['100'],price:'17.28',cost:'15.28',stock:0,brand:'0',warehouse:'9'+shop,weight:300,length:36,width:28,height:2,cod:false,attributes:{}}))
+   const items=shops.map(({name,external_shop_id:shop},i)=>({name,shop,template,chart:'',title:'เสื้อยืดแขนสั้นสำหรับเด็กผู้ชาย {print_code}',description:'คำอธิบาย',cid:String(91+i),colors:['black'],sizes:['100'],price:'17.28',cost:'15.28',stock:0,brand:'0',warehouse:'9'+shop,weight:300,length:36,width:28,height:2,cod:false,attributes:{1:['3']}}))
    const categories=items.map(p=>({cid:p.cid,name:'类别'+p.cid,path:'儿童时尚 / 女童服装 / 上衣 / 女童 T 恤',disabled:false,parents:[]}))
    const doc={revision:1,templates:[],shops:items}
    if(location.search==='?empty')doc.shops=[]
@@ -73,16 +73,16 @@ try{
     publications:async op=>ok(op==='collectBoxList'?{items:location.search==='?protected'?
      [{id:'box',draft_id:drafts[1].id,shop_id:shops[1].id,state:'created',verified:true}]:[]}:[]),
     miaoshouCategoryTree:async()=>data({cateTree:Object.fromEntries(categories.map(c=>[c.cid,{...c,isLastLevel:true}]))}),
-    miaoshouTkWarehouses:async({shop_ids})=>data({shopWarehouseList:shop_ids.map(shopId=>({shopId,warehouseList:[{warehouseName:'本店仓库',warehouseId:'9'+shopId,isDefault:window.noDefault===shopId?'0':'1'}]}))}),
+    miaoshouTkWarehouses:async({shop_ids})=>data({shopWarehouseList:shop_ids.map(shopId=>({shopId,warehouseList:[{warehouseName:'本店仓库',warehouseId:'9'+shopId,warehouseEffectStatus:'1',isDefault:window.noDefault===shopId?'0':'1'}]}))}),
     miaoshouTkBrands:async()=>data({brandList:[]}),
     miaoshouCollectBoxDetail:async({detail_id,shop_id})=>ok({shopCollectItemInfo:{
      shopId:detail_id===101?12:shop_id,detailId:detail_id,site:'TH',cid:'91',skuMap:{one:{itemNum:'TEST+black+100'}},
      weight:0.25,packageLength:36,packageWidth:28,packageHeight:2,productAttributes:[]}}),
     miaoshouCategoryMetadata:async({shop_ids,cid})=>{
      const shop=shop_ids[0]
-     const attrs=[{attrId:'1',attributeNameAlias:'材质',name:'วัสดุ',values:[]},{attrId:'2',attributeNameAlias:'袖型',name:'ประเภทของแขนเสื้อ',values:[]}]
+     const attrs=[{attrId:'1',attributeNameAlias:'材质',name:'วัสดุ',values:[{id:'3',name:'ฝ้าย'}]},{attrId:'2',attributeNameAlias:'袖型',name:'ประเภทของแขนเสื้อ',values:[]}]
      return data({categoryMetadata:{categoryProductAttrList:attrs,categorySaleAttrList:[{attrId:'100000',name:'สี'},{attrId:'100007',name:'ขนาด'}]},
-       shopSalesOptions:{[shop]:[{ref:'f'.repeat(64),status:'matched',detail:'200',attributes:{},sales:{shop,style:'TEST',cid:String(cid),colors:{black:{id:'a'+shop,name:'สีดำ'}},sizes:{100:{id:'b'+shop,name:'100'}},keys:[';a'+shop+';b'+shop+';']}}]}})
+       shopSalesOptions:Object.fromEntries(shop_ids.filter(id=>id!==window.unsupported).map(shop=>[shop,[{ref:(shop==='11'?'f':'a').repeat(64),status:'matched',detail:'200',attributes:{},sales:{shop,style:'TEST',cid:String(cid),colors:{black:{id:'a'+shop,name:'สีดำ'}},sizes:{100:{id:'b'+shop,name:'100'}},keys:[';a'+shop+';b'+shop+';']}}]]))})
     },
     source:async(action,v)=>{
      if(action==='designs')return ok([design])
@@ -302,11 +302,11 @@ try{
  await shopView.click()
  await shopButton('12').click()
  await copyFrom('从店铺方案复制',2)
- await page.getByLabel('店铺规格样板').selectOption('f'.repeat(64))
+ await page.getByLabel('店铺规格样板').selectOption('a'.repeat(64))
  await saveConfig(({shops})=>{
   assert.ok(shops[2].scheme)
   assert.equal(shops[2].shop,'12')
-  assert.equal(shops[2].sales_ref,'f'.repeat(64))
+  assert.equal(shops[2].sales_ref,'a'.repeat(64))
  })
  await page.goto(origin+'?links')
  await shopButton('12').click()
@@ -324,7 +324,8 @@ try{
   assert.equal(shops[2].brand,'0')
   assert.equal(shops[2].weight,280)
   assert.equal(shops[2].price,'19.50')
-  assert.ok(!shops[2].source&&!shops[2].sales_ref&&!shops[2].plan&&!shops[2].inherit)
+  assert.ok(!shops[2].source&&!shops[2].plan&&!shops[2].inherit)
+  assert.equal(shops[2].sales_ref,'a'.repeat(64))
  })
  await copyFrom('从公共模板复制',1)
  await page.getByLabel('税前售价 · THB').fill('108')
@@ -386,6 +387,21 @@ try{
   assert.ok(shops.every(p=>!p.plan&&!p.inherit))
   assert.equal(shops[2].weight,330)
  })
+ await page.goto(origin+'?links')
+ await page.evaluate(()=>{window.unsupported='12'})
+ await shopButton('12').click()
+ await add.click()
+ await modal.getByLabel('从公共模板复制').check()
+ const blockedSource=modal.getByLabel('复制来源').locator('option').filter({hasText:'规格样板'})
+ await blockedSource.waitFor({state:'attached'})
+ assert.ok(await blockedSource.isDisabled())
+ await modal.getByRole('button',{name:'取消'}).click()
+ await library.click()
+ await button('复制到店铺').click()
+ await transfer.getByRole('button',{name:'全选当前'}).click()
+ assert.equal(await transfer.locator('.stores input:checked').count(),1)
+ assert.ok(await transfer.getByLabel(/示例店12/).isDisabled())
+ await transfer.getByRole('button',{name:'取消'}).click()
  await page.goto(origin+'?links')
  await page.evaluate(()=>{window.noDefault='12'})
  await library.click()
@@ -494,9 +510,10 @@ try{
  assert.deepEqual(saved.map(s=>s.settings.category_id),['91','92'])
  assert.equal(saved[1].settings.attributes.miaoshou_metadata.shop_sales['12'].colors.black.id,'a12')
  assert.deepEqual(saved.map(s=>s.settings.attributes.miaoshou_metadata.warehouses),[{'11':'911'},{'12':'912'}])
- await page.getByRole('button',{name:'按绑定店铺预检'}).click()
+ await page.getByRole('button',{name:'批量选择店铺'}).click()
  assert.equal(await page.locator('.matrix-cell input:checked').count(),2)
- assert.equal(await page.locator('.matrix-cell input').count(),2)
+ assert.equal(await page.locator('.matrix-cell input').count(),4)
+ assert.equal(await page.locator('.matrix-cell input:disabled').count(),2)
  assert.equal((await page.evaluate(()=>window.calls)).includes('collectOne'),false)
  await page.goto(origin+'?issues')
  const status=page.locator('.draft-state button')

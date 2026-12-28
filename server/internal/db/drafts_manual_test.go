@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -191,6 +192,41 @@ func TestPublicationDraft(t *testing.T) {
 	if err != nil || len(list) != 1 {
 		t.Fatal("已移除稿件不应继续出现在列表", err, len(list))
 	}
+	// 两套不同的店铺配置只生成一条商品记录，跨店仍需服务端核实的独立配置。
+	a := ShopProduct{Shop: "11", Warehouse: "111", Brand: "0", Name: "示例", Template: id, CID: "123", Description: "ข้อมูล", Colors: []string{"black"}, Sizes: []string{"100"}, Price: "18", Cost: "12", Weight: 300, Length: 30, Width: 20, Height: 1}
+	b := a
+	b.Shop, b.Warehouse = "12", "112"
+	catalog, e := q.AppendShopCatalog(ctx, id, id, id, ShopCatalog{Shops: []ShopProduct{a, b}, Templates: []ShopProduct{}})
+	if e != nil {
+		t.Fatal("保存刊登配置", e)
+	}
+	shared := d
+	shared.ID, shared.Title = uuid.New(), "เสื้อใหม่ เสื้อแขนสั้นลายพิมพ์สำหรับเด็ก"
+	shared.ShopProduct = &ShopLink{Shop: a.Shop, Revision: catalog.Revision, Group: uuid.New(), Name: a.Name, Targets: []string{a.Shop, b.Shop}}
+	if e = q.SaveDraft(ctx, id, id, shared); e != nil {
+		t.Fatal("创建共享稿", e)
+	}
+	page, e := q.DraftPage(ctx, id, shared.ID, 1, 1, 0)
+	var saved Draft
+	if e != nil || len(page) != 1 || json.Unmarshal(page[0], &saved) != nil || saved.ShopProduct == nil || len(saved.ShopProduct.Targets) != 2 {
+		t.Fatal("目标店铺没有保留", e)
+	}
+	shop := ShopRow{ID: uuid.New(), ExternalShopID: b.Shop}
+	target := DraftTarget{Draft: shared.ID, Shop: shop.ID, Revision: 1}
+	legacyCheck, e := q.PreflightDraft(ctx, id, target, shop)
+	if e != nil || len(legacyCheck.Reasons) == 0 {
+		t.Fatal("不得绕过选店校验", e)
+	}
+	target.Delivery = &DeliverySelection{CatalogRevision: catalog.Revision, DictionaryShops: []string{a.Shop, b.Shop}}
+	config := json.RawMessage(`{"miaoshou":{"cid":"123","deliveryOptionSetType":"default","collectBoxDetailShopList":[{"shopId":12,"site":"TH"}]},"miaoshou_metadata":{"version":2,"site":"TH","cid":"123","fetched_at":"` + time.Now().UTC().Add(-time.Minute).Format(time.RFC3339) + `","warehouses":{"12":"112"}}}`)
+	checked, e := q.PreflightDelivery(ctx, id, target, shop, b, config)
+	if e != nil || len(checked.Reasons) > 0 || checked.Digest == "" {
+		t.Fatal("独立目标预检", e, checked.Reasons)
+	}
+	if _, e = q.PreflightDelivery(ctx, id, target, shop, a, config); !errors.Is(e, pgx.ErrNoRows) {
+		t.Fatal("跨店替换方案应被拒绝", e)
+	}
+
 	d.Design, d.Code, d.ID = uuid.New(), "124", uuid.New()
 	for _, stmt := range []string{
 		`INSERT INTO app.design_versions(id,org_id,design_id,version_no,face_mode,state) VALUES($1,$2,$2,2,'pair','approved')`,

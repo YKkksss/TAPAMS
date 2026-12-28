@@ -48,14 +48,30 @@ try{
      miaoshou_metadata.shop_sales=Object.fromEntries(shops.map(({external_shop_id:id})=>[id,{shop:id,cid,style:'DS01',colors:{bk:{name:'สีดำ',id:'abc'}},sizes:{100:{name:'100',id:'def'}},keys:[';def;abc;']}]))
     }
     const ok=value=>({ok:true,value})
+    const doc={revision:8,shops:[],templates:[]}
+    if(location.hash==='#shared'){
+     shops.push(...['03','04','05'].map(code=>({...shop,id:crypto.randomUUID(),external_shop_id:'300000'+code,name:'测试店'+code})))
+     draft.base.style.style_id=crypto.randomUUID()
+     draft.template_version_id=crypto.randomUUID()
+     draft.base.delivery_price_thb='88'
+     draft.shop_product={shop:key,revision:7,targets:[key,'30000002','30000003']}
+     doc.shops=shops.map(({external_shop_id:id},i)=>({shop:id,name:'方案'+i,warehouse:'91'+i,brand:'0',template:draft.template_version_id,
+      cid:i===3?'99':cid,weight:250+i,length:10,width:20,height:1,cost:'10',price:'16',priceTHB:i?String(90+i):'',stock:8+i,colors:['BK'],sizes:['100'],attributes:{1:['2']}}))
+     doc.shops.push({...doc.shops[2],scheme:crypto.randomUUID(),name:'备用方案',priceTHB:'120'})
+    }
+    const dictionary=data=>ok({source:'cache',fetched_at:new Date().toISOString(),data})
     window.sends=[]
     window.pod={catalog:async()=>ok([]),shops:async()=>ok(shops),assetPreview:async()=>({ok:false}),
+      miaoshouCategoryMetadata:async({shop_ids})=>dictionary({categoryMetadata:{categoryProductAttrList:[{attrId:'1',name:'材质',values:[{id:'2',name:'棉'}]}],categorySaleAttrList:[]},
+       shopSales:Object.fromEntries(shop_ids.filter(v=>!v.endsWith('05')).map(id=>[id,{shop:id,cid,style:'DS01',colors:{bk:{name:'สีดำ',id:'c'+id}},sizes:{100:{name:'100',id:'s'+id}},keys:[';s'+id+';c'+id+';']}]))}),
+      miaoshouTkWarehouses:async()=>dictionary({shopWarehouseList:doc.shops.map(p=>({shopId:p.shop,warehouseList:[{warehouseId:p.warehouse,warehouseName:'默认',warehouseEffectStatus:'1'}]}))}),
       publications:async op=>{
         if(op!=='collectBoxList')return ok([])
         if(location.hash==='#cny'&&!window.sends.length)return ok([{id:'1',state:'failed',row_version:3,shop_id:shop.id,draft_id:draft.id}])
         return ok(window.sends.map(({target:t},i)=>({id:String(i+1),row_version:5,state:window.stopAt===i+1?'uncertain':'created',verified:window.stopAt!==i+1,published:false,detail_id:String(i+1),shop_id:t.shop_id,draft_id:t.draft_id})))
       },
       source:async(_,v)=>{
+        if(v.op==='shopCatalog')return ok(doc)
         if(v.op==='list')return ok([draft,{...draft,id:'second-draft',print_code:'2',title_th:draft.title_th+' สอง',skus:[{...draft.skus[0],sku:'DS+BK+100+@2'}]}])
         if(v.op==='preflight')return ok(v.targets.map(t=>({...t,collect_only:!window.legacy,reasons:[],digest:'a'.repeat(64)})))
         if(v.op==='collectOne'){window.sends.push(v);if(location.hash==='#cny'&&window.sends.length===1)throw Error('模拟超时');if(window.sends.length===window.stopAt)return ok({state:'uncertain',message:'等待核实'});return ok({message:'采集箱已创建并核验',verified:true,state:'created',detail_id:'1',published:false})}
@@ -103,7 +119,7 @@ try{
  assert.equal(await page.evaluate(()=>window.sends.length),0)
  page.once('dialog',d=>d.accept())
  await create.click()
- await page.getByText('已创建采集箱',{exact:true}).filter({visible:true}).waitFor()
+ await page.locator('.draft-state').getByText('已创建采集箱',{exact:true}).waitFor()
  assert.ok(await create.isDisabled())
  assert.deepEqual(await page.evaluate(()=>window.sends.map(r=>r.target.stock)),[12])
  await page.evaluate(()=>{sessionStorage.clear();location.hash='matrix'})
@@ -123,7 +139,8 @@ try{
  page.once('dialog',d=>d.accept())
  await create.click()
  await page.getByText(/等待核实/).first().waitFor()
- assert.equal(await page.locator('.matrix-cell input:checked').count(),3)
+ assert.equal(await page.locator('.matrix-cell input:checked').count(),2)
+ assert.equal(await page.locator('.matrix-cell input:disabled').count(),2)
  assert.equal(await page.evaluate(()=>window.sends.length),2)
  assert.ok(await create.isDisabled())
  await page.evaluate(()=>{sessionStorage.clear();location.hash='missing'})
@@ -164,6 +181,45 @@ try{
  assert.deepEqual(await page.evaluate(()=>window.sends.map(v=>v.target.price_thb).filter(Boolean)),['89.50'])
  assert.deepEqual(await page.evaluate(()=>window.sends.map(v=>v.target.cny_thb_rate)),Array(4).fill(undefined))
  assert.equal(await page.evaluate(()=>new Set(window.sends.map(v=>v.target.draft_id+v.target.shop_id)).size),4)
+ await page.evaluate(()=>{sessionStorage.clear();location.hash='shared'})
+ await page.reload()
+ await picks.first().check()
+ await picks.last().check()
+ await batch.click()
+ await page.locator('.matrix-cell input:checked').first().waitFor()
+ assert.equal(await page.locator('.matrix-row:not(.matrix-header)').count(),5)
+ assert.equal(await page.locator('.matrix-draft').count(),2)
+ assert.equal(await page.locator('.matrix-cell input:checked').count(),6)
+ assert.equal(await page.locator('.matrix-cell input:disabled').count(),4)
+ assert.equal(await page.locator('.matrix-cell').filter({hasText:'本店未配置该类目方案'}).count(),2)
+ assert.equal(await page.locator('.matrix-cell').filter({hasText:'规格样板'}).count(),2)
+ await page.getByRole('button',{name:'清除当前选择'}).click()
+ assert.equal(await page.locator('.matrix-cell input:checked').count(),0)
+ await page.getByRole('button',{name:'本稿全选',exact:false}).first().click()
+ assert.equal(await page.locator('.matrix-cell input:checked').count(),3)
+ await page.locator('.matrix-shop-head').first().click()
+ assert.equal(await page.locator('.matrix-cell input:checked').count(),4)
+ await page.getByRole('button',{name:'全选当前店铺'}).click()
+ assert.equal(await page.locator('.matrix-cell input:checked').count(),6)
+ await check.click()
+ assert.ok(await create.isEnabled(),await page.locator('.target-review').allTextContents())
+ await page.locator('.matrix-cell select').first().selectOption({label:'备用方案'})
+ assert.ok(await create.isDisabled())
+ await check.click()
+ assert.equal(await page.locator('.target-review>summary strong').filter({hasText:'THB 120.00'}).count(),1)
+ assert.equal(await page.locator('.target-review>summary strong').filter({hasText:'THB 88.00'}).count(),2)
+ assert.ok(await create.isEnabled())
+ page.once('dialog',d=>d.accept())
+ await create.click()
+ await page.getByText(/已创建并核验 6 \/ 6/).first().waitFor()
+ const deliveries=await page.evaluate(()=>window.sends.map(v=>v.target))
+ assert.equal(deliveries.length,6)
+ assert.equal(new Set(deliveries.map(v=>v.draft_id)).size,2)
+ assert.equal(new Set(deliveries.map(v=>v.shop_id)).size,3)
+ assert.equal(deliveries.filter(v=>v.delivery.scheme).length,1)
+ assert.ok(deliveries.every(v=>v.delivery.catalog_revision===8))
+ assert.equal(await page.locator('.matrix-cell input:disabled').count(),10)
+ assert.equal(await page.locator('.draft-shop').filter({hasText:'已入箱 3 家'}).count(),2)
  assert.deepEqual(errors,[])
  console.log('通过：折叠多选、批量选店、单稿选店、库存覆盖、预检、取消、确认、回执与防重')
 }finally{await browser?.close();await vite.close()}

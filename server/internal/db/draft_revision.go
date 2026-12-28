@@ -194,17 +194,27 @@ func (q *Queries) SaveRevision(ctx context.Context, org, member uuid.UUID, r Dra
 	return nil
 }
 
+// 目标只引用已保存方案和已授权的字典范围，客户端不能提交组装后的入箱参数。
+type DeliverySelection struct {
+	CatalogRevision int      `json:"catalog_revision"`
+	Scheme          string   `json:"scheme,omitempty"`
+	DictionaryShops []string `json:"dictionary_shops"`
+	SalesRef        string   `json:"sales_ref,omitempty"`
+}
+
 type DraftTarget struct {
-	Draft    uuid.UUID `json:"draft_id"`
-	Shop     uuid.UUID `json:"shop_id"`
-	Revision int       `json:"revision"`
-	Price    string    `json:"price,omitempty"`
-	PriceTHB string    `json:"price_thb,omitempty"`
-	Stock    *int      `json:"stock,omitempty"`
-	Rate     string    `json:"cny_thb_rate,omitempty"`
-	Expected string    `json:"expected_digest,omitempty"`
+	Delivery *DeliverySelection `json:"delivery,omitempty"`
+	Draft    uuid.UUID          `json:"draft_id"`
+	Shop     uuid.UUID          `json:"shop_id"`
+	Revision int                `json:"revision"`
+	Price    string             `json:"price,omitempty"`
+	PriceTHB string             `json:"price_thb,omitempty"`
+	Stock    *int               `json:"stock,omitempty"`
+	Rate     string             `json:"cny_thb_rate,omitempty"`
+	Expected string             `json:"expected_digest,omitempty"`
 }
 type DraftAssessment struct {
+	Plan   *ShopProduct    `json:"-"`
 	Config json.RawMessage `json:"-"`
 	DraftTarget
 	Digest   string         `json:"digest,omitempty"`
@@ -221,12 +231,24 @@ type DraftFinding struct {
 
 // 仅读取本组织快照、审核和资产状态，不产生任务或签发下载链接。
 func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarget, shops ...ShopRow) (DraftAssessment, error) {
+	return q.preflightDraft(ctx, org, t, nil, nil, shops...)
+}
+
+// 仅由服务端完成店铺、方案、稿件和字典的匹配后调用。
+func (q *Queries) PreflightDelivery(ctx context.Context, org uuid.UUID, t DraftTarget, shop ShopRow, p ShopProduct, config json.RawMessage) (DraftAssessment, error) {
+	if t.Delivery == nil || shop.ID != t.Shop || p.Shop != shop.ExternalShopID || t.Delivery.Scheme != p.Scheme || !p.valid(false) || len(config) == 0 {
+		return DraftAssessment{}, pgx.ErrNoRows
+	}
+	return q.preflightDraft(ctx, org, t, &p, config, shop)
+}
+
+func (q *Queries) preflightDraft(ctx context.Context, org uuid.UUID, t DraftTarget, plan *ShopProduct, prepared json.RawMessage, shops ...ShopRow) (DraftAssessment, error) {
 	var shop ShopRow
 	if len(shops) == 1 {
 		shop = shops[0]
 	}
 	out := DraftAssessment{DraftTarget: t, Reasons: []string{}, Findings: []DraftFinding{}}
-	if t.Draft == uuid.Nil || t.Shop == uuid.Nil || t.Revision < 1 {
+	if t.Draft == uuid.Nil || t.Shop == uuid.Nil || t.Revision < 1 || (t.Delivery != nil) != (plan != nil) {
 		out.Reasons = append(out.Reasons, "INVALID_TARGET")
 		out.Findings = append(out.Findings, DraftFinding{Code: "INVALID_TARGET", Path: "target", Message: "稿件、店铺和修订号必须有效"})
 		return out, nil
@@ -271,7 +293,7 @@ func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
  JOIN app.reviews r ON r.org_id=p.org_id AND r.id=pc.review_id AND r.design_version_id=pc.design_version_id
  JOIN app.design_versions dv ON dv.org_id=p.org_id AND dv.id=pc.design_version_id
  JOIN app.designs d ON d.org_id=p.org_id AND d.id=dv.design_id
-  WHERE p.org_id=$1 AND p.id=$2 AND (base.selection->'shop_product' IS NULL OR base.selection#>>'{shop_product,shop}'=(SELECT external_shop_id FROM app.shops WHERE org_id=$1 AND id=$3))`, org, t.Draft, t.Shop).Scan(&current, &approved, &assets, &duplicate, &title, &description, &config, &skuCount, &mainCount, &detailCount, &skuPictures)
+  WHERE p.org_id=$1 AND p.id=$2 AND ($4::boolean OR base.selection->'shop_product' IS NULL OR base.selection#>>'{shop_product,shop}'=(SELECT external_shop_id FROM app.shops WHERE org_id=$1 AND id=$3))`, org, t.Draft, t.Shop, plan != nil).Scan(&current, &approved, &assets, &duplicate, &title, &description, &config, &skuCount, &mainCount, &detailCount, &skuPictures)
 	if err == pgx.ErrNoRows {
 		out.Reasons = append(out.Reasons, "DRAFT_MISSING")
 		out.Findings = append(out.Findings, DraftFinding{"DRAFT_MISSING", "draft", "发布稿不存在或不可访问"})
@@ -283,6 +305,9 @@ func (q *Queries) PreflightDraft(ctx context.Context, org uuid.UUID, t DraftTarg
 	add := func(code, path, message string) {
 		out.Reasons = append(out.Reasons, code)
 		out.Findings = append(out.Findings, DraftFinding{Code: code, Path: path, Message: message})
+	}
+	if plan != nil {
+		out.Plan, config = plan, prepared
 	}
 	out.Config = config
 	out.checkConfiguration(org, shop, config)

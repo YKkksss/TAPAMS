@@ -99,7 +99,11 @@ function save(mode:string){
   </div>
   <div class="workspace" :inert="busy">
    <aside>
-    <strong><Store/>适用店铺 · {{tk?.ids.length||0}}</strong>
+    <template v-if="draft.shop_product?.targets?.length">
+     <strong><Store/>内容来源店铺</strong>
+     <small>默认投递 {{draft.shop_product.targets.length}} 家。保存并选店后，可增减店铺。价格、库存和发货信息以各店方案及投递时的调整为准。</small>
+    </template>
+    <strong v-else><Store/>适用店铺 · {{tk?.ids.length||0}}</strong>
     <small v-if="tk?.reloading">正在读取店铺…</small>
     <small v-else-if="!tk?.shops.length">暂无可用店铺</small>
     <label v-for="s in tk?.shops" :key="s.id" :class="{chosen:tk?.ids.includes(s.external_shop_id)}">

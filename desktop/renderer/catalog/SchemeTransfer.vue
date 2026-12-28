@@ -1,32 +1,52 @@
 <script setup lang="ts">
 import {computed,ref} from 'vue'
 import type {Shop} from '../model'
-import {record,warehouses} from './tk'
+import {useDeliveryChecks} from './delivery'
+import {variantProblem} from './shopProducts'
 import {copyFields,copyScheme,schemeKey,sectionsList,sections,type Section,type ShopCatalog,type ShopProduct} from './shopProducts'
 
-const props=defineProps<{source:ShopProduct;catalog:ShopCatalog;shops:Shop[]}>()
+const props=defineProps<{source:ShopProduct;catalog:ShopCatalog;shops:Shop[];styleCode:string;variants:{color_code:string;size_code:string}[];templates:{template_version_id:string}[]}>()
 const emit=defineEmits<{apply:[rows:ShopProduct[],created:boolean]}>()
 const dialog=ref<HTMLDialogElement>()
 const update=ref(false),busy=ref(false),error=ref(''),search=ref('')
 const chosen=ref<string[]>([]),keys=ref<Section[]>([])
+const checks=useDeliveryChecks()
 const candidates=computed(()=>props.shops.flatMap(s=>{
  const items=props.catalog.shops.filter(row=>row.shop===s.external_shop_id)
- const name=s.name
- return update.value?items.map(row=>({key:schemeKey(row),name,info:row.name+' · '+row.weight+' g · 类目 '+row.cid})):
-  [{key:s.external_shop_id,name,info:items.length?'已有 '+items.length+' 套':'未配置'}]
+ const name=s.name,shop=s.external_shop_id
+ function evaluate(p:ShopProduct){
+  const m=checks.match(p,props.styleCode,props.variants,shop,!update.value)
+  return {...m,problem:variantProblem(p,props.variants,props.templates)||m.problem}
+ }
+ return update.value?items.map(row=>{
+   const next={...row}
+   copyFields(next,props.source,keys.value)
+   const result=evaluate(next)
+   return {key:schemeKey(row),name,info:row.name+' · 类目 '+row.cid,...result}
+  }):
+  [{key:shop,name,info:items.length?'已有 '+items.length+' 套':'未配置',...evaluate(props.source)}]
 }))
 const visible=computed(()=>candidates.value.filter(row=>(row.name+' '+row.info).toLowerCase().includes(search.value.trim().toLowerCase())))
-const all=computed(()=>visible.value.length>0&&visible.value.every(row=>chosen.value.includes(row.key)))
+const selectable=computed(()=>visible.value.filter(v=>!v.problem))
+const all=computed(()=>selectable.value.length>0&&selectable.value.every(row=>chosen.value.includes(row.key)))
 function selectVisible(){
- const ids=visible.value.map(row=>row.key)
+ const ids=selectable.value.map(row=>row.key)
  chosen.value=all.value?chosen.value.filter(id=>!ids.includes(id)):[...new Set([...chosen.value,...ids])]
 }
 function reset(edit=false){
  update.value=edit;error.value=search.value='';chosen.value=[];keys.value=[]
 }
-defineExpose({show(){reset();dialog.value?.showModal()}})
+function detect(refresh=false){
+ chosen.value=[]
+ const {catalog,source,styleCode:style,shops}=props
+ const ids=shops.map(s=>s.external_shop_id)
+ const plans=catalog.shops.filter(p=>ids.includes(p.shop))
+ const brands=plans.filter(p=>p.brand&&p.brand!=='0').map(p=>p.shop)
+ void checks.inspect([{style,cid:source.cid,ids,brands},...plans.map(p=>({style,cid:p.cid,ids:[p.shop],brands:p.brand&&p.brand!=='0'?[p.shop]:[]}))],refresh)
+}
+defineExpose({show(){reset();dialog.value?.showModal();detect()}})
 async function apply(){
- if(busy.value||!chosen.value.length)return
+ if(busy.value||!chosen.value.length||chosen.value.some(k=>!candidates.value.some(row=>row.key===k&&!row.problem)))return
  const {catalog,source}=props
  error.value=''
  if(update.value){
@@ -45,14 +65,11 @@ async function apply(){
  if(ids.length>100){error.value='单次最多读取 100 家店铺仓库，请分批选择';return}
  busy.value=true
  try{
-  const response=await window.pod.miaoshouTkWarehouses({shop_ids:[...ids]})
-  if(!response.ok)throw Error(response.detail||'读取发货仓库失败，请稍后重试')
-  const snapshot=record(response.value)
-  if(snapshot.source==='fallback')throw Error('仓库信息已过期，请刷新后重试')
   const rows=ids.map(shop=>{
+   const match=candidates.value.find(r=>r.key===shop)!
    const row=copyScheme(source,shop,catalog.shops,source.name)
-   const choices=warehouses(record(snapshot.data),shop).filter(w=>w.primary&&!w.disabled)
-   if(choices.length===1)row.warehouse=choices[0].id
+   row.warehouse=match.warehouse||''
+   row.sales_ref=match.ref||undefined
    return row
   })
   dialog.value?.close()
@@ -72,15 +89,16 @@ async function apply(){
    </div>
    <small>{{update?'只替换勾选的资料，保留每家店的仓库和品牌。':'每家店新增一套，原方案保留。自动选择本店唯一的默认仓库。'}}</small>
    <div v-if="update" class="fields">
-    <label v-for="k in sectionsList" :key="k"><input type="checkbox" v-model="keys" :value="k"/>{{sections[k]}}</label>
+    <label v-for="k in sectionsList" :key="k"><input type="checkbox" v-model="keys" :value="k" @change="chosen=chosen.filter(id=>candidates.some(v=>v.key===id&&!v.problem))"/>{{sections[k]}}</label>
    </div>
    <div class="tools">
     <input type="search" v-model="search" :placeholder="update?'搜索店铺或方案':'搜索店铺'"/>
-    <button @click="selectVisible" :disabled="!visible.length">{{all?'清除当前':'全选当前'}}</button>
+    <button @click="selectVisible" :disabled="!selectable.length">{{all?'清除当前':'全选当前'}}</button>
    </div>
+   <div class="tools"><small>{{checks.loading.value?'正在核对类目和规格…':'当前可选 '+selectable.length+' / '+visible.length}}</small><button :disabled="checks.loading.value" @click="detect(true)">重新检测</button></div>
    <div class="stores">
     <label v-for="item in visible" :key="item.key">
-     <input type="checkbox" :value="item.key" v-model="chosen"/><b>{{item.name}}</b><small>{{item.info}}</small>
+     <input type="checkbox" :value="item.key" v-model="chosen" :disabled="!!item.problem"/><b>{{item.name}}</b><small>{{item.problem||item.info}}</small>
     </label>
     <small v-if="!visible.length">没有匹配的{{update?'方案':'店铺'}}</small>
    </div>

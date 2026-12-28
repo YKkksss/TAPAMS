@@ -10,6 +10,7 @@ import type {DetailBlock} from './listing'
 import type {ProductMaterial,ProductRecord} from './page'
 import type {MiaoshouCategoryOption} from './category'
 import {appliesTH,flag,normalizeAttributes,record,list,validShop,warehouses,options,type Option,type Data} from './tk'
+import {useDeliveryChecks} from './delivery'
 import SchemeTransfer from './SchemeTransfer.vue'
 import {copyScheme,groupSchemes,schemeKey,sectionsList,shopCatalog,variantProblem,type Section,type ShopCatalog,type ShopProduct} from './shopProducts'
 import CategoryCascader from './CategoryCascader.vue'
@@ -107,10 +108,16 @@ const origin=ref<Origin>('library'),sourceKey=ref(''),detail=ref(''),dialogError
 const copying=ref(false)
 const candidates=computed(()=>origin.value==='library'?doc.value.templates:doc.value.shops)
 const sourceRow=computed(()=>candidates.value.find(p=>schemeKey(p)===sourceKey.value))
+const copyingChecks=useDeliveryChecks()
+function copyMatch(p:ShopProduct){
+ const result=copyingChecks.match(p,props.product.style_code,variants.value,store.value,true)
+ return {...result,problem:variantProblem(p,variants.value,templates.value)||result.problem}
+}
 function startNew(){
  dialogError.value=detail.value=sourceKey.value=''
  origin.value=doc.value.templates.length?'library':doc.value.shops.length?'shop':'blank'
  chooser.value?.showModal()
+ void copyingChecks.inspect([...doc.value.templates,...doc.value.shops].map(p=>({style:props.product.style_code,cid:p.cid,ids:[store.value]})))
 }
 function appendScheme(p:ShopProduct){
  doc.value.shops.push(p)
@@ -128,6 +135,12 @@ async function createScheme(){
   if(!from)throw Error('请选择要复制的资料')
   const p=copyScheme(from,target.shop,doc.value.shops,sourceName(from))
   if(origin.value==='sample')Object.assign(p,await readSample(p,detail.value))
+  if(origin.value==='library'||origin.value==='shop'){
+   const check=copyMatch(from)
+   if(check.problem)throw Error(check.problem)
+   p.sales_ref=check.ref||undefined
+   p.warehouse=check.warehouse||''
+  }
   chooser.value?.close()
   appendScheme(p)
  }catch(e){dialogError.value=e instanceof Error?e.message:'读取失败，请稍后重试'}
@@ -190,7 +203,7 @@ async function save(){
   savedShops.value=new Set(doc.value.shops.map(schemeKey))
   editorVersion.value++
   baseline.value=JSON.stringify(doc.value)
-  message.value='已保存 v'+doc.value.revision+'，仅影响后续生成的发布稿。'
+  message.value='已保存 v'+doc.value.revision+'，现有稿件的图文保持不变。下次选店将重新读取店铺方案。'
  }catch(e){error.value=String(e)+' 本地修改已保留。'}finally{busy.value=false}
 }
 const materials=computed(()=>list(props.product.attributes.product_materials).filter(m=>m.asset_id&&typeof m.file_name==='string') as unknown as ProductMaterial[])
@@ -495,7 +508,7 @@ async function sample(){
     <label>复制来源
      <select v-model="sourceKey" :disabled="copying">
       <option value="" disabled>请选择{{origin==='shop'?'店铺方案':'公共模板'}}</option>
-      <option v-for="p in candidates" :key="schemeKey(p)" :value="schemeKey(p)">{{origin==='shop'?label(p.shop)+' / ':''}}{{p.name}} · {{p.weight}} g</option>
+      <option v-for="p in candidates" :key="schemeKey(p)" :value="schemeKey(p)" :disabled="!!copyMatch(p).problem">{{origin==='shop'?label(p.shop)+' / ':''}}{{p.name}} · {{p.weight}} g{{copyMatch(p).problem?' · '+copyMatch(p).problem:''}}</option>
      </select>
     </label>
     <small v-if="!candidates.length" class="warn">暂无可复制的{{origin==='shop'?'店铺方案':'公共模板'}}，请选择其他方式。</small>
@@ -509,11 +522,11 @@ async function sample(){
    <small v-if="dialogError" role="alert">{{dialogError}}</small>
    <div class="line dialog-actions">
     <button type="button" :disabled="copying" @click="chooser?.close()">取消</button>
-    <button class="primary" :disabled="copying||(origin==='sample'?!detail:origin!=='blank'&&!sourceKey)">{{copying?'读取中…':'创建并编辑'}}</button>
+    <button class="primary" :disabled="copying||(origin==='sample'?!detail:origin!=='blank'&&(!sourceRow||!!copyMatch(sourceRow).problem))">{{copying?'读取中…':'创建并编辑'}}</button>
    </div>
   </form>
  </dialog>
- <SchemeTransfer v-if="plans&&active" ref="transfer" :source="active" :catalog="doc" :shops="shops" @apply="afterTransfer"/>
+ <SchemeTransfer v-if="plans&&active" ref="transfer" :source="active" :catalog="doc" :shops="shops" :style-code="product.style_code" :variants="variants" :templates="templates" @apply="afterTransfer"/>
  </template>
 </section>
 </template>

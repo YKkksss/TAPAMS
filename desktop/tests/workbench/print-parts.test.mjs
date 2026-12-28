@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import sharp from 'sharp'
 import {createComposition,render} from '../../workbench/composition.cjs'
-import {plan,shopPlan} from '../../workbench/composition-layout.mjs'
+import {plan,shopPlan,partCoverage} from '../../workbench/composition-layout.mjs'
 import {presets,printParts,bindParts,partProblem,initialParts,needsPartCode,draftParts} from '../../workbench/print-parts.mjs'
 
 const adjust={original:false,scale:100,x:0,y:0}
@@ -24,6 +24,22 @@ test('前下摆保留原名，左前下摆和右前下摆可各自指定正面�
  const hems={...template,slots:template.slots.slice(0,3).map(s=>({...s,regions:names.map((part,i)=>region(part,.1+.25*i))}))}
  const design=bindParts(hems,prints[0],[choice(names[1]),choice(names[2],1)],prints)
  assert.deepEqual(plan(hems,design,colors,adjust)[0].transforms.map(t=>[t.region_index,t.print_code]),[[1,'100011'],[2,'100012']])
+})
+test('部位面板包含十预设和自定义部位，按底图去重计数并核对颜色，不启用原图或坏框',()=>{
+ const sample={slots:[
+  {...slot('sku','red'),regions:{placements:regions}},
+  {...slot('sku','blue'),regions:[region('前胸大图',.3),region('左胸小标',1.2)]},
+  {...slot('detail',''),regions:[region('左袖',.2)],processing:'original'}
+ ]}
+ const all=partCoverage(sample,colors)
+ assert.deepEqual(all.map(r=>r.part.part),[...presets.map(p=>p.part),'袖口'])
+ assert.equal(all[0].count,2)
+ assert.deepEqual(all[1].missing,['blue'])
+ assert.equal(all.at(-1).count,1)
+ assert.equal(all.find(r=>r.part.part==='左袖').drawn,false)
+ assert.deepEqual(partCoverage(sample,['red'])[1].missing,[])
+ const legacy=partCoverage({slots:[{regions:[{side:'back',x:0,y:0,width:.3,height:.3}]}]},colors)
+ assert.deepEqual(legacy.filter(r=>r.drawn).map(r=>r.part.part),['后背大图'])
 })
 test('只列实际画好的部位，默认仅前胸，明确取消后不能生成，旧模板仍使用全部原框',()=>{
  assert.deepEqual(printParts(template).map(p=>p.part),['前胸大图','左胸小标','袖口'])

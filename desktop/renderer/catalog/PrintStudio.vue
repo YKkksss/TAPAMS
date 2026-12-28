@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {Undo2,Redo2,RotateCcw,Expand,Shrink,Pencil,Copy,ChevronLeft,ChevronRight,ImageOff,Layers} from '@lucide/vue'
-import {plan,type Frame} from '../../workbench/composition-layout.mjs'
+import {plan,type Frame,type Layer} from '../../workbench/composition-layout.mjs'
+import {defaultPart} from '../../workbench/print-parts.mjs'
 import type {Template,Edit,RegionAdjustment} from '../CompositionPage.vue'
 import type {Design} from '../model'
 import {imageLoader,region,match,relativePlacement,adjustment} from './compositionCanvas'
@@ -26,14 +27,28 @@ const frame=computed(()=>frames.value[current.value])
 const layer=computed(()=>frame.value?.transforms[selected.value])
 const missing=(f:Frame)=>!f.original&&!f.transforms.length
 const changed=(f:Frame)=>props.edit.adjustments.some(a=>a.source==='manual'&&f.transforms.some(t=>match(a,f,t)))
-const partLabel=(f:Frame)=>[...new Set(f.transforms.map(t=>t.part).filter(Boolean))].join('、')
-watch(()=>JSON.stringify(frames.value.map(f=>f.transforms.map(t=>t.part))),()=>{
+const layerPart=(l:Layer)=>l.part||defaultPart(l.side)
+const partLabel=(f:Frame)=>[...new Set(f.transforms.map(layerPart))].join('、')
+function focusPart(part:string){
+ const hasPart=(f:Frame)=>f.transforms.some(t=>layerPart(t)===part)
+ const i=frame.value&&hasPart(frame.value)?current.value:frames.value.findIndex(hasPart)
+ if(i<0)return
+ current.value=i
+ selected.value=frames.value[i].transforms.findIndex(t=>layerPart(t)===part)
+}
+defineExpose({focusPart})
+function layerLabel(l:Layer){
+ const name=layerPart(l)
+ const same=frame.value.transforms.filter(t=>layerPart(t)===name)
+ return name+(same.length>1?' · '+(same.indexOf(l)+1):'')+(l.print_code?' / '+l.print_code:'')
+}
+watch(()=>props.colors.join('|'),()=>{current.value=selected.value=0})
+watch(()=>JSON.stringify(frames.value.map(f=>[f.color,...f.transforms.map(t=>t.part)])),()=>{
  selected.value=0
  if(!frame.value?.transforms.length)current.value=Math.max(0,frames.value.findIndex(f=>f.transforms.length))
-})
-const label=(f:Frame,i:number)=>[props.labels.get(f.color)||f.color,f.original?'原图':missing(f)?'无匹配区域':partLabel(f)||(f.back?'正背同框':f.face.side==='front'?'正面':'背面')].filter(Boolean).join(' · ')+' · '+(i+1)
-watch(()=>props.colors.join('|'),()=>{current.value=selected.value=0})
-watch(current,()=>{selected.value=0})
+},{immediate:true})
+watch(current,()=>{selected.value=0},{flush:'sync'})
+const label=(f:Frame,i:number)=>[props.labels.get(f.color)||f.color,f.original?'原图':missing(f)?'无匹配区域':partLabel(f)].filter(Boolean).join(' · ')+' · '+(i+1)
 function apply(next:RegionAdjustment[]){
  undo.value.push(props.edit.adjustments)
  if(undo.value.length>40)undo.value.shift()
@@ -88,8 +103,12 @@ function copy(same:boolean){
     <button :title="full?'退出放大':'放大编辑'" :aria-label="full?'退出放大':'放大编辑'" @click="full=!full"><Shrink v-if="full"/><Expand v-else/></button>
    </div>
   </header>
+  <nav v-if="frame?.transforms.length" class="layer-tools" aria-label="当前图片的可印部位">
+   <button v-for="(t,i) in frame.transforms" :key="t.region_index" type="button" :aria-pressed="selected===i" @click="selected=i">{{layerLabel(t)}}</button>
+  </nav>
+  <div v-else class="layer-tools empty"></div>
   <div class="board">
-   <PrintCanvas v-if="frame" :key="keyOf(frame)" large :frame="frame" :load="load" @change="change" @select="selected=$event" @expand="full=!full"/>
+   <PrintCanvas v-if="frame" :key="keyOf(frame)" large :frame="frame" :load="load" :selected="selected" @change="change" @select="selected=$event" @expand="full=!full"/>
    <span v-else><ImageOff/>{{!colors.length?'尚未选择颜色':'暂无可预览图片'}}</span>
    <span v-if="frame&&missing(frame)" class="warning">未匹配可印区域，此图不会生成</span>
    <button v-if="current>0" class="prev" title="上一张" aria-label="上一张" @click="current--"><ChevronLeft/></button>
@@ -105,11 +124,15 @@ function copy(same:boolean){
  </div>
 </template>
 <style scoped>
-.studio{min-width:0;position:sticky;top:8px;align-self:start;display:grid;grid-template-rows:auto minmax(300px,clamp(330px,48vh,650px)) auto auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;outline:none}
-.studio.full{position:fixed;inset:12px;z-index:500;box-shadow:0 0 0 100vmax #0009;align-self:stretch;grid-template-rows:auto minmax(0,1fr) auto auto}
+.studio{min-width:0;position:sticky;top:8px;align-self:start;display:grid;grid-template-rows:auto auto minmax(300px,clamp(330px,48vh,650px)) auto auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;outline:none}
+.studio.full{position:fixed;inset:12px;z-index:500;box-shadow:0 0 0 100vmax #0009;align-self:stretch;grid-template-rows:auto auto minmax(0,1fr) auto auto}
 header,.caption,.tools,.board>span,summary{display:flex;align-items:center;gap:9px}
 header,.caption{padding:13px 16px;flex-wrap:wrap}
 header strong{font-size:16px}
+.layer-tools{display:flex;gap:6px;flex-wrap:wrap;padding:0 14px 10px;max-height:90px;overflow:auto}
+.layer-tools.empty{padding:0}
+.layer-tools button{font-size:12px;width:auto;height:auto;min-height:29px;white-space:normal;overflow-wrap:anywhere;padding:4px 9px;border:1px solid var(--line);color:var(--muted)}
+.layer-tools button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:var(--soft)}
 header>span,.caption span{font-size:12px;color:var(--muted)}
 .tools,.caption span{margin-left:auto}
 .tools{gap:4px}

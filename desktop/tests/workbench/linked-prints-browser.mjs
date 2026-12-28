@@ -87,7 +87,7 @@ try{
  await page.locator('.placement-grid input').first().uncheck()
  assert.equal(await page.locator('.placement-grid input:checked').count(),1)
  await page.locator('.placement-grid input').first().check()
- await page.locator('.placement-grid input').last().uncheck()
+ await page.getByRole('checkbox',{name:'前下摆',exact:true}).uncheck()
  assert.equal(await page.locator('.placement-grid input:checked').count(),1)
  await visit('studio')
  page.on('dialog',d=>d.accept())

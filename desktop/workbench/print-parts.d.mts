@@ -3,6 +3,7 @@ export function facePart(face:Pick<Design['faces'][number],'side'|'region'>):str
 export function designParts(design:Design):string
 export function linkGroup(design:Design):string
 export function linkedPrints(designs:Design[],selected:Design[]):Design[]
+export function editableParts(design:Design):boolean
 export function needsPartPicker(template:Template,design:Design):boolean
 export type PrintPart={part:string;side:'front'|'back'}
 export const presets:PrintPart[]

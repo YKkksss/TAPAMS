@@ -5,10 +5,10 @@ import {clamp,type Frame,type Layer} from '../../workbench/composition-layout.mj
 import {dragAngle,extent,fitted,region,adjustment,type imageLoader} from './compositionCanvas'
 import type {RegionAdjustment} from '../CompositionPage.vue'
 
-const props=defineProps<{frame:Frame;load:ReturnType<typeof imageLoader>;large?:boolean}>()
+const props=defineProps<{frame:Frame;load:ReturnType<typeof imageLoader>;large?:boolean;selected?:number}>()
 const emit=defineEmits<{change:[item:RegionAdjustment];select:[index:number];expand:[]}>()
 const stage=ref<HTMLDivElement>(),canvas=ref<HTMLCanvasElement>(),visible=ref(!!props.large)
-const retry=ref(0),failed=ref(false),index=ref(0),live=ref<Layer>()
+const retry=ref(0),failed=ref(false),index=computed(()=>props.selected??0),live=ref<Layer>()
 const media=shallowRef<{base:HTMLImageElement;art:HTMLImageElement[]}>()
 const ratio=computed(()=>props.frame.kind==='detail'&&media.value?media.value.base.naturalWidth/media.value.base.naturalHeight:1)
 const area=ref({w:1,h:1})
@@ -75,7 +75,7 @@ const guide=computed(()=>{
 let drag:{id:number;start:Layer;action:string;x:number;y:number;rect:DOMRect}|undefined
 function begin(e:PointerEvent,i:number,action:string){
  if(drag||e.button!==0)return
- index.value=i;emit('select',i)
+ emit('select',i)
  stage.value!.setPointerCapture(e.pointerId)
  drag={id:e.pointerId,start:props.frame.transforms[i],action,x:e.clientX,y:e.clientY,rect:canvas.value!.getBoundingClientRect()}
 }
@@ -112,9 +112,9 @@ function finish(e:PointerEvent,cancel=false){
 }
 </script>
 <template>
- <div ref="stage" class="stage" :class="{large}" @pointermove="move" @pointerup="finish" @pointercancel="finish($event,true)" @lostpointercapture="finish($event,true)" @pointerdown.self="index=-1" @dblclick="large&&emit('expand')">
+ <div ref="stage" class="stage" :class="{large}" @pointermove="move" @pointerup="finish" @pointercancel="finish($event,true)" @lostpointercapture="finish($event,true)" @pointerdown.self="emit('select',-1)" @dblclick="large&&emit('expand')">
   <div v-if="media" class="paper" :style="size">
-   <canvas ref="canvas" aria-label="贴图效果" @pointerdown="index=-1"/>
+   <canvas ref="canvas" aria-label="贴图效果" @pointerdown="emit('select',-1)"/>
    <template v-if="large">
     <i v-if="live" class="guide" :style="guide"></i>
     <div v-for="(l,i) in layers" :key="i" class="layer" :class="{selected:i===index}" :style="frameStyle(l)" @pointerdown.stop.prevent="begin($event,i,'move')" @dblclick.stop>

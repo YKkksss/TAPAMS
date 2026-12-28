@@ -124,6 +124,11 @@ try{
  assert.ok((await pixels()).n>200)
  const screenshot=async n=>{if(process.env.TAPAMS_UI_DIR)await page.screenshot({path:process.env.TAPAMS_UI_DIR+'/preview'+n+'.png'})}
  await screenshot(1)
+ const legacy=page.locator('.placement-grid')
+ assert.equal(await legacy.getByRole('checkbox').count(),10)
+ assert.equal(await legacy.locator('input:disabled').count(),8)
+ assert.ok(await legacy.getByRole('checkbox',{name:'前胸大图'}).isChecked())
+ assert.ok(await legacy.getByRole('checkbox',{name:'左胸小标'}).isDisabled())
  async function drag(target,dx,dy){
   const b=await target.boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2
   await page.mouse.move(x,y);await page.mouse.down()
@@ -221,6 +226,7 @@ try{
    s.regions[0].part='前胸大图'
    s.regions.push({side:'front',part:'左胸小标',x:.56,y:.30,width:.11,height:.1})
    s.regions.push({side:'front',part:'袖口',x:.14,y:.30,width:.08,height:.08})
+   if(s.color_code==='c1')s.regions.push({side:'front',part:'右袖',x:.8,y:.35,width:.1,height:.1})
   }
  })
  await button('刷新商品与素材').click()
@@ -233,7 +239,17 @@ try{
  await picker.getByRole('checkbox',{name:'左胸小标'}).check()
  await layer.waitFor()
  await picker.getByRole('checkbox',{name:'袖口'}).check()
- await picker.getByLabel('袖口的印花').selectOption('reverse:back')
+ assert.equal(await picker.locator('.placement-option').count(),11)
+ assert.ok(await picker.getByRole('checkbox',{name:'右袖'}).isDisabled())
+ await picker.getByRole('button',{name:'袖口的印花'}).click()
+ const chooser=page.getByRole('dialog',{name:'选择部位印花'})
+ await chooser.getByRole('searchbox').fill('100030')
+ await chooser.getByRole('button',{name:/100030/}).click()
+ assert.ok(await chooser.isHidden())
+ await button('定位左胸小标').click()
+ assert.ok(await page.locator('.large .layer').first().evaluate(el=>el.classList.contains('selected')))
+ await page.locator('.layer-tools').getByRole('button',{name:/袖口/}).click()
+ assert.ok(await page.locator('.large .layer').nth(1).evaluate(el=>el.classList.contains('selected')))
  await page.locator('.large .layer').nth(1).waitFor()
  assert.equal(await page.locator('.large .layer').count(),2)
  assert.ok(await picker.evaluate(el=>el.scrollWidth<=el.clientWidth+1))

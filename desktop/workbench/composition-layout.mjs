@@ -1,4 +1,4 @@
-import {partName,productionParts,namedTemplate,initialParts,sourceFaces} from './print-parts.mjs'
+import {partName,productionParts,namedTemplate,initialParts,sourceFaces,presets,printParts} from './print-parts.mjs'
 export const clamp=(v,a,b)=>Math.max(a,Math.min(v,b))
 // 仅推导尚未选过的默认图。保留手动选择和明确取消，多个候选不猜测。
 export function defaultChartAsset(chart,materials){
@@ -7,6 +7,30 @@ export function defaultChartAsset(chart,materials){
  return charts.length===1?charts[0].asset_id:''
 }
 const box=v=>v && [v.x,v.y,v.width,v.height].every(Number.isFinite) && v.width>0 && v.height>0 && v.x>=0 && v.y>=0 && v.x+v.width<=1.001 && v.y+v.height<=1.001
+// 预设仅用于提示。是否可贴取决于本版模板的实际图框，原图和无效框不计入。
+export function partCoverage(template,colors){
+ const parts=new Map(presets.map(p=>[p.part,p]))
+ for(const p of printParts(template))parts.set(p.part,p)
+ const slots=new Map()
+ for(const slot of template.slots){
+  if(slot.processing==='original')continue
+  const rows=slot.regions?.placements||slot.regions
+  if(!Array.isArray(rows))continue
+  for(const r of rows){
+   if(!r||!box(r.placement||r))continue
+   const name=partName(r)
+   if(!parts.has(name)||parts.get(name).side!==r.side)continue
+   if(!slots.has(name))slots.set(name,new Set())
+   slots.get(name).add(slot)
+  }
+ }
+ return [...parts.values()].map(p=>{
+  const all=[...(slots.get(p.part)||[])]
+  const active=all.filter(s=>!s.color_code||colors.includes(s.color_code))
+  const missing=colors.filter(c=>!active.some(s=>!s.color_code||s.color_code===c))
+  return {part:p,drawn:all.length>0,count:active.length,missing}
+ })
+}
 export function layout(slot,face,adjust,adjustments=[],color='',part){
  const raw=slot.regions?.placements||slot.regions
  const regions=Array.isArray(raw)?raw:[]

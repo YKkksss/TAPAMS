@@ -4,6 +4,7 @@ export type Layer={part?:string;print_code?:string;art_asset_id?:string;region_i
 export type Frame={slot:TemplateSlot;kind:string;color:string;face:Design['faces'][number];back?:Design['faces'][number];transforms:Layer[];original?:boolean}
 export function shopPlan(template:Template,design:Design,colors:string[],adjust:Edit['adjust'],adjustments?:RegionAdjustment[]):Frame[]
 export function plan(template:Template,design:Design,colors:string[],adjust:Edit['adjust'],adjustments?:RegionAdjustment[],preview?:boolean):Frame[]
+export function partCoverage(template:Template,colors:string[]):{part:import('./print-parts.mjs').PrintPart;drawn:boolean;count:number;missing:string[]}[]
 export function clamp(v:number,min:number,max:number):number
 export function defaultChartAsset(chart:Record<string,unknown>,materials:{kind:string;asset_id:string}[]):string
 export function pairDesign(front:Design,back:Design):Design & {pendingPair:true}

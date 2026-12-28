@@ -22,8 +22,12 @@ export function linkedPrints(designs,selected){
  const groups=new Set(selected.map(linkGroup).filter(Boolean))
  return designs.filter(d=>!ids.has(d.version_id)&&d.state!=='rejected'&&groups.has(linkGroup(d)))
 }
+// 已发过组合编号的成品保留生产快照，不能再嵌套到新的部位组合中。
+export function editableParts(design){
+ return !productionParts(design)&&(!!design.pendingPair||!design.faces.some(f=>f.quality?.paired_from_version_id))
+}
 export function needsPartPicker(template,design){
- if(productionParts(design)||!design.pendingPair&&design.faces.some(f=>f.quality?.paired_from_version_id))return false
+ if(!editableParts(design))return false
  return namedTemplate(template)||design.faces.some(f=>facePart(f)!==defaultPart(f.side))
 }
 export function validPart(part){
@@ -115,7 +119,7 @@ export function bindParts(template,design,choices,designs,preview=false){
   if(!available.some(p=>p.part===part&&p.side===side))throw Error('parts')
   const src=designs.find(d=>d.version_id===version_id)
   if(!src||src.state!=='approved'||src.review_decision!=='approve'||!/^\d+$/.test(src.print_code)||
-    !['uploaded','generated','extracted'].includes(src.origin)||productionParts(src)||src.faces.some(f=>f.quality?.paired_from_version_id))throw Error('approval')
+    !['uploaded','generated','extracted'].includes(src.origin)||!editableParts(src))throw Error('approval')
   const face=src.faces.find(f=>f.side===source_side)
   if(!face?.art_asset_id)throw Error('approval')
   return {part,side,version_id,source_side,art_asset_id:face.art_asset_id,print_code:src.print_code}

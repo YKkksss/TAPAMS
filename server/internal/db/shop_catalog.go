@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -273,7 +274,42 @@ func (c *ShopCatalog) resolve() bool {
 	return true
 }
 
-func (q *Queries) AppendShopCatalog(ctx context.Context, org, member, style uuid.UUID, c ShopCatalog) (ShopCatalog, error) {
+var ErrCatalogShopUnavailable = errors.New("店铺不可用，无法新增或修改刊登方案")
+
+// 整款保存会带上所有店铺。按当前款式已保存的有效值核对不可用店铺，
+// 避免公共模板修改被拦截，也不能通过改动模板继承项间接改写该店的资料。
+func (c ShopCatalog) checkShopChanges(prior ShopCatalog, canChange func(string) bool) error {
+	previous := make(map[string]ShopProduct, len(prior.Shops))
+	for _, p := range prior.Shops {
+		previous[p.SchemeKey()] = p
+	}
+	for _, p := range c.Shops {
+		key := p.SchemeKey()
+		old, exists := previous[key]
+		if !canChange(p.Shop) {
+			if !exists {
+				return ErrCatalogShopUnavailable
+			}
+			// 兼容客户端清除已弃用的标题及旧关联标记，实际图文、价格、规格等必须相同。
+			if p.Title == "" {
+				old.Title = ""
+			}
+			if p.Plan == "" && len(p.Inherit) == 0 {
+				old.Plan, old.Inherit = "", nil
+			}
+			if !reflect.DeepEqual(old, p) {
+				return ErrCatalogShopUnavailable
+			}
+		}
+		delete(previous, key)
+	}
+	if len(previous) > 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+func (q *Queries) AppendShopCatalog(ctx context.Context, org, member, style uuid.UUID, c ShopCatalog, canChange func(string) bool) (ShopCatalog, error) {
 	if !c.resolve() {
 		return c, pgx.ErrNoRows
 	}
@@ -287,10 +323,8 @@ func (q *Queries) AppendShopCatalog(ctx context.Context, org, member, style uuid
 	if prior.Revision != c.Revision {
 		return c, pgx.ErrNoRows
 	}
-	for _, old := range prior.Shops {
-		if !slices.ContainsFunc(c.Shops, func(v ShopProduct) bool { return v.Shop == old.Shop && v.Scheme == old.Scheme }) {
-			return c, pgx.ErrNoRows
-		}
+	if err = c.checkShopChanges(prior, canChange); err != nil {
+		return c, err
 	}
 	c.Revision++
 	raw, err := json.Marshal(c)

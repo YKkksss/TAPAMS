@@ -27,6 +27,7 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 			permission = "manageCatalog"
 		}
 		var result interface{}
+		var unavailableShop string
 		err := service.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), permission, func(sc *identity.Scope) error {
 			if isCatalog {
 				style, e := uuid.Parse(c.Query("style"))
@@ -45,13 +46,20 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 				if e != nil {
 					return e
 				}
-				for _, p := range doc.Shops {
-					id, e := strconv.ParseInt(p.Shop, 10, 64)
-					if e != nil || !(tkQuery{site: "TH", shops: []int64{id}}).allowed(rows) {
-						return identity.ErrInput
+				result, e = sc.Queries().AppendShopCatalog(ctx, sc.OrganizationID(), sc.Account().Member, style, doc, func(shop string) bool {
+					id, err := strconv.ParseInt(shop, 10, 64)
+					if err == nil && (tkQuery{site: "TH", shops: []int64{id}}).allowed(rows) {
+						return true
 					}
-				}
-				result, e = sc.Queries().AppendShopCatalog(ctx, sc.OrganizationID(), sc.Account().Member, style, doc)
+					unavailableShop = "目标店铺"
+					for _, row := range rows {
+						if row.ExternalShopID == shop {
+							unavailableShop = row.Name
+							break
+						}
+					}
+					return false
+				})
 				if e != nil {
 					return e
 				}
@@ -181,6 +189,10 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 			fail(c, 401, "SESSION_EXPIRED", "会话失效", "refresh")
 		case errors.Is(err, identity.ErrDenied):
 			fail(c, 403, "FORBIDDEN", "操作受限", "contact_admin")
+		case errors.Is(err, db.ErrCatalogShopUnavailable):
+			fail(c, 400, "INVALID_ARGUMENT", unavailableShop+" 暂不可用，只能保留原方案。请到店铺库核对授权和启用状态。", "correct")
+		case isCatalog && errors.Is(err, identity.ErrInput):
+			fail(c, 400, "INVALID_ARGUMENT", "刊登配置格式有误，请核对本款模板和店铺方案。", "correct")
 		case errors.Is(err, identity.ErrInput):
 			fail(c, 400, "INVALID_ARGUMENT", "发布稿参数无效", "correct")
 		case errors.Is(err, pgx.ErrNoRows):

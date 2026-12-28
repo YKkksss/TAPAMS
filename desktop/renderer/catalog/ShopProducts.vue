@@ -12,7 +12,7 @@ import type {MiaoshouCategoryOption} from './category'
 import {appliesTH,flag,normalizeAttributes,record,list,validShop,warehouses,options,type Option,type Data} from './tk'
 import {useDeliveryChecks} from './delivery'
 import SchemeTransfer from './SchemeTransfer.vue'
-import {copyScheme,groupSchemes,schemeKey,sectionsList,shopCatalog,variantProblem,type Section,type ShopCatalog,type ShopProduct} from './shopProducts'
+import {copyFields,copyScheme,groupSchemes,schemeKey,sectionsList,shopCatalog,variantProblem,type Section,type ShopCatalog,type ShopProduct} from './shopProducts'
 import CategoryCascader from './CategoryCascader.vue'
 import ProductAttribute from './ProductAttribute.vue'
 
@@ -36,7 +36,8 @@ const variants=computed(()=>props.product.variants.filter(v=>{
 const charts=computed(()=>list(props.product.attributes.product_materials).filter(v=>v.kind==='size'&&v.asset_id))
 const colors=computed(()=>[...new Set(variants.value.map(v=>v.color_code))])
 const sizes=computed(()=>[...new Set(variants.value.map(v=>v.size_code))])
-const groups=computed(()=>groupSchemes(doc.value.shops,shops.value))
+const shopNames=ref(new Map<string,string>())
+const groups=computed(()=>groupSchemes(doc.value.shops,shops.value).map(g=>({...g,name:shopNames.value.get(g.shop)||g.name})))
 const selectedStore=computed(()=>groups.value.find(g=>g.shop===store.value))
 const label=(id:string)=>groups.value.find(g=>g.shop===id)?.name||id
 const active=computed(()=>(plans.value?doc.value.templates:selectedStore.value?.items)?.find(p=>schemeKey(p)===current.value))
@@ -101,23 +102,57 @@ function addTemplate(from?:ShopProduct){
  focusProduct(p)
  message.value='已新建公共模板，修改不会影响店铺方案。'
 }
-const origins={library:'从公共模板复制',shop:'从店铺方案复制',sample:'从妙手采集箱读取',blank:'空白创建'}
+const copyOrigins={library:'从公共模板复制',shop:'从店铺方案复制'}
+const origins={...copyOrigins,sample:'从妙手采集箱读取',blank:'空白创建'}
 type Origin='library'|'shop'|'sample'|'blank'
 const chooser=ref<HTMLDialogElement>()
 const origin=ref<Origin>('library'),sourceKey=ref(''),detail=ref(''),dialogError=ref('')
-const copying=ref(false)
-const candidates=computed(()=>origin.value==='library'?doc.value.templates:doc.value.shops)
+const copying=ref(false),choosing=ref(false)
+const replacing=ref(false),copySourceName=ref(false),sourceSearch=ref('')
+const categoryName=(p:ShopProduct)=>props.categories.find(c=>c.cid===p.cid)?.name||(p.cid?'类目 '+p.cid:'未选类目')
+const candidates=computed(()=>{
+ if(!choosing.value)return []
+ const rows=origin.value==='library'?doc.value.templates:doc.value.shops
+ if(!replacing.value)return rows
+ const text=sourceSearch.value.trim().toLowerCase()
+ return rows.filter(p=>p!==active.value&&[p.name,categoryName(p),p.cid,origin.value==='shop'?label(p.shop):''].join(' ').toLowerCase().includes(text))
+})
 const sourceRow=computed(()=>candidates.value.find(p=>schemeKey(p)===sourceKey.value))
 const copyingChecks=useDeliveryChecks()
 function copyMatch(p:ShopProduct){
- const result=copyingChecks.match(p,props.product.style_code,variants.value,store.value,true)
- return {...result,problem:variantProblem(p,variants.value,templates.value)||result.problem}
+ const problem=variantProblem(p,variants.value,templates.value)
+ if(problem||plans.value)return {problem,ref:undefined,warehouse:undefined}
+ // 覆盖店铺方案时按目标店原有的仓库、品牌和规格映射核验，不能沿用来源店的绑定。
+ const target=replacing.value&&active.value?{...active.value}:undefined
+ if(target)copyFields(target,p,sectionsList)
+ return copyingChecks.match(target||p,props.product.style_code,variants.value,store.value,!target)
 }
-function startNew(){
- dialogError.value=detail.value=sourceKey.value=''
- origin.value=doc.value.templates.length?'library':doc.value.shops.length?'shop':'blank'
+function openChooser(replace=false){
+ replacing.value=replace
+ copySourceName.value=false
+ dialogError.value=detail.value=sourceKey.value=sourceSearch.value=''
+ const usable=(p:ShopProduct)=>!replace||p!==active.value
+ if(doc.value.templates.some(usable))origin.value='library'
+ else if(doc.value.shops.some(usable))origin.value='shop'
+ else origin.value=replace?'library':'blank'
+ choosing.value=true
  chooser.value?.showModal()
- void copyingChecks.inspect([...doc.value.templates,...doc.value.shops].map(p=>({style:props.product.style_code,cid:p.cid,ids:[store.value]})))
+ if(plans.value)return
+ const brand=replace&&active.value?.brand
+ void copyingChecks.inspect([...doc.value.templates,...doc.value.shops].map(p=>({style:props.product.style_code,cid:p.cid,ids:[store.value],brands:brand&&brand!=='0'?[store.value]:[]})))
+}
+function fillFromSource(){
+ const p=active.value,from=sourceRow.value
+ if(!p||!from||p===from||(!plans.value&&!selectedStore.value?.available))return
+ const check=copyMatch(from)
+ if(check.problem){dialogError.value=check.problem;return}
+ copyFields(p,from,sectionsList)
+ if(copySourceName.value)p.name=sourceName(from)
+ if(!plans.value)p.sales_ref=check.ref||undefined
+ editorVersion.value++
+ error.value=''
+ message.value='已复制「'+from.name+'」的刊登资料，请核对'+categoryName(p)+'，保存本款配置后生效。'
+ chooser.value?.close()
 }
 function appendScheme(p:ShopProduct){
  doc.value.shops.push(p)
@@ -161,7 +196,9 @@ async function load(){
  try{
   const [data,r]=await Promise.all([shopCatalog(props.product.id),window.pod.shops('list')])
   if(!r.ok||!Array.isArray(r.value))throw Error('店铺列表读取失败')
-  shops.value=(r.value as Shop[]).filter(validShop)
+  const rows=r.value as Shop[]
+  shops.value=rows.filter(validShop)
+  shopNames.value=new Map(rows.map(s=>[s.external_shop_id,s.name]))
   savedShops.value=new Set(data.shops.map(schemeKey));doc.value=data;editorVersion.value++;baseline.value=JSON.stringify(data);ready.value=true;switchView(plans.value)
  }catch(e){error.value=String(e)}finally{busy.value=false}
 }
@@ -204,7 +241,7 @@ async function save(){
   editorVersion.value++
   baseline.value=JSON.stringify(doc.value)
   message.value='已保存 v'+doc.value.revision+'，现有稿件的图文保持不变。下次选店将重新读取店铺方案。'
- }catch(e){error.value=String(e)+' 本地修改已保留。'}finally{busy.value=false}
+ }catch(e){error.value=(e instanceof Error?e.message:String(e))+' 本地修改已保留。'}finally{busy.value=false}
 }
 const materials=computed(()=>list(props.product.attributes.product_materials).filter(m=>m.asset_id&&typeof m.file_name==='string') as unknown as ProductMaterial[])
 const chartFor=(p:ShopProduct)=>p.chart||defaultChartAsset(record(props.product.attributes.size_chart),materials.value)
@@ -389,7 +426,7 @@ async function sample(){
      <small v-if="!plans&&selectedStore">{{selectedStore.available?'本店 '+selectedStore.items.length+' 套刊登方案':'店铺暂不可用，已保留原有方案'}}</small>
     </div>
     <button v-if="plans" @click="addTemplate()"><Plus :size="15"/>新建公共模板</button>
-    <button v-else-if="selectedStore?.available" @click="startNew"><Plus :size="15"/>新增刊登方案</button>
+    <button v-else-if="selectedStore?.available" @click="openChooser()"><Plus :size="15"/>新增刊登方案</button>
    </div>
    <div class="scheme-list" v-if="!plans&&selectedStore?.items.length">
     <button v-for="p in selectedStore.items" :key="schemeKey(p)" :aria-pressed="current===schemeKey(p)" @click="open(p)">
@@ -409,10 +446,13 @@ async function sample(){
      <button v-else-if="!savedShops.has(current)" class="danger" @click="discardNew(active)">放弃新方案</button>
     </div>
     <p v-if="dictError" role="alert">{{dictError}}</p><small v-if="reading">正在读取妙手资料…</small>
+    <small class="warn" v-if="!plans&&!selectedStore?.available">店铺暂不可用，原方案只读。可继续保存公共模板和其他店铺的修改。</small>
+    <div class="scheme-fields" :inert="!plans&&!selectedStore?.available">
     <fieldset><legend>基础资料</legend>
      <div class="grid">
       <label>{{plans?'模板名称':'方案名称'}}<input v-model.trim="active.name" maxlength="120"/></label>
       <div class="line"><button class="copy" @click="copyBase('name',...sectionsList)"><Copy :size="14"/> 一键复制全部商品资料</button>
+       <button class="copy" @click="openChooser(true)"><Layers :size="14"/>复制现有刊登模板数据</button>
        <button @click="copyBase('name')">复制商品名称</button></div>
      </div>
      <small>泰语标题在生成发布稿时根据商品和印花生成，可在稿内修改。</small>
@@ -444,6 +484,7 @@ async function sample(){
       <CategoryCascader :options="categories" :selected="category" :loading="loading" @select="setCategory"/>
       <button type="button" @click="$emit('reload')">刷新类目</button>
      </div>
+     <small v-if="active.cid&&!category&&!loading" class="warn">当前类目 ID 为 {{active.cid}}，请刷新类目核对名称。修改模板名称不会切换类目。</small>
      <p v-if="active.source?.review?.length" class="warn">原样板缺少有效 ID，未自动填入。请核对 {{active.source.review.join('、')}}</p>
      <div class="grid">
       <ProductAttribute v-for="a in meta" :key="active.shop+':'+a.attrId" :field="{...a,isCustomized:false}" :required="flag(a.isMandatory)" :ids="active.attributes[a.attrId]||[]" :custom="[]"
@@ -489,6 +530,7 @@ async function sample(){
      <label>宽（厘米）<input type="number" v-model.number="active.width" min="1"/></label>
      <label>高（厘米）<input type="number" v-model.number="active.height" min="1"/></label>
     </div><label class="check"><input type="checkbox" v-model="active.cod"/>货到付款</label></fieldset>
+    </div>
    </template>
    <div v-else class="no-config">
     <b>{{plans?'还没有公共模板':selectedStore?'本店还没有刊登方案':'暂无店铺'}}</b>
@@ -496,22 +538,33 @@ async function sample(){
    </div>
   </div>
  </div>
- <dialog ref="chooser" aria-label="新增刊登方案" @cancel="copying&&$event.preventDefault()">
-  <form @submit.prevent="createScheme">
-   <div><h3>新增刊登方案</h3><small>泰国站 · {{selectedStore?.name}} · {{product.style_code}}</small></div>
+ <dialog ref="chooser" :aria-label="replacing?'复制现有刊登模板数据':'新增刊登方案'" @cancel="copying&&$event.preventDefault()" @close="choosing=!!chooser?.open">
+  <form @submit.prevent="replacing?fillFromSource():createScheme()">
+   <div v-if="replacing"><h3>复制现有刊登模板数据</h3><small>复制到 {{active?.name||'当前方案'}} · {{product.style_code}}</small></div>
+   <div v-else><h3>新增刊登方案</h3><small>泰国站 · {{selectedStore?.name}} · {{product.style_code}}</small></div>
    <div class="choice-grid">
-    <label v-for="(name,key) in origins" :key="key" :class="{picked:origin===key}">
-     <input type="radio" name="origin" v-model="origin" :value="key" :disabled="copying" @change="sourceKey='';dialogError=''"/>{{name}}
+    <label v-for="(name,key) in (replacing?copyOrigins:origins)" :key="key" :class="{picked:origin===key}">
+     <input type="radio" name="origin" v-model="origin" :value="key" :disabled="copying" @change="sourceSearch=sourceKey=dialogError=''"/>{{name}}
     </label>
    </div>
    <template v-if="origin==='shop'||origin==='library'">
+    <label v-if="replacing" class="lookup"><Search :size="15"/><input v-model="sourceSearch" type="search" aria-label="搜索复制来源" placeholder="搜索名称、店铺或类目" @input="sourceKey=dialogError=''"/></label>
     <label>复制来源
-     <select v-model="sourceKey" :disabled="copying">
+     <select aria-label="复制来源" v-model="sourceKey" :disabled="copying">
       <option value="" disabled>请选择{{origin==='shop'?'店铺方案':'公共模板'}}</option>
-      <option v-for="p in candidates" :key="schemeKey(p)" :value="schemeKey(p)" :disabled="!!copyMatch(p).problem">{{origin==='shop'?label(p.shop)+' / ':''}}{{p.name}} · {{p.weight}} g{{copyMatch(p).problem?' · '+copyMatch(p).problem:''}}</option>
+      <option v-for="p in candidates" :key="schemeKey(p)" :value="schemeKey(p)" :disabled="!!copyMatch(p).problem">{{origin==='shop'?label(p.shop)+' / ':''}}{{p.name}} · {{categoryName(p)}} · {{p.weight}} g{{copyMatch(p).problem?' · '+copyMatch(p).problem:''}}</option>
      </select>
     </label>
-    <small v-if="!candidates.length" class="warn">暂无可复制的{{origin==='shop'?'店铺方案':'公共模板'}}，请选择其他方式。</small>
+    <small v-if="!candidates.length" class="warn">{{sourceSearch?'没有匹配的来源，请修改搜索条件。':'暂无其他可复制的'+(origin==='shop'?'店铺方案':'公共模板')+'。'}}</small>
+    <template v-else-if="replacing">
+     <div v-if="sourceRow" class="source-preview">
+      <strong>{{categoryName(sourceRow)}} · {{sourceRow.colors.length}} 色 / {{sourceRow.sizes.length}} 码 · {{sourceRow.weight}} g</strong>
+      <small>图片模板 · {{templates.find(t=>t.template_version_id===sourceRow?.template)?.name}}</small>
+      <small v-if="active&&active.cid!==sourceRow.cid" class="warn">类目将从 {{categoryName(active)}} 改为 {{categoryName(sourceRow)}}，原属性会一同替换。</small>
+     </div>
+     <label class="check"><input type="checkbox" v-model="copySourceName"/>同时复制名称</label>
+     <small>将覆盖当前描述、类目属性、图片模板、尺码图、销售规格、价格库存和物流资料。仓库、品牌和店铺映射不从来源复制。保存本款配置后生效。</small>
+    </template>
     <small v-else>仅复制一次。发货仓库、品牌和规格映射以目标店铺为准。</small>
    </template>
    <template v-else-if="origin==='sample'">
@@ -522,7 +575,7 @@ async function sample(){
    <small v-if="dialogError" role="alert">{{dialogError}}</small>
    <div class="line dialog-actions">
     <button type="button" :disabled="copying" @click="chooser?.close()">取消</button>
-    <button class="primary" :disabled="copying||(origin==='sample'?!detail:origin!=='blank'&&(!sourceRow||!!copyMatch(sourceRow).problem))">{{copying?'读取中…':'创建并编辑'}}</button>
+    <button class="primary" :disabled="copying||(origin==='sample'?!detail:origin!=='blank'&&(!sourceRow||!!copyMatch(sourceRow).problem))">{{copying?'读取中…':replacing?'确认复制':'创建并编辑'}}</button>
    </div>
   </form>
  </dialog>
@@ -532,6 +585,8 @@ async function sample(){
 </template>
 <style scoped>
 .shop-products{padding:18px 0;min-width:0;container-type:inline-size}
+.scheme-fields{display:contents}
+.source-preview{display:grid;gap:5px;padding:12px;background:var(--soft);border-radius:6px;overflow-wrap:anywhere}
 .toolbar,.line,.toolbar h2,button,.line label,.check,.directory-head,.lookup{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
 .toolbar h2{font-size:17px;margin:0 0 4px}.toolbar>div,.line>strong,.editor-head>div{margin-right:auto}
 small{display:block;color:var(--muted);line-height:1.65;overflow-wrap:anywhere;font-weight:400}

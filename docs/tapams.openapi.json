@@ -3019,10 +3019,11 @@
       "post": {
         "operationId": "saveShopCatalog",
         "summary": "按当前版本追加本款店铺配置，保留已有店铺和旧稿",
+        "description": "暂不可用店铺仅允许保留已存方案。新增或修改店铺方案仍需有效授权，公共模板和其他店铺可以独立保存。",
         "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ShopCatalog"}}}},
         "responses": {
           "200":{"description":"新版本及继承后的配置","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ShopCatalog"}}}},
-          "400":{"description":"店铺不可用或请求无效"},
+          "400":{"description":"试图新增或修改不可用店铺的方案，或请求格式无效"},
           "409":{"description":"配置版本冲突或字段不合法"}
         }
       }

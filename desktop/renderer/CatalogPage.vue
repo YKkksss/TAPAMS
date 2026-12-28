@@ -1644,8 +1644,8 @@ function newProduct(): void {
 }
 
 // 泰国站类目树按站点复用，商品切换只需加载新的末级类目属性。
-watch(activeTab, tab => {
-  if (tab === 'product' && !miaoshouCategoryTree.value && !miaoshouCategoryTreeBusy.value) {
+watch([activeTab,shopTab], ([tab,listing]) => {
+  if ((tab === 'product' || listing) && !miaoshouCategoryTree.value && !miaoshouCategoryTreeBusy.value) {
     void loadMiaoshouCategoryTree()
   }
 }, {immediate: true})

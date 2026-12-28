@@ -198,9 +198,28 @@ func TestPublicationDraft(t *testing.T) {
 	b.Shop, b.Warehouse = "12", "112"
 	plan := a
 	plan.Shop, plan.Brand, plan.Warehouse = uuid.NewString(), "", ""
-	catalog, e := q.AppendShopCatalog(ctx, id, id, id, ShopCatalog{Shops: []ShopProduct{a, b}, Templates: []ShopProduct{plan}})
+	catalog, e := q.AppendShopCatalog(ctx, id, id, id, ShopCatalog{Shops: []ShopProduct{a, b}, Templates: []ShopProduct{}}, func(string) bool { return true })
 	if e != nil {
 		t.Fatal("保存刊登配置", e)
+	}
+	// 第二家店过期后仍可新增公共模板。不可用店铺的方案必须保持原样。
+	onlyA := func(shop string) bool { return shop == a.Shop }
+	changedShop := b
+	changedShop.Price = "19"
+	another := b
+	another.Scheme = uuid.NewString()
+	for _, rows := range [][]ShopProduct{{a, changedShop}, {a, b, another}} {
+		if _, e = q.AppendShopCatalog(ctx, id, id, id, ShopCatalog{Revision: catalog.Revision, Shops: rows}, onlyA); !errors.Is(e, ErrCatalogShopUnavailable) {
+			t.Fatal("不可用店铺不允许修改或新增方案", e)
+		}
+	}
+	if _, e = q.AppendShopCatalog(ctx, id, id, id, ShopCatalog{Revision: catalog.Revision, Shops: []ShopProduct{a}}, onlyA); !errors.Is(e, pgx.ErrNoRows) {
+		t.Fatal("不可丢弃原有店铺方案", e)
+	}
+	catalog.Templates = []ShopProduct{plan}
+	catalog, e = q.AppendShopCatalog(ctx, id, id, id, catalog, onlyA)
+	if e != nil || catalog.Revision != 2 || len(catalog.Shops) != 2 || catalog.Shops[1].Price != b.Price {
+		t.Fatal("应保留过期店铺原方案并保存新模板", e)
 	}
 	shared := d
 	shared.ID, shared.Title = uuid.New(), "เสื้อใหม่ เสื้อแขนสั้นลายพิมพ์สำหรับเด็ก"

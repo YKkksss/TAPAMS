@@ -300,6 +300,7 @@ sequenceDiagram
 以第 4.3 节的两步选择为默认流程。当前工作台实际接口如下，后面的云端批次、发布和独立规则管理接口仍为设计契约，不表示已接入妙手。
 
 - `GET /publication-drafts/shop-catalog?style={款式 UUID}` 需要 listCatalog，返回本组织最新的 ShopCatalog，未配置时 revision 为 0。相同地址的 POST 需要 manageCatalog，接收最多 4 MiB 的完整 ShopCatalog，校验店铺、模板与当前版本后追加新版本，冲突返回 409。刊登模板可共享商品描述和图文排版、类目及属性、规格、图片和尺码图、人民币价格和库存、包装和货到付款。仓库、品牌和样板来源始终按店维护。模板和店铺方案无需填写标题。旧的 title 仅兼容读取，继承项 text 只跟随描述，title 不再生效。新稿独立生成或手填泰语标题，已有稿件不回写。
+- 整款配置保存时，过期或停用店铺已有方案可原样保留，不能新增、修改或删除。服务端在解析旧关联与套图编号后逐店核对，不影响保存公共模板或其他店铺方案。不可用店铺仍不能投递。
 - 商品资料的 `product_detail` 和刊登模板、店铺方案的描述组支持 `omit_template_images`。默认随稿插入详情图，按 `layout` 中唯一的 `template` 位置展开，无图位的旧富文本在末尾追加。明确关闭时保存 true 和不含模板图位的排版，仍保留公共图片、独立尺码表与本稿图库。开启时仅有尺码表无法通过入箱检查。描述总图数上限 30 张。
 - `ShopProduct.scheme` 是同店附加方案 UUID，旧方案不传。组合贴图每次每店选择一个方案，并在子稿 `shop_product.scheme` 中原样传回。服务端按版本、店铺、方案取快照。`inherit` 支持独立的 `title`、`description`，兼容旧 `text`。描述 `layout` 保存有序段落、格式和素材图位，禁止直接存储 HTML。复制仅修改当前编辑状态。
 - 店铺类目快照在指定款号时返回 `shopSalesLibraryCategories` 类目提示与 `shopSalesOptions` 同类目候选，按组织、账号、站点、店铺、款号、类目隔离。店铺方案可用 `sales_ref` 指定样板指纹。子稿在 `pending_tk` 和 `miaoshou_metadata` 中按店铺保留 `sales_refs`，预检以完整 `shop_sales` 与当前有效样板比对。多套兼容且无优先项时由操作人选择，禁止跨店借用或凭名称拼接 ID。

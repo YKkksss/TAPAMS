@@ -66,9 +66,25 @@ func (q *Queries) BeginCollectBoxItem(ctx context.Context, org, member, draft, s
 }
 
 func (q *Queries) FinishCollectBoxItem(ctx context.Context, org, id uuid.UUID, detailID string, response json.RawMessage) error {
-	_, err := q.db.Exec(ctx, `
+	tag, err := q.db.Exec(ctx, `
 		UPDATE app.collect_box_items SET state='created',detail_id=$3,response_snapshot=$4,last_error=NULL,updated_at=clock_timestamp(),row_version=row_version+1
-		WHERE org_id=$1 AND id=$2`, org, id, detailID, response)
+		WHERE org_id=$1 AND id=$2 AND state='submitting'`, org, id, detailID, response)
+	if err == nil && tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
+	return err
+}
+
+// 只合并本次上架回执，不覆盖已经核实的终态或原有图片和入箱记录。
+func (q *Queries) UpdateCollectPublish(ctx context.Context, org, id uuid.UUID, detailID, previous string, patch json.RawMessage) error {
+	tag, err := q.db.Exec(ctx, `
+		UPDATE app.collect_box_items SET response_snapshot=response_snapshot || $5::jsonb,updated_at=clock_timestamp(),row_version=row_version+1
+		WHERE org_id=$1 AND id=$2 AND state='created' AND detail_id=$3
+		AND response_snapshot->>'verified'='true' AND response_snapshot->>'publish_status'=$4
+		AND $4 IN ('submitting','accepted','unknown')`, org, id, detailID, previous, patch)
+	if err == nil && tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
 	return err
 }
 

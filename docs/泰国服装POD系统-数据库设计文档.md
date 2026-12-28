@@ -4,6 +4,10 @@
 
 `app.print_regions` 以 `(org_id, face_id)` 为主键和外键，印面归属的版本由 `app.design_faces.design_version_id` 确定。存储十种标准部位 `part`、可空关联组 `link_group`、参考图千分位印花框及衣服框等 `position`、并发版本 `row_version` 与更新时间。组索引和行级隔离按组织生效。旧正背面分别补为前胸大图、后背大图，保留已有有效部位。旧裂变仅在来源组、批次、组次齐全时还原关联。解除关联后以空组为准。印花版本、编号、审核、生产组合和发布稿快照均不回写。
 
+**采集箱可选上架（复用迁移 00030、00031）**
+
+`app.collect_box_items` 继续按组织、发布稿和店铺防重。请求快照仅在用户开启上架时记录 `publish=true`。先提交已核实入箱的详情号与响应快照，再发起上架。入箱状态仍为 `created`，快照中的 `publish_shop_id` 限定外部店号，`publish_status` 单独记录上架进度。提交中、已受理和待核实允许按原状态条件合并更新，保留图片回执并递增行版本。上架结果查询只认本店和该详情的发布记录。历史数据不回填，不新增字段或授权。
+
 **P09/P12 实施补充（迁移 00023，无新增表）：** 创作任务用 batches.selection.model 分流，steps 记录排队、结果或待核对状态。组合稿用同一 UUID 关联 compose 批次与 products，批次 selection 存提交快照，draft 步骤 input/result 存基础资料与 SKU 快照。product_images 关联私有资产、模板图位、变换与校验结果。production_skus 按组织、规格和印花编号复用，product_skus 关联各稿。独立稿不是已发布商品；发布回执属于 P13。
 
 **印花编号规则（迁移 00024）：** 生产印花编码为六位纯数字，首号为 `100001`，每个组织按发号顺序递增 1。历史 `print_codes` 已按 `issued_at、created_at、id` 的稳定顺序重排，审核重试和重新导出沿用原编号。

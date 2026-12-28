@@ -44,6 +44,7 @@ function requestTimeoutMs(path) {
   if (path === '/publication-drafts/collect-one') return 200000;
   // 服务端预检会按需更新妙手字典，等待其 25 秒超时后再结束请求。
   if (path === '/publication-drafts/preflight') return 30000;
+  if (path === '/collect-box-items/publish-result') return 25000;
   // 等待服务端完成妙手读取及历史快照回退，不能早于服务端的 20 秒超时。
   if (path.startsWith('/miaoshou/category-') || path.startsWith('/miaoshou/tk/')) return 25000;
   if (path === '/ai/general/chat') return 125000;

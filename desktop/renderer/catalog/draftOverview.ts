@@ -5,16 +5,33 @@ import {previewListing,resolvePrice,validTHB} from './listing'
 import {draftPair,draftPictures} from '../../workbench/composition-layout.mjs'
 
 export type Receipt=CollectBoxItem & {verified?:boolean}
-export type DraftEvent={id:string;shop:string;kind:string;label:string;state:string;date:string;detail?:string;error:string}
+export type DraftEvent={id:string;shop:string;kind:string;label:string;state:string;date:string;detail?:string;error:string;queryID?:string}
 
 export function draftEvents(receipts:Receipt[],publications:Publication[],shops:Shop[]):DraftEvent[]{
   const labels:Record<string,string>={submitting:'提交中',created:'已创建 · 待核实',verified:'已创建 · 已核实',publish_failed:'已创建 · 正式发布失败',uncertain:'结果待核实',failed:'失败',published:'已发布',cancelled:'已取消'}
- const events=receipts.map(r=>({
-  id:'box:'+r.id,shop:shops.find(s=>s.id===r.shop_id)?.name||r.shop_id,kind:'妙手采集箱',
-   state:r.state==='created'&&r.published?'published':r.state==='created'&&r.publish_error?'publish_failed':r.state==='created'&&r.verified?'verified':r.state,
-   label:r.published?'已发布':r.state==='created'&&r.publish_error?'已创建 · 正式发布失败':r.state==='created'&&r.verified?'已创建 · 已核实':labels[r.state],
-  date:r.updated_at||r.created_at||'',detail:r.detail_id,error:r.publish_error||r.last_error
- }))
+ const events=receipts.map((r):DraftEvent=>{
+  let state:string=r.state==='created'&&r.verified?'verified':r.state
+  let label=labels[state]
+  let queryID:string|undefined
+  if(r.state==='created'&&r.verified&&r.publish_status){
+   const pending=r.publish_status==='submitting'||r.publish_status==='unknown'
+   if(pending||r.publish_status==='accepted'){
+    queryID=r.id
+    state=pending?'uncertain':'accepted'
+    label=pending?'已入箱 · 上架待核实':'已入箱 · 上架已受理'
+   }else if(r.publish_status==='skipped'){
+    state='publish_failed'
+    label='已入箱 · 未提交上架'
+   }
+  }
+  if(r.state==='created'&&r.published){
+   state='published';label=labels.published
+  }else if(r.state==='created'&&r.publish_status!=='skipped'&&(r.publish_error||r.publish_status==='failed')){
+   state='publish_failed';label=labels.publish_failed
+  }
+  return {id:'box:'+r.id,shop:shops.find(s=>s.id===r.shop_id)?.name||r.shop_id,kind:'妙手采集箱',
+   state,label,queryID,date:r.updated_at||r.created_at||'',detail:r.detail_id,error:r.publish_error||r.last_error}
+ })
  return [...events,...publications.map(r=>({
   id:'pub:'+r.id,shop:r.shop_name||r.shop_id,kind:'商品发布',label:labels[r.state]||'进行中',
   state:r.state,date:r.updated_at||r.created_at||'',error:r.last_error

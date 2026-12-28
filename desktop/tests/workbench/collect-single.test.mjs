@@ -58,6 +58,26 @@ test('创建前规则变化只提示明确的拦截原因，未知冲突按原�
  code='DUPLICATE'
  await assert.rejects(send(request),/conflict/)
 })
+test('上架必须显式勾选并确认，只按当前目标提交，回查不会再次发布',async()=>{
+ const target={revision:2,draft_id:randomUUID(),shop_id:randomUUID(),expected_digest:'a'.repeat(64)}
+ const calls=[]
+ const send=createComposition({allowed:()=>true,api:async(...args)=>{calls.push(args);return {}}},[],()=>{})
+ const request={op:'collectOne',target,confirm:true}
+ for(const publish of ['true',1,null])await assert.rejects(send({...request,publish}))
+ await assert.rejects(send({...request,publish:true,confirm:false}))
+ assert.equal(calls.length,0)
+ await send({...request,target:{...target,publish:true,shopIds:[1]}})
+ await send({...request,publish:false})
+ await send({...request,publish:true,detailIds:[2]})
+ const id=randomUUID()
+ await send({op:'publishResult',id,draft_id:target.draft_id,publish:true})
+ assert.equal(calls[0][2].publish,undefined)
+ assert.equal(calls[0][2].target.publish,undefined)
+ assert.equal(calls[1][2].publish,undefined)
+ assert.equal(calls[2][2].publish,true)
+ assert.equal(calls[2][2].detailIds,undefined)
+ assert.deepEqual(calls[3],['/collect-box-items/publish-result','POST',{id,draft_id:target.draft_id}])
+})
 test('单稿创建必须再次确认，断线不重发，不透传外来字段',async()=>{
  const target={revision:2,draft_id:randomUUID(),shop_id:randomUUID(),stock:1,price:'17.28',cny_thb_rate:'5.099',expected_digest:'a'.repeat(64)}
  const calls=[]

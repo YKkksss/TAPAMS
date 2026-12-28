@@ -474,7 +474,13 @@ function createComposition(options,jobs,publish){
    checkpoint(task);publish();void drain()
    return true
  }
+ if(input.op==='publishResult'){
+  if(!allowed('authorizeSubmission'))throw Error('denied')
+  if(!uuid.test(input.id)||!uuid.test(input.draft_id))throw Error('invalid')
+  return api('/collect-box-items/publish-result','POST',{id:input.id,draft_id:input.draft_id})
+ }
  if(input.op==='collectOne'){
+  if(input.publish!==undefined&&typeof input.publish!=='boolean')throw Error('invalid')
   const t=input.target
   if(!allowed('authorizeSubmission')||!allowed('confirmSources'))throw Error('denied')
    if(input.confirm!==true||!uuid.test(t?.draft_id)||!uuid.test(t?.shop_id)||!Number.isInteger(t.revision)||t.revision<1||
@@ -482,7 +488,7 @@ function createComposition(options,jobs,publish){
   const {draft_id,shop_id,revision,price,price_thb,stock,expected_digest,cny_thb_rate,delivery}=t
   const rate=cny_thb_rate===undefined?{}:{cny_thb_rate}
   try{
-   return await api('/publication-drafts/collect-one','POST',{target:{draft_id,shop_id,revision,price,stock,expected_digest,...(delivery?{delivery}:{}),...(price_thb===undefined?{}:{price_thb}),...rate},confirm:true})
+   return await api('/publication-drafts/collect-one','POST',{target:{draft_id,shop_id,revision,price,stock,expected_digest,...(delivery?{delivery}:{}),...(price_thb===undefined?{}:{price_thb}),...rate},confirm:true,...(input.publish===true?{publish:true}:{})})
   }catch(error){
    // 仅对占位和图片上传之前明确返回的核验错误展示原因。断线及未知响应仍走原回执查询逻辑。
    const blocked=['RULES_UNAVAILABLE','ATTRIBUTE_INVALID','WAREHOUSE_INVALID','BRAND_INVALID','SALES_INVALID','CHART_REQUIRED','RULES_STALE','STALE_DIGEST','DELIVERY_INVALID','PRICE_INVALID','STOCK_INVALID','SINGLE_CONFIG','SHOP_UNAVAILABLE','STALE_REVISION']

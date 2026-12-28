@@ -611,6 +611,7 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 		var input struct {
 			Target  db.DraftTarget `json:"target"`
 			Confirm bool           `json:"confirm"`
+			Publish bool           `json:"publish,omitempty"`
 		}
 		if decodeLimitedJSON(c, &input, 4096) != nil || !input.Confirm || len(input.Target.Expected) != 64 {
 			fail(c, 400, "INVALID_ARGUMENT", "请先重新预检并确认单店提交", "correct")
@@ -698,7 +699,10 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 				sources[id] = link
 			}
 			// 外呼之前先提交占位。并发请求或网络中断不得重新发起。
-			snapshot, _ := json.Marshal(target)
+			snapshot, _ := json.Marshal(struct {
+				db.DraftTarget
+				Publish bool `json:"publish,omitempty"`
+			}{target, input.Publish})
 			digest := sha256.Sum256(snapshot)
 			key := "single:" + target.Draft.String() + ":" + shop.ID.String()
 			var reused bool
@@ -788,20 +792,43 @@ func registerSingleCollect(r *gin.Engine, service *identity.Service, assetsServi
 		if detailID > 0 {
 			reply["detail_id"] = strconv.FormatInt(detailID, 10)
 		}
-		receipt, _ := json.Marshal(reply)
-		delete(reply, "picture_ids")
-		saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer stop()
-		err = service.Authorized(saveCtx, token, request, "authorizeSubmission", func(sc *identity.Scope) error {
-			if state == "created" {
-				return sc.Queries().FinishCollectBoxItem(saveCtx, sc.OrganizationID(), task.ID, strconv.FormatInt(detailID, 10), receipt)
-			}
-			return sc.Queries().FailCollectBoxItem(saveCtx, sc.OrganizationID(), task.ID, "uncertain", message, receipt)
-		})
-		if err != nil {
-			reply["verified"] = false
-			reply["message"] = "回执未保存，请人工核实，禁止重复创建"
+		// 保存入箱回执和上架回执分别提交事务，任何中断都不能重新发起创建。
+		persist := func(fn func(context.Context, *identity.Scope) error) error {
+			saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer stop()
+			return service.Authorized(saveCtx, token, request, "authorizeSubmission", func(sc *identity.Scope) error {
+				return fn(saveCtx, sc)
+			})
 		}
+		detail := strconv.FormatInt(detailID, 10)
+		finishCollectRequest(reply, input.Publish, shopID, detailID, func(receipt json.RawMessage) error {
+			return persist(func(saveCtx context.Context, sc *identity.Scope) error {
+				if state == "created" {
+					return sc.Queries().FinishCollectBoxItem(saveCtx, sc.OrganizationID(), task.ID, detail, receipt)
+				}
+				return sc.Queries().FailCollectBoxItem(saveCtx, sc.OrganizationID(), task.ID, "uncertain", message, receipt)
+			})
+		}, func() publishOutcome {
+			// 防止保存回执期间授权或目标店铺被替换。
+			if err := auth(func(sc *identity.Scope) error {
+				shop, e := publishShop(ctx, sc, task.ShopID, initialShop.ExternalShopID)
+				if e != nil || shop.RowVersion != initialShop.RowVersion || shop.OrgID != initialShop.OrgID {
+					return identity.ErrDenied
+				}
+				current, e := miaoshouClient(ctx, sc)
+				if e != nil || current.AppKey != client.AppKey || current.BaseURL != client.BaseURL || current.AppSecret != client.AppSecret {
+					return identity.ErrDenied
+				}
+				return nil
+			}); err != nil {
+				return failedPublish("skipped", "无法重新确认店铺授权，未提交上架")
+			}
+			return sendCollectPublish(ctx, client, shopID, detailID)
+		}, func(result publishOutcome) error {
+			return persist(func(saveCtx context.Context, sc *identity.Scope) error {
+				return sc.Queries().UpdateCollectPublish(saveCtx, sc.OrganizationID(), task.ID, detail, "submitting", result.patch())
+			})
+		})
 		c.JSON(http.StatusOK, reply)
 	})
 }

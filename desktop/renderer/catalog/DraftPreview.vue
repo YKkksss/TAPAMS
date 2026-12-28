@@ -4,14 +4,30 @@ import {computed,onMounted,ref,watch} from 'vue'
 import {ChevronLeft,ChevronRight,X,ZoomIn,Pencil,Store,Search,ImageOff} from '@lucide/vue'
 import AssetPreview from '../AssetPreview.vue'
 import type {Draft} from '../ProductDraftPage.vue'
+import type {CollectBoxItem} from '../model'
 import {draftChart,packageDimensions,skuPrice,type DraftOverview} from './draftOverview'
 import {list,record} from './tk'
 import {draftPictures} from '../../workbench/composition-layout.mjs'
 import {detailLayout} from './listing'
 import {descriptionImages} from './draftPictureEdit'
 
-const props=defineProps<{row:DraftOverview;inspectIssues?:boolean;index:number;count:number;locked:string}>()
-const emit=defineEmits<{close:[];move:[index:number];edit:[draft:Draft];shops:[draft:Draft];availability:[id:string,ready:boolean]}>()
+const props=defineProps<{row:DraftOverview;inspectIssues?:boolean;index:number;count:number;locked:string;canQuery?:boolean}>()
+const emit=defineEmits<{close:[];move:[index:number];edit:[draft:Draft];shops:[draft:Draft];availability:[id:string,ready:boolean];result:[id:string,outcome:PublishResult]}>()
+type PublishResult=Pick<CollectBoxItem,'published'|'publish_error'|'publish_status'|'message'>
+const querying=ref(''),queryNotes=ref<Record<string,string>>({})
+async function lookup(id:string){
+ if(querying.value||!props.canQuery)return
+ querying.value=id
+ queryNotes.value[id]=''
+ try{
+  const r=await window.pod.source<PublishResult>('composition',{op:'publishResult',draft_id:props.row.draft.id,id})
+  if(!r.ok||!r.value)throw Error('未取得回执')
+  if(r.value.publish_status)emit('result',id,r.value)
+  queryNotes.value[id]=r.value.message||'暂未查到结果，请稍后再查'
+ }catch{
+  queryNotes.value[id]='查询失败，请稍后重试或到妙手核实，勿重复提交。'
+ }finally{querying.value=''}
+}
 const drawer=ref<HTMLDialogElement>(),zoom=ref<HTMLDialogElement>(),body=ref<HTMLElement>()
 const zoomed=ref(false)
 function enlarge(){zoomed.value=true;zoom.value?.showModal()}
@@ -147,6 +163,10 @@ onMounted(()=>drawer.value?.showModal())
       <small>{{event.kind}} · {{event.date?new Date(event.date).toLocaleString():'时间未知'}}</small>
       <small v-if="event.detail">详情 ID：{{event.detail}}</small>
       <p v-if="event.error">{{event.error}}</p>
+      <template v-if="canQuery&&event.queryID">
+       <button :disabled="!!querying" @click="lookup(event.queryID)">{{querying===event.queryID?'查询中…':'查询上架结果'}}</button>
+       <p v-if="queryNotes[event.queryID]" role="status">{{queryNotes[event.queryID]}}</p>
+      </template>
      </div>
     </template>
    </div>

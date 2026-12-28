@@ -3031,7 +3031,7 @@
     "/publication-drafts/collect-one": {
       "post": {
         "operationId": "createSingleDraftCollectBox",
-        "summary": "单稿单店创建并回读 TK 采集箱商品，不上架",
+        "summary": "单稿单店创建并回读 TK 采集箱商品，可选提交正式上架",
         "description": "创建前及图片转存后复核当前刊登规则。仅字典抓取时间变化不影响预检摘要，业务配置变化需要重新核对。结果未知时禁止自动重发。",
         "x-actor": "authorizeSubmission",
         "requestBody": {
@@ -3046,6 +3046,7 @@
                   "confirm"
                 ],
                 "properties": {
+                  "publish": {"type":"boolean","default":false,"description":"仅在明确勾选上架并确认时传 true。先保存已核实入箱回执，再向目标店铺提交一次上架请求。"},
                   "confirm": {
                     "type": "boolean",
                     "enum": [
@@ -3102,7 +3103,7 @@
         },
         "responses": {
           "200": {
-            "description": "仅在 created、verified 为真、published 为假且详情编号有效时继续下一条，结果不明禁止重发",
+            "description": "入箱核验成功且详情编号有效后，仅入箱可继续下一条，勾选上架时还须确认 accepted 或 published。结果不明禁止重发",
             "content": {
               "application/json": {
                 "schema": {
@@ -3132,8 +3133,10 @@
                     "published": {
                       "type": "boolean",
                       "enum": [false],
-                      "description": "仅入箱，永不触发发布"
+                      "description": "创建响应不认定已发布，需查询上架结果确认"
                     },
+                    "publish_status": {"$ref":"#/components/schemas/CollectPublishStatus"},
+                    "publish_error": {"type":"string"},
                     "message": {
                       "type": "string"
                     },
@@ -3233,6 +3236,7 @@
                         "minimum": 1
                       },
                       "collect_only":{"type":"boolean","enum":[true],"description":"支持仅入箱，缺失时禁止客户端提交"},
+                      "publish_supported":{"type":"boolean","description":"目标核验通过且支持选配上架。未明确为 true 时不能开启上架。"},
                       "digest":{"type":"string"},
                       "reasons": {
                         "type": "array",
@@ -7469,6 +7473,30 @@
         "responses": {"403": {"description": "PREVIEW_ONLY"}}
       }
     },
+    "/collect-box-items/publish-result": {
+      "post": {
+        "operationId":"checkCollectPublishResult",
+        "summary":"查询并保存本店已有的上架结果，不重新投递",
+        "x-actor":"authorizeSubmission",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{
+          "type":"object","additionalProperties":false,"required":["id","draft_id"],
+          "properties":{"id":{"type":"string","format":"uuid"},"draft_id":{"type":"string","format":"uuid"}}
+        }}}},
+        "responses":{
+          "200":{"description":"按店铺和详情号匹配，未匹配时状态为空并保留原回执","content":{"application/json":{"schema":{
+            "type":"object","properties":{
+              "publish_status":{"$ref":"#/components/schemas/CollectPublishStatus"},
+              "published":{"type":"boolean"},"publish_error":{"type":"string"},"message":{"type":"string"}
+            }
+          }}}},
+          "400":{"description":"记录无效或未开启上架"},
+          "403":{"description":"账号或店铺不可用"},
+          "409":{"description":"妙手账号未配置"},
+          "502":{"description":"回执保存失败，请重新查询"},
+          "503":{"description":"妙手暂不可用，禁止重发上架"}
+        }
+      }
+    },
     "/collect-box-items": {
       "get": {
         "tags": [
@@ -8699,6 +8727,11 @@
       }
     },
     "schemas": {
+      "CollectPublishStatus":{
+        "type":"string",
+        "enum":["","submitting","accepted","published","failed","unknown","skipped"],
+        "description":"空值表示无上架状态更新，依次为提交中、已受理、已发布、失败、待核实、未提交。已受理需查询结果。"
+      },
       "CreativePrompts": {
         "type":"object","required":["cutout_prompt","variation_prompt"],
         "properties":{
@@ -14753,8 +14786,10 @@
           },
           "published": {
             "type": "boolean",
-            "description": "妙手正式发布接口是否已受理"
+            "description": "已确认正式发布成功。历史记录按原值展示。"
           },
+          "publish_status":{"$ref":"#/components/schemas/CollectPublishStatus"},
+          "message":{"type":"string"},
           "publish_error": {
             "type": "string"
           },

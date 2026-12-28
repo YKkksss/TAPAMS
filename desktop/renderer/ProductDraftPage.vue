@@ -310,6 +310,7 @@ async function refreshMatrix(refresh=false,initial=false){
 async function openPublish(rows:Draft[]|Draft){
  const selected=Array.isArray(rows)?rows:[rows]
  if(!selected.length)return
+ publishAfterCreate.value=false
  publishDrafts.value=selected
  draftShopSelections.value={}
  exceptions.value={}
@@ -366,7 +367,7 @@ function storePrice(d:Draft,price?:string){
  return d.base.style.currency==='CNY'?{price_thb:price||undefined}:{price:price||undefined}
 }
 const exceptions=ref<Record<string,{price?:string;stock?:string}>>({})
-type Assessment={collect_only?:boolean;digest?:string;reasons:string[];findings?:{code:string;path:string;message:string}[]}
+type Assessment={collect_only?:boolean;publish_supported?:boolean;digest?:string;reasons:string[];findings?:{code:string;path:string;message:string}[]}
 const assessments=ref<Record<string,Assessment>>({})
 const targets=computed(()=>publishDrafts.value.flatMap(draft=>(draftShopSelections.value[draft.id]||[]).filter(id=>shops.value.some(s=>s.id===id&&compatible(draft,s))).map(id=>{
  const shop=shops.value.find(s=>s.id===id)
@@ -418,6 +419,16 @@ function targetPayload(t:Cell,digest?:string){
    stock:v.stock&&/^\d{1,8}$/.test(v.stock)?Number(v.stock):undefined,expected_digest:digest}
 }
 const submitting=ref(false)
+const publishAfterCreate=ref(false)
+const publishUnsupported=computed(()=>publishAfterCreate.value&&targets.value.some(t=>{
+ const a=assessments.value[t.key]
+ return a?.digest&&!a.reasons.length&&a.publish_supported!==true
+}))
+const submitLabel=computed(()=>publishAfterCreate.value?'创建采集箱商品并上架':'创建采集箱商品')
+function applyPublishResult(id:string,result:Pick<CollectBoxItem,'published'|'publish_error'|'publish_status'|'message'>){
+ const item=collectBoxItems.value.find(row=>row.id===id)
+ if(item)Object.assign(item,{published:result.published,publish_error:result.publish_error,publish_status:result.publish_status,message:result.message})
+}
 const checking=ref('')
 function targetStatus(t:Cell){
  const result=assessments.value[t.key]
@@ -426,7 +437,7 @@ function targetStatus(t:Cell){
  if(result?.digest&&result.collect_only)return '服务器已核对通过'
  return result?'服务端未确认可入箱':'本地检查通过，待服务器核对'
 }
-const readyToCollect=computed(()=>targets.value.length>0&&targets.value.length===matrixTaskCount.value&&
+const readyToCollect=computed(()=>!publishUnsupported.value&&targets.value.length>0&&targets.value.length===matrixTaskCount.value&&
  props.profile.permissions.includes('authorizeSubmission')&&targets.value.every(t=>{
   const r=assessments.value[t.key]
   return t.shop&&validShop(t.shop)&&!t.issues.length&&r?.collect_only===true&&r.digest&&!r.reasons.length
@@ -439,11 +450,11 @@ function collectRows(value:unknown):RecordedBox[]{
 let closed=false
 onUnmounted(()=>{closed=true})
 // 网关可能比图片转存先超时。只读本次稿件和店铺的新增回执，禁止重发创建请求。
-async function collectWithReceipt(target:ReturnType<typeof targetPayload>){
+async function collectWithReceipt(target:ReturnType<typeof targetPayload>,publish:boolean){
  const known=new Map(collectBoxItems.value.map(r=>[r.id,r]))
  const deadline=Date.now()+205000
  try{
-  return await api<{state:string;message:string;detail_id?:string;verified:boolean;published:boolean}>('collectOne',{target,confirm:true})
+  return await api<RecordedBox>('collectOne',{target,confirm:true,...(publish?{publish:true}:{})})
  }catch(error){
   while(!closed&&Date.now()<deadline){
    const reply=await window.pod.publications('collectBoxList',{draft_id:target.draft_id})
@@ -456,7 +467,7 @@ async function collectWithReceipt(target:ReturnType<typeof targetPayload>){
    })
    if(matches.length!==1)throw error
    const row=matches[0]
-   if(row.state!=='submitting')return {...row,message:row.last_error}
+   if(row.state!=='submitting'&&row.publish_status!=='submitting')return {...row,message:row.message||row.publish_error||row.last_error}
    notice.value='正在核对原采集箱任务的图片和创建回执，请勿重复提交'
    await new Promise(resolve=>setTimeout(resolve,3000))
   }
@@ -466,28 +477,43 @@ async function collectWithReceipt(target:ReturnType<typeof targetPayload>){
 async function collectSelected(){
  if(!readyToCollect.value)return
  const batch=targets.value.map(t=>({label:t.draft.print_code+' · '+t.shop?.name+' · '+t.thb,target:targetPayload(t,assessments.value[t.key].digest)}))
- if(!window.confirm('确认上传图片并创建 '+batch.length+' 条妙手采集箱商品？仅入箱，不上架。\n'+batch.map(t=>t.label).join('\n')))return
+ const publish=publishAfterCreate.value
+ const question=publish
+  ?'确认创建 '+batch.length+' 条采集箱商品并上架？入箱核验通过后，将立即向以下 TikTok 店铺提交正式上架申请。'
+  :'确认上传图片并创建 '+batch.length+' 条妙手采集箱商品？仅入箱，不上架。'
+ if(!window.confirm(question+'\n'+batch.map(t=>t.label).join('\n')))return
  submitting.value=true
  assessments.value={}
- let done=0
+ let done=0,sent=0,accepted=0
  try{
   for(const {target,label} of batch){
    notice.value='正在创建并回读 '+(done+1)+' / '+batch.length+' · '+label
    if(closed)return
-   const r=await collectWithReceipt(target)
-   if(r.state!=='created'||!r.verified||!r.detail_id||r.published!==false){
+   sent++
+   const r=await collectWithReceipt(target,publish)
+   if(r.state!=='created'||!r.verified||!r.detail_id||(!publish&&(r.published!==false||r.publish_status))){
     error.value=label+' · '+(r.message||'回执不完整')+(r.detail_id?' · 详情编号 '+r.detail_id:'')
     break
    }
    done++
    const ids=draftShopSelections.value[target.draft_id]||[]
    draftShopSelections.value[target.draft_id]=ids.filter(id=>id!==target.shop_id)
+   if(publish){
+    if(r.publish_status!=='accepted'&&!(r.publish_status==='published'&&r.published===true)){
+     error.value=label+' · 已入箱 · '+(r.publish_error||r.message||'上架结果待核实，请勿重复提交')+' · 详情编号 '+r.detail_id
+     break
+    }
+    accepted++
+   }
   }
  }catch{
-  error.value=batch[done].label+' · 未取得完整回执，请核对采集箱和任务记录，勿重复提交。'
+  error.value=batch[Math.max(0,sent-1)].label+' · 未取得完整回执，请核对采集箱和投店记录，勿重复提交。'
  }finally{
   submitting.value=false
-  notice.value='采集箱已创建并核验 '+done+' / '+batch.length+(done===batch.length?'，未上架':'，已停止，另有 '+(batch.length-done-1)+' 条未发送')
+  publishAfterCreate.value=false
+  notice.value='采集箱已创建并核验 '+done+' / '+batch.length+
+   (publish?'，上架已受理 '+accepted+' 条。请在「预览 → 投店记录」查询上架结果':done===batch.length?'，未上架':'')+
+   (sent<batch.length?'，已停止，另有 '+(batch.length-sent)+' 条未发送':'')
   const reply=await window.pod.publications('collectBoxList',{}).catch(()=>undefined)
   if(reply?.ok){
    collectBoxItems.value=collectRows(reply.value)
@@ -800,7 +826,10 @@ function lockReason(d:Draft){
  if(checkFor(d)?.running)return '正在核对店铺配置，请稍候'
  const receipt=collectBoxItems.value.find(r=>r.draft_id===d.id&&r.state!=='failed')
  if(!receipt)return '已有发布记录'
- if(receipt.publish_error)return '正式发布失败，请核对妙手状态'
+ if(receipt.published)return '已发布'
+ if(receipt.publish_status==='accepted')return '上架已受理，等待妙手发布结果'
+ if(receipt.publish_status==='unknown'||receipt.publish_status==='submitting')return '上架结果待核实'
+ if(receipt.publish_error)return receipt.publish_error
  if(receipt.state==='created'&&receipt.verified)return '已入箱'
  return receipt.state==='submitting'?'正在提交':'结果待核实'
 }
@@ -970,7 +999,7 @@ async function revise(d:Draft){
    </div>
   </div>
  </article>
- <DraftPreview v-if="previewRow" :inspect-issues="inspectIssues" :row="previewRow" :index="previewIndex" :count="previewOrder.length" :locked="locked(previewRow.draft)?lockReason(previewRow.draft):''"
+ <DraftPreview v-if="previewRow" :can-query="profile.permissions.includes('authorizeSubmission')" @result="applyPublishResult" :inspect-issues="inspectIssues" :row="previewRow" :index="previewIndex" :count="previewOrder.length" :locked="locked(previewRow.draft)?lockReason(previewRow.draft):''"
   @availability="imageAvailability" @close="previewID=''" @move="previewID=previewOrder[$event]" @edit="editOriginal" @shops="showPublish"/>
  <dialog ref="bulkDialog" class="bulk-modal" aria-label="批量修改">
   <form @submit.prevent="run(bulkEdit)">
@@ -1050,8 +1079,15 @@ async function revise(d:Draft){
     </details>
    </div>
    <div class="publish-footer"><b>{{selectedPublishShopIDs.length}} 家店铺 · {{matrixTaskCount}} 个目标 · {{selectedPublishShopIDs.filter(id=>!availableShops.some(s=>s.id===id)).length}} 家已隐藏</b>
-    <div class="publish-actions"><button :disabled="busy||!matrixTaskCount" @click="run(checkTargets)">{{checking?'正在核对…':'重新核对'}}</button><button :disabled="busy||!readyToCollect" @click="run(collectSelected)">{{submitting?'正在创建到采集箱…':'创建到采集箱'}}</button></div></div>
-   <p class="muted" role="status">{{checking||(submitting?'正在逐条核验并创建，勿重复提交。':readyToCollect?'核验通过，可创建采集箱商品。仅入箱，不上架。':targets.some(t=>assessments[t.key]?.digest&&!assessments[t.key].collect_only)?'服务端未确认仅入箱能力，已禁用创建。':issueGroups.length?'请处理上方问题后重新核对。':'请先核对所有选中目标。')}}</p>
+    <div class="publish-actions">
+     <button :disabled="busy||!matrixTaskCount" @click="run(checkTargets)">{{checking?'正在核对…':'重新核对'}}</button>
+     <label class="publish-toggle" :class="{enabled:publishAfterCreate}">
+      <input v-model="publishAfterCreate" type="checkbox" :disabled="busy||!profile.permissions.includes('authorizeSubmission')">开启上架
+     </label>
+     <button :class="{'publish-live':publishAfterCreate}" :disabled="busy||!readyToCollect" @click="run(collectSelected)">{{submitting?(publishAfterCreate?'正在创建并提交上架…':'正在创建采集箱商品…'):submitLabel}}</button>
+    </div>
+   </div>
+   <p class="muted" role="status">{{checking||(submitting?'正在逐条处理，请留在本页，勿重复提交。':publishUnsupported?'服务端未确认支持上架，请更新服务或关闭上架。':readyToCollect?(publishAfterCreate?'核验通过。入箱后将立即向所选店铺提交正式上架申请。':'核验通过，可创建采集箱商品。仅入箱，不上架。'):targets.some(t=>assessments[t.key]?.digest&&!assessments[t.key].collect_only)?'服务端未确认仅入箱能力，已禁用创建。':issueGroups.length?'请处理上方问题后重新核对。':'请先核对所有选中目标。')}}</p>
  </div>
  </template>
 </section>
@@ -1184,7 +1220,12 @@ summary{cursor:pointer;display:block;padding:12px 0}
 
 .shop-choice{display:grid;grid-template-columns:20px minmax(120px,1fr) auto;gap:8px;padding:9px 8px;border-radius:5px}.shop-choice:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}.shop-choice small{justify-self:end}
 .publish-footer{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:14px;margin-top:12px}.empty-shops{padding:24px;text-align:center}
-.publish-actions{display:flex;gap:8px;flex-wrap:wrap}.preflight-list{display:grid;gap:6px;border:1px solid var(--line);padding:10px;border-radius:6px;margin-bottom:10px}.preflight-row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line)}.preflight-row:first-of-type{border-top:0}.ready{color:#21864b}.blocked{color:#bd3f3f}
+.publish-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.publish-toggle{display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;padding:8px 4px}
+.publish-toggle input{accent-color:var(--accent);width:16px;height:16px;margin:0;cursor:pointer}
+.publish-toggle.enabled{color:var(--accent);font-weight:600}
+.publish-actions .publish-live:not(:disabled){background:var(--accent);color:#08221b;border-color:var(--accent)}
+.preflight-list{display:grid;gap:6px;border:1px solid var(--line);padding:10px;border-radius:6px;margin-bottom:10px}.preflight-row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line)}.preflight-row:first-of-type{border-top:0}.ready{color:#21864b}.blocked{color:#bd3f3f}
 .collect-box-status{margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--cockpit-input)}.collect-box-status .bar{margin:0 0 8px}.collect-box-grid{display:grid;gap:6px}.collect-box-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line);font-size:11px}.collect-box-row:first-child{border-top:0}.collect-box-row span{min-width:190px}.collect-box-row small{color:var(--muted)}
   @media(max-width:760px){.compose-head{align-items:flex-start;flex-direction:column}.compose-head h1{font-size:25px}.workflow-steps span{display:none}.workflow-steps{gap:6px}.compose-summary{grid-template-columns:1fr 1fr}.compose-summary>div:first-child{grid-column:1/-1}.selection-panel-head{align-items:flex-start;flex-direction:column;padding:14px}.selection-product{grid-template-columns:1fr;gap:8px;padding:12px 14px}.selection-product>strong{justify-self:start}.selection-section{padding:13px 14px}.section-heading{align-items:flex-start}.shop-choice{grid-template-columns:20px 1fr}.shop-choice small{grid-column:2}.publish-footer{align-items:flex-start;gap:12px;flex-direction:column}}
 small{color:var(--muted)}

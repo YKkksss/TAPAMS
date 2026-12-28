@@ -502,12 +502,16 @@ func (c Client) PublishCollectBoxProducts(ctx context.Context, request CollectBo
 		Code   string `json:"code"`
 		Reason string `json:"reason"`
 	}
-	if err := c.doSignedJSON(ctx, publishCollectBoxPath, request, &response); err != nil {
+	err := c.doSignedJSON(ctx, publishCollectBoxPath, request, &response)
+	// 只有明确拒绝才记为失败。超时、空回执及相互矛盾的状态都要回查，不能重发。
+	if strings.EqualFold(response.Result, "error") || strings.EqualFold(response.Result, "fail") {
+		return fmt.Errorf("%w: %s", ErrRequestRejected, safeCode(first(response.Code, response.Result)))
+	}
+	if err != nil {
 		return err
 	}
 	if !writeAccepted(response.Result, response.Code) {
-		reason := safeCode(first(response.Code, response.Reason, response.Result))
-		return fmt.Errorf("妙手采集箱发布失败: %s", reason)
+		return ErrUnavailable
 	}
 	return nil
 }

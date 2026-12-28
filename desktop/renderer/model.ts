@@ -59,6 +59,7 @@ export type MiaoshouCategoryNode = {
 }
 export type CollectBoxItem = {
   id:string; draft_id:string; shop_id:string; state:'submitting'|'created'|'failed'|'uncertain'; detail_id:string; last_error:string; published?:boolean; publish_error?:string
+  publish_status?:'submitting'|'accepted'|'published'|'failed'|'skipped'|'unknown'|''; message?:string
   created_at?:string; updated_at?:string; row_version?:number
 }
 export type Result<T> = {ok:true; value:T} | {ok:false; error:string; detail?:string; code?:string}

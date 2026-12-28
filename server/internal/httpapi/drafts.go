@@ -115,19 +115,20 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 				rules := newListingCheck(sc.OrganizationID().String(), client, cache, shops)
 				type assessment struct {
 					db.DraftAssessment
-					CollectOnly bool `json:"collect_only"`
+					CollectOnly      bool `json:"collect_only"`
+					PublishSupported bool `json:"publish_supported"`
 				}
 				list := make([]assessment, 0, len(input.Targets))
 				for _, t := range input.Targets {
 					shop, ok := allowed[t.Shop.String()]
 					if !ok {
-						list = append(list, assessment{db.DraftAssessment{DraftTarget: t, Reasons: []string{"SHOP_UNAVAILABLE"}, Findings: []db.DraftFinding{{Code: "SHOP_UNAVAILABLE", Path: "shop", Message: "授权已变化或无权访问"}}}, true})
+						list = append(list, assessment{db.DraftAssessment{DraftTarget: t, Reasons: []string{"SHOP_UNAVAILABLE"}, Findings: []db.DraftFinding{{Code: "SHOP_UNAVAILABLE", Path: "shop", Message: "授权已变化或无权访问"}}}, true, false})
 						continue
 					}
 					if clientErr != nil {
 						check := db.DraftAssessment{DraftTarget: t}
 						dictionaryProblem("妙手账号资料").addTo(&check)
-						list = append(list, assessment{check, true})
+						list = append(list, assessment{check, true, false})
 						continue
 					}
 					check, err := checkDelivery(ctx, sc, rules, t, shop)
@@ -140,7 +141,7 @@ func registerDrafts(r *gin.Engine, service *identity.Service, cache tkCache) {
 							issue.addTo(&check)
 						}
 					}
-					list = append(list, assessment{check, true})
+					list = append(list, assessment{check, true, len(check.Reasons) == 0})
 				}
 				result = list
 				return nil

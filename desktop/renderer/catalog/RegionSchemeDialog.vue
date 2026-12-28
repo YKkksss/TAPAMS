@@ -164,6 +164,11 @@ const filteredBindableMaterials = computed(() => {
   })
 })
 
+const boundIdSet = computed(() => new Set(boundIds.value))
+const allFilteredSelected = computed(() =>
+  filteredBindableMaterials.value.length > 0 &&
+  filteredBindableMaterials.value.every((item) => boundIdSet.value.has(item.asset_id)),
+)
 
 const displayError = computed(() => localError.value || props.error)
 
@@ -407,17 +412,19 @@ function onPointerUp(event?:PointerEvent): void {
 onBeforeUnmount(cancelDraw)
 
 function toggleBindAsset(assetId: string): void {
-  if (boundIds.value.includes(assetId)) {
+  if (boundIdSet.value.has(assetId)) {
     boundIds.value = boundIds.value.filter((id) => id !== assetId)
   } else {
     boundIds.value = [...boundIds.value, assetId]
   }
 }
 
-function selectAllFiltered(): void {
+function toggleAllFiltered(): void {
   const next = new Set(boundIds.value)
+  const deselect = allFilteredSelected.value
   for (const item of filteredBindableMaterials.value) {
-    next.add(item.asset_id)
+    if (deselect) next.delete(item.asset_id)
+    else next.add(item.asset_id)
   }
   boundIds.value = Array.from(next)
 }
@@ -743,7 +750,9 @@ function submitDialog(): void {
           </div>
 
           <div class="bind-quick-actions">
-            <button type="button" @click="selectAllFiltered">全选当前筛选</button>
+            <button type="button" :disabled="!filteredBindableMaterials.length" @click="toggleAllFiltered">
+              {{ allFilteredSelected ? '取消当前筛选' : '全选当前筛选' }}
+            </button>
             <button type="button" @click="clearBindings">仅保留参照图</button>
           </div>
 
@@ -756,12 +765,12 @@ function submitDialog(): void {
               :key="asset.asset_id"
               type="button"
               class="bind-card"
-              :class="{selected: boundIds.includes(asset.asset_id)}"
-              :aria-pressed="boundIds.includes(asset.asset_id)"
+              :class="{selected: boundIdSet.has(asset.asset_id)}"
+              :aria-pressed="boundIdSet.has(asset.asset_id)"
               @click="toggleBindAsset(asset.asset_id)"
             >
               <span class="bind-check">
-                <Check v-if="boundIds.includes(asset.asset_id)" :size="13" />
+                <Check v-if="boundIdSet.has(asset.asset_id)" :size="13" />
               </span>
               <span class="bind-thumb">
                 <AssetPreview :id="asset.asset_id" :alt="displayFileName(asset.file_name)" />
@@ -1373,6 +1382,7 @@ function submitDialog(): void {
   font-weight: 650;
 }
 
+.bind-quick-actions button:disabled,
 .scheme-foot-actions button:disabled {
   opacity: 0.55;
   cursor: not-allowed;

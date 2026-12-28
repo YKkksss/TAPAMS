@@ -549,8 +549,13 @@ function createComposition(options,jobs,publish){
   const doc=await api('/publication-drafts/shop-catalog?style='+style)
   if(doc.revision!==input.catalogRevision)return {error:'stale'}
   const schemeKey=s=>s.scheme?s.shop+':'+s.scheme:s.shop
-  const stores=input.stores.map(key=>doc.shops.find(s=>schemeKey(s)===key))
-  if(stores.length>100||stores.some(s=>!s))return {error:'stale'}
+  const selected=input.stores.map(key=>doc.shops.find(s=>schemeKey(s)===key))
+  if(selected.length>100||selected.some(s=>!s))return {error:'stale'}
+  // 临时套图只应用于本批快照，图位和素材仍从本款当前套图中读取并逐店校验。
+  const override=input.storeTemplate
+  if(override!==undefined&&(!uuid.test(override)||requested.some(r=>r.template!==override)))return {error:'stale'}
+  const stores=override?selected.map(s=>({...s,template:override})):selected
+  if(stores.some(s=>!s.template))return {error:'stale'}
   if(new Set(stores.map(s=>s.shop)).size!==stores.length)throw Error('invalid')
   for(const p of stores)for(const block of p.layout||[]){
    if(block.kind==='asset'&&!input.materials?.some(m=>m.asset_id===block.id))return {error:'stale'}

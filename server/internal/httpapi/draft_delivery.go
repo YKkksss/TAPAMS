@@ -28,7 +28,7 @@ func checkDelivery(ctx context.Context, sc *identity.Scope, rules *listingCheck,
 			issue.addTo(&check)
 			return check, nil
 		}
-		message := "未匹配当前店铺方案，请刷新并核对类目、模板和规格"
+		message := "未匹配当前店铺方案，请刷新并核对类目、尺码图和规格"
 		if errors.Is(err, errTKStorage) {
 			message = "店铺资料已变化或失效，请刷新后重新检测"
 		}
@@ -42,11 +42,7 @@ func deliveryFits(d singleDraft, p db.ShopProduct) bool {
 	if d.Settings != nil {
 		cid = d.Settings.Category
 	}
-	template := d.CurrentTemplate
-	if template == uuid.Nil {
-		template = d.Template
-	}
-	if cid == "" || cid != p.CID || template != p.Template || len(d.Rows) == 0 {
+	if cid == "" || cid != p.CID || d.Template == uuid.Nil || len(d.Rows) == 0 {
 		return false
 	}
 	if p.Chart != "" && d.Chart != uuid.Nil && p.Chart != d.Chart.String() {

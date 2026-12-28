@@ -75,6 +75,14 @@ try{
    }
    const design={version_id:crypto.randomUUID(),origin:'uploaded',state:'approved',print_code:'22',review_decision:'approve',face_mode:'front',faces:[{side:'front',art_asset_id:'art'}]}
    window.liveTemplate=templates[0]
+   if(location.search==='?compose'){
+    window.otherTemplate=crypto.randomUUID()
+    templates.push({...structuredClone(templates[0]),name:'本次平铺图',template_version_id:window.otherTemplate})
+    const red=structuredClone(templates[0])
+    for(const slot of red.slots)slot.color_code='red'
+    templates.push({...red,name:'仅红色',template_version_id:crypto.randomUUID()})
+    delete items[0].template
+   }
    window.pod={
     catalog:async op=>ok(op==='listStyles'?[product]:templates),shops:async()=>ok(shops),assetPreview:async()=>({ok:false}),
     publications:async op=>ok(op==='collectBoxList'?{items:location.search==='?protected'?
@@ -96,7 +104,7 @@ try{
      window.calls.push(v.op)
      if(v.op==='shopCatalog')return ok(structuredClone(doc))
      if(v.op==='saveShopCatalog'&&window.rejectSave)return {ok:false,detail:'版本冲突，请重新核对'}
-     if(v.op==='saveShopCatalog'){window.config=v.document;return ok({...v.document,revision:2})}
+     if(v.op==='saveShopCatalog'){window.config=structuredClone(v.document);return ok({...v.document,revision:2})}
      if(v.op==='templateUsage')return ok([])
      if(v.op==='list'&&!v.id&&location.search==='?race'&&!window.releaseList){
       const before=structuredClone(drafts)
@@ -263,6 +271,9 @@ try{
   assert.equal(shops[0].shop,'11')
   assert.equal(shops[0].warehouse,'911')
  })
+ await page.getByLabel('默认套图模板（可选）').selectOption('')
+ await saveConfig(({templates})=>assert.ok(!('template' in templates[1])))
+ assert.equal(await page.getByLabel('默认套图模板（可选）').inputValue(),'')
  await copyButton.click()
  await fillDialog.getByLabel('从店铺方案复制').check()
  await fillDialog.getByLabel('搜索复制来源').fill('示例店12')
@@ -534,6 +545,15 @@ try{
  assert.equal(await page.locator('.store-options input:checked').inputValue(),'11')
  await page.getByLabel('示例店11的刊登方案').selectOption('11')
  assert.equal(await page.locator('.store-options input:checked').count(),1)
+ const tile=name=>page.locator('.template-tiles label').filter({hasText:name}).locator('input')
+ assert.ok(await tile('仅红色').isDisabled())
+ await page.locator('.template-tiles').getByText('缺少选色图：黑').waitFor()
+ assert.equal(await page.locator('.template-tiles input:checked').count(),0)
+ assert.ok(await page.locator('.composition-actions .primary').isDisabled())
+ await tile('本次平铺图').check()
+ assert.ok(await page.locator('.composition-actions .primary').isEnabled())
+ await button('恢复店铺默认').click()
+ assert.equal(await page.locator('.template-tiles input:checked').count(),0)
  await page.getByLabel('示例店11的刊登方案').selectOption({label:'女童短袖'})
  assert.equal(await page.locator('.store-options input:checked').count(),1)
  await filter.fill('示例店12')
@@ -542,6 +562,11 @@ try{
  await button('全选可用').click()
  await filter.fill('')
  assert.equal(await page.locator('.store-options input:checked').count(),2)
+ assert.ok(await tile('共用模板').isChecked())
+ await tile('本次平铺图').check()
+ assert.equal(await page.locator('.store-choice:has(input:checked)').getByText(/本次平铺图/).count(),2)
+ await button('恢复店铺默认').click()
+ assert.ok(await tile('共用模板').isChecked())
  await page.getByRole('checkbox',{name:'前胸大图',exact:true}).uncheck()
  await page.getByRole('checkbox',{name:'左胸小标',exact:true}).check()
  // 另一窗口原位更新后，回到组合贴图和手动刷新都保留两家店及已指定的印花部位。
@@ -562,10 +587,13 @@ try{
  assert.ok(await page.evaluate(()=>window.intent.pairs.every(p=>!p.title)))
  const notice=page.locator('.composition-notice')
  await notice.getByText('发布稿提交失败').waitFor()
+ await tile('本次平铺图').check()
  await page.evaluate(()=>window.hold=true)
  await page.getByLabel('AI 生成泰语标题').uncheck()
  await page.getByRole('button',{name:/生成 2 份发布稿/}).click()
  assert.equal(await page.evaluate(()=>window.intent.generateTitle),false)
+ assert.ok(await page.evaluate(()=>window.intent.storeTemplate===window.otherTemplate&&window.intent.pairs.every(p=>p.template===window.otherTemplate)))
+ assert.ok(!await page.evaluate(()=>window.calls.includes('saveShopCatalog')))
  await notice.getByText('发布稿贴图生成中，请稍后').waitFor()
  assert.ok(await button('正在生成…').isDisabled())
  await page.evaluate(()=>window.accept())

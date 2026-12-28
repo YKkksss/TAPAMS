@@ -38,6 +38,23 @@ test('同一印花三店同版，按选择顺序保留默认店铺，只生成�
  assert.deepEqual(only.shop_product.targets,['3','1','2'])
  assert.equal(only.shop_product.shop,'3')
 })
+test('本次换套图可合并不同默认和未设默认的三店，原方案不变',async()=>{
+ const catalog=structuredClone(doc)
+ delete catalog.shops[0].template
+ const before=structuredClone(catalog)
+ const {run,jobs}=setup(true,catalog)
+ const storeTemplate=templates[1].template_version_id
+ const request={...input,storeTemplate,pairs:[input.pairs[1]]}
+ assert.equal((await run({...request,storeTemplate:undefined})).error,'stale')
+ assert.equal((await run({...request,storeTemplate:templates[0].template_version_id})).error,'stale')
+ const unknown=randomUUID()
+ assert.equal((await run({...request,storeTemplate:unknown,pairs:[{...request.pairs[0],template:unknown}]})).error,'stale')
+ assert.equal(jobs.length,0)
+ assert.equal((await run(request)).count,1)
+ assert.equal(jobs[0].draft.template_version_id,storeTemplate)
+ assert.deepEqual(jobs[0].children[0].shop_product.targets,['1','2','3'])
+ assert.deepEqual(catalog,before)
+})
 test('两印花三店两种模板，共四稿六个投递目标',async()=>{
  const {run,jobs}=setup()
  const result=await run(input)

@@ -81,7 +81,16 @@ function storePriceLabel(p:ShopProduct){
  return thb?'THB '+thb:'待补泰铢价（参考 CNY '+p.price+'）'
 }
 const checks=useDeliveryChecks()
-const chosen=computed(()=>storeIds.value.flatMap(k=>shopDoc.value?.shops.filter(p=>schemeKey(p)===k)||[]))
+// 仅覆盖本次排版。未手选时每家店沿用各自默认，不回写方案。
+const storeTemplate=ref('')
+const chosen=computed(()=>storeIds.value.flatMap(k=>shopDoc.value?.shops.filter(p=>schemeKey(p)===k)||[])
+ .map(p=>({...p,template:storeTemplate.value||p.template||''})))
+watch(()=>storeIds.value.length,n=>{if(!n)storeTemplate.value=''})
+const needsTemplate=computed(()=>chosen.value.some(p=>!p.template))
+function storeTemplateName(p:ShopProduct){
+ const id=storeTemplate.value&&storeIds.value.includes(schemeKey(p))?storeTemplate.value:p.template
+ return templates.value.find(t=>t.template_version_id===id)?.name||'待选套图'
+}
 const layouts=computed(()=>new Set(chosen.value.map(deliveryLayout)))
 async function detectStores(refresh=false){
  const style=product.value?.style_code||'',doc=shopDoc.value
@@ -121,7 +130,16 @@ function selectAllStores(){
  storeIds.value=allSelected.value?storeIds.value.filter(key=>!selectable.value.includes(key)):[...new Set([...storeIds.value,...selectable.value])]
  focus.value=''
 }
-const storeTemplates=computed(()=>[...new Set(chosen.value.map(p=>p.template))])
+const storeTemplates=computed(()=>[...new Set(chosen.value.map(p=>p.template).filter(Boolean))])
+const selectedSets=computed(()=>storeMode.value?storeTemplates.value:sets.value)
+const templateHint=computed(()=>{
+ if(!storeMode.value)return '同一商品的每个印花只能选一套模板'
+ if(!chosen.value.length)return '请先选择店铺'
+ if(storeTemplate.value)return '本次统一使用所选套图，不修改店铺方案'
+ if(needsTemplate.value)return '有店铺未设默认套图，请选择一套用于已选店铺'
+ if(storeTemplates.value.length>1)return '正在使用各店的默认套图，点击一套可统一更换'
+ return '已选中店铺默认套图，点击其他套图可临时更换'
+})
 const storeProblem=(p:ShopProduct)=>variantProblem(p,availableVariants.value,templates.value)||
  checks.match(p,product.value?.style_code||'',availableVariants.value).problem
 async function changeMode(enabled:boolean){
@@ -134,7 +152,7 @@ async function changeMode(enabled:boolean){
   if(styleID.value===style){stores.value=(reply.value as Shop[]).filter(validShop);shopDoc.value=doc;await detectStores()}
  }
 }
-const pairs=computed<Pair[]>(()=>groups.value.flatMap(({source:d,back,preview})=>templates.value.filter(t=>(storeMode.value?storeTemplates.value:sets.value).includes(t.template_version_id)).map(t=>{
+const pairs=computed<Pair[]>(()=>groups.value.flatMap(({source:d,back,preview})=>templates.value.filter(t=>selectedSets.value.includes(t.template_version_id)).map(t=>{
  const key=preview.version_id+':'+t.template_version_id
  const garment=product.value?.name||''
  const noun=/裤/.test(garment)?'กางเกง':/长袖/.test(garment)?'เสื้อแขนยาว':/短袖/.test(garment)?'เสื้อแขนสั้น':'เสื้อผ้า'
@@ -158,9 +176,37 @@ const pairs=computed<Pair[]>(()=>groups.value.flatMap(({source:d,back,preview})=
 const {usage,hint,checked,included:manual,conflicts,toggleTemplate,togglePair,toggleAll,remember}=usePrintTemplates(pairs,sets,
  ()=>groups.value.map(({source,back})=>({code:source.print_code||'',design:source.version_id,back:back?.version_id})))
 const included=computed(()=>storeMode.value?pairs.value:manual.value)
-const draftCount=computed(()=>storeMode.value?layouts.value.size*groups.value.length:included.value.length)
+const draftCount=computed(()=>storeMode.value?(needsTemplate.value?0:layouts.value.size*groups.value.length):included.value.length)
 const activeColors=computed(()=>storeMode.value?[...new Set(chosen.value.flatMap(p=>p.colors))]:colors.value)
+// 先检查套图能覆盖的颜色，选好印花后再由 shopPlan 按实际部位精确核验。
+function coverageProblem(t:Template,colors:string[]){
+ const slots=t.slots.filter(s=>s.kind==='sku'||s.processing!=='original')
+ if(slots.some(s=>!s.color_code&&(s.kind==='sku'||colors.length===1)))return ''
+ const supported=new Set(slots.map(s=>s.color_code))
+ const missing=colors.filter(c=>!supported.has(c)).map(c=>colorLabels.value.get(c)||c)
+ return missing.length?'缺少选色图：'+missing.join('、'):''
+}
+const templateProblems=computed(()=>{
+ const problems=new Map<string,string>()
+ if(storeMode.value)for(const t of templates.value){
+  for(const p of chosen.value){
+   const problem=coverageProblem(t,p.colors)
+   if(problem){problems.set(t.template_version_id,problem);break}
+  }
+ }
+ return problems
+})
+function templateChecked(id:string){
+ if(!storeMode.value)return sets.value.includes(id)
+ return !needsTemplate.value&&storeTemplates.value.length===1&&storeTemplates.value[0]===id
+}
+function selectTemplate(t:Template,event:Event){
+ if(!storeMode.value){toggleTemplate(t.template_version_id,t.name,event);return}
+ storeTemplate.value=t.template_version_id
+ focus.value=''
+}
 const composeWarning=computed(()=>{
+ if(storeMode.value&&needsTemplate.value)return templateHint.value
  const chosenParts=new Set<string>()
  for(const p of included.value){
   if(!p.parts)continue
@@ -183,11 +229,12 @@ const composeWarning=computed(()=>{
  if(!storeMode.value)return compositionIssue(variants.value,included.value,product.value?.price,record(product.value?.attributes?.template_prices))
  if(draftCount.value>100)return '每批最多生成 100 份发布稿，请减少印花或模板。'
  for(const p of chosen.value){
-  const problem=storeProblem(p)||compositionIssue(availableVariants.value.filter(v=>p.colors.includes(v.color_code)&&p.sizes.includes(v.size_code)),pairs.value.filter(t=>t.template===p.template),p.price,{})
-  if(problem)return p.name+' · '+problem
   const template=templates.value.find(t=>t.template_version_id===p.template)
-  if(!template)continue
-  for(const pair of pairs.value.filter(t=>t.template===p.template)){
+  if(!template)return '套图已不可用，请重新选择。'
+  const rows=pairs.value.filter(t=>t.template===p.template)
+  const problem=storeProblem(p)||coverageProblem(template,p.colors)||compositionIssue(availableVariants.value.filter(v=>p.colors.includes(v.color_code)&&p.sizes.includes(v.size_code)),rows,p.price,{})
+  if(problem)return p.name+' · '+problem
+  for(const pair of rows){
    const design=groups.value.find(g=>g.source.version_id===pair.design)?.preview
    if(!design)continue
    try{shopPlan(template,bindParts(template,design,pair.parts,prints.value),p.colors,pair.adjust,pair.adjustments)}
@@ -361,7 +408,7 @@ async function choose(keep=false){
  const selectedStyleID=styleID.value
  if(!keep){
   templates.value=[];sets.value=[];usage.value=[];positions.value={};focus.value='';picking.value=undefined
-  shopQuery.value='';preferred.value={};stores.value=[];storeIds.value=[];shopDoc.value=undefined;storeMode.value=false
+  shopQuery.value='';preferred.value={};stores.value=[];storeIds.value=[];shopDoc.value=undefined;storeMode.value=false;storeTemplate.value=''
   colors.value=shades.value.map(s=>s[0])
  }
  if(!selectedStyleID)return
@@ -378,10 +425,9 @@ async function choose(keep=false){
  if(keep){
   // 刷新套图时保留已选店铺、印花和模板，只移除确实不存在的选择。
   const keys=new Map(previous.map(t=>[t.template_version_id,t.id]))
-  sets.value=sets.value.flatMap(id=>{
-   const current=templates.value.find(t=>t.template_version_id===id||t.id&&t.id===keys.get(id))
-   return current?[current.template_version_id]:[]
-  })
+  const currentId=(id:string)=>templates.value.find(t=>t.template_version_id===id||t.id&&t.id===keys.get(id))?.template_version_id
+  if(storeTemplate.value)storeTemplate.value=currentId(storeTemplate.value)||''
+  sets.value=sets.value.flatMap(id=>currentId(id)??[])
   colors.value=colors.value.filter(code=>shades.value.some(([v])=>v===code))
   if(storeMode.value){
    shopDoc.value=undefined
@@ -470,7 +516,7 @@ async function submit(){
   const titleProfile={attributes:choices.product,custom:record(attrs.pending_tk).custom,official:record(attrs.miaoshou).productAttributes,sizes:variants.value.map(v=>v.size_code)}
   const output=await api<{error?:string;message?:string;missing?:string[];count:number;ids:string[]}>('create',{
    style:styleID.value,version:product.value?.style_version_id,materials:product.value?.attributes?.product_materials,
-   ...(storeMode.value?{stores:storeIds.value,catalogRevision:shopDoc.value?.revision}:{}),
+   ...(storeMode.value?{stores:storeIds.value,catalogRevision:shopDoc.value?.revision,storeTemplate:storeTemplate.value||undefined}:{}),
    pairs:rows,confirmPair:rows.some(r=>r.back||r.parts?.length),colors:activeColors.value,includeIds:true,adjust:rows[0].adjust,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart,
    shufflePictures:shufflePictures.value,generateTitle,category,titleProfile:generateTitle&&!storeMode.value?titleProfile:undefined},generateTitle?ids:undefined)
   if(output.error==='stale'){
@@ -499,7 +545,7 @@ async function submit(){
  <p v-if="notice" role="status">{{notice}}</p><p v-if="error" role="alert">{{error}}</p>
  <PendingTitle v-for="job in active.filter(j=>j.state==='needsTitle')" :key="job.key" :job="job" :busy="busy"/>
  <div class="layout"><div class="selection-panel">
- <div class="selection-panel-head"><div><span class="section-kicker">素材组合</span><h2>选择印花与模板</h2></div><small>{{art.length}} 印花 · {{storeMode?storeTemplates.length:sets.length}} 模板</small></div>
+ <div class="selection-panel-head"><div><span class="section-kicker">素材组合</span><h2>选择印花与模板</h2></div><small>{{art.length}} 印花 · {{selectedSets.length}} 模板</small></div>
   <div class="selection-product bar"><div><b>基础商品</b><small>先确定款式和可用颜色</small></div><select :disabled="busy" v-model="styleID" @change="run(choose)"><option value="" disabled>请选择基础商品</option><option v-for="p in products" :key="p.id" :value="p.id">{{p.style_code}} · {{p.name}}</option></select><strong v-if="storeMode">{{chosen.length}} 家店</strong><strong v-else>{{colors.length}} 色 · {{variants.length}} SKU</strong></div>
  <div class="mode-switch bar"><button :aria-pressed="!storeMode" @click="run(()=>changeMode(false))">手动选模板</button><button :disabled="!product||busy" :aria-pressed="storeMode" @click="run(()=>changeMode(true))">按店铺生成</button></div>
  <section v-if="storeMode" class="selection-section">
@@ -512,14 +558,14 @@ async function submit(){
   </div>
   <small v-if="!busy&&!shopDoc?.shops.length">请在商品库的「刊登配置」中为店铺新增方案。</small>
   <small v-else-if="!busy&&!storeOptions.length&&!unconfigured.length">未找到匹配的店铺或方案</small>
-  <small v-else>同类目、图片模板、颜色尺码和尺码图共用一稿。每组用首选店的标题和描述，各店独立定价、匹配规格。<strong v-if="layouts.size>1"> 当前每组印花将分 {{layouts.size}} 稿。</strong></small>
+  <small v-else>同类目、套图、颜色尺码和尺码图共用一稿。每组用首选店的标题和描述，各店独立定价。下方可更换本次套图。<strong v-if="!needsTemplate&&layouts.size>1"> 当前每组印花将分 {{layouts.size}} 稿。</strong></small>
   <div class="store-options">
    <div v-for="g in storeOptions" :key="g.shop" class="store-choice">
     <label><input type="checkbox" :checked="storeIds.includes(schemeKey(g.current))" :value="g.shop" @change="selectStore(g.current,($event.target as HTMLInputElement).checked)" :disabled="busy||!!g.problem"/>{{g.name}}</label>
     <select :aria-label="g.name+'的刊登方案'" :value="schemeKey(g.current)" :disabled="busy||!g.available" @change="selectScheme(g.shop,($event.target as HTMLSelectElement).value)">
      <option v-for="p in g.items" :key="schemeKey(p)" :value="schemeKey(p)" :disabled="!!storeProblem(p)">{{p.name}}{{storeProblem(p)?' · '+storeProblem(p):''}}</option>
     </select>
-    <small>{{g.problem||['类目 '+g.current.cid,templates.find(t=>t.template_version_id===g.current.template)?.name,g.current.colors.length+' 色',g.current.sizes.length+' 码',storePriceLabel(g.current)].join(' · ')}}</small>
+    <small>{{g.problem||['类目 '+g.current.cid,storeTemplateName(g.current),g.current.colors.length+' 色',g.current.sizes.length+' 码',storePriceLabel(g.current)].join(' · ')}}</small>
    </div>
    <div v-for="s in unconfigured" :key="s.id" class="store-choice">
     <label><input type="checkbox" disabled/>{{s.name}}</label>
@@ -578,10 +624,26 @@ async function submit(){
  <PrintPartPicker v-if="visibleChoices&&item&&selectedTemplate&&group" :key="item.key" :choices="visibleChoices" :template="selectedTemplate" :design="group.preview" :prints="prints"
   :colors="previewColors" :labels="colorLabels" :other-count="others.length" @change="partChoices[item.key]=$event" @locate="locatePart" @apply="applyParts"/>
  <section v-else class="selection-section"><b>当前组合</b> <small>{{!group?'请先选择一张印花':!selectedTemplate?'请选择图片模板或店铺方案':'此组合已固定生产部位，请选择原始印花重新组合。'}}</small></section>
- <section v-if="!storeMode" class="selection-section"><div class="section-heading"><div><b>模板套系</b><small>同一商品的每个印花只能选一套模板</small></div><button v-if="sets.length" @click="sets=[]">清空模板</button></div>
- <p v-if="hint" role="alert" class="limit-note">{{hint}}</p>
+ <section class="selection-section"><div class="section-heading">
+  <div><b>模板套系</b><small>{{templateHint}}</small></div>
+  <button v-if="storeMode&&storeTemplate" :disabled="busy" @click="storeTemplate='';focus=''">恢复店铺默认</button>
+  <button v-if="!storeMode&&sets.length" @click="sets=[]">清空模板</button>
+ </div>
+ <p v-if="!storeMode&&hint" role="alert" class="limit-note">{{hint}}</p>
  <p v-if="!templates.length&&!busy">暂无匹配模板</p>
-  <div class="tiles template-tiles"><label v-for="t in templates" :key="t.template_version_id"><AssetPreview v-if="t.slots[0]" :id="t.slots[0].base_asset_id" alt="光版"/><span><input type="checkbox" :checked="sets.includes(t.template_version_id)" :value="t.template_version_id" @change="toggleTemplate(t.template_version_id,t.name,$event)"><b :title="t.name">{{t.name}}</b><small :title="templateSummary(t)">{{templateSummary(t)}}</small></span></label></div></section>
+  <div class="tiles template-tiles">
+   <label v-for="t in templates" :key="t.template_version_id" :title="templateProblems.get(t.template_version_id)">
+    <AssetPreview v-if="t.slots[0]" :id="t.slots[0].base_asset_id" alt="光版"/>
+    <span>
+     <input :type="storeMode?'radio':'checkbox'" :name="storeMode?'store-template':undefined" :checked="templateChecked(t.template_version_id)" :value="t.template_version_id"
+      :disabled="storeMode&&(busy||!chosen.length||templateProblems.has(t.template_version_id))" @change="selectTemplate(t,$event)">
+     <b :title="t.name">{{t.name}}</b>
+     <small v-if="templateProblems.get(t.template_version_id)" class="limit-note">{{templateProblems.get(t.template_version_id)}}</small>
+     <small v-else :title="templateSummary(t)">{{templateSummary(t)}}</small>
+    </span>
+   </label>
+  </div>
+ </section>
  <section v-if="storeMode&&pairs.length" class="selection-section"><div class="section-heading"><b>排版预览</b><small>{{draftCount}} 份发布稿 · {{chosen.length*groups.length}} 个投递目标</small></div><div class="bar"><button v-for="p in pairs" :key="p.key" :aria-pressed="item?.key===p.key" @click="focus=p.key">{{p.label}} · {{p.name}}</button></div></section>
  <section v-if="!storeMode&&pairs.length" class="selection-section combinations-section"><div class="section-heading"><div><b>发布组合</b><small>换模板前请先取消对应的组合</small></div><strong class="selection-count">已选 {{included.length}} 份</strong><button @click="toggleAll">{{included.length?'清空':'全选可用'}}</button></div>
  <div class="list"><div class="combination-row" v-for="p in pairs" :key="p.key">
@@ -678,6 +740,8 @@ input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--co
  .selection-section .tiles.template-tiles label>span:last-child{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 5px;width:100%}
  .template-tiles label b,.template-tiles label small{overflow:hidden;text-overflow:ellipsis}
  .template-tiles label small{grid-column:1/-1;font-size:11px;line-height:1.5;white-space:nowrap}
+ .template-tiles label:has(:disabled){opacity:.6;cursor:not-allowed}
+ .template-tiles label small.limit-note{white-space:normal;overflow-wrap:anywhere;margin:0;color:#edb54c}
  .combinations-section{background:var(--cockpit-bg)}.combinations-section .list{display:grid;gap:5px;max-height:190px;padding-right:2px}.combination-row{display:grid;grid-template-columns:18px minmax(0,1fr);align-items:center;gap:7px}.combination-row>input{margin:0}.combination-row>button{display:flex;align-items:center;gap:8px;min-width:0;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--cockpit-input);text-align:left;font-size:12px}.combination-row>button:hover,.combination-row>button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.combination-row>button i{color:var(--muted);font-style:normal}.limit-note{margin:8px 0;color:#d98c62;font-size:11px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(116px,1fr));gap:12px;overflow:auto;max-height:310px}
 .tiles label,.tiles>div{align-content:start;display:grid;gap:6px;cursor:pointer}

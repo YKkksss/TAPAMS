@@ -59,8 +59,13 @@ func TestSharedDelivery(t *testing.T) {
 	if d.Base.Style.Logistics.PriceTHB != "111" || len(d.Overrides) != 1 {
 		t.Fatal("修改了来源稿")
 	}
+	for _, defaultID := range []uuid.UUID{uuid.New(), uuid.Nil} {
+		p.Template = defaultID
+		if !deliveryFits(d, p) {
+			t.Fatal("店铺默认套图不应限制已生成的合规稿件")
+		}
+	}
 	for _, change := range []func(*db.ShopProduct){
-		func(p *db.ShopProduct) { p.Template = uuid.New() },
 		func(p *db.ShopProduct) { p.CID = "321" },
 		func(p *db.ShopProduct) { p.Sizes = []string{"110"} },
 		func(p *db.ShopProduct) { p.Colors = []string{"red"} },

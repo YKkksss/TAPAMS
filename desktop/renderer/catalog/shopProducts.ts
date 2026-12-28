@@ -5,7 +5,7 @@ export type ShopReference = {
 }
 export type ShopProduct = {
   omit_template_images?:boolean
-  shop:string; name:string; template:string; chart:string; description:string; cid:string
+  shop:string; name:string; template?:string; chart:string; description:string; cid:string
   attributes:Record<string,string[]>; colors:string[]; sizes:string[]
   warehouse:string; brand:string; cod:boolean; cost:string; price:string; costTHB?:string; priceTHB?:string; stock:number
   weight:number; length:number; width:number; height:number
@@ -16,7 +16,7 @@ export const schemeKey=(p:ShopProduct)=>p.scheme?p.shop+':'+p.scheme:p.shop
 export type ShopLink = {targets?:string[];scheme?:string;shop:string; name:string; group:string; revision:number}
 export const sections = {
   description:'商品描述', category:'类目与属性', variants:'颜色与尺码',
-  images:'图片模板', pricing:'价格与库存', shipping:'包装与货到付款'
+  images:'默认套图与尺码图', pricing:'价格与库存', shipping:'包装与货到付款'
 }
 export type Section = keyof typeof sections
 export const fields:Record<Section,(keyof ShopProduct)[]> = {
@@ -72,13 +72,13 @@ export async function shopCatalog(style:string,document?:ShopCatalog){
   if(!Array.isArray(r.value?.shops)||!Array.isArray(r.value?.templates))throw Error('未读到刊登配置，请检查工作台版本')
   // 旧版标题已不再使用。保留关联标记，供首次保存时确认。
   for(const p of [...r.value.templates,...r.value.shops]){
+    p.template??=''
     if('title' in p)delete p.title
   }
   return r.value
 }
 export function variantProblem(p:ShopProduct,variants:{color_code:string;size_code:string}[],templates:{template_version_id:string}[]){
-  if(!p.template)return '请选择图片模板'
-  if(!templates.some(t=>t.template_version_id===p.template))return '原图片模板不可用，请在「图片与销售规格」中更换'
+  if(p.template&&!templates.some(t=>t.template_version_id===p.template))return '默认套图不可用，请在「图片与销售规格」中更换或清空'
   const rows=variants.filter(v=>p.colors.includes(v.color_code)&&p.sizes.includes(v.size_code))
   if(!rows.length||new Set(rows.map(r=>r.color_code)).size!==p.colors.length||new Set(rows.map(r=>r.size_code)).size!==p.sizes.length)return '所选颜色或尺码已不可用'
   return ''

@@ -288,7 +288,7 @@ sequenceDiagram
 | 查款式所属模板套系<br>`listTemplates` | `GET /styles/{id}/templates` | 登录成员 | 无 | 200 `Template[]` | 每套图片模板只列出当前配置。 |
 | 新增模板套系<br>`createTemplate` | `POST /styles/{id}/templates` | 运营 · K | Body `TemplateWrite` | 201 `Template` | 需要另一种布局时另建一套模板，slot_key 在本套内唯一。 |
 | 读取图片模板<br>`getTemplate` | `GET /templates/{id}` | 登录成员 | 无 | 200 `Template` | 按套系 ID 读取当前内容。 |
-| 保存图片模板<br>`saveTemplate` | `PUT /templates/{id}` | 运营 · K · V | Body `TemplateWrite` | 200 `Template` | 带回 `row_version` 防止并发覆盖，原位更新名称和全部图位。店铺方案、公共模板、套系价和新贴图跟随同套图。查询发布稿时 `current_template_id` 供匹配店铺，原有稿件的编号与成图保持不变。旧冻结和解冻接口已停用。 |
+| 保存图片模板<br>`saveTemplate` | `PUT /templates/{id}` | 运营 · K · V | Body `TemplateWrite` | 200 `Template` | 带回 `row_version` 防止并发覆盖，原位更新名称和全部图位。店铺方案、公共模板、套系价和新贴图跟随同套图。查询发布稿时 `current_template_id` 标明同套图当前编号，原有稿件的编号与成图保持不变。旧冻结和解冻接口已停用。 |
 | 归档模板<br>`archiveTemplate` | `DELETE /templates/{id}` | 运营 · K · V | 无 | 204 | 不影响历史成图及发布记录。 |
 | 查询发布稿<br>`listReleaseDrafts` | `GET /release-drafts` | 登录成员 · 分页 | `style_id?`、`state?`、`draft_no?` | 200 `ReleaseDraftPage` | V1.6 的发布稿由商品、已审核印花和一套模板组成；每个“印花 × 模板”组合独立列出。契约已登记，服务端路由仍待实现。 |
 | 读取发布稿<br>`getReleaseDraft` | `GET /release-drafts/{id}` | 登录成员 | 无 | 200 `ReleaseDraft` | 返回内部稿号、商品/印花/模板版本、图片、泰语标题、生产 SKU 和可选店铺矩阵状态；不能用 SKU 代替稿号。契约已登记，服务端路由仍待实现。 |
@@ -850,7 +850,8 @@ P03 按页重新验证会话并过滤待领取通知。历史无法重放时流�
 
 #### 一份发布稿投递多家店铺
 
-- 相同印花、商品版本、类目、图片模板、颜色尺码集合与尺码图合并生成一稿。首选方案提供描述与图文布局，标题和图片只生成一次。创建稿件时 `shop_product.targets` 保留默认方案键，第一项对应来源方案，不能重复选同一家店。旧稿和旧队列不批量改写。
+- 刊登配置中的 `template` 为本款可选默认套图，未设置时在组合贴图里选择。按店铺生成时可临时统一换套图，不写回店铺或公共模板。发布稿使用本次实际套图和图位，投递按同款、类目、颜色尺码和尺码图核验。
+- 相同印花、商品版本、类目、本次实际套图、颜色尺码集合与尺码图合并生成一稿。首选方案提供描述与图文布局，标题和图片只生成一次。创建稿件时 `shop_product.targets` 保留默认方案键，第一项对应来源方案，不能重复选同一家店。旧稿和旧队列不批量改写。
 - 商品库复制和组合贴图使用同款类目资料、店铺规格样板和仓库字典筛选。未匹配样板表示当前不能自动投递，不等同于平台永久禁止经营。发布稿选店按行选择店铺、按列选择发布稿。同店多方案无默认值时需指定方案。
 - `POST /publication-drafts/preflight` 的每个目标及 `POST /publication-drafts/collect-one` 的 target 可携带相同的 `delivery`。其中 `catalog_revision` 为当前款式刊登配置版本，`scheme` 为目标方案编号，`dictionary_shops` 为字典快照外部店号范围，`sales_ref` 可指定该店样板。外层 shop_id 仍使用内部店铺 UUID。无 delivery 的历史请求使用稿内保存的选项与当前有效资料核验。
 - 服务端从本组织稿件与当前配置重建每店的属性、SKU 键、品牌、仓库、包裹、货源价、售价与库存。矩阵例外只影响所在格。店铺无泰铢售价时，新稿继承商品快照的泰铢价。版本或映射失效返回 DELIVERY_INVALID 或 RULES_STALE，需重新检测。预检摘要绑定单店配置。每个目标独立保存回执，已成功、处理中或待核实的格子不能重复提交。仅创建采集箱商品。

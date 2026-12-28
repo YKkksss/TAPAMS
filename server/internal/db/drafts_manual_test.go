@@ -198,6 +198,12 @@ func TestPublicationDraft(t *testing.T) {
 	b.Shop, b.Warehouse = "12", "112"
 	plan := a
 	plan.Shop, plan.Brand, plan.Warehouse = uuid.NewString(), "", ""
+	a.Template = uuid.New()
+	if _, e := q.AppendShopCatalog(ctx, id, id, id, ShopCatalog{Shops: []ShopProduct{a}, Templates: []ShopProduct{}}, func(string) bool { return true }); !errors.Is(e, pgx.ErrNoRows) {
+		t.Fatal("不能保存不属于本款的默认套图", e)
+	}
+	// 首店不设默认，第二家沿用已保存的默认套图，实际生成时两家共用本次选择。
+	a.Template = uuid.Nil
 	catalog, e := q.AppendShopCatalog(ctx, id, id, id, ShopCatalog{Shops: []ShopProduct{a, b}, Templates: []ShopProduct{}}, func(string) bool { return true })
 	if e != nil {
 		t.Fatal("保存刊登配置", e)
@@ -305,14 +311,14 @@ func TestPublicationDraft(t *testing.T) {
 	if err != nil || len(after) != 1 || string(after[0]) != string(before[0]) {
 		t.Fatal("原发布稿不应变化", err)
 	}
-	// 模拟旧数据，验证两家店铺和公共模板一起自动归到原套图，且无需重新保存配置。
+	// 模拟旧数据，已绑定的店铺和公共模板自动跟随套图，未设默认的店铺保持空白。
 	currentID := uuid.New()
 	if _, err = q.CatalogCreateTemplateVersion(ctx, AppTemplateVersion{ID: pgtype.UUID{Bytes: currentID, Valid: true}, OrgID: org, SetID: org, VersionNo: 2, LayoutSchema: 1}); err != nil {
 		t.Fatal(err)
 	}
 	for _, revision := range []int{0, catalog.Revision} {
 		doc, err := q.ShopCatalog(ctx, id, id, revision)
-		if err != nil || doc.Revision != catalog.Revision || len(doc.Shops) != 2 || doc.Shops[0].Template != currentID || doc.Shops[1].Template != currentID || doc.Shops[1].Warehouse != b.Warehouse || len(doc.Templates) != 1 || doc.Templates[0].Template != currentID {
+		if err != nil || doc.Revision != catalog.Revision || len(doc.Shops) != 2 || doc.Shops[0].Template != uuid.Nil || doc.Shops[1].Template != currentID || doc.Shops[1].Warehouse != b.Warehouse || len(doc.Templates) != 1 || doc.Templates[0].Template != currentID {
 			t.Fatal("旧绑定应自动使用同套图当前内容", err)
 		}
 	}

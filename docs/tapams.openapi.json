@@ -10539,7 +10539,7 @@
       },
       "ShopProduct": {
         "type":"object",
-        "required":["shop","name","template","description","cid","attributes","colors","sizes","warehouse","brand","cod","cost","price","stock","weight","length","width","height"],
+        "required":["shop","name","description","cid","attributes","colors","sizes","warehouse","brand","cod","cost","price","stock","weight","length","width","height"],
         "properties":{
           "shop":{"type":"string","description":"店铺外部编号，刊登模板使用 UUID"},
           "scheme":{"type":"string","format":"uuid","description":"同店附加方案标识，原方案省略"},
@@ -10551,7 +10551,7 @@
             "runs":{"type":"array","nullable":true,"items":{"type":"object","properties":{"text":{"type":"string"},"bold":{"type":"boolean"},"italic":{"type":"boolean"},"underline":{"type":"boolean"}}}}
           }}},
           "name":{"type":"string","maxLength":120},
-          "template":{"type":"string","format":"uuid","description":"图片模板绑定编号。旧编号按同商品同套图解析到当前配置。"},
+          "template":{"type":"string","format":"uuid","description":"可选默认套图编号。省略时在组合贴图中选择。临时套图不回写，旧编号自动跟随本款套图更新。"},
           "chart":{"type":"string","description":"尺码图素材编号，空值沿用商品库"},
           "title":{"type":"string","maxLength":255,"deprecated":true,"description":"仅兼容旧配置，新发布稿独立生成标题"},"description":{"type":"string","maxLength":10000},
           "cid":{"type":"string"},"attributes":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}}},
@@ -10805,7 +10805,7 @@
             ],
             "properties": {
               "revision": {"type": "integer", "minimum": 1},
-              "current_template_id":{"type":"string","format":"uuid","readOnly":true,"description":"原稿所属套图的当前绑定编号，用于匹配店铺。原稿的 template_version_id 与成图保持不变。"},
+              "current_template_id":{"type":"string","format":"uuid","readOnly":true,"description":"原稿所属套图的当前编号。店铺方案的默认套图不限制投递。原稿的 template_version_id 与成图保持不变。"},
               "settings": {"$ref":"#/components/schemas/DraftSettings"},
               "cover": {"type": "string", "format": "uuid"},
               "picture_layout":{"$ref":"#/components/schemas/DraftPictureLayout"},

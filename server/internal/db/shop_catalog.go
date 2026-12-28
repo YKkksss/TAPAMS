@@ -35,7 +35,7 @@ type ShopProduct struct {
 	OmitImages  bool                `json:"omit_template_images,omitempty"`
 	Shop        string              `json:"shop"`
 	Name        string              `json:"name"`
-	Template    uuid.UUID           `json:"template"`
+	Template    uuid.UUID           `json:"template,omitzero"` // 可选默认套图，实际套图由本次组合确定。
 	Chart       string              `json:"chart"`
 	Title       string              `json:"title,omitempty"` // 兼容旧版本，发布稿独立生成标题。
 	Description string              `json:"description"`
@@ -108,7 +108,7 @@ func (c ShopCatalog) validTargets(base ShopProduct, keys []string) bool {
 			return false
 		}
 		p := c.Shops[i]
-		if seen[p.Shop] || !p.valid(false) || base.Template != p.Template || base.CID != p.CID || base.Chart != p.Chart || !sameOptions(base.Colors, p.Colors) || !sameOptions(base.Sizes, p.Sizes) {
+		if seen[p.Shop] || !p.valid(false) || base.CID != p.CID || base.Chart != p.Chart || !sameOptions(base.Colors, p.Colors) || !sameOptions(base.Sizes, p.Sizes) {
 			return false
 		}
 		seen[p.Shop] = true
@@ -194,7 +194,7 @@ func (p ShopProduct) valid(plan bool) bool {
 	if !plan && (!shopNumber.MatchString(p.Shop) || !shopNumber.MatchString(p.Warehouse) || p.Brand != "0" && !shopNumber.MatchString(p.Brand)) {
 		return false
 	}
-	if strings.TrimSpace(p.Name) == "" || utf8.RuneCountInString(p.Name) > 120 || p.Template == uuid.Nil || !shopNumber.MatchString(p.CID) || !validSelection(p.Colors) || !validSelection(p.Sizes) {
+	if strings.TrimSpace(p.Name) == "" || utf8.RuneCountInString(p.Name) > 120 || !shopNumber.MatchString(p.CID) || !validSelection(p.Colors) || !validSelection(p.Sizes) {
 		return false
 	}
 	if utf8.RuneCountInString(p.Title) > 255 || strings.TrimSpace(p.Description) == "" || utf8.RuneCountInString(p.Description) > 10000 || p.Stock < 0 || p.Stock > 99999999 {
@@ -336,7 +336,7 @@ func (q *Queries) AppendShopCatalog(ctx context.Context, org, member, style uuid
  SELECT gen_random_uuid(),$1,'shop_sync',$2,$3,$4,$5,'succeeded',now()
  FROM app.styles s WHERE s.org_id=$1 AND s.id=$6 AND s.archived_at IS NULL
  AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(($5::jsonb->'shops') || ($5::jsonb->'templates')) x
- WHERE NOT EXISTS (SELECT 1 FROM app.template_sets ts JOIN app.template_versions tv ON tv.org_id=ts.org_id AND tv.set_id=ts.id
+ WHERE x ? 'template' AND NOT EXISTS (SELECT 1 FROM app.template_sets ts JOIN app.template_versions tv ON tv.org_id=ts.org_id AND tv.set_id=ts.id
  WHERE ts.org_id=s.org_id AND ts.style_id=s.id AND ts.archived_at IS NULL AND tv.id=(x->>'template')::uuid))
  ON CONFLICT(org_id,request_key) DO NOTHING`, org, catalogPrefix(style)+strconv.Itoa(c.Revision), sum[:], member, raw, style)
 	if err == nil && tag.RowsAffected() != 1 {
@@ -351,7 +351,8 @@ func (c ShopCatalog) snapshot(raw json.RawMessage, d Draft) (json.RawMessage, []
 		if p.Shop != link.Shop || p.Scheme != link.Scheme {
 			continue
 		}
-		if link.Group == uuid.Nil || c.Revision != link.Revision || p.Template != d.Template || !slices.Equal(p.Colors, d.Colors) || !p.valid(false) {
+		// SaveDraft 已核验实际套图归属、当前版本和图位，店铺的默认套图不限制本次选择。
+		if link.Group == uuid.Nil || c.Revision != link.Revision || d.Template == uuid.Nil || !slices.Equal(p.Colors, d.Colors) || !p.valid(false) {
 			break
 		}
 		if len(link.Targets) > 0 && !c.validTargets(p, link.Targets) {

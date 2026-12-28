@@ -83,7 +83,7 @@ function discardNew(p:ShopProduct){
 }
 function defaults():ShopProduct{
  const base=props.product
- const p:ShopProduct={shop:'',name:base.name,chart:'',description:'',template:templates.value[0]?.template_version_id||'',
+ const p:ShopProduct={shop:'',name:base.name,chart:'',description:'',template:'',
   cid:base.category_id==='pending'?'':base.category_id,attributes:{},colors:[...colors.value],sizes:[...sizes.value],
   warehouse:'',brand:'',cod:false,...basePrices(base),stock:0,
   weight:base.weight_g,length:Number(base.logistics.packageLength||0),width:Number(base.logistics.packageWidth||0),height:Number(base.logistics.packageHeight||0)}
@@ -216,7 +216,7 @@ async function save(){
   if(!p.name.trim())missing.push('名称')
   if(!p.description.trim())missing.push('商品描述')
   if(!/^[1-9]\d*$/.test(p.cid))missing.push('商品类目')
-  if(!templates.value.some(t=>t.template_version_id===p.template))missing.push('「图片与销售规格」中的图片模板')
+  if(p.template&&!templates.value.some(t=>t.template_version_id===p.template))missing.push('「图片与销售规格」中的默认套图')
   if(!p.colors.length||!p.sizes.length)missing.push('颜色和尺码')
   const validPrice=(v:string)=>/^(0|[1-9]\d{0,7})(\.\d{1,2})?$/.test(v)&&Number(v)>0
   if(![p.price,p.cost].every(validPrice))missing.push('人民币价格')
@@ -233,6 +233,7 @@ async function save(){
  // 旧版在保存时已把有效字段写进了每套方案。只在确认保存时移除跟随标记，保留原值和店铺键。
  if(legacyCount.value&&!window.confirm('有 '+legacyCount.value+' 套旧方案曾关联公共模板。保存后各店保留当前资料，今后改模板不再同步到店铺。继续保存吗？'))return
  const payload:ShopCatalog=JSON.parse(JSON.stringify(doc.value))
+ for(const p of [...payload.templates,...payload.shops])if(!p.template)delete p.template
  for(const p of payload.shops){delete p.plan;delete p.inherit}
  busy.value=true;error.value=message.value=''
  try{
@@ -493,7 +494,8 @@ async function sample(){
     </fieldset>
     <fieldset><legend>图片与销售规格 · {{count}} SKU</legend>
      <button class="copy" @click="copyBase('images','variants')">复制商品资料</button>
-     <label>图片模板 · 自动跟随更新<select v-model="active.template"><option value="">请选择模板</option><option v-for="t in templates" :key="t.template_version_id" :value="t.template_version_id">{{t.name}}</option></select></label>
+     <label>默认套图模板（可选）<select v-model="active.template"><option value="">不设置，组合贴图时选择</option><option v-for="t in templates" :key="t.template_version_id" :value="t.template_version_id">{{t.name}}</option></select></label>
+     <small>组合贴图时自动选中默认套图，也可仅为本次生成更换套图。</small>
      <label>尺码图<select v-model="active.chart"><option value="">沿用本款尺码图</option><option v-for="c in charts" :key="String(c.asset_id)" :value="String(c.asset_id)">{{c.file_name||'尺码图'}}</option></select></label>
      <div class="line"><b>颜色</b><label v-for="c in colors" :key="c"><input type="checkbox" v-model="active.colors" :value="c" @change="delete active.sales_ref"/>{{c}}</label></div>
      <div class="line"><b>尺码</b><label v-for="s in sizes" :key="s"><input type="checkbox" v-model="active.sizes" :value="s" @change="delete active.sales_ref"/>{{s}}</label></div>
@@ -559,11 +561,11 @@ async function sample(){
     <template v-else-if="replacing">
      <div v-if="sourceRow" class="source-preview">
       <strong>{{categoryName(sourceRow)}} · {{sourceRow.colors.length}} 色 / {{sourceRow.sizes.length}} 码 · {{sourceRow.weight}} g</strong>
-      <small>图片模板 · {{templates.find(t=>t.template_version_id===sourceRow?.template)?.name}}</small>
+      <small>默认套图 · {{templates.find(t=>t.template_version_id===sourceRow?.template)?.name||'组合贴图时选择'}}</small>
       <small v-if="active&&active.cid!==sourceRow.cid" class="warn">类目将从 {{categoryName(active)}} 改为 {{categoryName(sourceRow)}}，原属性会一同替换。</small>
      </div>
      <label class="check"><input type="checkbox" v-model="copySourceName"/>同时复制名称</label>
-     <small>将覆盖当前描述、类目属性、图片模板、尺码图、销售规格、价格库存和物流资料。仓库、品牌和店铺映射不从来源复制。保存本款配置后生效。</small>
+     <small>将覆盖当前描述、类目属性、默认套图、尺码图、销售规格、价格库存和物流资料。仓库、品牌和店铺映射不从来源复制。保存本款配置后生效。</small>
     </template>
     <small v-else>仅复制一次。发货仓库、品牌和规格映射以目标店铺为准。</small>
    </template>

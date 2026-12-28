@@ -50,7 +50,6 @@ export function productFields(base:ProductRecord,materials:ProductMaterial[],col
  }
  if(sections.includes('images')){
   if(templates.length===1)values.template=templates[0]
-  else if(!templates.includes(target.template))missing.push('图片模板（请手选）')
   const chart=defaultChartAsset(record(attrs.size_chart),materials)
   if(chart)values.chart=chart
   else missing.push('尺码图')

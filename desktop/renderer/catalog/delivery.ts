@@ -109,7 +109,6 @@ export function categoryOf(d:Draft){
 }
 export function draftMismatch(d:Draft,p:ShopProduct){
  if(categoryOf(d)!==p.cid)return '当前店铺未配置该类目'
- if(p.template!==(d.current_template_id||d.template_version_id))return '图片模板不同'
  if(p.chart&&(p.chart!==d.size_chart?.asset_id||d.chart_cover&&d.chart_cover!==p.chart))return '尺码图不同'
  const matches=(values:string[],codes:string[])=>values.length===new Set(codes).size&&codes.every(c=>values.includes(c))
  return matches(p.colors,d.skus.map(v=>v.color_code))&&matches(p.sizes,d.skus.map(v=>v.size_code))?'':'颜色或尺码不同'

@@ -30,6 +30,7 @@ try{
       base:{name:'短袖',template_name:'基础款',template_version:1,style:{currency:'THB',price:89,weight_g:180,attributes:{miaoshou:{cid:'20'}},logistics:{originPrice:'17.28',originCurrency:'CNY',packageLength:28,packageWidth:36,packageHeight:1}}},
       images:[image('main','m1'),image('main','m2'),image('detail','d1'),image('detail','d2'),...colors.map(c=>image('sku',c,c)),image('sku','alternate','black')]}
     draft.base.style_code='DS01'
+    draft.product_detail={asset_ids:['insert1','insert2']}
     draft.picture_types={m1:'model',white:'hanger'}
     draft.images.find(img=>img.asset_id==='d1').transform.original=true
     draft.square_details=['d1','d2']
@@ -197,6 +198,21 @@ try{
  const picker=page.getByRole('dialog',{name:'本稿图片库'})
  const area=kind=>editor.locator('[data-pictures="'+kind+'"]')
  assert.equal(await area('sku').locator('.tile').count(),10)
+ assert.equal(await area('main').getByText('打乱顺序').count(),0)
+ await button('打乱详情图').click()
+ await button('恢复默认详情图').click()
+ await button('打乱描述插图').click()
+ const inserts=area('inserts').locator('.tile')
+ await inserts.first().dragTo(inserts.last())
+ await button('打乱描述插图').click()
+ const colorsInEditor=()=>area('sku').locator('.tile .caption span').allTextContents()
+ const before=await colorsInEditor()
+ await button('打乱选色图').click()
+ assert.notDeepEqual(await colorsInEditor(),before)
+ await button('恢复默认选色图').click()
+ const tiles=area('sku').locator('.tile')
+ await tiles.nth(1).dragTo(tiles.first())
+ assert.deepEqual(await colorsInEditor(),['white','black',...before.slice(2)])
  await button('移除black').click()
  await button('添加 black').click()
  assert.equal(await picker.locator('.pick').count(),2)
@@ -257,6 +273,7 @@ try{
  assert.equal(saved.settings.attributes.pending_tk,undefined)
  assert.equal(saved.cover,'m2')
  assert.deepEqual(saved.picture_layout,{main:['m2','white'],detail:['pink','white']})
+ assert.deepEqual(saved.picture_order,{sku:[1,0,2,3,4,5,6,7,8,9],inserts:[1,0]})
  assert.equal(saved.images.length,15)
  assert.equal(saved.images[0].asset_id,'m1')
  assert.equal(saved.sku_covers.black,'alternate')
@@ -310,6 +327,7 @@ try{
  assert.equal(await preview.getByRole('button',{name:/^SKU 图 /}).count(),10)
  await button('编辑发布稿').click()
  assert.equal(await area('main').locator('.tile').count(),2)
+ assert.deepEqual(await colorsInEditor(),['white','black',...before.slice(2)])
  assert.equal(await area('detail').locator('.tile').count(),2)
  assert.equal(await page.getByLabel('尺码表来源').inputValue(),'d2')
  await button('添加主图与轮播图').click()

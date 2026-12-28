@@ -7,7 +7,23 @@ import os from 'node:os'
 import sharp from 'sharp'
 import xlsx from 'xlsx'
 import {plan,render,createComposition,exportDraft} from '../../workbench/composition.cjs'
-import {defaultChartAsset,shopPlan} from '../../workbench/composition-layout.mjs'
+import {defaultChartAsset,shopPlan,newPictureOrder,orderedBlocks,draftPictures,ordered} from '../../workbench/composition-layout.mjs'
+
+test('逐稿打乱只改变详情、描述插图和 SKU 颜色顺序，保留主图和尺码表',()=>{
+ const images=['main','main','detail','detail','sku','sku','detail'].map((kind,i)=>({
+  kind,asset_id:String(i),color_code:i===4?'red':'blue',transform:{size_chart:i===6}
+ }))
+ const original={images,colors:['red','blue']}
+ const draft={...original,picture_order:newPictureOrder(2,2,2)}
+ const ids=d=>draftPictures(d).map(i=>i.asset_id).join('')
+ assert.equal(ids(draft),'0154326')
+ assert.equal(ids(JSON.parse(JSON.stringify(draft))),'0154326')
+ assert.equal(ids(original),'0145236')
+ const blocks=[{kind:'asset',id:'a'},{kind:'p'},{kind:'chart'},{kind:'asset',id:'b'}]
+ assert.deepEqual(orderedBlocks(blocks,draft.picture_order.inserts),[blocks[3],blocks[1],blocks[2],blocks[0]])
+ assert.deepEqual(newPictureOrder(1,0,1),{})
+ assert.deepEqual(ordered(['red','blue'],[0,0]),['red','blue'])
+})
 import {createSourcing} from '../../workbench/sourcing.cjs'
 
 test('唯一尺码图随稿带入，尊重明确选择和取消，不猜测多张候选',()=>{

@@ -12,3 +12,8 @@ export function productionPair(design:Design):PrintCodes|undefined
 export function draftPair(draft:{images:{transform:object}[]}):PrintCodes|undefined
 type Draft=import('../renderer/ProductDraftPage.vue').Draft
 export function draftPictures(draft:Draft):Draft['images']
+export type PictureOrder={sku?:number[];detail?:number[];inserts?:number[]}
+export function ordered<T>(items:T[],order?:number[]):T[]
+export function shuffled<T>(items:T[]):T[]
+export function orderedBlocks<T extends {kind?:unknown}>(blocks:T[],order?:number[]):T[]
+export function insertAssets(draft:{product_detail?:{asset_ids:string[]};size_chart?:{asset_id?:string}}):string[]

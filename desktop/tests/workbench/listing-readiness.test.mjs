@@ -119,6 +119,7 @@ test('泰国站关联规则按选择重算，多来源、循环和长店号',()=
 import {readFileSync} from 'node:fs'
 import {stripTypeScriptTypes} from 'node:module'
 const ts=stripTypeScriptTypes(readFileSync(new URL('../../renderer/catalog/listing.ts',import.meta.url),'utf8')).replace("'./tk'","'"+new URL('../../renderer/catalog/tk.ts',import.meta.url).href+"'")
+ .replace("'../../workbench/composition-layout.mjs'","'"+new URL('../../workbench/composition-layout.mjs',import.meta.url).href+"'")
 const {verifyCertificate,resolvePrice,plainRows}=await import('data:text/javascript;base64,'+Buffer.from(ts).toString('base64'))
 test('认证材料严格匹配组织店铺类目和期限',()=>{
  const file={organization:'o',shop:'s',cid:'c',id:'id',type:'PDF',url:'https://test.invalid/f',expiration:'2026-12-01T00:00:00Z'}

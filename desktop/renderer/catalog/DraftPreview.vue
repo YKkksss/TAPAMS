@@ -5,7 +5,8 @@ import AssetPreview from '../AssetPreview.vue'
 import type {Draft} from '../ProductDraftPage.vue'
 import {draftChart,packageDimensions,skuPrice,type DraftOverview} from './draftOverview'
 import {list,record} from './tk'
-import {draftPictures} from '../../workbench/composition-layout.mjs'
+import {draftPictures,orderedBlocks} from '../../workbench/composition-layout.mjs'
+import {descriptionImages} from './draftPictureEdit'
 
 const props=defineProps<{row:DraftOverview;index:number;count:number;locked:string}>()
 const emit=defineEmits<{close:[];move:[index:number];edit:[draft:Draft];shops:[draft:Draft];availability:[id:string,ready:boolean]}>()
@@ -36,8 +37,12 @@ const groups=computed(()=>{
   const side=sides.size===2?'正背同框':image.transform.side==='front'?'正面':image.transform.side==='back'?'背面':''
   return {id:image.asset_id,label:[image.color_code,side,image.transform.fallback?'复用':''].filter(Boolean).join(' · ')}
  }
- const detail=pictures.filter(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==chart).map(describe)
- for(const id of draft.product_detail?.asset_ids||[])if(id!==chart&&!detail.some(i=>i.id===id))detail.push({id,label:'商品详情'})
+ const generated=pictures.filter(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==chart).map(describe)
+ const blocks=record(draft.base.style.attributes?.product_detail).layout
+ const detail=Array.isArray(blocks)?orderedBlocks(blocks,draft.picture_order?.inserts).flatMap(b=>
+  b.kind==='template'?generated:b.kind==='asset'?[{id:String(b.id),label:'商品详情'}]:[]):
+  [...generated,...descriptionImages(draft).filter(id=>id!==chart).map(id=>({id,label:'商品详情'}))]
+ if(draft.picture_layout&&Array.isArray(blocks)&&!blocks.some(b=>b.kind==='template'))detail.push(...generated)
  const sections=[
   {name:'展示图',items:main.map((i,n)=>({...describe(i),label:n?describe(i).label:'主图'}))},
   {name:'SKU 图',items:pictures.filter(i=>i.kind==='sku').map(describe)},

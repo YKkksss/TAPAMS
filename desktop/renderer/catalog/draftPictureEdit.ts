@@ -1,5 +1,5 @@
 import type {Draft} from '../ProductDraftPage.vue'
-import {draftPictures} from '../../workbench/composition-layout.mjs'
+import {draftPictures,ordered,insertAssets} from '../../workbench/composition-layout.mjs'
 import {record} from './tk'
 
 export type Picture=Draft['images'][number]
@@ -27,6 +27,7 @@ function defaults(d:Draft,kind:Area){
 function useLayout(d:Draft){
  if(!d.picture_layout){
   const active=draftPictures(d)
+  if(d.picture_order)delete d.picture_order.detail
   d.picture_layout={
    main:active.filter(i=>i.kind==='main').map(i=>i.asset_id),
    detail:active.filter(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==d.chart_cover).map(i=>i.asset_id)
@@ -61,6 +62,7 @@ export function setPictures(d:Draft,kind:Area,ids:string[],color=''){
 export function resetArea(d:Draft,kind:Area){
  const images=defaults(d,kind)
  if(kind==='sku'){
+  if(d.picture_order)delete d.picture_order.sku
   useLayout(d)
   d.sku_covers=Object.fromEntries(images.map(i=>[i.color_code,i.asset_id]))
  }else setPictures(d,kind,images.map(i=>i.asset_id))
@@ -70,6 +72,7 @@ export function usedAsCover(d:Draft,id:string){
 }
 export function selectChart(d:Draft,id:string){
  if(id&&usedAsCover(d,id))return
+ if(d.picture_order?.detail)useLayout(d)
  if(d.picture_layout){
   const previous=d.chart_cover
   const layout=d.picture_layout
@@ -77,4 +80,10 @@ export function selectChart(d:Draft,id:string){
   if(previous&&d.images.some(i=>i.asset_id===previous&&!i.transform.size_chart)&&layout.detail.length<detailLimit(d))layout.detail.push(previous)
  }
  d.chart_cover=id||undefined
+}
+
+export function descriptionImages(d:Draft){
+ const layout=record(d.base.style.attributes?.product_detail).layout
+ const ids=Array.isArray(layout)?layout.flatMap(b=>b.kind==='asset'&&b.id?[String(b.id)]:[]):insertAssets(d)
+ return ordered(ids,d.picture_order?.inserts)
 }

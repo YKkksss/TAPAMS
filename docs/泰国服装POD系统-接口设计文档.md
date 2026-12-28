@@ -837,6 +837,7 @@ P03 按页重新验证会话并过滤待领取通知。历史无法重放时流�
 - 店铺同步候选保留 parent_shop_id 字符串及 is_cb/is_cnsc 可空标记。店铺主键和外部店号不得混用。
 - POST /ai/general/chat 传入 listing（style_version_id、version_id，可选 category_name）时，服务端读取商品名、已审核印花标签和面别，结合类目名称生成提示词，不传图片，仍需通用 AI 权限与凭据。同批相同印花和图片模板共享一次生成，跨类目或未知时省略类目。失败保留已就绪的图片，允许手填或确认后仅重试标题。
 - POST /publication-drafts/revisions 支持 settings、images、picture_layout、sku_covers、chart_cover。images 保留初稿图位顺序、颜色和来源，单图重贴使用绑定稿号及图位的上传请求。服务端核对本稿原图、历史修订或重贴记录，不接收稿外图片。版本冲突返回 409，重新读取后处理。
+- 初稿与修订可带 picture_order。sku 是本稿 colors 的零基排列，移动整个颜色选项及同色图片。inserts 按描述中 asset 图位排序，旧稿按 product_detail.asset_ids 排序。detail 仅用于初稿非尺码详情图，编辑后由 picture_layout.detail 接管。每组非空时须完整无重复，空对象恢复默认顺序。每稿独立保存，主图与轮播图仅手动排序，文字、尺码表与 SKU 组合键不随打乱变化。
 - 泰国站发布稿预检与单店入箱共用目标字段 `cny_thb_rate`。售价沿用稿件币种，人民币稿按妙手汇率设置填写每元折合的泰铢数，最多 3 位整数、6 位小数，须大于零。泰铢稿不传汇率。服务端先确定最终覆盖价，再按泰铢分四舍五入，写入 price 和 priceIncludeVat。货源价 originPrice 保持 CNY。其他币种需先核实。汇率变化后必须重新预检。
 - picture_layout.main、detail 按展示顺序引用本稿成品资产，允许跨用途复用，区域内去重。首张主图等于 cover，主图 1～9 张，详情图最多 30 张。尺码表独立。主图和同色选色图必须为 1000×1000，GET /publication-drafts 返回 square_details 标明符合尺寸的详情图。带布局的修订以 sku_covers 为准，允许暂存缺图，预检会阻止缺少选色图或详情图的稿件提交。旧稿不带布局时仍按原图位读取。
 - 组合贴图确认的双面款沿用生产组合编号 `print_code`。桌面端按两面的 `quality.paired_from_version_id` 和 `paired_from_print_code` 识别生产配对，不将它作为独立素材列入印花中心、AI 裂变或新建组合。原稿微调可单独读取所引用的生产版本。新稿的实贴图在 `images[].transform.paired_print_codes` 中保存正面 `front`、背面 `back` 两个原编号字符串，供检索、预览与资料包追溯。原生双面、单面和没有快照的历史稿沿用原有格式。

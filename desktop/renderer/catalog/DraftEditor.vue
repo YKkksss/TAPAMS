@@ -8,7 +8,7 @@ import type {MiaoshouCategoryOption} from './category'
 import TkPublish from './TkPublish.vue'
 import DraftSales from './DraftSales.vue'
 import DraftPictures from './DraftPictures.vue'
-import {detailLimit} from './draftPictureEdit'
+import {descriptionImages,detailLimit} from './draftPictureEdit'
 
 const props=defineProps<{draft:Draft;config:ProductDraft;receipts:CollectBoxItem[];categories:MiaoshouCategoryOption[];busy:boolean;error:string;notice:string;
  treeBusy:boolean;treeError:string;staleTree:boolean;generating:boolean;titles:string[];undoable:boolean}>()
@@ -122,6 +122,7 @@ function save(mode:string){
        <div v-if="candidate" class="suggestion"><p>{{candidate}}</p><button @click="draft.description_th=candidate;candidate=''">采用描述</button><button @click="candidate=''">取消</button></div>
       </div></div>
       <div class="row"><span>详情图</span><DraftPictures :draft="draft" kind="detail" :busy="busy" @replace="replace"/></div>
+      <div v-if="descriptionImages(draft).length" class="row"><span>描述插图</span><DraftPictures :draft="draft" kind="inserts" :busy="busy" @replace="replace"/></div>
      </section>
      <div data-part="1"></div>
      <TkPublish ref="tk" :bound-shop="draft.shop_product?.shop" embedded revision :draft="config" :receipts="receipts" :categories="categories" :busy="busy" :tree-error="treeError" :tree-busy="treeBusy" :stale-tree="staleTree" @reload="emit('reload')">

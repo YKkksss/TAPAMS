@@ -37,6 +37,7 @@ type DraftSizeChart struct {
 	Rows  []DraftSizeRow `json:"rows"`
 }
 type Draft struct {
+	Order         *PictureOrder       `json:"picture_order,omitempty"`
 	ShopProduct   *ShopLink           `json:"shop_product,omitempty"`
 	ID            uuid.UUID           `json:"id"`
 	Style         uuid.UUID           `json:"style_version_id"`
@@ -114,6 +115,9 @@ func (q *Queries) SaveDraft(ctx context.Context, org, member uuid.UUID, d Draft)
 		if e != nil {
 			return e
 		}
+	}
+	if d.Order != nil && !d.Order.valid(d, snapshot) {
+		return pgx.ErrNoRows
 	}
 	_, e = q.db.Exec(ctx, `INSERT INTO app.title_rules(id,org_id,rule_key,version_no,locale,phrases,patterns,restrictions)
  VALUES(gen_random_uuid(),$1,'pod-th',1,'th-TH','[]','["type design style code"]','{}') ON CONFLICT DO NOTHING`, org)

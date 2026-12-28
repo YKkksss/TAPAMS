@@ -1,22 +1,24 @@
 <script setup lang="ts">
 import {computed,ref} from 'vue'
-import {ZoomIn,ScanLine,Check,X,Plus,ArrowLeft,ArrowRight,ArrowLeftRight,RotateCcw} from '@lucide/vue'
+import {ZoomIn,ScanLine,Check,X,Plus,ArrowLeft,ArrowRight,ArrowLeftRight,RotateCcw,Shuffle} from '@lucide/vue'
 import AssetPreview from '../AssetPreview.vue'
 import type {Draft} from '../ProductDraftPage.vue'
-import {draftPictures} from '../../workbench/composition-layout.mjs'
+import {draftPictures,ordered,shuffled} from '../../workbench/composition-layout.mjs'
+import {descriptionImages} from './draftPictureEdit'
 import {areaNames,canUse,detailLimit,isPrint,resetArea,selectChart,setPictures,sideName,sides,usedAsCover,type Area,type Picture} from './draftPictureEdit'
 
-const props=defineProps<{draft:Draft;kind:Area|'chart';busy:boolean}>()
+const props=defineProps<{draft:Draft;kind:Area|'chart'|'inserts';busy:boolean}>()
 const emit=defineEmits<{replace:[index:number,adjust:{scale:number;x:number;y:number}]}>()
 const d=props.draft,kind=props.kind
-const label=kind==='chart'?'尺码图':areaNames[kind]
+const inserts=computed(()=>descriptionImages(d))
+const label=kind==='chart'?'尺码图':kind==='inserts'?'描述插图':areaNames[kind]
 const limit=computed(()=>kind==='main'?9:kind==='detail'?detailLimit(d):d.colors.length)
 const details=computed(()=>d.images.filter(i=>i.kind==='detail'))
 const selected=computed(()=>draftPictures(d))
 const images=computed(()=>selected.value.filter(i=>kind==='chart'?i.transform.size_chart||i.asset_id===d.chart_cover:
  i.kind===kind&&!i.transform.size_chart&&i.asset_id!==d.chart_cover))
 const ids=computed(()=>images.value.map(img=>img.asset_id))
-const tiles=computed(()=>kind==='sku'?d.colors.map(color=>({color,img:images.value.find(i=>i.color_code===color)})):
+const tiles=computed(()=>kind==='sku'?ordered(d.colors,d.picture_order?.sku).map(color=>({color,img:images.value.find(i=>i.color_code===color)})):
  images.value.map(img=>({color:img.color_code,img})))
 const picking=ref(false),picker=ref<HTMLDialogElement>(),viewer=ref<HTMLDialogElement>()
 const active=ref<Picture>(),adjust=ref(false),shift=ref({scale:100,x:0,y:0})
@@ -25,7 +27,7 @@ const type=ref('')
 const types:Record<string,string>={model:'模特图',blank:'光板图',hanger:'衣架图',detail:'详情图'}
 const replacing=computed(()=>target.value>=0&&!!tiles.value[target.value]?.img)
 const single=computed(()=>kind==='sku'||target.value>=0)
-const candidates=computed(()=>kind==='chart'?[]:d.images.filter(i=>canUse(d,i,kind,color.value)))
+const candidates=computed(()=>kind==='chart'||kind==='inserts'?[]:d.images.filter(i=>canUse(d,i,kind,color.value)))
 const availableTypes=computed(()=>Object.keys(types).filter(t=>candidates.value.some(i=>d.picture_types?.[i.slot_id]===t)))
 const visible=computed(()=>candidates.value.filter(i=>(!filter.value||i.color_code===filter.value)&&(!type.value||d.picture_types?.[i.slot_id]===type.value)&&
  (!side.value||sides(i).has(side.value))&&(!hide.value||!ids.value.includes(i.asset_id))))
@@ -53,7 +55,7 @@ function toggle(id:string){
  pending.value=pending.value.includes(id)?pending.value.filter(v=>v!==id):single.value?[id]:[...pending.value,id]
 }
 function apply(){
- if(kind==='chart'||props.busy||!pending.value.length)return
+ if(kind==='chart'||kind==='inserts'||props.busy||!pending.value.length)return
  const values=[...ids.value]
  if(pending.value.some(id=>values.includes(id)||!candidates.value.some(img=>img.asset_id===id)))return
  if(kind==='sku')setPictures(d,kind,pending.value,color.value)
@@ -65,14 +67,27 @@ function apply(){
  }
  picker.value?.close()
 }
-function move(from:number,to:number){
- if(props.busy||kind==='chart'||kind==='sku'||from===to||from<0||from>=ids.value.length||to<0||to>=ids.value.length)return
- const items=[...ids.value]
- items.splice(to,0,...items.splice(from,1))
- setPictures(d,kind,items)
+const length=computed(()=>kind==='inserts'?inserts.value.length:tiles.value.length)
+function move(from?:number,to?:number){
+ if(props.busy||kind==='chart'||length.value<2||(kind==='main'&&from===undefined))return
+ let indices=Array.from({length:length.value},(_,i)=>i)
+ if(from===undefined)indices=shuffled(indices)
+ else{
+  if(from===to||from<0||from>=indices.length||to===undefined||to<0||to>=indices.length)return
+  indices.splice(to,0,...indices.splice(from,1))
+ }
+ if(kind==='sku'||kind==='inserts'){
+  d.picture_order??={}
+  d.picture_order[kind]=ordered(d.picture_order[kind]||indices.map((_,i)=>i),indices)
+ }else setPictures(d,kind,ordered(ids.value,indices))
+}
+function reset(){
+ if(kind==='inserts'){
+  if(d.picture_order)delete d.picture_order.inserts
+ }else if(kind!=='chart')resetArea(d,kind)
 }
 function remove(index:number,c:string){
- if(kind!=='chart')setPictures(d,kind,kind==='sku'?[]:ids.value.filter((_,i)=>i!==index),c)
+ if(kind!=='chart'&&kind!=='inserts')setPictures(d,kind,kind==='sku'?[]:ids.value.filter((_,i)=>i!==index),c)
 }
 function rerender(){
  const index=d.images.findIndex(i=>i.asset_id===active.value?.asset_id)
@@ -87,13 +102,25 @@ function rerender(){
    <option v-for="(img,i) in details" :key="img.asset_id" :value="img.asset_id" :disabled="usedAsCover(d,img.asset_id)">{{img.transform.size_chart?'模板尺码图':'详情图'}} {{i+1}}{{usedAsCover(d,img.asset_id)?'（已用于展示或选色）':''}}</option>
   </select>
   <div class="actions" v-if="kind!=='chart'">
-   <span>{{images.length}} / {{limit}}　{{kind==='sku'?'每色一张，限同色成品':kind==='main'?'首张为主图，拖动可排序':'拖动调整详情顺序'}}</span>
-   <button type="button" :disabled="busy" :aria-label="'恢复默认'+label" @click="resetArea(d,kind)"><RotateCcw/>恢复默认</button>
+   <span v-if="kind==='inserts'">{{length}} 张　只调整插图，文字和尺码表位置不变</span>
+   <span v-else>{{images.length}} / {{limit}}　{{kind==='sku'?'拖动颜色和选色图，每色一张':kind==='main'?'首张为主图，拖动可排序':'拖动调整详情顺序'}}</span>
+   <button v-if="kind!=='main'" type="button" :disabled="busy||length<2" :aria-label="'打乱'+label" @click="move()"><Shuffle/>打乱顺序</button>
+   <button type="button" :disabled="busy" :aria-label="'恢复默认'+label" @click="reset"><RotateCcw/>恢复默认</button>
   </div>
-  <div class="photos">
+  <div v-if="kind==='inserts'" class="photos">
+   <div v-for="(id,i) in inserts" :key="id" class="tile" :class="{dragging:drag===i}"
+    :draggable="!busy&&length>1" @dragstart="drag=i" @dragend="drag=-1" @dragover.prevent @drop.prevent="move(drag,i);drag=-1">
+    <div class="thumb"><AssetPreview :id="id" :alt="'描述插图'+(i+1)"/></div>
+    <div class="caption"><span>插图 {{i+1}}</span>
+     <button type="button" :disabled="busy||!i" title="前移" @click="move(i,i-1)"><ArrowLeft/></button>
+     <button type="button" :disabled="busy||i===length-1" title="后移" @click="move(i,i+1)"><ArrowRight/></button>
+    </div>
+   </div>
+  </div>
+  <div v-else class="photos">
    <div v-for="({img,color:c},i) in tiles" :key="kind==='sku'?c:img?.asset_id" class="tile"
     :class="{picked:img&&(kind==='sku'||(kind==='main'&&!i)||kind==='chart'&&(d.chart_cover||images[0]?.asset_id)===img.asset_id),dragging:drag===i}"
-    :draggable="!busy&&(kind==='detail'||kind==='main')" @dragstart="drag=i" @dragend="drag=-1" @dragover.prevent @drop.prevent="move(drag,i);drag=-1">
+    :draggable="!busy&&kind!=='chart'" @dragstart="drag=i" @dragend="drag=-1" @dragover.prevent @drop.prevent="move(drag,i);drag=-1">
     <template v-if="img">
      <div class="thumb"><AssetPreview :id="img.asset_id" :alt="c||label"/>
       <button type="button" class="zoom" aria-label="放大图片" title="放大图片" @click="show(img)"><ZoomIn/></button>
@@ -106,10 +133,8 @@ function rerender(){
      </div>
      <div class="caption bottom" v-if="kind!=='chart'">
       <button type="button" :aria-label="'替换'+(kind==='sku'?c:label+(i+1))" :disabled="busy" @click="open(i,kind==='sku'?c:'')"><ArrowLeftRight/>替换</button>
-      <template v-if="kind!=='sku'">
        <button type="button" :disabled="busy||!i" title="前移" @click="move(i,i-1)"><ArrowLeft/></button>
        <button type="button" :disabled="busy||i===tiles.length-1" title="后移" @click="move(i,i+1)"><ArrowRight/></button>
-      </template>
      </div>
     </template>
     <button v-else class="add" type="button" :disabled="busy" @click="open(i,c)"><Plus/>添加 {{c}}</button>

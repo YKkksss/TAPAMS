@@ -66,6 +66,37 @@ func TestBuildSinglePlan(t *testing.T) {
 		t.Fatal(e)
 	}
 	target := db.DraftTarget{Draft: d.ID, Revision: 2}
+	t.Run("逐稿调整图片不改主图和颜色映射", func(t *testing.T) {
+		edit := d
+		edit.Colors = []string{"BK", "WH"}
+		edit.Order = &db.PictureOrder{SKU: []int{1, 0}, Detail: []int{1, 0}, Inserts: []int{1, 0}}
+		white, extra, a, b := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+		edit.Images = append(edit.Images, db.DraftImage{Kind: "sku", Color: "WH", Asset: white, Transform: json.RawMessage("{}")},
+			db.DraftImage{Kind: "detail", Asset: extra, Transform: json.RawMessage("{}")})
+		next := edit.Rows[0]
+		next.Color, next.SKU = "WH", "DS+WH+100+@1"
+		edit.Rows = append(edit.Rows, next)
+		attrs := fmt.Sprintf(`{"product_materials":[{"asset_id":"%s"},{"asset_id":"%s"}],"product_detail":{"layout":[{"kind":"asset","id":"%s"},{"kind":"p"},{"kind":"template"},{"kind":"asset","id":"%s"}]}}`, a, b, a, b)
+		if err := json.Unmarshal([]byte(attrs), &edit.Base.Style.Attributes); err != nil {
+			t.Fatal(err)
+		}
+		config := strings.NewReplacer(`"BK":"abc"`, `"BK":"abc","WH":"xyz"`, `";def;abc;"`, `";def;abc;",";def;xyz;"`,
+			`"attrValue":"black"}`, `"attrValue":"black"},{"attrValueId":"xyz","attrValue":"white"}`).Replace(string(cfg))
+		plan, err := buildSinglePlan(edit, json.RawMessage(config), target, 20027987)
+		if err != nil || len(plan.main) != 1 || plan.main[0] != d.Images[0].Asset || len(plan.detail) != 4 ||
+			plan.detail[0] != b || plan.detail[1] != extra || plan.detail[2] != d.Images[2].Asset || plan.detail[3] != a ||
+			plan.layout[1].Kind != "p" || plan.item.SKUMap[";def;xyz;"].ItemNum != next.SKU {
+			t.Fatal("图文顺序或 SKU 组合异常", err)
+		}
+		axis := plan.item.SKUPropertyList[0].AttrValueList
+		if len(axis) != 2 || axis[0].AttrValueID != "xyz" || axis[0].ImgURL != white.String() || axis[1].ImgURL != d.Images[1].Asset.String() {
+			t.Fatal("选色图与规格未同步移动")
+		}
+		edit.Order.SKU = []int{0, 0}
+		if _, err := buildSinglePlan(edit, json.RawMessage(config), target, 20027987); err == nil {
+			t.Fatal("不可重复引用颜色")
+		}
+	})
 	t.Run("默认尺码图按本稿素材类型认定", func(t *testing.T) {
 		id := uuid.New()
 		for _, tc := range []struct {

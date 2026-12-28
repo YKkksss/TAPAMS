@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"tapams/server/internal/db"
 	"tapams/server/internal/identity"
 	m "tapams/server/internal/miaoshou"
 )
@@ -33,6 +34,42 @@ func (p singlePlan) pictureSource(id uuid.UUID) uuid.UUID {
 		}
 	}
 	return id
+}
+
+// 调用方先验证完整排列，再按原始下标取图。
+func permutePictures(ids []uuid.UUID, order []int) []uuid.UUID {
+	if len(order) == 0 {
+		return ids
+	}
+	result := make([]uuid.UUID, len(order))
+	for i, j := range order {
+		result[i] = ids[j]
+	}
+	return result
+}
+
+func (p *singlePlan) orderInserts(order []int) bool {
+	if len(order) == 0 {
+		return true
+	}
+	var assets []uuid.UUID
+	for _, b := range p.layout {
+		if b.Kind == "asset" {
+			assets = append(assets, b.ID)
+		}
+	}
+	if !db.ValidOrder(order, len(assets)) {
+		return false
+	}
+	p.layout = append([]detailBlock(nil), p.layout...)
+	next := 0
+	for i, b := range p.layout {
+		if b.Kind == "asset" {
+			p.layout[i].ID = assets[order[next]]
+			next++
+		}
+	}
+	return true
 }
 
 // 在转存前将模板图位展开；公共图片只允许引用本款快照里的素材。

@@ -17,6 +17,7 @@ test('只匹配同义泰语颜色，不替用户选近似值、歧义值或覆�
 
 test('生产编码与模板售价在渲染前检查，不截断或改写生产码',async()=>{
  const source=stripTypeScriptTypes(readFileSync(new URL('../../renderer/catalog/listing.ts',import.meta.url),'utf8')).replace("'./tk'","'"+new URL('../../renderer/catalog/tk.ts',import.meta.url).href+"'")
+ .replace("'../../workbench/composition-layout.mjs'","'"+new URL('../../workbench/composition-layout.mjs',import.meta.url).href+"'")
  const {compositionIssue}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
  const pairs=[{code:'123456',name:'春款',template:'one'}]
  const check=(garment_code,price,rules={})=>compositionIssue([{garment_code,color_label:'深蓝'}],pairs,price,rules)

@@ -117,6 +117,38 @@ export function plan(template,design,colors,adjust,adjustments=[],preview=false)
  if(codes)for(const image of images)if(!image.original)image.transform.paired_print_codes=codes
  return images
 }
+// 只存本稿内的排列，保持图库图位、图文段落和颜色绑定不变。
+export function ordered(items,order){
+ if(!order?.length)return items
+ if(order.length!==items.length||new Set(order).size!==items.length||order.some(i=>!Number.isInteger(i)||i<0||i>=items.length))return items
+ return order.map(i=>items[i])
+}
+export function shuffled(items){
+ const result=items.slice()
+ for(let end=result.length-1;end>0;end--){
+  const next=Math.floor(Math.random()*(end+1))
+  ;[result[next],result[end]]=[result[end],result[next]]
+ }
+ if(result.length>1&&result.every((v,i)=>items[i]===v))result.push(result.shift())
+ return result
+}
+export function newPictureOrder(colors,details,inserts){
+ const order={}
+ for(const [key,length] of Object.entries({sku:colors,detail:details,inserts})){
+  if(length>1)order[key]=shuffled(Array.from({length},(_,i)=>i))
+ }
+ return order
+}
+export function orderedBlocks(blocks,order){
+ if(!order?.length)return blocks
+ const assets=ordered(blocks.filter(b=>b.kind==='asset'),order)
+ let next=0
+ return blocks.map(b=>b.kind==='asset'?assets[next++]:b)
+}
+// 旧稿的公共图片清单可能同时包含商品尺码表，尺码表始终单独展示。
+export function insertAssets(draft){
+ return (draft.product_detail?.asset_ids||[]).filter(id=>id!==draft.size_chart?.asset_id)
+}
 // images 是初稿固定图位。只在预览、导出和发布时展开选用的图片，不能用展开结果回写图库。
 export function draftPictures(draft){
  const pool=new Map(draft.images.map(img=>[img.asset_id,img]))
@@ -129,10 +161,11 @@ export function draftPictures(draft){
   return image&&!chart.includes(image)?[{...image,kind}]:[]
  })
  const sku=[]
- for(const color of draft.colors??new Set(draft.images.filter(i=>i.kind==='sku').map(i=>i.color_code))){
+ const colors=draft.colors??[...new Set(draft.images.filter(i=>i.kind==='sku').map(i=>i.color_code))]
+ for(const color of ordered(colors,draft.picture_order?.sku)){
   const id=draft.sku_covers?.[color]
   const image=id?pool.get(id):!layout&&draft.images.find(i=>i.kind==='sku'&&i.color_code===color)
   if(image&&image.color_code===color&&!chart.includes(image))sku.push({...image,kind:'sku'})
  }
- return [...(layout?selected(layout.main,'main'):main),...sku,...(layout?selected(layout.detail,'detail'):detail),...chart]
+ return [...(layout?selected(layout.main,'main'):main),...sku,...(layout?selected(layout.detail,'detail'):ordered(detail,draft.picture_order?.detail)),...chart]
 }

@@ -312,6 +312,25 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 			return p, bad
 		}
 	}
+	if d.Order != nil {
+		if !db.ValidOrder(d.Order.Detail, len(p.detail)) || !db.ValidOrder(d.Order.SKU, len(d.Colors)) {
+			return p, bad
+		}
+		p.detail = permutePictures(p.detail, d.Order.Detail)
+		if p.layout != nil {
+			if !p.orderInserts(d.Order.Inserts) {
+				return p, bad
+			}
+		} else if len(d.Order.Inserts) > 0 {
+			inserts := d.InsertAssets()
+			if d.ProductDetail == nil || !db.ValidOrder(d.Order.Inserts, len(inserts)) {
+				return p, bad
+			}
+			detail := *d.ProductDetail
+			detail.AssetIDs = permutePictures(inserts, d.Order.Inserts)
+			d.ProductDetail = &detail
+		}
+	}
 	if p.layout != nil {
 		if err := p.arrangeDetail(materials); err != nil {
 			return p, bad
@@ -410,6 +429,25 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 			return p, bad
 		}
 		item.SKUPropertyList = append(item.SKUPropertyList, prop)
+	}
+	if d.Order != nil && len(d.Order.SKU) > 0 {
+		axis := &item.SKUPropertyList[0]
+		byID := make(map[string]m.CollectBoxSKUValue)
+		for _, v := range axis.AttrValueList {
+			byID[v.AttrValueID] = v
+		}
+		// 整个颜色选项随图移动。尺码轴、组合键、售价和库存不参与排序。
+		axis.AttrValueList = nil
+		for _, index := range d.Order.SKU {
+			id := a.Meta.Choices.Color.Values[d.Colors[index]]
+			if v, ok := byID[id]; ok {
+				axis.AttrValueList = append(axis.AttrValueList, v)
+				delete(byID, id)
+			}
+		}
+		if len(byID) != 0 {
+			return p, bad
+		}
 	}
 	return p, nil
 }

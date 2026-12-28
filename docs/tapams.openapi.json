@@ -2902,6 +2902,7 @@
                   "settings": {"$ref":"#/components/schemas/DraftSettings"},
                   "images":{"type":"array","maxItems":300,"items":{"type":"object","required":["slot_id","asset_id","kind","color_code","transform"],"properties":{"slot_id":{"type":"string","format":"uuid"},"asset_id":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["main","sku","detail"]},"color_code":{"type":"string"},"transform":{"type":"object"}}}},
                   "picture_layout":{"$ref":"#/components/schemas/DraftPictureLayout"},
+                  "picture_order":{"$ref":"#/components/schemas/DraftPictureOrder"},
                   "sku_covers":{"type":"object","description":"颜色编码到本稿同色成品的映射。有 picture_layout 时，缺项表示暂存空位，发布前必须补齐。","additionalProperties":{"type":"string","format":"uuid"}},
                   "chart_cover":{"type":"string","format":"uuid"},
                   "overrides": {
@@ -10547,6 +10548,7 @@
           "images"
         ],
         "properties": {
+          "picture_order":{"$ref":"#/components/schemas/DraftPictureOrder"},
           "shop_product":{"type":"object","required":["shop","group","revision","name"],"properties":{
             "shop":{"type":"string"},"scheme":{"type":"string","format":"uuid"},"group":{"type":"string","format":"uuid"},"revision":{"type":"integer","minimum":1},"name":{"type":"string"}
           }},
@@ -10703,6 +10705,15 @@
               }
             }
           }
+        }
+      },
+      "DraftPictureOrder": {
+        "type":"object","additionalProperties":false,
+        "description":"可选的本稿内零基完整排列。sku 对应 colors，inserts 对应描述中的公共插图，detail 对应初稿中非尺码详情图。修订采用 picture_layout 后由其 detail 接管，清空排列传空对象。不会改变主图、轮播图、文字与尺码表。",
+        "properties":{
+          "sku":{"type":"array","maxItems":100,"uniqueItems":true,"items":{"type":"integer","minimum":0}},
+          "inserts":{"type":"array","maxItems":30,"uniqueItems":true,"items":{"type":"integer","minimum":0}},
+          "detail":{"type":"array","maxItems":300,"uniqueItems":true,"items":{"type":"integer","minimum":0}}
         }
       },
       "DraftPictureLayout": {

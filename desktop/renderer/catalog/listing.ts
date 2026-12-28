@@ -1,5 +1,6 @@
 import {record,list,configForDraft,type DraftSKU,type Data,validShop,needsThaiSales,shopListingAttributes} from './tk'
 import type {Shop} from '../model'
+import {ordered,orderedBlocks,insertAssets,type PictureOrder} from '../../workbench/composition-layout.mjs'
 
 const fingerprint=(s:string)=>s.normalize('NFC').toLowerCase().replace(/[\s\p{P}\d]+/gu,'')
 export function titleCandidates(raw:string,existing:string[],code:string){
@@ -67,6 +68,7 @@ export function description(attributes:Data,fallback:string){
 }
 
 type PreviewDraft={
+ picture_order?:PictureOrder;colors?:string[]
  picture_layout?:{main:string[];detail:string[]}
  sku_covers?:Record<string,string>;chart_cover?:string;title_th:string;description_th:string;cover?:string;weight_g?:number;size_chart?:{asset_id?:string;rows:unknown[]}
  base:{style_code?:string;style:{attributes?:Data;logistics?:Data;weight_g:number;price:number;currency:string}}
@@ -164,8 +166,9 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
   // 不能因为这个提示阻断 SKU、仓库和配置均已有效的发布稿。
  const chart=d.chart_cover||d.images.find(i=>i.transform.size_chart)?.asset_id||d.size_chart?.asset_id
  if(meta.size_chart_required&&!chart)issues.push('该类目需要尺码图')
- const inserts=[...d.images.filter(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==chart).map(i=>i.asset_id),...(d.product_detail?.asset_ids||[]).filter(id=>id!==chart)]
+ const inserts=[...d.images.filter(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==chart).map(i=>i.asset_id),...ordered(insertAssets(d),d.picture_order?.inserts).filter(id=>id!==chart)]
  let layout=record(attrs.product_detail).layout
+ if(Array.isArray(layout))layout=orderedBlocks(layout,d.picture_order?.inserts)
  if(d.picture_layout){
   if(!d.picture_layout.detail.length)issues.push('请添加详情图')
   if(Array.isArray(layout)&&!layout.some(v=>v.kind==='template'))layout=[...layout,{kind:'template'}]
@@ -219,6 +222,12 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;sto
    if(i===0&&!image)issues.push('缺少选色图：'+String(color||v.attrValue))
    return {attrValueId:v.attrValueId,attrValue:v.attrValue,...(image?{imgUrl:asset(image.asset_id)}:{})}
   })}))
+  if(d.picture_order?.sku?.length&&d.colors&&skuPropertyList[0]){
+   const colors=ordered(d.colors,d.picture_order.sku)
+   const code=record(raw.skuImageColorByValue)
+   const rank=(id:unknown)=>colors.indexOf(String(code[String(id)]))
+   skuPropertyList[0].attrValueList.sort((a,b)=>rank(a.attrValueId)-rank(b.attrValueId))
+  }
   if(raw.deliveryOptionSetType!=='default')issues.push('配送模式待核实')
   if(raw.editModel!==undefined&&!['shop','site'].includes(String(raw.editModel)))issues.push('编辑模式值不在已核对范围')
   // 接口版本由后端按当前妙手协议补齐，不再把历史草稿缺少 version 当作试点阻断条件。

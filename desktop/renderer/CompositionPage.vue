@@ -235,6 +235,7 @@ const submitted=ref<string[]>([])
 const batchJobs=computed(()=>active.value.filter(job=>submitted.value.includes(job.key)))
 const finished=computed(()=>batchJobs.value.length===submitted.value.length&&batchJobs.value.every(j=>j.state==='saved'))
 const autoTitle=ref(true)
+const shufflePictures=ref(false)
 async function titleCategories(ids:string[]){
  if(!ids.length)return {}
  try{
@@ -259,7 +260,7 @@ function submit(){
    style:styleID.value,version:product.value?.style_version_id,materials:product.value?.attributes?.product_materials,
    ...(storeMode.value?{stores:storeIds.value,catalogRevision:shopDoc.value?.revision}:{}),
    pairs:rows,confirmPair:rows.some(r=>r.back),colors:activeColors.value,includeIds:true,adjust:rows[0].adjust,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart,
-   generateTitle,category},generateTitle?ids:undefined)
+   shufflePictures:shufflePictures.value,generateTitle,category},generateTitle?ids:undefined)
   if(output.error==='stale')throw Error('店铺配置或图片模板已变化，请刷新商品后重新选择。')
   if(output.error==='pair')throw Error('双面印花未能确认，请检查印花审核状态或连接后重试。相同配对会复用编号。')
   if(output.error==='duplicate')throw Error('已选择相同的双面款和模板，请取消重复组合。')
@@ -358,6 +359,7 @@ function submit(){
   <span>{{groups.length}} 组印花 · {{storeMode?chosen.length+' 家店':sets.length+' 套模板'}} <b>已选 {{draftCount}} 份</b></span>
   <small v-if="included.length>100" class="blocked">单批最多 100 份</small>
   <small v-else-if="composeWarning" class="blocked">{{composeWarning}}</small>
+  <label title="每稿独立排序，主图、轮播图、尺码图和文字位置不变"><input type="checkbox" v-model="shufflePictures" :disabled="busy">逐稿打乱详情图、描述插图和 SKU 颜色</label>
   <label><input type="checkbox" v-model="autoTitle" :disabled="busy">AI 生成泰语标题</label>
   <small v-if="!autoTitle">图片完成后手填标题</small>
   <small v-if="batchJobs.some(j=>j.state==='generatingTitle')">正在生成泰语标题…</small>

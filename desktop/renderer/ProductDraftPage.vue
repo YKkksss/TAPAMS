@@ -26,7 +26,7 @@ type SizeChart={asset_id?:string;rows:{size:string;chest:string;length:string}[]
 type Override={originPrice?:string;price?:string;stock?:number}
 type WireOverride=Override&{origin_price?:string}
 import type {ShopLink} from './catalog/shopProducts'
-export type Draft={shop_product?:ShopLink;picture_layout?:{main:string[];detail:string[]};square_details?:string[];picture_types?:Record<string,string>;sku_covers?:Record<string,string>;chart_cover?:string;settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{slot_id:string;asset_id:string;kind:string;color_code:string;transform:{size_chart?:boolean;original?:boolean;placements?:{side:string}[];side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
+export type Draft={picture_order?:import('../workbench/composition-layout.mjs').PictureOrder;shop_product?:ShopLink;picture_layout?:{main:string[];detail:string[]};square_details?:string[];picture_types?:Record<string,string>;sku_covers?:Record<string,string>;chart_cover?:string;settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{slot_id:string;asset_id:string;kind:string;color_code:string;transform:{size_chart?:boolean;original?:boolean;placements?:{side:string}[];side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
 export type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
 export type RegionAdjustment={slot_key:string;region_index?:number;side:'front'|'back';color_code?:string;placement:Placement;source?:'default'|'manual'}
 export type Edit={title:string;description:string;adjust:{original:boolean;scale:number;x:number;y:number};adjustments:RegionAdjustment[]}
@@ -655,13 +655,14 @@ async function resetPictures(){
  row.images=original.images;row.square_details=original.square_details
  row.sku_covers=original.sku_covers;row.chart_cover=original.chart_cover;row.cover=original.cover
  delete row.picture_layout
+ row.picture_order=original.picture_order
  notice.value='已恢复本稿初始图片，保存后生效'
 }
 function restoreImages(row:Draft){
  const last=imageUndo.value
  if(!last||last.id!==row.id)return
  row.images=last.images;row.cover=last.cover;row.sku_covers=last.sku_covers;row.chart_cover=last.chart_cover
- row.picture_layout=last.picture_layout;row.square_details=last.square_details
+ row.picture_order=last.picture_order;row.picture_layout=last.picture_layout;row.square_details=last.square_details
  imageUndo.value=undefined
 }
 function startEdit(d:Draft){
@@ -678,7 +679,7 @@ function startEdit(d:Draft){
 async function saveRevision(d:Draft){
  const localOverrides=Object.fromEntries(Object.entries(d.overrides||{}).map(([k,v])=>[k,{originPrice:v.originPrice?String(v.originPrice):undefined,price:v.price?String(v.price):undefined,stock:String(v.stock)===''?undefined:v.stock}]))
  const overrides=Object.fromEntries(Object.entries(localOverrides).map(([k,v])=>[k,{origin_price:v.originPrice,price:v.price,stock:v.stock}]))
- const result=await api<{revision:number;id:string}>('revision',{revision:{id:d.id,previous:d.revision||1,request_id:crypto.randomUUID(),title_th:d.title_th,description_th:d.description_th,cover:d.cover,weight_g:d.weight_g,settings:d.settings,images:d.images,picture_layout:d.picture_layout,sku_covers:d.sku_covers,chart_cover:d.chart_cover,overrides}})
+ const result=await api<{revision:number;id:string}>('revision',{revision:{id:d.id,previous:d.revision||1,request_id:crypto.randomUUID(),title_th:d.title_th,description_th:d.description_th,cover:d.cover,weight_g:d.weight_g,settings:d.settings,images:d.images,picture_layout:d.picture_layout,picture_order:d.picture_order,sku_covers:d.sku_covers,chart_cover:d.chart_cover,overrides}})
  if(result?.id!==d.id||result.revision!==(d.revision||1)+1)throw Error('修订未确认，请刷新后核对')
  if(d.settings){
   const {attributes,category_id:cid}=d.settings

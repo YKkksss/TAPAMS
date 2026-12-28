@@ -28,6 +28,7 @@ type DraftSettings struct {
 	Attributes map[string]json.RawMessage `json:"attributes"`
 }
 type DraftRevision struct {
+	Order       *PictureOrder            `json:"picture_order,omitempty"`
 	Layout      *PictureLayout           `json:"picture_layout,omitempty"`
 	Images      []DraftImage             `json:"images,omitempty"`
 	SKUCovers   map[string]uuid.UUID     `json:"sku_covers,omitempty"`
@@ -146,6 +147,20 @@ func (q *Queries) SaveRevision(ctx context.Context, org, member uuid.UUID, r Dra
 			return err
 		}
 		if !matches {
+			return pgx.ErrNoRows
+		}
+	}
+	if r.Order != nil {
+		var source, snapshot []byte
+		var initial Draft
+		err := q.db.QueryRow(ctx, `SELECT b.selection,s.input FROM app.batches b
+ JOIN app.steps s ON s.org_id=b.org_id AND s.batch_id=b.id AND s.step_key='draft'
+ WHERE b.org_id=$1 AND b.id=$2`, org, r.ID).Scan(&source, &snapshot)
+		if err != nil {
+			return err
+		}
+		if json.Unmarshal(source, &initial) != nil || !r.Order.valid(initial, snapshot) ||
+			len(r.Order.Detail) > 0 && (r.Layout != nil || r.ChartCover != nil) {
 			return pgx.ErrNoRows
 		}
 	}

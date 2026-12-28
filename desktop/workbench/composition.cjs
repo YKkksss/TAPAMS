@@ -5,7 +5,7 @@ const path=require('node:path')
 const {createFiles}=require('./files.cjs')
 const {uuid}=require('./executor.cjs')
 
-const {clamp,layout,plan,shopPlan,pairDesign,productionPair,draftPair,draftPictures,defaultChartAsset}=require('./composition-layout.mjs')
+const {clamp,layout,plan,shopPlan,pairDesign,productionPair,draftPair,draftPictures,defaultChartAsset,newPictureOrder,ordered,insertAssets}=require('./composition-layout.mjs')
 const IMAGE_LIMIT=2_000_000
 const RETRY_TARGET=1_900_000
 const MAX_QUALITY=94
@@ -99,7 +99,7 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
  try{
  const rows=[]
  onProgress(5)
- const images=draft.picture_layout?draftPictures(draft):[...draft.images].sort((a,b)=>Number(b.asset_id===draft.cover)-Number(a.asset_id===draft.cover))
+ const images=draft.picture_layout||draft.picture_order?draftPictures(draft):[...draft.images].sort((a,b)=>Number(b.asset_id===draft.cover)-Number(a.asset_id===draft.cover))
  for(const [i,item] of images.entries()){
   signal?.throwIfAborted()
  const file=item.kind+'-'+(i+1)+'.jpg'
@@ -108,7 +108,11 @@ async function exportDraft(folder,draft,read,{signal,onProgress=()=>{}}={}){
   rows.push({文件:file,类型:item.kind,颜色:item.color_code,面别:sides.size===2?'正背同框':item.transform.side,区域数:item.transform.placements?.length??1})
   onProgress(5+Math.round(((i+1)/Math.max(images.length,1))*70))
  }
- const detailAssets=Array.isArray(draft.product_detail?.asset_ids)?draft.product_detail.asset_ids.filter(id=>uuid.test(id)):[]
+ const rawAssets=Array.isArray(draft.product_detail?.asset_ids)?draft.product_detail.asset_ids.filter(id=>uuid.test(id)):[]
+ const insertOrder=draft.picture_order?.inserts
+ const sorted=ordered(insertAssets(draft),insertOrder)
+ let cursor=0
+ const detailAssets=insertOrder?.length?rawAssets.map(id=>id===draft.size_chart?.asset_id?id:sorted[cursor++]):rawAssets
  const detailRows=[]
  for(const [i,id] of detailAssets.entries()){
   signal?.throwIfAborted()
@@ -562,6 +566,15 @@ function createComposition(options,jobs,publish){
    // 不把通用商品的历史描述覆盖到独立店铺文案。
    if(draft.product_detail)draft.product_detail={...draft.product_detail,title:'',description:''}
   }
+ // 在入队前为每份稿件固定顺序，重试和恢复任务时沿用，不改共享的合成任务。
+ if(input.shufflePictures===true){
+  const count=items.filter(i=>i.kind==='detail'&&i.slot.base_asset_id!==draft.size_chart?.asset_id).length
+  for(const row of children||[draft]){
+   const assets=insertAssets({...draft,...row})
+   const order=newPictureOrder(draft.colors.length,count,assets.length)
+   if(Object.keys(order).length)row.picture_order=order
+  }
+ }
  const titleKey=identity.version_id+':'+pair.template
  if(!titleGroups.has(titleKey)){
   const cids=scoped?new Set(pairs.filter(p=>p.template===pair.template).flatMap(p=>p.profiles.map(s=>s.cid))):new Set([input.category])

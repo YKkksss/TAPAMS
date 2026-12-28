@@ -33,6 +33,7 @@ test('两印花三店四次排版，产生六个独立子稿和两个分组',asy
  const children=jobs.flatMap(t=>t.children)
  assert.equal(new Set(children.map(c=>c.id)).size,6)
  assert.equal(new Set(children.map(c=>c.shop_product.group)).size,2)
+ assert.ok(children.every(c=>c.picture_order===undefined))
  assert.ok(children.every(c=>!('title_th' in c)))
  assert.ok(jobs.every(j=>j.draft.title_th===''))
  for(const job of jobs)for(const child of job.children){
@@ -40,6 +41,17 @@ test('两印花三店四次排版，产生六个独立子稿和两个分组',asy
   assert.equal(child.shop_product.revision,3)
   assert.equal(job.draft.template_version_id,shops.find(s=>s.shop===child.shop_product.shop).template)
  }
+})
+test('同一批次共享合成任务时每份子稿单独保留插图排列',async()=>{
+ const layout=[{kind:'asset',id:randomUUID()},{kind:'chart'},{kind:'asset',id:randomUUID()}]
+ const {run,jobs}=setup(true,{...doc,shops:shops.map(s=>({...s,layout}))})
+ const materials=layout.map(b=>({asset_id:b.id||randomUUID(),kind:b.id?'detail':'size'}))
+ assert.equal((await run({...input,materials,shufflePictures:true})).count,6)
+ const children=jobs.flatMap(j=>j.children)
+ assert.equal(children.length,6)
+ for(const c of children)assert.deepEqual(c.picture_order,{inserts:[1,0]})
+ assert.equal(new Set(children.map(c=>c.picture_order)).size,6)
+ assert.ok(jobs.every(j=>!j.draft.picture_order))
 })
 test('按印花和模板共享标题请求，跨类目只用通用事实',async()=>{
  const {run,jobs}=setup(true,{...doc,shops:shops.map((s,i)=>({...s,cid:i===1?'92':'91'}))})

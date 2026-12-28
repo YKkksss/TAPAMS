@@ -423,6 +423,19 @@ try{
  await button('按店铺生成').click()
  await page.locator('.store-options label').first().waitFor()
  const filter=page.getByPlaceholder('搜索店铺或方案')
+ // 窄屏时搜索框和两个操作一起换行，宽屏时多余空间留在按钮右侧。
+ for(const width of [2560,390,1440]){
+  await page.setViewportSize({width,height:900})
+  const layout=await page.locator('.shop-heading').evaluate(row=>{
+   const [search,recheck,select]=[...row.querySelectorAll('input,button')].map(el=>el.getBoundingClientRect())
+   return {
+    gaps:[recheck.left-search.right,select.left-recheck.right],
+    aligned:[recheck,select].every(rect=>Math.abs(rect.top+rect.height/2-search.top-search.height/2)<1),
+    fits:row.scrollWidth<=row.clientWidth&&search.width>=120,
+   }
+  })
+  assert.ok(layout.aligned&&layout.fits&&layout.gaps.every(gap=>gap>=6&&gap<=12),width+'px '+JSON.stringify(layout))
+ }
  await filter.fill('女童短袖')
  assert.equal(await page.getByLabel('示例店11的刊登方案').inputValue(),await page.evaluate(()=>window.secondary))
  await button('全选可用').click()

@@ -497,9 +497,11 @@ async function submit(){
  <div class="mode-switch bar"><button :aria-pressed="!storeMode" @click="run(()=>changeMode(false))">手动选模板</button><button :disabled="!product||busy" :aria-pressed="storeMode" @click="run(()=>changeMode(true))">按店铺生成</button></div>
  <section v-if="storeMode" class="selection-section">
   <div class="section-heading shop-heading"><b>泰国站 · 已选 {{chosen.length}} 家</b>
-   <input type="search" v-model="shopQuery" placeholder="搜索店铺或方案"/>
-   <button :disabled="busy||checks.loading.value" @click="detectStores(true)">{{checks.loading.value?'检测中…':'重新检测'}}</button>
-   <button :disabled="busy||!selectable.length" @click="selectAllStores">{{allSelected?'清除当前':'全选可用'}}</button>
+   <span class="shop-tools">
+    <input type="search" v-model="shopQuery" placeholder="搜索店铺或方案"/>
+    <button :disabled="busy||checks.loading.value" @click="detectStores(true)">{{checks.loading.value?'检测中…':'重新检测'}}</button>
+    <button :disabled="busy||!selectable.length" @click="selectAllStores">{{allSelected?'清除当前':'全选可用'}}</button>
+   </span>
   </div>
   <small v-if="!busy&&!shopDoc?.shops.length">请在商品库的「刊登配置」中为店铺新增方案。</small>
   <small v-else-if="!busy&&!storeOptions.length&&!unconfigured.length">未找到匹配的店铺或方案</small>
@@ -599,7 +601,10 @@ button{padding:8px 10px}
 button[aria-pressed=true],a{color:var(--accent);background:var(--cockpit-input)}
 input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--cockpit-input);color:inherit;border:1px solid var(--line);border-radius:5px;padding:8px;font:inherit}
 .mode-switch{padding:10px 18px}.mode-switch [aria-pressed=true],.selection-section [aria-pressed=true]{color:var(--accent);border-color:currentColor}
-.shop-heading{flex-wrap:wrap}.shop-heading input{flex:1 1 130px;max-width:240px}
+.shop-heading{flex-wrap:wrap}
+.shop-tools{display:flex;align-items:center;gap:8px;flex:1 1 280px;min-width:0}
+.shop-tools input{flex:1;max-width:240px}
+.shop-heading .shop-tools button{margin-left:0;white-space:nowrap}
 .store-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));max-height:325px;overflow:auto;gap:8px;margin:10px 0}
 .store-choice{min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:7px;align-content:start;padding:10px;border:1px solid var(--line);border-radius:6px;overflow-wrap:anywhere}
 .store-choice label{display:flex;gap:8px;align-items:center;cursor:pointer;font-weight:600}

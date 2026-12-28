@@ -549,26 +549,11 @@ func (c Client) doSignedJSON(ctx context.Context, apiPath string, payload any, o
 	if err != nil {
 		return fmt.Errorf("%w: 读取妙手响应失败", ErrUnavailable)
 	}
-	collect := apiPath == createCollectBoxItemPath || apiPath == publishCollectBoxPath || strings.Contains(apiPath, "/picture_space/") || strings.HasSuffix(apiPath, "/save_shop_collect_item_info") || apiPath == shopCollectItemInfoPath || apiPath == publishRecordsPath
-	if collect && resp.StatusCode != http.StatusOK {
-		var rejected struct{ Reason, Message string }
-		_ = json.Unmarshal(data, &rejected)
-		return collectHTTPError(resp.StatusCode, first(rejected.Reason, rejected.Message, http.StatusText(resp.StatusCode)))
-	}
+	collect := apiPath == createCollectBoxItemPath || apiPath == collectSearchPath || apiPath == publishCollectBoxPath || strings.Contains(apiPath, "/picture_space/") || strings.HasSuffix(apiPath, "/save_shop_collect_item_info") || apiPath == shopCollectItemInfoPath || apiPath == publishRecordsPath
 	if collect {
-		var reply struct {
-			Result               string
-			Code                 json.RawMessage
-			Reason, Message, Msg string
-			Data                 json.RawMessage
-		}
-		if json.Unmarshal(data, &reply) == nil {
-			code := rawString(reply.Code)
-			failed := strings.EqualFold(reply.Result, "error") || strings.EqualFold(reply.Result, "fail")
-			if failed || !success(reply.Result, code) || strings.EqualFold(reply.Result, "success") && !writeAccepted(reply.Result, code) {
-				// 返回详情号或矛盾状态时保留待核实，避免把不明确的结果当成可重试。
-				return collectFailure(reply.Result, code, first(reply.Reason, reply.Message, reply.Msg), failed && !strings.EqualFold(code, "success") && code != "0" && !bytes.Contains(reply.Data, []byte("detailId")))
-			}
+		data, err = collectResponse(resp.StatusCode, data)
+		if err != nil {
+			return err
 		}
 	}
 	if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 429 {

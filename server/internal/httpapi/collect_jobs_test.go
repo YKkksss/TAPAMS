@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"tapams/server/internal/db"
+	"tapams/server/internal/identity"
 	m "tapams/server/internal/miaoshou"
 )
 
@@ -107,6 +108,16 @@ func TestCollectJobThreeShops(t *testing.T) {
 			if json.NewDecoder(r.Body).Decode(&req) != nil || !slices.Equal(req.ShopIDs, ids) || len(req.ItemDetail.SKUMap) != 70 {
 				t.Error("三店合并范围错误")
 			}
+			d := req.ItemDetail
+			if d.EditModel != "site" || d.ShopID != 0 || d.Site != "TH" || len(d.CollectBoxDetailShopList) != len(ids) {
+				t.Error("多店共用站点资料，不能发送缺少店号的店铺模式")
+				return
+			}
+			for i, shop := range d.CollectBoxDetailShopList {
+				if shop.ShopID != ids[i] || shop.Site != "TH" || entries[i].plan.item.EditModel != "shop" {
+					t.Error("创建与逐店核验的模式或店铺范围不正确")
+				}
+			}
 			for _, sku := range req.ItemDetail.SKUMap {
 				if len(sku.ShopIDToWarehouseIDAndStockMap) != 3 {
 					t.Error("未合并各店仓库")
@@ -135,5 +146,53 @@ func TestCollectJobThreeShops(t *testing.T) {
 	id, ok, err := createCollectGroup(t.Context(), nil, "org", m.Client{AppKey: "test", AppSecret: "test", BaseURL: srv.URL, HTTP: srv.Client()}, entries, func(id int64) error { observed = id == 77; return nil })
 	if err != nil || id != 77 || !ok || !observed || creates != 1 || reads != 6 {
 		t.Fatalf("创建 %d 回读 %d 核实 %v %v", creates, reads, ok, err)
+	}
+}
+
+func TestConfirmCollectScope(t *testing.T) {
+	actor := identity.Account{Role: "operator", Member: uuid.New()}
+	shops := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
+	req := collectAbsence{Draft: uuid.New(), Code: "110001", Confirmed: true, Versions: map[uuid.UUID]int64{}}
+	receipt, _ := json.Marshal(map[string][]uuid.UUID{"shop_ids": shops})
+	items := []db.CollectBoxItem{}
+	now := time.Now()
+	for _, shop := range shops {
+		row := db.CollectBoxItem{ID: uuid.New(), Actor: actor.Member, State: "uncertain", DraftID: req.Draft, ShopID: shop, PrintCode: req.Code, CreatedAt: now, RowVersion: 2, RequestSnapshot: json.RawMessage(`{}`), ResponseSnapshot: receipt, LastError: "创建结果待核实，禁止重复提交"}
+		req.Versions[row.ID] = 2
+		items = append(items, row)
+	}
+	if group, e := req.group(items, actor); e != nil || len(group) != 3 {
+		t.Fatal("历史三店回执应能整组核实", e)
+	}
+	for _, edit := range []func(*db.CollectBoxItem){
+		func(r *db.CollectBoxItem) { r.DetailID = "21" },
+		func(r *db.CollectBoxItem) { r.State = "created" },
+		func(r *db.CollectBoxItem) { r.Actor = uuid.New() },
+		func(r *db.CollectBoxItem) { r.RowVersion++ },
+		func(r *db.CollectBoxItem) { r.CreatedAt = now.Add(time.Second) },
+		func(r *db.CollectBoxItem) { r.ResponseSnapshot = json.RawMessage(`{"detail_hint":true}`) },
+	} {
+		copy := slices.Clone(items)
+		edit(&copy[1])
+		if _, err := req.group(copy, actor); err == nil {
+			t.Fatal("不可释放其他人、过期、疑似成功或不完整的请求")
+		}
+	}
+	job, _ := json.Marshal(db.CollectReservation{Job: uuid.New(), Size: 3})
+	progress, _ := json.Marshal(struct {
+		Phase string      `json:"phase"`
+		Shops []uuid.UUID `json:"shop_ids"`
+	}{"creating", shops})
+	for i := range items {
+		items[i].RequestSnapshot = job
+		items[i].ResponseSnapshot = progress
+		items[i].LastError = "上游超时"
+	}
+	if _, e := req.group(items, actor); e != nil {
+		t.Fatal("新任务应支持按任务号整组核实", e)
+	}
+	delete(req.Versions, items[1].ID)
+	if _, err := req.group(items, actor); err == nil {
+		t.Fatal("不可只解除一部分店铺")
 	}
 }

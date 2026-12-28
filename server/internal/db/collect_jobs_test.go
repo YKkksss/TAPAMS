@@ -95,4 +95,33 @@ func TestCollectQueuePostgres(t *testing.T) {
 	if err = q.RecoverCollect(ctx, org); err != nil {
 		t.Fatal(err)
 	}
+	if err = q.ConfirmCollectAbsent(ctx, org, list[0]); !errors.Is(err, ErrShopConflict) {
+		t.Fatal("已入箱不得恢复", err)
+	}
+	shop := uuid.New()
+	raw, _ := json.Marshal(CollectReservation{Job: uuid.New(), Actor: actor, Size: 1, DraftTarget: DraftTarget{Draft: draft, Shop: shop}})
+	row, _, err := q.BeginCollectBoxItem(ctx, org, actor, draft, shop, "recover", []byte{2}, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = q.FailCollectBoxItem(ctx, org, row.ID, "uncertain", "超时", json.RawMessage(`{"phase":"creating","reuse":{"Reused":3}}`)); err != nil {
+		t.Fatal(err)
+	}
+	row.RowVersion = 2
+	if err = q.ConfirmCollectAbsent(ctx, org, row); err != nil {
+		t.Fatal(err)
+	}
+	if err = q.ConfirmCollectAbsent(ctx, org, row); !errors.Is(err, ErrShopConflict) {
+		t.Fatal("过期回执不得再次确认", err)
+	}
+	if _, err = q.ClaimCollect(ctx, org); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("确认未创建不能触发自动重试", err)
+	}
+	if _, used, e := q.BeginCollectBoxItem(ctx, org, actor, draft, shop, "recover", []byte{2}, raw); e != nil || used {
+		t.Fatal("应允许显式重新提交", e)
+	}
+	retry, e := q.ClaimCollect(ctx, org)
+	if e != nil || len(retry.Saved) == 0 {
+		t.Fatal("没有保留可复用回执", e)
+	}
 }

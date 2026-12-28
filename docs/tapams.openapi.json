@@ -7443,6 +7443,31 @@
         "responses": {"403": {"description": "PREVIEW_ONLY"}}
       }
     },
+    "/collect-box-items/confirm-absent": {
+      "post": {
+        "operationId":"confirmCollectAbsent",
+        "summary":"人工核实未创建并复查妙手后，恢复整组店铺的预检资格",
+        "description":"限原提交人或管理员，且需投递权限。只读复查妙手采集箱，核实稿件、完整店铺范围及所有回执版本。不会直接排队、创建或上架。",
+        "x-actor":"authorizeSubmission",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{
+          "type":"object","additionalProperties":false,"required":["draft_id","print_code","versions","confirmed_absent"],
+          "properties":{
+            "draft_id":{"type":"string","format":"uuid"},
+            "print_code":{"type":"string","minLength":1},
+            "versions":{"type":"object","description":"本次整组回执 UUID 到 row_version 的映射","minProperties":1,"maxProperties":100,"additionalProperties":{"type":"integer","format":"int64","minimum":1}},
+            "confirmed_absent":{"type":"boolean","enum":[true]}
+          }
+        }}}},
+        "responses":{
+          "200":{"description":"已恢复预检资格，未重发","content":{"application/json":{"schema":{"type":"object","required":["released"],"properties":{"released":{"type":"boolean","enum":[true]}}}}}},
+          "400":{"description":"未确认或参数错误"},
+          "403":{"description":"账号或店铺无权操作"},
+          "409":{"description":"疑似重复、回执已变化或范围不完整，保留防重保护"},
+          "502":{"description":"回执更新失败，请刷新核实"},
+          "503":{"description":"妙手列表复查未完成，保留防重保护"}
+        }
+      }
+    },
     "/collect-box-items/publish-result": {
       "post": {
         "operationId":"checkCollectPublishResult",
@@ -14827,7 +14852,8 @@
           "shop_name":{"type":"string"},
           "shop_ids":{"type":"array","items":{"type":"string","format":"uuid"}},
           "publish_requested":{"type":"boolean"},
-          "phase":{"type":"string","description":"入箱阶段 queued、checking、uploading、rechecking、creating 或 verifying。终态以 state、verified 和 publish_status 为准"},
+          "can_confirm_absent":{"type":"boolean","description":"当前操作者可对本条待核实回执发起复查，必须整组操作"},
+          "phase":{"type":"string","description":"入箱阶段 queued、checking、uploading、rechecking、creating、verifying 或 confirmed_absent。终态以 state、verified 和 publish_status 为准"},
           "image_done":{"type":"integer","minimum":0},
           "image_total":{"type":"integer","minimum":0},
           "reused":{"type":"integer","minimum":0},

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {collectTasks} from '../../renderer/collectTasks.ts'
+import {collectTasks,recoveryInput} from '../../renderer/collectTasks.ts'
 import {createComposition} from '../../workbench/composition.cjs'
 import {buildSKUMap,sampleVariants,configForDraft,suggest} from '../../renderer/catalog/tk.ts'
 
@@ -146,4 +146,23 @@ test('任务中心按任务分组，区分图片进度、上架受理和逐店�
  assert.equal(task.status,'attention')
  assert.match(task.error,/类目不支持/)
  assert.match(task.progressLabel,/已上架 2 \/ 3/)
+})
+
+test('旧三店回执只能整组确认未创建，不携带商品体也不触发投递',async()=>{
+ const draft_id=randomUUID(),shop_ids=[randomUUID(),randomUUID(),randomUUID()]
+ const items=shop_ids.map(shop_id=>({id:randomUUID(),draft_id,shop_id,shop_ids,created_at:'2026-01-01T01:00:00Z',state:'uncertain',row_version:2,print_code:'110001',can_confirm_absent:true}))
+ const tasks=collectTasks(items)
+ assert.equal(tasks.length,1)
+ const data=recoveryInput(tasks[0].raw)
+ assert.equal(Object.keys(data.versions).length,3)
+ assert.equal(recoveryInput(items.slice(1)),undefined)
+ for(const patch of [{state:'created'},{detail_id:'77'},{can_confirm_absent:false},{row_version:0}]){
+  assert.equal(recoveryInput([{...items[0],...patch},...items.slice(1)]),undefined)
+ }
+ const calls=[]
+ const send=createComposition({allowed:()=>true,api:async(...args)=>calls.push(args)},[],()=>{})
+ const input={...data,op:'confirmCollectAbsent',confirmed_absent:true}
+ for(const patch of [{confirmed_absent:false},{versions:{}},{versions:{[items[0].id]:0}}])await assert.rejects(send({...input,...patch}))
+ await send({...input,publish:true,groups:[[]]})
+ assert.deepEqual(calls,[['/collect-box-items/confirm-absent','POST',{...data,confirmed_absent:true}]])
 })

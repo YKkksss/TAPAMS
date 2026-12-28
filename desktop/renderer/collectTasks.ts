@@ -6,6 +6,7 @@ const phases:Record<string,[string,number]>={
 }
 export function collectStage(row:CollectBoxItem){
  const phase=phases[row.phase||'']
+ if(row.state==='failed'&&row.phase==='confirmed_absent')return '未创建，可重新预检'
  if(row.state==='submitting')return phase?.[0]||'创建中'
  if(row.state==='failed')return (phase?.[0]||'创建')+'失败'
  if(row.state==='uncertain')return '创建结果待核实'
@@ -19,6 +20,20 @@ export function collectStage(row:CollectBoxItem){
   case 'unknown':return '上架结果待核实'
   default:return row.publish_requested?'上架待核实':'已入箱并核验'
  }
+}
+export function recoveryInput(rows:CollectBoxItem[]){
+ const first=rows[0]
+ if(!first?.print_code||!first.draft_id||rows.length>100)return
+ const scope=new Set(first.shop_ids?.length?first.shop_ids:[first.shop_id])
+ if(scope.size!==rows.length)return
+ const versions:Record<string,number>={}
+ for(const r of rows){
+  if(!r.can_confirm_absent||r.state!=='uncertain'||r.detail_id||r.verified||r.published||
+    r.draft_id!==first.draft_id||r.print_code!==first.print_code||r.job_id!==first.job_id||
+    !r.id||Object.hasOwn(versions,r.id)||!r.row_version||!Number.isSafeInteger(r.row_version)||r.row_version<1||!scope.delete(r.shop_id))return
+  versions[r.id]=r.row_version
+ }
+ return {draft_id:first.draft_id,print_code:first.print_code,versions}
 }
 export function collectState(row:CollectBoxItem){
  if(row.state==='submitting'||row.state==='created'&&row.verified&&['submitting','accepted'].includes(row.publish_status||''))return 'active'

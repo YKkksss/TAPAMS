@@ -80,6 +80,7 @@ func registerCollectBoxRoutes(r *gin.Engine, auth *identity.Service, assetServic
 		fail(c, http.StatusForbidden, "PREVIEW_ONLY", "请从商品发布稿完成逐店预检后提交", "correct")
 	})
 	r.GET("/api/v1/collect-box-items", collectBoxListHandler(auth))
+	r.POST("/api/v1/collect-box-items/confirm-absent", confirmCollectAbsent(auth))
 	r.POST("/api/v1/collect-box-items/publish-result", collectPublishResultHandler(auth))
 }
 
@@ -128,7 +129,9 @@ func collectBoxListHandler(auth *identity.Service) gin.HandlerFunc {
 			draftID = &id
 		}
 		var items []db.CollectBoxItem
+		var account identity.Account
 		err := auth.Authorized(ctx, token, c.Writer.Header().Get("X-Request-ID"), "listCatalog", func(sc *identity.Scope) error {
+			account = sc.Account()
 			var err error
 			items, err = sc.Queries().ListCollectBoxItems(ctx, sc.OrganizationID(), draftID)
 			return err
@@ -139,7 +142,10 @@ func collectBoxListHandler(auth *identity.Service) gin.HandlerFunc {
 		}
 		result := make([]map[string]any, 0, len(items))
 		for _, item := range items {
-			result = append(result, collectBoxItemMap(item))
+			row := collectBoxItemMap(item)
+			group, _ := recoverableCollect(item, account)
+			row["can_confirm_absent"] = group != ""
+			result = append(result, row)
 		}
 		c.JSON(http.StatusOK, gin.H{"items": result})
 	}
@@ -426,12 +432,13 @@ func collectBoxItemMap(item db.CollectBoxItem) map[string]any {
 	}
 	_ = json.Unmarshal(item.RequestSnapshot, &job)
 	var receipt struct {
-		Phase  string      `json:"phase"`
-		Done   int         `json:"image_done"`
-		Total  int         `json:"image_total"`
-		Reused int         `json:"reused"`
-		Code   string      `json:"error_code"`
-		Shops  []uuid.UUID `json:"shop_ids"`
+		Phase           string      `json:"phase"`
+		Done            int         `json:"image_done"`
+		Total           int         `json:"image_total"`
+		Reused          int         `json:"reused"`
+		Code            string      `json:"error_code"`
+		Shops           []uuid.UUID `json:"shop_ids"`
+		ConfirmedAbsent bool        `json:"confirmed_absent"`
 
 		Verified      bool   `json:"verified"`
 		Published     bool   `json:"published"`
@@ -446,6 +453,9 @@ func collectBoxItemMap(item db.CollectBoxItem) map[string]any {
 	verified := item.State == "created" && decoded && receipt.Verified
 	if item.State == "submitting" && receipt.Phase == "" && job.ID != "" {
 		receipt.Phase = "queued"
+	}
+	if receipt.ConfirmedAbsent && item.State == "failed" {
+		receipt.Phase, receipt.Message = "confirmed_absent", item.LastError
 	}
 	return map[string]any{"print_code": item.PrintCode, "shop_name": item.ShopName, "job_id": job.ID, "publish_requested": job.Publish, "phase": receipt.Phase, "image_done": receipt.Done, "image_total": receipt.Total, "reused": receipt.Reused, "error_code": receipt.Code, "shop_ids": receipt.Shops, "verified": verified, "published": receipt.Published, "publish_error": receipt.PublishError, "publish_status": receipt.PublishStatus, "message": receipt.Message, "id": item.ID, "draft_id": item.DraftID, "shop_id": item.ShopID, "state": item.State, "detail_id": item.DetailID, "last_error": item.LastError, "created_at": item.CreatedAt, "updated_at": item.UpdatedAt, "row_version": item.RowVersion}
 }

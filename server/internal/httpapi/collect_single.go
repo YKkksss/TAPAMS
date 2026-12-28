@@ -784,6 +784,9 @@ func runCollect(ctx context.Context, targets []db.DraftTarget, publish bool, ass
 	if job != nil && state != "created" {
 		reply["reuse"] = saved
 	}
+	if state == "uncertain" && m.HasCollectDetailHint(err) {
+		reply["detail_hint"] = true
+	}
 	if len(targets) > 1 {
 		reply["shop_ids"] = collectShopKeys(targets)
 	}

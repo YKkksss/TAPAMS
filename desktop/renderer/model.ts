@@ -58,6 +58,7 @@ export type MiaoshouCategoryNode = {
   isLastLevel?:boolean|string; disabled?:boolean; children?:Record<string, MiaoshouCategoryNode>
 }
 export type CollectBoxItem = {
+  can_confirm_absent?:boolean
   job_id?:string; print_code?:string; shop_name?:string; verified?:boolean; shop_ids?:string[]; publish_requested?:boolean
   phase?:string; image_done?:number; image_total?:number; reused?:number; error_code?:string
   id:string; draft_id:string; shop_id:string; state:'submitting'|'created'|'failed'|'uncertain'; detail_id:string; last_error:string; published?:boolean; publish_error?:string

@@ -12,6 +12,7 @@ import (
 
 type CollectBoxItem struct {
 	ShopName, PrintCode string
+	Actor               uuid.UUID
 	ID                  uuid.UUID
 	DraftID             uuid.UUID
 	ShopID              uuid.UUID
@@ -106,7 +107,8 @@ func (q *Queries) ListCollectBoxItems(ctx context.Context, org uuid.UUID, draftI
 	rows, err := q.db.Query(ctx, `
 		SELECT id,draft_id,shop_id,state,COALESCE(detail_id,''),request_snapshot,COALESCE(response_snapshot,'null'::jsonb),COALESCE(last_error,''),created_at,updated_at,row_version,
         coalesce((SELECT name FROM app.shops WHERE org_id=$1 AND id=b.shop_id),''),
-        coalesce((SELECT pc.code::text FROM app.products p JOIN app.print_codes pc ON pc.id=p.print_code_id AND pc.org_id=p.org_id WHERE p.org_id=$1 AND p.id=b.draft_id),'')
+        coalesce((SELECT pc.code::text FROM app.products p JOIN app.print_codes pc ON pc.id=p.print_code_id AND pc.org_id=p.org_id WHERE p.org_id=$1 AND p.id=b.draft_id),''),
+        coalesce((request_snapshot->>'actor')::uuid,created_by,'00000000-0000-0000-0000-000000000000'::uuid)
 		FROM app.collect_box_items b
 		WHERE org_id=$1 AND ($2::uuid IS NULL OR draft_id=$2)
 		ORDER BY updated_at DESC,id`, org, draftID)
@@ -117,10 +119,25 @@ func (q *Queries) ListCollectBoxItems(ctx context.Context, org uuid.UUID, draftI
 	result := make([]CollectBoxItem, 0)
 	for rows.Next() {
 		var item CollectBoxItem
-		if err := rows.Scan(&item.ID, &item.DraftID, &item.ShopID, &item.State, &item.DetailID, &item.RequestSnapshot, &item.ResponseSnapshot, &item.LastError, &item.CreatedAt, &item.UpdatedAt, &item.RowVersion, &item.ShopName, &item.PrintCode); err != nil {
+		if err := rows.Scan(&item.ID, &item.DraftID, &item.ShopID, &item.State, &item.DetailID, &item.RequestSnapshot, &item.ResponseSnapshot, &item.LastError, &item.CreatedAt, &item.UpdatedAt, &item.RowVersion, &item.ShopName, &item.PrintCode, &item.Actor); err != nil {
 			return nil, err
 		}
 		result = append(result, item)
 	}
 	return result, rows.Err()
+}
+
+// 只能在调用方的授权事务中整组执行。保留原始回执、图片和版本，重新预检不会自动投递。
+func (q *Queries) ConfirmCollectAbsent(ctx context.Context, org uuid.UUID, item CollectBoxItem) error {
+	tag, err := q.db.Exec(ctx, `UPDATE app.collect_box_items
+ SET state='failed',last_error='已核实未创建，可返回发布稿重新预检',
+ response_snapshot=response_snapshot||'{"confirmed_absent":true}'::jsonb,
+ updated_at=clock_timestamp(),row_version=row_version+1
+ WHERE org_id=$1 AND draft_id=$2 AND id=$3 AND row_version=$4 AND state='uncertain' AND detail_id IS NULL
+ AND coalesce(response_snapshot->>'detail_id','')='' AND NOT (response_snapshot @> '{"detail_hint":true}')`,
+		org, item.DraftID, item.ID, item.RowVersion)
+	if err == nil && tag.RowsAffected() != 1 {
+		return ErrShopConflict
+	}
+	return err
 }

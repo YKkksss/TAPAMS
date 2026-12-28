@@ -9,37 +9,37 @@ import (
 )
 
 // SharedCollectRequest 使用一套公共商品资料；各店规格 ID 可以不同，按生产货号对齐仓库库存。
-// 创建请求不绑定首店的 shopId，也不修改随后逐店核验使用的原始计划。
+// 535697715 的 itemDetail 是站点资料。只修改创建用的副本，逐店保存、核验仍使用 shop 模式。
 func SharedCollectRequest(items []CollectBoxItemDetail) (CollectBoxCreateRequest, error) {
 	var req CollectBoxCreateRequest
 	if len(items) < 2 || len(items) > 100 {
 		return req, ErrUnavailable
 	}
 	base := items[0]
-	base.ShopID, base.Site, base.CollectBoxDetailShopList = 0, "TH", nil
+	base.EditModel, base.ShopID, base.Site, base.CollectBoxDetailShopList = "site", 0, "TH", nil
 	base.SKUMap = maps.Clone(base.SKUMap)
 	keys := make(map[string]string, len(base.SKUMap))
 	for key, row := range base.SKUMap {
 		if key == "" || row.ItemNum == "" || keys[row.ItemNum] != "" {
-			return req, ErrUnavailable
+			return req, fmt.Errorf("合并失败，首店 SKU 缺少规格键或生产货号重复")
 		}
 		keys[row.ItemNum] = key
 		row.ShopIDToWarehouseIDAndStockMap = make(map[string]map[string]string, len(items))
 		base.SKUMap[key] = row
 	}
 	if len(keys) == 0 {
-		return req, ErrUnavailable
+		return req, fmt.Errorf("合并失败，首店缺少 SKU")
 	}
 	seen := map[int64]bool{}
 	for _, item := range items {
 		id := item.ShopID
 		if id <= 0 || seen[id] || strings.TrimSpace(item.Title) == "" || item.CID != base.CID || item.DetailID != 0 ||
 			item.EditModel != "shop" || len(item.CollectBoxDetailShopList) != 1 || len(item.SKUMap) != len(keys) {
-			return req, ErrUnavailable
+			return req, fmt.Errorf("店铺 %d 的标题、类目、编辑模式或 SKU 数量无法合并", id)
 		}
 		shop := item.CollectBoxDetailShopList[0]
 		if shop.ShopID != id || shop.Site != "TH" {
-			return req, ErrUnavailable
+			return req, fmt.Errorf("店铺 %d 的站点或店铺资料不一致", id)
 		}
 		if normalizedBrand(shop.BrandID) != normalizedBrand(base.BrandID) {
 			// 品牌不一致时只在各店资料指定品牌，避免首店品牌套用到其他店。
@@ -54,7 +54,7 @@ func SharedCollectRequest(items []CollectBoxItemDetail) (CollectBoxCreateRequest
 			dst := base.SKUMap[key].ShopIDToWarehouseIDAndStockMap
 			stock := row.ShopIDToWarehouseIDAndStockMap[sid]
 			if key == "" || len(stock) == 0 || dst[sid] != nil {
-				return req, ErrUnavailable
+				return req, fmt.Errorf("店铺 %d 的生产货号或仓库库存无法对应", id)
 			}
 			dst[sid] = maps.Clone(stock)
 		}

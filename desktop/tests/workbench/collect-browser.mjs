@@ -101,7 +101,19 @@ try{
         }
         return ok([])
       }}
-    if(location.hash==='#inbox'){
+    if(location.hash==='#recovery'){
+      const shop_ids=[crypto.randomUUID(),crypto.randomUUID(),crypto.randomUUID()]
+      const rows=shop_ids.map((shop_id,i)=>({id:crypto.randomUUID(),draft_id:draft.id,shop_id,shop_ids,shop_name:'测试店'+i,created_at:'2026-01-01T01:00:00Z',state:'uncertain',row_version:2,print_code:'110001',can_confirm_absent:true}))
+      window.calls=[]
+      window.pod.publications=async op=>ok(op==='collectBoxList'?structuredClone(rows):[])
+      window.pod.source=async(op,input)=>{
+        window.calls.push(input)
+        if(window.calls.length===1)return {ok:false,detail:'发现疑似商品，已保留防重保护'}
+        rows.forEach(r=>Object.assign(r,{state:'failed',phase:'confirmed_absent',can_confirm_absent:false}))
+        return ok({released:true})
+      }
+      createApp(Inbox,{runtime:{imports:[]},rows:[],canRead:true,busy:false,error:false}).mount('#app')
+    }else if(location.hash==='#inbox'){
       const rows=['测试店甲','测试店乙','测试店丙'].map((name,i)=>({id:String(i),job_id:'queue-1',draft_id:draft.id,shop_id:String(i),shop_name:name,print_code:'110003',state:'submitting',phase:'uploading',image_total:29,image_done:11,publish_requested:true}))
       window.finish=()=>rows.forEach((r,i)=>Object.assign(r,{state:'created',verified:true,detail_id:'83',image_done:29,published:i!==1,publish_status:i===1?'failed':'published',publish_error:i===1?'SKU 库存不足':''}))
       window.pod.publications=async op=>ok(op==='collectBoxList'?structuredClone(rows):[])
@@ -432,6 +444,20 @@ try{
  await page.locator('.collect-shop').filter({hasText:'测试店乙'}).getByText('SKU 库存不足',{exact:true}).waitFor()
  assert.equal(await page.locator('.collect-shop').getByText('已上架',{exact:true}).count(),2)
  assert.equal(await page.locator('.task-card .danger-action').count(),0)
+ assert.equal(await page.getByRole('button',{name:'核实未创建'}).count(),0)
+ await page.evaluate(()=>{location.hash='recovery'})
+ await page.reload()
+ await page.getByRole('button',{name:'详情',exact:true}).click()
+ await page.getByRole('button',{name:'核实未创建',exact:true}).click()
+ const recover=page.getByRole('button',{name:'确认未创建，恢复预检'})
+ await page.getByLabel('确认印花编号').fill('110002')
+ assert.ok(await recover.isDisabled())
+ await page.getByLabel('确认印花编号').fill('110001')
+ await recover.click()
+ await page.getByText('发现疑似商品，已保留防重保护').waitFor()
+ await recover.click()
+ await page.locator('.status-badge').filter({hasText:'未创建，可重新预检'}).waitFor()
+ assert.deepEqual(await page.evaluate(()=>window.calls.map(i=>[i.op,Object.keys(i.versions).length])),[['confirmCollectAbsent',3],['confirmCollectAbsent',3]])
  assert.deepEqual(errors,[])
  console.log('通过：逐店编辑、保存重开、方案隔离、缺失方案、三选二及单店补发、同稿多店合并、跨稿隔离、批量选店、单稿选店、库存覆盖、仅入箱、可选上架、受理回查、后台批量提交与防重')
 }finally{await browser?.close();await vite.close()}

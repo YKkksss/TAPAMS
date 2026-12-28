@@ -474,6 +474,14 @@ function createComposition(options,jobs,publish){
    checkpoint(task);publish();void drain()
    return true
  }
+ if(input.op==='confirmCollectAbsent'){
+  if(!allowed('authorizeSubmission'))throw Error('denied')
+  const {draft_id,print_code,versions,confirmed_absent}=input
+  if(confirmed_absent!==true||!uuid.test(draft_id)||typeof print_code!=='string'||!print_code.trim()||
+     !versions||typeof versions!=='object'||Array.isArray(versions)||Object.keys(versions).length<1||
+     Object.keys(versions).length>100||Object.entries(versions).some(([id,v])=>!uuid.test(id)||!Number.isSafeInteger(v)||v<1))throw Error('invalid')
+  return api('/collect-box-items/confirm-absent','POST',{draft_id,print_code,versions,confirmed_absent})
+ }
  if(input.op==='publishResult'){
   if(!allowed('authorizeSubmission'))throw Error('denied')
   if(!uuid.test(input.id)||!uuid.test(input.draft_id))throw Error('invalid')

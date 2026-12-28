@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,defineAsyncComponent,onMounted,ref,watch} from 'vue'
-import {Copy,RefreshCw,Save,Store,Trash2,ArrowLeft} from '@lucide/vue'
+import {ChevronDown,Copy,RefreshCw,Save,Store,Trash2,ArrowLeft} from '@lucide/vue'
 import type {Shop,Result,MiaoshouCategoryAttribute} from '../model'
 import {defaultChartAsset} from '../../workbench/composition-layout.mjs'
 import {basePrices,productFields} from './catalogCopy'
@@ -359,9 +359,12 @@ async function sample(){
     </div>
     <small v-if="!visiblePlans.length&&!visibleShops.length&&search">没有匹配的模板或独立方案</small>
    </div>
-   <details v-if="unlinked.length&&!storePanel"><summary>新增独立方案</summary>
-    <select v-model="newShop" aria-label="未配置店铺"><option value="">选择店铺</option><option v-for="s in unlinked" :value="s.external_shop_id" :key="s.id">{{s.name}}</option></select>
-    <button @click="create(undefined,false)" :disabled="!newShop">新增</button>
+   <details v-if="unlinked.length&&!storePanel" class="new-scheme">
+    <summary>新增独立方案<ChevronDown :size="16" aria-hidden="true"/></summary>
+    <div class="scheme-picker">
+     <select v-model="newShop" aria-label="未配置店铺"><option value="">选择店铺</option><option v-for="s in unlinked" :value="s.external_shop_id" :key="s.id">{{s.name}}</option></select>
+     <button class="primary" @click="create(undefined,false)" :disabled="!newShop">新增</button>
+    </div>
    </details>
   </aside>
   <div class="listing-editor">
@@ -536,12 +539,17 @@ small{display:block;color:var(--muted);line-height:1.65;overflow-wrap:anywhere}
 aside,.listing-editor,fieldset,label{display:grid;min-width:0;align-content:start;gap:10px}
 .category-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}
 .category-row>button{min-height:37px;padding-block:6px;white-space:nowrap}
-aside{position:sticky;top:12px;align-self:start}
+aside{position:sticky;top:12px;align-self:start;grid-template-columns:minmax(0,1fr)}
 .directory{max-height:60vh;overflow:auto}.entry{flex-wrap:nowrap;border-bottom:1px solid var(--line);padding:4px 8px;border-radius:5px}
 .entry button{display:grid;text-align:left;flex:1;gap:3px;border:0;background:none;overflow-wrap:anywhere;min-width:0;justify-items:start;justify-content:stretch}
 .entry.on{background:var(--soft);color:var(--accent)}.entry.on button{color:var(--accent)}
 fieldset,details{border:1px solid var(--line);border-radius:8px;padding:14px;margin:0}
 legend{padding:0 7px;font-weight:600}summary{cursor:pointer}details[open] summary{margin-bottom:12px}
+.new-scheme{min-width:0;padding:0;border-radius:6px}
+.new-scheme>summary{display:flex;align-items:center;justify-content:center;gap:7px;min-height:40px;margin:0;padding:8px 10px;white-space:nowrap;border-radius:6px;list-style:none}
+.new-scheme>summary svg{color:inherit;flex:none}
+.new-scheme[open]>summary,.new-scheme>summary:hover{margin-bottom:0;background:var(--soft);color:var(--accent)}
+.scheme-picker{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:8px}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 input:not([type=checkbox]),textarea,select{min-width:0;width:100%;border:1px solid var(--line);border-radius:5px;background:var(--cockpit-input);color:inherit;padding:9px}
 .line select,.line input:not([type=checkbox]){width:auto;flex:1}.line label,.check{flex-direction:row}input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}

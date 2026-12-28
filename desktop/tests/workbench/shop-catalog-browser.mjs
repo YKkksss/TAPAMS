@@ -42,6 +42,7 @@ try{
    const items=shops.map(({name,external_shop_id:shop},i)=>({name,shop,template,chart:'',title:'เสื้อยืดแขนสั้นสำหรับเด็กผู้ชาย {print_code}',description:'คำอธิบาย',cid:String(91+i),colors:['black'],sizes:['100'],price:'17.28',cost:'15.28',stock:0,brand:'0',warehouse:'9'+shop,weight:300,length:36,width:28,height:2,cod:false,attributes:{}}))
    const categories=items.map(p=>({cid:p.cid,name:'类别'+p.cid,path:'儿童时尚 / 女童服装 / 上衣 / 女童 T 恤',disabled:false,parents:[]}))
    const doc={revision:1,templates:[],shops:items}
+   if(location.search==='?empty')doc.shops=[]
    if(['?plans','?links','?compose'].includes(location.search))doc.templates.push({...items[0],shop:crypto.randomUUID(),name:'女童短袖 · 样板 1',warehouse:'',brand:''})
    if(location.search==='?links'){doc.shops[0].price='19.50';doc.shops[0].brand='7';doc.shops[0].sales_ref='f'.repeat(64)}
    if(location.search==='?compose')doc.shops[0].plan=doc.templates[0].shop
@@ -127,6 +128,26 @@ try{
   await page.keyboard.press('Escape')
   await menu.waitFor({state:'hidden'})
  }
+ await page.goto(origin+'?empty')
+ const sidebar=page.locator('.shop-products aside')
+ const addScheme=sidebar.locator('summary',{hasText:'新增独立方案'})
+ const shopSelect=sidebar.getByLabel('未配置店铺')
+ await addScheme.waitFor()
+ for(const width of [1773,780,360]){
+  await page.locator('#app').evaluate((el,w)=>{el.style.width=w+'px'},width)
+  const box=await addScheme.boundingBox()
+  assert.ok(box.height>=32&&box.height<=48,'新增独立方案须保持单行，实际高度 '+box.height)
+  await addScheme.click()
+  await shopSelect.waitFor()
+  assert.ok(await sidebar.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'搜索和选店控件不能超出侧栏')
+  assert.ok(await sidebar.getByRole('button',{name:'新增',exact:true}).isDisabled())
+  await addScheme.click()
+  await shopSelect.waitFor({state:'hidden'})
+ }
+ await addScheme.press('Enter')
+ await shopSelect.selectOption('11')
+ await sidebar.getByRole('button',{name:'新增',exact:true}).click()
+ await sidebar.getByText('独立维护 · 1 个方案').waitFor()
  await page.goto(origin+'?plans')
  for(const width of [1330,780,360])await checkCategory(width)
  assert.equal(await page.getByLabel(/泰语标题/).count(),0)

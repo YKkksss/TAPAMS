@@ -44,6 +44,7 @@ function requestTimeoutMs(path) {
   if (path === '/publication-drafts/collect-one') return 200000;
   // 等待服务端完成妙手读取及历史快照回退，不能早于服务端的 20 秒超时。
   if (path.startsWith('/miaoshou/category-') || path.startsWith('/miaoshou/tk/')) return 25000;
+  if (path === '/ai/general/chat') return 125000;
   if (path === '/temu/recover') return 120000;
   if (path === '/echotik/extract-ai' || path === '/temu/extract-ai' || path === '/sources/extract-ai') return 180000;
   // 图片元数据和选品图片懒加载都允许完整等待 60 秒，避免并发加载时过早判定失败。

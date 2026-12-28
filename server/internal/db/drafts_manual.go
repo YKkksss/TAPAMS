@@ -291,15 +291,15 @@ func (q *Queries) DraftPage(ctx context.Context, org, id uuid.UUID, revision, li
 }
 
 // 标题只读取本组织已审核的设计和指定款式版本，不将整份快照或图片发送给通用模型。
-func (q *Queries) ListingTitleFacts(ctx context.Context, org, style, design uuid.UUID) (string, error) {
+func (q *Queries) ListingTitleFacts(ctx context.Context, org, style, design uuid.UUID, category string) (string, error) {
 	var facts string
-	err := q.db.QueryRow(ctx, `SELECT json_build_object('商品',left(s.name,120),'印花标签',left(coalesce(d.label,''),100))::text
+	err := q.db.QueryRow(ctx, `SELECT json_build_object('商品',left(s.name,120),'类目',left($4::text,120),'印花面别',v.face_mode,'印花标签',left(coalesce(d.label,''),100))::text
  FROM app.style_versions sv JOIN app.styles s ON s.org_id=sv.org_id AND s.id=sv.style_id
  JOIN app.design_versions v ON v.org_id=s.org_id AND v.id=$3
  JOIN app.designs d ON d.org_id=v.org_id AND d.id=v.design_id
  JOIN app.print_codes pc ON pc.org_id=v.org_id AND pc.design_version_id=v.id
  JOIN app.reviews r ON r.org_id=v.org_id AND r.id=pc.review_id AND r.design_version_id=v.id
  WHERE sv.org_id=$1 AND sv.id=$2 AND s.archived_at IS NULL AND d.archived_at IS NULL
- AND d.origin IN ('uploaded','generated') AND pc.retired_at IS NULL AND v.state='approved' AND r.decision='approve'`, org, style, design).Scan(&facts)
+ AND d.origin IN ('uploaded','generated') AND pc.retired_at IS NULL AND v.state='approved' AND r.decision='approve'`, org, style, design, category).Scan(&facts)
 	return facts, err
 }

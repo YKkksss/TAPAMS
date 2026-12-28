@@ -6,16 +6,11 @@ import {flag,inheritProductChoices,record,type Choices} from './tk'
 import type {Section,ShopProduct} from './shopProducts'
 
 // 只取本款已保存资料，不复制店铺绑定、历史价格、远端图片或鉴权信息。
-export function productFields(base:ProductRecord,materials:ProductMaterial[],colors:string[],sizes:string[],templates:string[],target:ShopProduct,sections:Section[]){
+export function productFields(base:ProductRecord,materials:ProductMaterial[],colors:string[],sizes:string[],templates:string[],target:ShopProduct,sections:(Section|'name')[]){
  const values:Partial<ShopProduct>={},missing:string[]=[]
  const attrs=base.attributes,detail=record(attrs.product_detail),raw=record(attrs.miaoshou)
  const meta=record(attrs.pending_tk||attrs.miaoshou_metadata),pkg=base.logistics
- const title=String(detail.title||attrs.title_th||raw.title||'').trim()
- if(sections.includes('title')){
-  values.name=base.name
-  if(title)values.title=title
-  else missing.push('泰语标题')
- }
+ if(sections.includes('name'))values.name=base.name
  if(sections.includes('description')){
   const layout=readBlocks(detail)
   const description=plainDetail(layout)

@@ -41,6 +41,7 @@ try{
    if(['?plans','?links','?compose'].includes(location.search))doc.templates.push({...items[0],shop:crypto.randomUUID(),name:'女童短袖 · 样板 1',warehouse:'',brand:''})
    if(location.search==='?links'){doc.shops[0].price='19.50';doc.shops[0].brand='7';doc.shops[0].sales_ref='f'.repeat(64)}
    if(location.search==='?compose')doc.shops[0].plan=doc.templates[0].shop
+   if(location.search==='?plans')Object.assign(doc.shops[0],{plan:doc.templates[0].shop,inherit:['text','title']})
    const templates=[{name:'共用模板',set_key:'key',version_no:1,template_version_id:template,slots:['main','sku','detail'].map(kind=>({kind,slot_key:kind,base_asset_id:'base',color_code:'black',side:'front',regions:{placements:[{side:'front',x:0.3,y:0.3,width:0.4,height:0.4}]}}))}]
    const product={id:crypto.randomUUID(),name:'短袖',style_code:'TEST',style_version_id:crypto.randomUUID(),templates,price:17.28,currency:'CNY',category_id:'91',weight_g:200,attributes:{product_detail:{title:'เสื้อใหม่',layout:[{kind:'p',runs:[{text:'ข้อมูลใหม่',bold:true}]},{kind:'template'}]}},logistics:{originCurrency:'CNY',originPrice:'12.00'},variants:[{color_code:'black',color_label:'黑',size_code:'100',garment_code:'TEST+black+100'}]}
    const drafts=items.map(p=>({id:crypto.randomUUID(),revision:1,shop_product:{name:p.name,shop:p.shop,group,revision:1},title_th:p.title.replace('{print_code}','22'),description_th:p.description,print_code:'22',template_version_id:template,
@@ -73,7 +74,11 @@ try{
      return ok([])
     }}
    const profile={permissions:['confirmSources','manageCatalog'],runtime:{},username:'test'}
-   if(location.search==='?draft')createApp(Drafts,{profile}).mount('#app')
+   if(location.search==='?pending'){
+    profile.runtime.imports=[{kind:'compose',key:'test-title',state:'needsTitle',name:'待补测试'}]
+    createApp(Compose,{profile,initial:[]}).mount('#app')
+   }
+   else if(location.search==='?draft')createApp(Drafts,{profile}).mount('#app')
    else if(location.search==='?compose')createApp(Compose,{profile,initial:[design.version_id]}).mount('#app')
    else createApp(Products,{product,categories,loading:false}).mount('#app')
   `})
@@ -100,7 +105,8 @@ try{
  }
  await page.goto(origin+'?plans')
  for(const width of [1330,780,360])await checkCategory(width)
- await page.getByRole('button',{name:'复制商品资料',exact:true}).nth(1).click()
+ assert.equal(await page.getByLabel(/泰语标题/).count(),0)
+ await page.getByRole('button',{name:'复制商品资料',exact:true}).first().click()
  await page.locator('.ql-editor strong',{hasText:'ข้อมูลใหม่'}).first().waitFor()
  assert.equal(await page.getByLabel('模板名称').inputValue(),'女童短袖 · 样板 1')
  await page.getByRole('button',{name:'一键复制全部商品资料'}).click()
@@ -108,6 +114,11 @@ try{
  await page.waitForFunction(()=>window.config)
  const copied=await page.evaluate(()=>window.config.templates[0])
  assert.equal(copied.name,'短袖')
+ assert.ok(!('title' in copied))
+ const linked=await page.evaluate(()=>window.config.shops[0])
+ assert.deepEqual(linked.inherit,['description'])
+ assert.equal(linked.description,copied.description)
+ assert.ok(!('title' in linked))
  assert.equal(copied.description,'ข้อมูลใหม่')
  assert.equal(copied.layout[0].runs[0].bold,true)
  assert.equal(copied.layout[1].kind,'template')
@@ -226,6 +237,23 @@ try{
  await page.getByRole('button',{name:'全选可用',exact:true}).click()
  await page.getByRole('button',{name:/生成 2 份发布稿/}).click()
  assert.deepEqual(await page.evaluate(()=>window.intent.stores),['11','12'])
+ assert.equal(await page.evaluate(()=>window.intent.generateTitle),true)
+ assert.ok(await page.evaluate(()=>window.intent.pairs.every(p=>!p.title)))
+ await page.getByLabel('AI 生成泰语标题').uncheck()
+ await page.getByRole('button',{name:/生成 2 份发布稿/}).click()
+ assert.equal(await page.evaluate(()=>window.intent.generateTitle),false)
+ await page.goto(origin+'?pending')
+ const fill=page.getByPlaceholder('补充泰语标题')
+ await fill.fill('短标题')
+ assert.ok(await button('保存发布稿').isDisabled())
+ cancelNext=true
+ await button('仅重试标题').click()
+ assert.ok(!await page.evaluate(()=>window.calls.includes('retryTitle')))
+ await button('仅重试标题').click()
+ await page.waitForFunction(()=>window.calls.includes('retryTitle'))
+ await fill.fill('เสื้อยืดแขนสั้นสำหรับเด็กพิมพ์ลายกราฟิก')
+ await button('保存发布稿').click()
+ await page.waitForFunction(()=>window.calls.includes('completeTitle'))
  await page.goto(origin+'?draft')
  await page.getByText('核对并保存 2 份配置').click()
  await page.getByText(/已保存 2 \/ 2/).waitFor()

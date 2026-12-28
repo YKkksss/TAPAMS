@@ -18,7 +18,7 @@ function recovery(cache,user){
    const file=filename(key)
    if(task.state==='saved'){fs.rmSync(file,{force:true});return}
    fs.mkdirSync(dir,{recursive:true,mode:0o700})
-   const bytes=safe.encryptString(JSON.stringify({scope,key,name,items,draft,progress,state:task.state,titleRequest:task.titleRequest,
+   const bytes=safe.encryptString(JSON.stringify({scope,key,name,items,draft,progress,state:task.state,titleSpec:task.titleSpec,titleRequest:task.titleRequest,
     children:task.children,style:task.style,templateName:task.templateName,pairKey:task.pairKey}))
    fs.writeFileSync(file+'.tmp',bytes,{mode:0o600})
    fs.renameSync(file+'.tmp',file)

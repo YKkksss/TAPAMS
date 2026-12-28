@@ -3,7 +3,7 @@ export type ShopReference = {
   detail:string; title:string; notes:string; prices:string[]; stocks:number[]; count:number; review:string[]
 }
 export type ShopProduct = {
-  shop:string; name:string; template:string; chart:string; title:string; description:string; cid:string
+  shop:string; name:string; template:string; chart:string; description:string; cid:string
   attributes:Record<string,string[]>; colors:string[]; sizes:string[]
   warehouse:string; brand:string; cod:boolean; cost:string; price:string; stock:number
   weight:number; length:number; width:number; height:number
@@ -13,15 +13,15 @@ export type ShopCatalog = {revision:number; shops:ShopProduct[]; templates:ShopP
 export const schemeKey=(p:ShopProduct)=>p.scheme?p.shop+':'+p.scheme:p.shop
 export type ShopLink = {scheme?:string;shop:string; name:string; group:string; revision:number}
 export const sections = {
-  text:'标题与描述',title:'泰语标题',description:'商品描述', category:'类目与属性', variants:'颜色与尺码',
+  description:'商品描述', category:'类目与属性', variants:'颜色与尺码',
   images:'图片模板', pricing:'价格与库存', shipping:'包装与货到付款'
 }
 export type Section = keyof typeof sections
 export const fields:Record<Section,(keyof ShopProduct)[]> = {
-  text:['title','description','layout'],title:['title'],description:['description','layout'],category:['cid','attributes'],variants:['colors','sizes'],
+  description:['description','layout'],category:['cid','attributes'],variants:['colors','sizes'],
   images:['template','chart'],pricing:['cost','price','stock'],shipping:['weight','length','width','height','cod']
 }
-export const sectionsList=(Object.keys(sections) as Section[]).filter(k=>k!=='text')
+export const sectionsList=Object.keys(sections) as Section[]
 export function copyFields(to:ShopProduct,from:ShopProduct,keys:Section[]){
   for(const key of keys)for(const field of fields[key]){
     if(field==='cid'&&to.cid!==from.cid){delete to.sales_ref;delete to.source}
@@ -49,6 +49,14 @@ export async function shopCatalog(style:string,document?:ShopCatalog){
   })))
   if(!r.ok)throw Error(r.detail||'刊登配置读取或保存失败，请检查权限和版本后重试')
   if(!Array.isArray(r.value?.shops)||!Array.isArray(r.value?.templates))throw Error('未读到刊登配置，请检查工作台版本')
+  // 兼容旧配置，保留描述和样板来源，忽略旧的标题及其继承标记。
+  for(const p of [...r.value.templates,...r.value.shops]){
+    if('title' in p)delete p.title
+    if(p.inherit){
+      const legacy:string[]=p.inherit
+      p.inherit=sectionsList.filter(k=>legacy.includes(k)||(k==='description'&&legacy.includes('text')))
+    }
+  }
   return r.value
 }
 export function variantProblem(p:ShopProduct,variants:{color_code:string;size_code:string}[],templates:{template_version_id:string}[]){

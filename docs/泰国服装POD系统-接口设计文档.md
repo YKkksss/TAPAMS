@@ -291,7 +291,7 @@ sequenceDiagram
 
 以第 4.3 节的两步选择为默认流程。当前工作台实际接口如下，后面的云端批次、发布和独立规则管理接口仍为设计契约，不表示已接入妙手。
 
-- `GET /publication-drafts/shop-catalog?style={款式 UUID}` 需要 listCatalog，返回本组织最新的 ShopCatalog，未配置时 revision 为 0。相同地址的 POST 需要 manageCatalog，接收最多 4 MiB 的完整 ShopCatalog，校验店铺、模板与当前版本后追加新版本，冲突返回 409。刊登模板可共享文案、类目及属性、规格、图片和尺码图、人民币价格和库存、包装和货到付款。仓库、品牌和样板来源始终按店维护。
+- `GET /publication-drafts/shop-catalog?style={款式 UUID}` 需要 listCatalog，返回本组织最新的 ShopCatalog，未配置时 revision 为 0。相同地址的 POST 需要 manageCatalog，接收最多 4 MiB 的完整 ShopCatalog，校验店铺、模板与当前版本后追加新版本，冲突返回 409。刊登模板可共享商品描述和图文排版、类目及属性、规格、图片和尺码图、人民币价格和库存、包装和货到付款。仓库、品牌和样板来源始终按店维护。模板和店铺方案无需填写标题。旧的 title 仅兼容读取，继承项 text 只跟随描述，title 不再生效。新稿独立生成或手填泰语标题，已有稿件不回写。
 - `ShopProduct.scheme` 是同店附加方案 UUID，旧方案不传。组合贴图每次每店选择一个方案，并在子稿 `shop_product.scheme` 中原样传回。服务端按版本、店铺、方案取快照。`inherit` 支持独立的 `title`、`description`，兼容旧 `text`。描述 `layout` 保存有序段落、格式和素材图位，禁止直接存储 HTML。复制仅修改当前编辑状态。
 - 店铺类目快照在指定款号时返回 `shopSalesLibraryCategories` 类目提示与 `shopSalesOptions` 同类目候选，按组织、账号、站点、店铺、款号、类目隔离。店铺方案可用 `sales_ref` 指定样板指纹。子稿在 `pending_tk` 和 `miaoshou_metadata` 中按店铺保留 `sales_refs`，预检以完整 `shop_sales` 与当前有效样板比对。多套兼容且无优先项时由操作人选择，禁止跨店借用或凭名称拼接 ID。
 - 新增发布稿的可选字段 `shop_product` 保存外部店铺编号、名称、生成组 UUID 和配置版本。服务端按该版本取本店类目、价格、库存、仓库、颜色和尺码。子稿保存为待核对状态，逐店核对后沿用修订接口。预检仅允许绑定店铺，未绑定的历史稿保留原流程。
@@ -835,7 +835,7 @@ P03 按页重新验证会话并过滤待领取通知。历史无法重放时流�
 ### 泰国 TK 提交前检查增量
 
 - 店铺同步候选保留 parent_shop_id 字符串及 is_cb/is_cnsc 可空标记。店铺主键和外部店号不得混用。
-- POST /ai/general/chat 传入 listing（style_version_id、version_id）时，服务端查商品与已审核印花生成提示词，不传图片，仍需通用 AI 权限与凭据。
+- POST /ai/general/chat 传入 listing（style_version_id、version_id，可选 category_name）时，服务端读取商品名、已审核印花标签和面别，结合类目名称生成提示词，不传图片，仍需通用 AI 权限与凭据。同批相同印花和图片模板共享一次生成，跨类目或未知时省略类目。失败保留已就绪的图片，允许手填或确认后仅重试标题。
 - POST /publication-drafts/revisions 支持 settings、images、picture_layout、sku_covers、chart_cover。images 保留初稿图位顺序、颜色和来源，单图重贴使用绑定稿号及图位的上传请求。服务端核对本稿原图、历史修订或重贴记录，不接收稿外图片。版本冲突返回 409，重新读取后处理。
 - 泰国站发布稿预检与单店入箱共用目标字段 `cny_thb_rate`。售价沿用稿件币种，人民币稿按妙手汇率设置填写每元折合的泰铢数，最多 3 位整数、6 位小数，须大于零。泰铢稿不传汇率。服务端先确定最终覆盖价，再按泰铢分四舍五入，写入 price 和 priceIncludeVat。货源价 originPrice 保持 CNY。其他币种需先核实。汇率变化后必须重新预检。
 - picture_layout.main、detail 按展示顺序引用本稿成品资产，允许跨用途复用，区域内去重。首张主图等于 cover，主图 1～9 张，详情图最多 30 张。尺码表独立。主图和同色选色图必须为 1000×1000，GET /publication-drafts 返回 square_details 标明符合尺寸的详情图。带布局的修订以 sku_covers 为准，允许暂存缺图，预检会阻止缺少选色图或详情图的稿件提交。旧稿不带布局时仍按原图位读取。

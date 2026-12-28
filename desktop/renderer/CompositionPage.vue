@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PendingTitle from './catalog/PendingTitle.vue'
+import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
 import {shopCatalog,schemeKey,variantProblem,type ShopCatalog,type ShopProduct} from './catalog/shopProducts'
 import {record,type DraftSKU} from './catalog/tk'
 import {compositionIssue,description} from './catalog/listing'
@@ -10,7 +12,7 @@ import AssetPreview from './AssetPreview.vue'
 import PrintStudio from './catalog/PrintStudio.vue'
 import type {Design,Profile} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
-type Style={price?:number|string;id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
+type Style={category_id?:string;price?:number|string;id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
 type TemplateRegion={side?:string;placement?:Partial<Placement>;x?:number;y?:number;width?:number;height?:number;rotation_deg?:number}
 export type TemplateSlot={id?:string;slot_key:string;base_asset_id:string;color_code?:string;kind?:string;processing?:'print'|'original'|'pending';side?:string;regions?:TemplateRegion[]|{placements?:TemplateRegion[]}}
 export type Template={name:string;template_version_id:string;version_no:number;slots:TemplateSlot[]}
@@ -57,7 +59,6 @@ const availableVariants=computed(()=>{
 })
 const shades=computed(()=>Array.from(new Map(availableVariants.value.map(v=>[v.color_code,v.color_label])).entries()))
 const variants=computed(()=>availableVariants.value.filter(v=>colors.value.includes(v.color_code)))
-const missingTitles=ref<Record<string,string>>({})
 const active=computed(()=>props.profile.runtime.imports?.filter(j=>j.kind==='compose')||[])
 const storeMode=ref(false),shopDoc=ref<ShopCatalog>(),storeIds=ref<string[]>([])
 const listingPlan=ref('')
@@ -89,12 +90,10 @@ const pairs=computed<Pair[]>(()=>groups.value.flatMap(({source:d,back,preview})=
  const key=preview.version_id+':'+t.template_version_id
  const garment=product.value?.name||''
  const noun=/裤/.test(garment)?'กางเกง':/长袖/.test(garment)?'เสื้อแขนยาว':/短袖/.test(garment)?'เสื้อแขนสั้น':'เสื้อผ้า'
- const index=templates.value.indexOf(t)
- const phrase=['ลายกราฟิก','ดีไซน์ลายพิมพ์','พิมพ์ลายสไตล์โมเดิร์น'][index%3]
  const code=back?'{print_code}':d.print_code||''
  const frontKey=d.version_id+':'+t.template_version_id,backKey=back?.version_id+':'+t.template_version_id
  return {key,code:d.print_code||'',label:back?preview.label||'双面':code,design:d.version_id,back:back?.version_id,template:t.template_version_id,name:t.name,
-  title:noun+' '+phrase+' รุ่น '+product.value?.style_code+' ลาย '+code+' แบบ '+(index+1),
+  title:'',
   description:description(product.value?.attributes||{},noun+' รุ่น '+product.value?.style_code+' ลาย '+code+' เลือกสีและขนาดตามตัวเลือกสินค้า'),
   adjust:{original:false,scale:100,x:0,y:0},
   // 微调归属于原印花和模板，合并或拆开时只切换视图。
@@ -182,8 +181,11 @@ function templateSummary(template:Template):string {
  const sideText=sides.size?[...sides].join(' / '):'未设置可印区'
  return `${mainCount} 张主图 · SKU ${skuColors.size} 色 · ${sideText}`
 }
-async function api<T>(op:string,params:object={}){
- const r=await window.pod.source<T>('composition',JSON.parse(JSON.stringify({op,...params})))
+async function api<T>(op:string,params:object={},categoryIds?:string[]){
+ // 等待类目资料前固定用户已确认的店铺、印花和排版。
+ const request:Record<string,unknown>=JSON.parse(JSON.stringify({op,...params}))
+ if(categoryIds)request.categoryNames=await titleCategories(categoryIds)
+ const r=await window.pod.source<T>('composition',request)
  if(!r.ok)throw Error('组合处理失败，请核对服务器连接、原图及权限。')
  return r.value
 }
@@ -232,15 +234,32 @@ onMounted(()=>{emit('consumed');void run(load)})
 const submitted=ref<string[]>([])
 const batchJobs=computed(()=>active.value.filter(job=>submitted.value.includes(job.key)))
 const finished=computed(()=>batchJobs.value.length===submitted.value.length&&batchJobs.value.every(j=>j.state==='saved'))
+const autoTitle=ref(true)
+async function titleCategories(ids:string[]){
+ if(!ids.length)return {}
+ try{
+  const reply=await window.pod.miaoshouCategoryTree({site:'TH',refresh:false})
+  if(reply.ok){
+   const options=flattenMiaoshouCategoryTree(unwrapMiaoshouCategoryTree(reply.value))
+   return Object.fromEntries(options.filter(o=>ids.includes(o.cid)&&!o.disabled&&o.name!==o.cid).map(o=>[o.cid,o.name]))
+  }
+ }catch{ /* 类目字典不可用时只使用已核实的商品与印花信息。 */ }
+ return {}
+}
 function submit(){
  void run(async()=>{
   const rows=included.value
   if(!rows.length||composeWarning.value)throw Error(composeWarning.value||'请选择组合')
   if(!storeMode.value&&rows.some(r=>!r.description.trim()))throw Error('请在商品库补充商品描述。')
+  const generateTitle=autoTitle.value
+  if(generateTitle&&!window.confirm('将按印花和图片模板生成泰语标题，最多调用算舟 AI '+rows.length+' 次，可能产生费用。继续吗？'))return
+  const category=product.value?.category_id||''
+  const ids=storeMode.value?chosen.value.map(p=>p.cid):[category].filter(Boolean)
   const output=await api<{error?:string;message?:string;missing?:string[];count:number;ids:string[]}>('create',{
    style:styleID.value,version:product.value?.style_version_id,materials:product.value?.attributes?.product_materials,
    ...(storeMode.value?{stores:storeIds.value,catalogRevision:shopDoc.value?.revision}:{}),
-   pairs:rows,confirmPair:rows.some(r=>r.back),colors:activeColors.value,includeIds:true,adjust:rows[0].adjust,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart})
+   pairs:rows,confirmPair:rows.some(r=>r.back),colors:activeColors.value,includeIds:true,adjust:rows[0].adjust,product_detail:product.value?.attributes?.product_detail,size_chart:product.value?.attributes?.size_chart,
+   generateTitle,category},generateTitle?ids:undefined)
   if(output.error==='stale')throw Error('店铺配置或图片模板已变化，请刷新商品后重新选择。')
   if(output.error==='pair')throw Error('双面印花未能确认，请检查印花审核状态或连接后重试。相同配对会复用编号。')
   if(output.error==='duplicate')throw Error('已选择相同的双面款和模板，请取消重复组合。')
@@ -248,7 +267,7 @@ function submit(){
   if(output.error)throw Error(output.missing?.length?'缺少可印区域：'+output.missing.join('、'):'选中颜色缺少对应面别的模板图位，请调整颜色或模板。')
   notice.value='已提交 '+output.count+' 份发布稿，进度见任务中心。'
   submitted.value=output.ids||[]
-  if(!storeMode.value)remember(rows)
+  if(!storeMode.value&&rows===included.value)remember(rows)
  })
 }
 </script>
@@ -259,10 +278,7 @@ function submit(){
   <button title="刷新商品与素材" aria-label="刷新商品与素材" :disabled="busy" @click="run(load)"><RefreshCw :size="16"/></button>
  </header>
  <p v-if="notice" role="status">{{notice}}</p><p v-if="error" role="alert">{{error}}</p>
- <form class="bar" v-for="job in active.filter(j=>j.state==='needsTitle')" :key="job.key" @submit.prevent="run(async()=>{await api('completeTitle',{id:job.key,title:missingTitles[job.key]});delete missingTitles[job.key]})">
-  <label>{{job.name}} · 图片已就绪<input v-model.trim="missingTitles[job.key]" placeholder="补充泰语标题" required minlength="25" maxlength="255"></label>
-  <button :disabled="busy||!/[ก-ฮ]/u.test(missingTitles[job.key]||'')">保存发布稿</button>
- </form>
+ <PendingTitle v-for="job in active.filter(j=>j.state==='needsTitle')" :key="job.key" :job="job" :busy="busy"/>
  <div class="layout"><div class="selection-panel">
  <div class="selection-panel-head"><div><span class="section-kicker">素材组合</span><h2>选择印花与模板</h2></div><small>{{art.length}} 印花 · {{storeMode?storeTemplates.length:sets.length}} 模板</small></div>
   <div class="selection-product bar"><div><b>基础商品</b><small>先确定款式和可用颜色</small></div><select :disabled="busy" v-model="styleID" @change="run(choose)"><option value="" disabled>请选择基础商品</option><option v-for="p in products" :key="p.id" :value="p.id">{{p.style_code}} · {{p.name}}</option></select><strong v-if="storeMode">{{chosen.length}} 家店</strong><strong v-else>{{colors.length}} 色 · {{variants.length}} SKU</strong></div>
@@ -342,6 +358,9 @@ function submit(){
   <span>{{groups.length}} 组印花 · {{storeMode?chosen.length+' 家店':sets.length+' 套模板'}} <b>已选 {{draftCount}} 份</b></span>
   <small v-if="included.length>100" class="blocked">单批最多 100 份</small>
   <small v-else-if="composeWarning" class="blocked">{{composeWarning}}</small>
+  <label><input type="checkbox" v-model="autoTitle" :disabled="busy">AI 生成泰语标题</label>
+  <small v-if="!autoTitle">图片完成后手填标题</small>
+  <small v-if="batchJobs.some(j=>j.state==='generatingTitle')">正在生成泰语标题…</small>
   <a v-if="submitted.length&&finished" href="#/drafts">查看发布稿</a>
   <a v-else-if="batchJobs.length" href="#/inbox">已完成 {{batchJobs.filter(j=>j.state==='saved').length}} / {{submitted.length}}</a>
   <button class="primary" :disabled="busy||!!picking||!included.length||(!storeMode&&!variants.length)||draftCount>100||!!composeWarning" @click="submit"><Layers :size="16"/>{{included.some(p=>p.back)?'确认双面并':''}}生成 {{draftCount}} 份发布稿</button>

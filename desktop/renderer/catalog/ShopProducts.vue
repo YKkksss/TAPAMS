@@ -139,7 +139,7 @@ function create(from?:ShopProduct,asPlan=true){
  if(!id)return
  const base=props.product
  const p:ShopProduct={shop:id,name:asPlan?base.name+' · 模板 '+(doc.value.templates.length+1):label(id)+' · '+base.name,
-  chart:'',title:'',description:String(record(base.attributes.product_detail).description||''),template:templates.value[0]?.template_version_id||'',
+  chart:'',description:String(record(base.attributes.product_detail).description||''),template:templates.value[0]?.template_version_id||'',
   cid:base.category_id==='pending'?'':base.category_id,attributes:{},colors:[...colors.value],sizes:[...sizes.value],
   warehouse:'',brand:asPlan?'':'0',cod:false,cost:base.logistics.originCurrency==='CNY'?String(base.logistics.originPrice||''):'',price:base.currency==='CNY'?String(Number(base.price)||''):'',stock:0,
   weight:base.weight_g,length:Number(base.logistics.packageLength||0),width:Number(base.logistics.packageWidth||0),height:Number(base.logistics.packageHeight||0)}
@@ -158,7 +158,6 @@ async function load(){
   const [data,r]=await Promise.all([shopCatalog(props.product.id),window.pod.shops('list')])
   if(!r.ok||!Array.isArray(r.value))throw Error('店铺列表读取失败')
   shops.value=(r.value as Shop[]).filter(validShop)
-  for(const p of data.shops)if(p.inherit?.includes('text'))p.inherit=p.inherit.flatMap(k=>k==='text'?['title','description'] as Section[]:[k])
   savedShops.value=new Set(data.shops.map(schemeKey));doc.value=data;editorVersion.value++;baseline.value=JSON.stringify(data);ready.value=true;focusFirst()
  }catch(e){error.value=String(e)}finally{busy.value=false}
 }
@@ -172,10 +171,10 @@ async function save(){
   }
  }
  if(active.value?.sales_ref&&resolution.value?.problem){error.value=resolution.value.problem;return}
- const invalid=[...doc.value.shops,...doc.value.templates].find(p=>!p.name.trim()||!p.title.trim()||!p.description.trim()||!/^\d+$/.test(p.cid)||!p.template||!p.colors.length||!p.sizes.length||
+ const invalid=[...doc.value.shops,...doc.value.templates].find(p=>!p.name.trim()||!p.description.trim()||!/^\d+$/.test(p.cid)||!p.template||!p.colors.length||!p.sizes.length||
   ![p.price,p.cost].every(v=>/^\d{1,8}(\.\d{1,2})?$/.test(v)&&Number(v)>0)||!Number.isInteger(p.stock)||p.stock<0||p.stock>99999999||
   [p.weight,p.length,p.width,p.height].some(v=>!Number.isInteger(v)||v<=0)||(!p.warehouse&&doc.value.shops.includes(p)))
- if(invalid){error.value=invalid.name+' 请补全名称、文案、类目、模板、规格、价格、库存和物流资料';return}
+ if(invalid){error.value=invalid.name+' 请补全名称、商品描述、类目、模板、规格、价格、库存和物流资料';return}
  busy.value=true;error.value=message.value=''
  try{
   doc.value=await shopCatalog(props.product.id,doc.value)
@@ -194,7 +193,7 @@ function changeDescription(v:Data){
  p.description=String(v.description||'')
  p.layout=v.layout as DetailBlock[]
 }
-function copyBase(...keys:Section[]){
+function copyBase(...keys:(Section|'name')[]){
  const p=active.value
  if(!p||!plans.value)return
  const {values,missing}=productFields(props.product,materials.value,colors.value,sizes.value,templates.value.map(t=>t.template_version_id),p,keys)
@@ -336,7 +335,7 @@ async function sample(){
  <header class="toolbar">
   <div><h2><Store :size="17"/> 刊登配置 · {{product.style_code}}</h2>
    <small>{{doc.templates.length}} 个模板 · {{new Set(doc.shops.map(p=>p.shop)).size}} 家店铺 · v{{doc.revision}} {{dirty?' · 未保存':''}}</small></div>
-  <button v-if="plans&&!storePanel" :disabled="busy" @click="copyBase(...sectionsList)"><Copy :size="15"/> 一键复制全部商品资料</button>
+  <button v-if="plans&&!storePanel" :disabled="busy" @click="copyBase('name',...sectionsList)"><Copy :size="15"/> 一键复制全部商品资料</button>
   <button :disabled="busy" @click="load" title="重新读取已保存资料"><RefreshCw :size="15"/> 重新读取</button>
   <button class="primary" :disabled="busy||!dirty||reading" @click="save"><Save :size="15"/> 保存本款配置</button>
  </header>
@@ -424,7 +423,7 @@ async function sample(){
     </template>
     <template v-else>
     <p v-if="dictError" role="alert">{{dictError}}</p><small v-if="reading">正在核对店铺资料…</small>
-    <fieldset><legend>基础资料</legend><button class="copy" v-if="plans" @click="copyBase('title')">复制商品资料</button>
+    <fieldset><legend>基础资料</legend><button class="copy" v-if="plans" @click="copyBase('name')">复制商品名称</button>
      <div class="grid">
       <label>{{plans?'模板名称':'店铺商品名'}}<input v-model.trim="active.name" maxlength="120"/></label>
       <label v-if="!plans">关联刊登模板<select :value="active.plan||''" @change="changePlan(active,($event.target as HTMLSelectElement).value)"><option value="">独立维护</option><option v-for="p in doc.templates" :key="p.shop" :value="p.shop">{{p.name}}</option></select></label>
@@ -432,7 +431,7 @@ async function sample(){
      </div>
      <template v-if="bound"><small>勾选的字段跟随「{{bound.name}}」。取消勾选后可在下方单独编辑，原值会保留。</small>
      <div class="line"><label v-for="k in sectionsList" :key="k"><input type="checkbox" :checked="inherited(k)" @change="toggle(k);($event.target as HTMLInputElement).checked=inherited(k)"/>{{sections[k]}}</label></div></template>
-     <label v-if="!inherited('title')">泰语标题 · 用 {print_code} 插入印花编号<input v-model.trim="active.title" :disabled="inherited('title')" maxlength="255"/></label>
+     <small>泰语标题在生成发布稿时根据商品和印花生成，可在稿内修改。</small>
     </fieldset>
     <fieldset v-if="!plans"><legend>本店绑定</legend><div class="grid">
      <label>发货仓库<select v-model="active.warehouse"><option value="">请选择仓库</option>

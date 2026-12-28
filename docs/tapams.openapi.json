@@ -873,7 +873,7 @@
                 "required": ["prompt"],
                 "properties": {
                   "prompt": {"type": "string", "minLength": 1, "maxLength": 12000},
-                  "listing": {"type":"object","required":["style_version_id","version_id"],"properties":{"style_version_id":{"type":"string","format":"uuid"},"version_id":{"type":"string","format":"uuid"}}},
+                  "listing": {"type":"object","required":["style_version_id","version_id"],"properties":{"style_version_id":{"type":"string","format":"uuid"},"version_id":{"type":"string","format":"uuid"},"category_name":{"type":"string","description":"同一组合共用的类目名称，最多取前 120 字，跨类目或未知时留空"}}},
                   "image_data_url": {"type": "string", "description": "可选的 PNG/JPEG/WebP Base64 Data URL，服务端限制解码后不超过 12 MB"},
                   "max_tokens": {"type": "integer", "minimum": 1, "maximum": 4000, "default": 1200},
                   "temperature": {"type": "number", "minimum": 0, "maximum": 2, "default": 0}
@@ -10505,7 +10505,7 @@
       },
       "ShopProduct": {
         "type":"object",
-        "required":["shop","name","template","title","description","cid","attributes","colors","sizes","warehouse","brand","cod","cost","price","stock","weight","length","width","height"],
+        "required":["shop","name","template","description","cid","attributes","colors","sizes","warehouse","brand","cod","cost","price","stock","weight","length","width","height"],
         "properties":{
           "shop":{"type":"string","description":"店铺外部编号，刊登模板使用 UUID"},
           "scheme":{"type":"string","format":"uuid","description":"同店附加方案标识，原方案省略"},
@@ -10518,7 +10518,7 @@
           "name":{"type":"string","maxLength":120},
           "template":{"type":"string","format":"uuid","description":"图片模板版本"},
           "chart":{"type":"string","description":"尺码图素材编号，空值沿用商品库"},
-          "title":{"type":"string","maxLength":255},"description":{"type":"string","maxLength":10000},
+          "title":{"type":"string","maxLength":255,"deprecated":true,"description":"仅兼容旧配置，新发布稿独立生成标题"},"description":{"type":"string","maxLength":10000},
           "cid":{"type":"string"},"attributes":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}}},
           "colors":{"type":"array","items":{"type":"string"}},"sizes":{"type":"array","items":{"type":"string"}},
           "warehouse":{"type":"string"},"brand":{"type":"string"},"cod":{"type":"boolean"},
@@ -10526,7 +10526,7 @@
           "stock":{"type":"integer","minimum":0,"maximum":99999999},"weight":{"type":"integer","description":"克"},
           "length":{"type":"integer"},"width":{"type":"integer"},"height":{"type":"integer"},
           "plan":{"type":"string","format":"uuid"},
-          "inherit":{"type":"array","items":{"type":"string","enum":["text","title","description","category","variants","images","pricing","shipping"]}},
+          "inherit":{"type":"array","description":"旧值 text 只继承描述，title 不再生效","items":{"type":"string","enum":["text","title","description","category","variants","images","pricing","shipping"]}},
           "source":{"type":"object","description":"历史样板参考，禁止直接用于提交","properties":{
             "detail":{"type":"string"},"title":{"type":"string"},"notes":{"type":"string"},"count":{"type":"integer"},
             "prices":{"type":"array","items":{"type":"string"}},"stocks":{"type":"array","items":{"type":"integer"}},"review":{"type":"array","items":{"type":"string"}}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PendingTitle from './catalog/PendingTitle.vue'
 import {record,validShop,saleLookupKey,previousSales,type DraftSKU} from './catalog/tk'
 import {compositionIssue,previewListing,titleCandidates,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
@@ -128,7 +129,6 @@ const availableVariants=computed(()=>{
 })
 const shades=computed(()=>Array.from(new Map(availableVariants.value.map(v=>[v.color_code,v.color_label])).entries()))
 const variants=computed(()=>availableVariants.value.filter(v=>colors.value.includes(v.color_code)))
-const missingTitles=ref<Record<string,string>>({})
 const active=computed(()=>props.profile.runtime.imports?.filter(j=>j.kind==='compose')||[])
 function platformLabel(platform:string){if(/^tiktok/i.test(platform))return 'TikTok';if(/^shopee/i.test(platform))return '虾皮';if(/^pddkj/i.test(platform))return 'Temu';if(platform==='mercadolibre')return '美客多';if(platform==='ozon')return 'Ozon';if(/^shein/i.test(platform))return 'SHEIN';return platform}
 const pairs=computed<Pair[]>(()=>prints.value.filter(d=>art.value.includes(d.version_id)).flatMap(d=>templates.value.filter(t=>sets.value.includes(t.template_version_id)).map(t=>{
@@ -848,10 +848,7 @@ async function revise(d:Draft){
   <button v-if="history" title="刷新发布稿" aria-label="刷新发布稿" :disabled="busy" @click="run(load)"><RefreshCw :size="16"/></button>
  </header>
  <p v-if="notice" role="status">{{notice}}</p><p v-if="error" role="alert">{{error}}</p>
- <form class="bar" v-for="job in active.filter(j=>j.state==='needsTitle')" :key="job.key" @submit.prevent="run(async()=>{await api('completeTitle',{id:job.key,title:missingTitles[job.key]});delete missingTitles[job.key]})">
-  <label>{{job.name}} · 图片已就绪<input v-model.trim="missingTitles[job.key]" placeholder="补充泰语标题" required minlength="25" maxlength="255"></label>
-  <button :disabled="busy||!/[ก-ฮ]/u.test(missingTitles[job.key]||'')">保存发布稿</button>
- </form>
+ <PendingTitle v-for="job in active.filter(j=>j.state==='needsTitle')" :key="job.key" :job="job" :busy="busy"/>
  <template v-if="!history">
  <div class="layout"><div class="selection-panel">
  <div class="selection-panel-head"><div><span class="section-kicker">素材组合</span><h2>选择印花与模板</h2></div><small>{{art.length}} 印花 · {{sets.length}} 模板</small></div>

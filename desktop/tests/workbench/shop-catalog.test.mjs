@@ -33,11 +33,21 @@ test('两印花三店四次排版，产生六个独立子稿和两个分组',asy
  const children=jobs.flatMap(t=>t.children)
  assert.equal(new Set(children.map(c=>c.id)).size,6)
  assert.equal(new Set(children.map(c=>c.shop_product.group)).size,2)
- assert.equal(new Set(children.map(c=>c.title_th)).size,6)
+ assert.ok(children.every(c=>!('title_th' in c)))
+ assert.ok(jobs.every(j=>j.draft.title_th===''))
  for(const job of jobs)for(const child of job.children){
-  assert.equal(child.title_th,child.shop_product.shop+' 版 '+job.draft.print_code)
+  assert.equal(child.description_th,'详情 '+job.draft.print_code)
   assert.equal(child.shop_product.revision,3)
   assert.equal(job.draft.template_version_id,shops.find(s=>s.shop===child.shop_product.shop).template)
+ }
+})
+test('按印花和模板共享标题请求，跨类目只用通用事实',async()=>{
+ const {run,jobs}=setup(true,{...doc,shops:shops.map((s,i)=>({...s,cid:i===1?'92':'91'}))})
+ await run({...input,generateTitle:true,categoryNames:{91:'女童短袖',92:'男童短袖'}})
+ assert.equal(new Set(jobs.map(t=>t.titleSpec.group)).size,4)
+ for(const t of jobs){
+  assert.equal(t.titleSpec.auto,true)
+  assert.equal(t.titleSpec.category,t.children.length===2?'':'女童短袖')
  }
 })
 test('同店按方案选择，子稿保留独立图位，不重复选店',async()=>{

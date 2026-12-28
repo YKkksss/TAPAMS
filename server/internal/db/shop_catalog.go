@@ -31,7 +31,7 @@ type ShopProduct struct {
 	Name        string              `json:"name"`
 	Template    uuid.UUID           `json:"template"`
 	Chart       string              `json:"chart"`
-	Title       string              `json:"title"`
+	Title       string              `json:"title,omitempty"` // 兼容旧版本，发布稿独立生成标题。
 	Description string              `json:"description"`
 	CID         string              `json:"cid"`
 	Attributes  map[string][]string `json:"attributes"`
@@ -129,7 +129,7 @@ func (p ShopProduct) valid(plan bool) bool {
 	if strings.TrimSpace(p.Name) == "" || utf8.RuneCountInString(p.Name) > 120 || p.Template == uuid.Nil || !shopNumber.MatchString(p.CID) || !validSelection(p.Colors) || !validSelection(p.Sizes) {
 		return false
 	}
-	if strings.TrimSpace(p.Title) == "" || utf8.RuneCountInString(p.Title) > 255 || strings.TrimSpace(p.Description) == "" || utf8.RuneCountInString(p.Description) > 10000 || p.Stock < 0 || p.Stock > 99999999 {
+	if utf8.RuneCountInString(p.Title) > 255 || strings.TrimSpace(p.Description) == "" || utf8.RuneCountInString(p.Description) > 10000 || p.Stock < 0 || p.Stock > 99999999 {
 		return false
 	}
 	for _, n := range []int{p.Weight, p.Length, p.Width, p.Height} {
@@ -177,11 +177,9 @@ func (c *ShopCatalog) resolve() bool {
 		}
 		for _, k := range p.Inherit {
 			switch k {
-			case "text":
-				p.Title, p.Description, p.Layout = t.Title, t.Description, t.Layout
 			case "title":
-				p.Title = t.Title
-			case "description":
+				continue // 旧配置中的标题不再跟随模板。
+			case "text", "description":
 				p.Description, p.Layout = t.Description, t.Layout
 			case "category":
 				p.CID, p.Attributes = t.CID, t.Attributes

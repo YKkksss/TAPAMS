@@ -6,9 +6,25 @@ import (
 	"testing"
 )
 
+func TestShopCatalogLegacyTitle(t *testing.T) {
+	plan := ShopProduct{Shop: uuid.NewString(), Name: "短袖", Title: "旧模板", Description: "通用描述", Template: uuid.New(), CID: "1196560", Colors: []string{"red"}, Sizes: []string{"100"}, Price: "17.28", Cost: "13.8", Stock: 50, Weight: 300, Length: 36, Width: 28, Height: 2}
+	p := plan
+	p.Shop, p.Plan, p.Warehouse, p.Brand = "100", plan.Shop, "999", "0"
+	p.Title, p.Description = "历史标题", "独立描述"
+	p.Inherit = []string{"title", "text"}
+	c := ShopCatalog{Shops: []ShopProduct{p}, Templates: []ShopProduct{plan}}
+	if !c.resolve() || c.Shops[0].Title != p.Title || c.Shops[0].Description != plan.Description {
+		t.Fatal("旧配置只能继承描述，不能覆盖标题")
+	}
+	c.Templates[0].Description = ""
+	if c.resolve() {
+		t.Fatal("缺少商品描述仍应拒绝保存")
+	}
+}
+
 func TestShopCatalogSnapshot(t *testing.T) {
 	template := uuid.New()
-	plan := ShopProduct{Shop: uuid.NewString(), Name: "短袖", Title: "เสื้อ", Description: "คำอธิบาย", Template: template, CID: "1196560", Colors: []string{"red"}, Sizes: []string{"100"}, Price: "17.28", Cost: "13.8", Stock: 50, Weight: 300, Length: 36, Width: 28, Height: 2}
+	plan := ShopProduct{Shop: uuid.NewString(), Name: "短袖", Description: "คำอธิบาย", Template: template, CID: "1196560", Colors: []string{"red"}, Sizes: []string{"100"}, Price: "17.28", Cost: "13.8", Stock: 50, Weight: 300, Length: 36, Width: 28, Height: 2}
 	p := plan
 	p.Shop = "100"
 	p.Stock = 2

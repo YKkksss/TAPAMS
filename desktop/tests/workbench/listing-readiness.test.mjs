@@ -30,6 +30,43 @@ import {createComposition} from '../../workbench/composition.cjs'
 import {validShop,requiredAttributes,requiredCertificates} from '../../renderer/catalog/tk.ts'
 const tick=()=>new Promise(resolve=>setImmediate(resolve))
 const title='เสื้อยืดแขนสั้นสำหรับเด็กพิมพ์ลายกราฟิก'
+test('多店不同排版复用同一次生成，截断时保留图并仅按确认重试标题',async()=>{
+ for(const truncated of [false,true]){
+  const group=randomUUID(),style_version_id=randomUUID(),template_version_id=randomUUID(),version_id=randomUUID()
+  const tasks=[1,2].map(n=>{
+   const key=randomUUID()
+   return {key,kind:'compose',state:'failed',items:[{}],titleSpec:{group,auto:true,category:'女童短袖'},
+    draft:{id:key,style_version_id,template_version_id,version_id,print_code:'123',images:[{asset_id:randomUUID()}],title_th:''},
+    children:[{id:key,description_th:n+'a'},{id:randomUUID(),description_th:n+'b'}]}
+  })
+  const saved=[],calls=[]
+  const asset=tasks[0].draft.images[0].asset_id
+  const run=createComposition({signal:new AbortController().signal,allowed:()=>true,api:async(path,method,input)=>{
+   if(path==='/ai/general/chat'){
+    calls.push(input)
+    return {finish_reason:truncated&&calls.length===1?'length':'stop',content:JSON.stringify({titles:['bad',title,title]})}
+   }
+   assert.equal(path,'/publication-drafts');saved.push(input)
+  }},tasks,()=>{})
+  await run({op:'retry',id:tasks[0].key});await tick()
+  assert.deepEqual(calls,[{prompt:'生成泰语标题',listing:{style_version_id,version_id,category_name:'女童短袖'}}])
+  if(truncated){
+   assert.equal(tasks[0].state,'needsTitle')
+   assert.equal(saved.length,0)
+   await assert.rejects(run({op:'retryTitle',id:tasks[0].key}))
+   await run({op:'retryTitle',id:tasks[0].key,confirm:true});await tick()
+   assert.equal(calls.length,2)
+   assert.equal(tasks[1].draft.title_th,'')
+  }else{
+   await run({op:'retry',id:tasks[1].key});await tick()
+   assert.equal(calls.length,1)
+  }
+  assert.equal(saved.length,truncated?2:4)
+  assert.ok(saved.every(d=>d.title_th===title+' 123'))
+  assert.equal(saved[0].images[0].asset_id,asset)
+  assert.deepEqual(saved.slice(0,2).map(d=>d.description_th),['1a','1b'])
+ }
+})
 test('成品就绪后只调用一次替身，未配置、预算、限流、未知和不合格均保留原稿',async()=>{
  for(const status of ['未配置','预算','限流','超时','格式','无候选','正常','手填']){
   const key=randomUUID(),asset_id=randomUUID()

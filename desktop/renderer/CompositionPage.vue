@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import PendingTitle from './catalog/PendingTitle.vue'
 import {flattenMiaoshouCategoryTree,unwrapMiaoshouCategoryTree} from './catalog/category'
-import {shopCatalog,schemeKey,variantProblem,type ShopCatalog,type ShopProduct} from './catalog/shopProducts'
-import {record,normalizeAttributes,appliesTH,type DraftSKU} from './catalog/tk'
+import {groupSchemes,shopCatalog,schemeKey,variantProblem,type ShopCatalog,type ShopProduct} from './catalog/shopProducts'
+import {validShop,record,normalizeAttributes,appliesTH,type DraftSKU} from './catalog/tk'
 import {compositionIssue,description} from './catalog/listing'
 import {usePrintTemplates} from './catalog/usePrintTemplates'
 import {computed,inject,onMounted,ref,watch} from 'vue'
@@ -11,7 +11,7 @@ import {Layers,RefreshCw,Image,Link2,Unlink,Plus,X} from '@lucide/vue'
 import {pairDesign,shopPlan} from '../workbench/composition-layout.mjs'
 import AssetPreview from './AssetPreview.vue'
 import PrintStudio from './catalog/PrintStudio.vue'
-import type {Design,Profile} from './model'
+import type {Design,Profile,Shop} from './model'
 type Variant={color_code:string;color_label:string;size_code:string;garment_code:string}
 type Style={category_id?:string;currency?:string;price?:number|string;id:string;style_version_id:string;name:string;style_code:string;variants:Variant[];attributes?:Record<string,unknown>;logistics?:Record<string,unknown>}
 type TemplateRegion={side?:string;placement?:Partial<Placement>;x?:number;y?:number;width?:number;height?:number;rotation_deg?:number}
@@ -62,24 +62,40 @@ const shades=computed(()=>Array.from(new Map(availableVariants.value.map(v=>[v.c
 const variants=computed(()=>availableVariants.value.filter(v=>colors.value.includes(v.color_code)))
 const active=computed(()=>props.profile.runtime.imports?.filter(j=>j.kind==='compose')||[])
 const storeMode=ref(false),shopDoc=ref<ShopCatalog>(),storeIds=ref<string[]>([])
-const listingPlan=ref('')
+const stores=ref<Shop[]>([]),shopQuery=ref(''),preferred=ref<Record<string,string>>({})
 function storePriceLabel(p:ShopProduct){
  const base=product.value
  const thb=p.priceTHB||(base?.currency==='THB'?base.price:base?.logistics?.priceTHB)
  return thb?'THB '+thb:'待补泰铢价（参考 CNY '+p.price+'）'
 }
-const storeOptions=computed(()=>shopDoc.value?.shops.filter(p=>!listingPlan.value||(p.plan||'independent')===listingPlan.value)||[])
-const planLabel=(p:ShopProduct)=>shopDoc.value?.templates.find(t=>t.shop===p.plan)?.name||'独立维护'
 const chosen=computed(()=>shopDoc.value?.shops.filter(p=>storeIds.value.includes(schemeKey(p)))||[])
+const storeOptions=computed(()=>{
+ const term=shopQuery.value.trim().toLowerCase()
+ return groupSchemes(shopDoc.value?.shops||[],stores.value).flatMap(g=>{
+  const matches=g.name.toLowerCase().includes(term)?g.items:g.items.filter(p=>p.name.toLowerCase().includes(term))
+  if(!matches.length)return []
+  // 按方案检索时优先展示命中项，已勾选或手动指定的方案始终保留。
+  const current=g.items.find(row=>storeIds.value.includes(schemeKey(row)))||
+   g.items.find(row=>schemeKey(row)===preferred.value[g.shop])||matches.find(row=>!storeProblem(row))||matches[0]
+  return [{...g,current,problem:g.available?storeProblem(current):'店铺不可用，请检查授权'}]
+ })
+})
 function selectStore(p:ShopProduct,checked:boolean){
  const ids=chosen.value.filter(v=>v.shop!==p.shop).map(schemeKey)
  storeIds.value=checked?[...ids,schemeKey(p)]:ids
+ focus.value=''
 }
+function selectScheme(shop:string,key:string){
+ const row=shopDoc.value?.shops.find(p=>p.shop===shop&&schemeKey(p)===key)
+ if(!row||storeProblem(row))return
+ preferred.value[shop]=key
+ if(chosen.value.some(p=>p.shop===shop))selectStore(row,true)
+}
+const selectable=computed(()=>storeOptions.value.filter(g=>!g.problem).map(g=>schemeKey(g.current)))
+const allSelected=computed(()=>selectable.value.length>0&&selectable.value.every(key=>storeIds.value.includes(key)))
 function selectAllStores(){
- if(storeIds.value.length){storeIds.value=[];return}
- const ids=new Map<string,string>()
- for(const p of storeOptions.value)if(!storeProblem(p)&&!ids.has(p.shop))ids.set(p.shop,schemeKey(p))
- storeIds.value=[...ids.values()]
+ storeIds.value=allSelected.value?storeIds.value.filter(key=>!selectable.value.includes(key)):[...new Set([...storeIds.value,...selectable.value])]
+ focus.value=''
 }
 const storeTemplates=computed(()=>[...new Set(chosen.value.map(p=>p.template))])
 const storeProblem=(p:ShopProduct)=>variantProblem(p,availableVariants.value,templates.value)
@@ -88,8 +104,9 @@ async function changeMode(enabled:boolean){
  focus.value=''
  if(enabled&&!shopDoc.value&&styleID.value){
   const style=styleID.value
-  const doc=await shopCatalog(style)
-  if(styleID.value===style)shopDoc.value=doc
+  const [doc,reply]=await Promise.all([shopCatalog(style),window.pod.shops('list')])
+  if(!reply.ok||!Array.isArray(reply.value))throw Error('无法读取店铺列表，请稍后重试')
+  if(styleID.value===style){stores.value=(reply.value as Shop[]).filter(validShop);shopDoc.value=doc}
  }
 }
 const pairs=computed<Pair[]>(()=>groups.value.flatMap(({source:d,back,preview})=>templates.value.filter(t=>(storeMode.value?storeTemplates.value:sets.value).includes(t.template_version_id)).map(t=>{
@@ -218,7 +235,7 @@ async function choose(){
  const token=++chooseToken
  const selectedStyleID=styleID.value
  templates.value=[];sets.value=[];usage.value=[];positions.value={};focus.value='';picking.value=undefined
- listingPlan.value='';storeIds.value=[];shopDoc.value=undefined;storeMode.value=false
+ shopQuery.value='';preferred.value={};stores.value=[];storeIds.value=[];shopDoc.value=undefined;storeMode.value=false
  colors.value=shades.value.map(s=>s[0])
  if(!selectedStyleID)return
  const [r,owners]=await Promise.all([
@@ -317,17 +334,23 @@ async function submit(){
  <div class="selection-panel-head"><div><span class="section-kicker">素材组合</span><h2>选择印花与模板</h2></div><small>{{art.length}} 印花 · {{storeMode?storeTemplates.length:sets.length}} 模板</small></div>
   <div class="selection-product bar"><div><b>基础商品</b><small>先确定款式和可用颜色</small></div><select :disabled="busy" v-model="styleID" @change="run(choose)"><option value="" disabled>请选择基础商品</option><option v-for="p in products" :key="p.id" :value="p.id">{{p.style_code}} · {{p.name}}</option></select><strong v-if="storeMode">{{chosen.length}} 家店</strong><strong v-else>{{colors.length}} 色 · {{variants.length}} SKU</strong></div>
  <div class="mode-switch bar"><button :aria-pressed="!storeMode" @click="run(()=>changeMode(false))">手动选模板</button><button :disabled="!product||busy" :aria-pressed="storeMode" @click="run(()=>changeMode(true))">按店铺生成</button></div>
- <section v-if="storeMode" class="selection-section"><div class="section-heading"><b>适用店铺 · 已选 {{chosen.length}} 家</b>
- <select v-if="shopDoc?.templates.length" aria-label="按刊登模板筛选店铺" v-model="listingPlan" @change="storeIds=[];focus=''">
-  <option value="">全部刊登配置</option>
-  <option v-for="p in shopDoc.templates" :key="p.shop" :value="p.shop">{{p.name}}</option>
-  <option value="independent">独立维护</option>
- </select><button @click="selectAllStores">{{storeIds.length?'清空':'全选可用'}}</button></div>
- <small v-if="!busy&&!shopDoc?.shops.length">请先在商品库的「刊登配置」配置适用店铺。</small>
- <small v-else-if="listingPlan&&!storeOptions.length">该选项下暂无可用方案，请在刊登配置中关联店铺。</small>
- <small v-if="shopDoc?.shops.some(p=>p.scheme)">同店每次选用一套方案，切换会替换本店选择。全选优先使用原方案。</small>
- <div class="store-options"><label v-for="p in storeOptions" :key="schemeKey(p)"><input type="checkbox" :checked="storeIds.includes(schemeKey(p))" :value="p.shop" @change="selectStore(p,($event.target as HTMLInputElement).checked)" :disabled="!!storeProblem(p)"/><span>{{p.name}}<small>{{storeProblem(p)||[planLabel(p),'类目 '+p.cid,templates.find(t=>t.template_version_id===p.template)?.name,p.colors.length+' 色',p.sizes.length+' 码',storePriceLabel(p)].join(' · ')}}</small></span></label></div>
- <small>各店沿用自己的类目、规格和文案。相同图片模板和颜色的子稿共享一次贴图。</small>
+ <section v-if="storeMode" class="selection-section">
+  <div class="section-heading shop-heading"><b>泰国站 · 已选 {{chosen.length}} 家</b>
+   <input type="search" v-model="shopQuery" placeholder="搜索店铺或方案"/>
+   <button :disabled="busy||!selectable.length" @click="selectAllStores">{{allSelected?'清除当前':'全选可用'}}</button>
+  </div>
+  <small v-if="!busy&&!shopDoc?.shops.length">请在商品库的「刊登配置」中为店铺新增方案。</small>
+  <small v-else-if="!busy&&!storeOptions.length">未找到匹配的店铺或方案</small>
+  <small v-else>每家店选一套刊登方案。全选使用当前显示的方案，筛选不会清除已选店铺。</small>
+  <div class="store-options">
+   <div v-for="g in storeOptions" :key="g.shop" class="store-choice">
+    <label><input type="checkbox" :checked="storeIds.includes(schemeKey(g.current))" :value="g.shop" @change="selectStore(g.current,($event.target as HTMLInputElement).checked)" :disabled="busy||!!g.problem"/>{{g.name}}</label>
+    <select :aria-label="g.name+'的刊登方案'" :value="schemeKey(g.current)" :disabled="busy||!g.available" @change="selectScheme(g.shop,($event.target as HTMLSelectElement).value)">
+     <option v-for="p in g.items" :key="schemeKey(p)" :value="schemeKey(p)" :disabled="!!storeProblem(p)">{{p.name}}{{storeProblem(p)?' · '+storeProblem(p):''}}</option>
+    </select>
+    <small>{{g.problem||['类目 '+g.current.cid,templates.find(t=>t.template_version_id===g.current.template)?.name,g.current.colors.length+' 色',g.current.sizes.length+' 码',storePriceLabel(g.current)].join(' · ')}}</small>
+   </div>
+  </div>
  </section>
  <section v-else class="selection-section color-section"><div class="section-heading"><div><b>适用颜色</b><small>选择本次需要生成的服装颜色</small></div><button @click="colors=colors.length?[]:shades.map(c=>c[0])">{{colors.length?'清空颜色':'全部颜色'}}</button></div><div class="color-options"><label v-for="[code,label] in shades" :key="code" class="color-option"><input type="checkbox" v-model="colors" :value="code"><span class="color-swatch" :data-color="code"></span><span>{{label||code}}</span></label></div></section>
  <section class="selection-section"><div class="section-heading"><div><b>已审核印花</b><small>只显示可用于组合的已编号版本</small></div><button @click="art=art.length?[]:prints.map(p=>p.version_id)">{{art.length?'清空':'全选'}}</button></div>
@@ -413,9 +436,12 @@ button{padding:8px 10px}
 button[aria-pressed=true],a{color:var(--accent);background:var(--cockpit-input)}
 input,select,textarea{accent-color:var(--accent);min-width:0;background:var(--cockpit-input);color:inherit;border:1px solid var(--line);border-radius:5px;padding:8px;font:inherit}
 .mode-switch{padding:10px 18px}.mode-switch [aria-pressed=true],.selection-section [aria-pressed=true]{color:var(--accent);border-color:currentColor}
-.store-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));max-height:270px;overflow:auto;gap:6px;margin:10px 0}
-.store-options label{display:flex;gap:8px;align-items:center;padding:9px;border:1px solid var(--line);border-radius:6px;cursor:pointer}
-.store-options label:has(:checked){border-color:var(--accent)}.store-options small{display:block;margin-top:4px}
+.shop-heading{flex-wrap:wrap}.shop-heading input{flex:1 1 130px;max-width:240px}
+.store-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));max-height:325px;overflow:auto;gap:8px;margin:10px 0}
+.store-choice{min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:7px;align-content:start;padding:10px;border:1px solid var(--line);border-radius:6px;overflow-wrap:anywhere}
+.store-choice label{display:flex;gap:8px;align-items:center;cursor:pointer;font-weight:600}
+.store-choice:has(input:checked){border-color:var(--accent);background:var(--soft)}
+.store-choice select{width:100%}.store-choice small{line-height:1.55}
 .layout{display:grid;grid-template-columns:minmax(345px, .86fr) minmax(0,1.14fr);gap:18px;align-items:start;margin:14px 0}
 .empty-preview{display:grid;place-content:center;justify-items:center;min-height:420px;gap:14px;background:var(--cockpit-input);color:var(--muted);border-radius:8px}
 .composition-actions{position:sticky;bottom:0;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;background:var(--panel);border-top:1px solid var(--line);z-index:4}

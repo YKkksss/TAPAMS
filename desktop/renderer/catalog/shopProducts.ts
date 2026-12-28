@@ -1,3 +1,4 @@
+import type {Shop} from '../model'
 import type {DetailBlock} from './listing'
 export type ShopReference = {
   detail:string; title:string; notes:string; prices:string[]; stocks:number[]; count:number; review:string[]
@@ -24,25 +25,44 @@ export const fields:Record<Section,(keyof ShopProduct)[]> = {
 }
 export const sectionsList=Object.keys(sections) as Section[]
 export function copyFields(to:ShopProduct,from:ShopProduct,keys:Section[]){
+  if(keys.includes('variants') && (JSON.stringify(to.colors)!==JSON.stringify(from.colors) ||
+    JSON.stringify(to.sizes)!==JSON.stringify(from.sizes)))delete to.sales_ref
   for(const key of keys)for(const field of fields[key]){
     if(field==='cid'&&to.cid!==from.cid){delete to.sales_ref;delete to.source}
     if(from[field]===undefined)delete to[field]
     else Object.assign(to,{[field]:JSON.parse(JSON.stringify(from[field]))})
   }
 }
-// 已有店铺只自动跟随内容一致的字段组，避免把同类目不同售价、包装等差异覆盖掉。
-export function matchingSections(shop:ShopProduct,plan:ShopProduct){
-  return sectionsList.filter(key=>fields[key].every(field=>JSON.stringify(shop[field])===JSON.stringify(plan[field])))
+// 只为本店或本款公共库中的重名副本追加序号，保留其他店铺的一致命名。
+function copyName(name:string,existing:ShopProduct[]){
+  const used=new Set(existing.map(p=>p.name))
+  const base=Array.from(name).slice(0,120).join('')
+  if(!used.has(base))return base
+  const stem=Array.from(base).slice(0,108).join('')
+  let n=2
+  while(used.has(stem+' · 副本 '+n))n++
+  return stem+' · 副本 '+n
 }
-export function linkPlan(shop:ShopProduct,plan?:ShopProduct,keys:Section[]=[]){
-  if(!plan){
-    delete shop.plan
-    delete shop.inherit
-    return
+// 原店铺的仓库、品牌、样板和销售映射不属于可复制字段。首套仍使用历史的纯店号键。
+export function copyScheme(from:ShopProduct,shop:string,existing:ShopProduct[],name:string){
+  const siblings=shop?existing.filter(p=>p.shop===shop):existing
+  const result:ShopProduct={shop:shop||crypto.randomUUID(),name:copyName(name,siblings),warehouse:'',brand:shop?'0':'',description:'',cid:'',template:'',chart:'',
+    colors:[],sizes:[],attributes:{},price:'',cost:'',stock:0,weight:0,length:0,width:0,height:0,cod:false}
+  if(shop&&siblings.length)result.scheme=crypto.randomUUID()
+  copyFields(result,from,sectionsList)
+  return result
+}
+
+// 当前接口仅支持 TikTok 泰国站。保留暂不可用店铺下已有的方案，禁止挪到其他店号。
+export function groupSchemes(rows:ShopProduct[],available:Shop[]){
+  const groups=new Map<string,{shop:string;name:string;available:boolean;items:ShopProduct[]}>()
+  for(const s of available)groups.set(s.external_shop_id,{shop:s.external_shop_id,name:s.name,available:true,items:[]})
+  for(const row of rows){
+    const group=groups.get(row.shop)
+    if(group)group.items.push(row)
+    else groups.set(row.shop,{shop:row.shop,name:'店铺 '+row.shop,available:false,items:[row]})
   }
-  shop.plan=plan.shop
-  shop.inherit=[...keys]
-  copyFields(shop,plan,keys)
+  return [...groups.values()]
 }
 export async function shopCatalog(style:string,document?:ShopCatalog){
   const r=await window.pod.source<ShopCatalog>('composition',JSON.parse(JSON.stringify({
@@ -50,13 +70,9 @@ export async function shopCatalog(style:string,document?:ShopCatalog){
   })))
   if(!r.ok)throw Error(r.detail||'刊登配置读取或保存失败，请检查权限和版本后重试')
   if(!Array.isArray(r.value?.shops)||!Array.isArray(r.value?.templates))throw Error('未读到刊登配置，请检查工作台版本')
-  // 兼容旧配置，保留描述和样板来源，忽略旧的标题及其继承标记。
+  // 旧版标题已不再使用。保留关联标记，供首次保存时确认。
   for(const p of [...r.value.templates,...r.value.shops]){
     if('title' in p)delete p.title
-    if(p.inherit){
-      const legacy:string[]=p.inherit
-      p.inherit=sectionsList.filter(k=>legacy.includes(k)||(k==='description'&&legacy.includes('text')))
-    }
   }
   return r.value
 }

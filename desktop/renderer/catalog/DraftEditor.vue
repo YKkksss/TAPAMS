@@ -8,6 +8,7 @@ import type {MiaoshouCategoryOption} from './category'
 import TkPublish from './TkPublish.vue'
 import DraftSales from './DraftSales.vue'
 import {validTHB} from './listing'
+import {record} from './tk'
 import DraftPictures from './DraftPictures.vue'
 import {descriptionImages,detailLimit} from './draftPictureEdit'
 
@@ -19,6 +20,7 @@ const modal=ref<HTMLDialogElement>(),body=ref<HTMLElement>(),tk=ref<InstanceType
 const tabs=['基本信息','类目与属性','销售属性','产品图片','物流信息']
 const active=ref(0),issue=ref(''),preview=ref(false),writing=ref(false),candidate=ref('')
 const blocked=computed(()=>props.busy||writing.value||props.generating)
+const autoDetail=computed(()=>record(props.draft.base.style.attributes?.product_detail).omit_template_images!==true)
 const sizes=[...new Set(props.draft.skus.map(s=>s.size_code))]
 const dimensions={packageLength:'长',packageWidth:'宽',packageHeight:'高'}
 const snapshot=()=>JSON.stringify([props.draft,props.config])
@@ -69,7 +71,7 @@ function save(mode:string){
  if(!d.description_th.trim()||[...d.description_th].length>10000)return fail(0,'描述需填写 1 至 10000 个字符')
  if(d.picture_layout&&!d.picture_layout.main.length)return fail(3,'保存前请至少添加一张主图')
  if(d.picture_layout&&d.picture_layout.main.length>9)return fail(3,'主图与轮播图合计最多 9 张')
- if(d.picture_layout&&d.picture_layout.detail.length>detailLimit(d))return fail(0,'含固定插图在内，详情图合计最多 30 张')
+ if(autoDetail.value&&d.picture_layout&&d.picture_layout.detail.length>detailLimit(d))return fail(0,'含固定插图在内，详情图合计最多 30 张')
  const stockOK=(v:number)=>Number.isInteger(v)&&v>=0&&v<=99999999
  for(const [sku,row] of Object.entries(d.overrides||{})){
   if(row.originPrice&&(!/^\d{1,10}(\.\d{1,4})?$/.test(row.originPrice)||Number(row.originPrice)<=0))return fail(2,sku+' 货源价须为正数，最多 4 位小数')
@@ -123,7 +125,11 @@ function save(mode:string){
        </div>
        <div v-if="candidate" class="suggestion"><p>{{candidate}}</p><button @click="draft.description_th=candidate;candidate=''">采用描述</button><button @click="candidate=''">取消</button></div>
       </div></div>
-      <div class="row"><span>详情图</span><DraftPictures :draft="draft" kind="detail" :busy="busy" @replace="replace"/></div>
+      <div class="row"><span>详情图</span>
+       <div><small>{{autoDetail?'以下详情图会自动插入商品描述，修改文字不会移除图片。':'生成本稿时已关闭自动插入，这些详情图不会加入商品描述。'}}</small>
+        <DraftPictures :draft="draft" kind="detail" :busy="busy" @replace="replace"/>
+       </div>
+      </div>
       <div v-if="descriptionImages(draft).length" class="row"><span>描述插图</span><DraftPictures :draft="draft" kind="inserts" :busy="busy" @replace="replace"/></div>
      </section>
      <div data-part="1"></div>

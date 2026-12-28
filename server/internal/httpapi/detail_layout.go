@@ -75,6 +75,20 @@ func (p *singlePlan) orderInserts(order []int) bool {
 // 在转存前将模板图位展开；公共图片只允许引用本款快照里的素材。
 func (p *singlePlan) arrangeDetail(materials map[uuid.UUID]bool) error {
 	templates := p.detail
+	// 旧方案全选改写正文后可能只剩段落。保留已有位置，否则在末尾补齐本稿详情图。
+	expected := len(templates)
+	hasTemplate := false
+	for _, b := range p.layout {
+		switch b.Kind {
+		case "template":
+			hasTemplate = true
+		case "asset", "chart":
+			expected++
+		}
+	}
+	if !hasTemplate && len(templates) > 0 {
+		p.layout = append(p.layout, detailBlock{Kind: "template"})
+	}
 	p.detail = nil
 	seen := map[string]bool{}
 	for i := range p.layout {
@@ -104,6 +118,9 @@ func (p *singlePlan) arrangeDetail(materials map[uuid.UUID]bool) error {
 		if len(p.detail) > 30 {
 			return identity.ErrInput
 		}
+	}
+	if len(p.detail) != expected {
+		return identity.ErrInput
 	}
 	_, err := p.richNotes(nil)
 	return err

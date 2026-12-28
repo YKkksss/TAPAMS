@@ -59,6 +59,7 @@ type singleDraft struct {
 				Detail  struct {
 					Measurement string
 					Layout      []detailBlock
+					OmitImages  bool `json:"omit_template_images"`
 				} `json:"product_detail"`
 			}
 		}
@@ -245,15 +246,6 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 	}
 	p.measurement = style.Attributes.Detail.Measurement
 	p.layout = style.Attributes.Detail.Layout
-	if d.Layout != nil && p.layout != nil {
-		hasTemplate := false
-		for _, b := range p.layout {
-			hasTemplate = hasTemplate || b.Kind == "template"
-		}
-		if !hasTemplate {
-			p.layout = append(p.layout, detailBlock{Kind: "template"})
-		}
-	}
 	original := map[uuid.UUID]bool{}
 	materials := map[uuid.UUID]bool{}
 	chartMaterials := map[uuid.UUID]bool{}
@@ -331,6 +323,12 @@ func buildSinglePlan(d singleDraft, config json.RawMessage, t db.DraftTarget, sh
 			detail.AssetIDs = permutePictures(inserts, d.Order.Inserts)
 			d.ProductDetail = &detail
 		}
+	}
+	if style.Attributes.Detail.OmitImages {
+		p.detail = nil
+	} else if len(p.detail) == 0 && (p.layout != nil || p.chart != uuid.Nil) {
+		// 尺码图不能充当组合贴图生成的详情图。
+		return p, bad
 	}
 	if p.layout != nil {
 		if err := p.arrangeDetail(materials); err != nil {
@@ -519,6 +517,9 @@ func (p *singlePlan) materialize(pictures map[uuid.UUID]m.PictureReceipt) error 
 		if e != nil {
 			return e
 		}
+	}
+	if strings.Count(notes, "<img ") != len(p.detail) {
+		return identity.ErrInput
 	}
 	p.item.Notes = notes
 	return nil

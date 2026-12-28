@@ -4,6 +4,14 @@ import {ordered,orderedBlocks,insertAssets,type PictureOrder} from '../../workbe
 
 export type DetailRun={text:string;bold?:boolean;italic?:boolean;underline?:boolean}
 export type DetailBlock={kind:'p'|'ul'|'ol'|'asset'|'template'|'chart';runs?:DetailRun[];id?:string}
+// 兼容未保存图位的旧方案。预览和入箱使用同一份顺序，不回写原稿。
+export function detailLayout(detail:Data,order?:number[]){
+ if(!Array.isArray(detail.layout))return
+ const blocks=orderedBlocks(detail.layout as DetailBlock[],order)
+ if(detail.omit_template_images===true)return blocks.filter(b=>b.kind!=='template')
+ if(blocks.some(b=>b.kind==='template'))return blocks
+ return blocks.concat({kind:'template'})
+}
 export const plainDetail=(blocks:DetailBlock[])=>blocks.filter(b=>b.runs).map(b=>b.runs!.map(r=>r.text).join('')).join('\n').trim()
 const escapeText=(v:string)=>v.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&#34;').replaceAll("'","&#39;")
 export function renderDetail(blocks:DetailBlock[],body:string,templates:string[],chart?:string){
@@ -153,17 +161,15 @@ export function previewListing(d:PreviewDraft,shop:Shop,local:{price?:string;pri
   // 不能因为这个提示阻断 SKU、仓库和配置均已有效的发布稿。
  const chart=d.chart_cover||d.images.find(i=>i.transform.size_chart)?.asset_id||d.size_chart?.asset_id
  if(meta.size_chart_required&&!chart)issues.push('该类目需要尺码图')
- const inserts=[...d.images.filter(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==chart).map(i=>i.asset_id),...ordered(insertAssets(d),d.picture_order?.inserts).filter(id=>id!==chart)]
- let layout=record(attrs.product_detail).layout
- if(Array.isArray(layout))layout=orderedBlocks(layout,d.picture_order?.inserts)
- if(d.picture_layout){
-  if(!d.picture_layout.detail.length)issues.push('请添加详情图')
-  if(Array.isArray(layout)&&!layout.some(v=>v.kind==='template'))layout=[...layout,{kind:'template'}]
- }
+ const detail=record(attrs.product_detail)
+ const generated=detail.omit_template_images===true?[]:d.images.filter(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==chart).map(i=>i.asset_id)
+ const inserts=[...generated,...ordered(insertAssets(d),d.picture_order?.inserts).filter(id=>id!==chart)]
+ const layout=detailLayout(detail,d.picture_order?.inserts)
+ if(!layout&&detail.omit_template_images!==true&&!generated.length)issues.push('请添加详情图')
  try{
   const paragraphs=(value:string)=>value.split(/\r?\n/).map(line=>'<p>'+escapeText(line)+'</p>').join('')
   const measure=record(attrs.product_detail).measurement
-  const rendered=Array.isArray(layout)?renderDetail(layout,d.description_th,d.images.filter(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==chart).map(i=>i.asset_id),chart):undefined
+  const rendered=layout?renderDetail(layout,d.description_th,generated,chart):undefined
   if((rendered?.count??inserts.length)>30)issues.push('详情插图超过 30 张')
   const notes=rendered?.html??paragraphs(d.description_th)+inserts.map(id=>'<img src="'+asset(id)+'">').join('')+(typeof measure==='string'&&measure?paragraphs(measure):'')
   if(!d.description_th.trim()||Array.from(notes).length>10000)issues.push('请核对商品描述和插图长度')

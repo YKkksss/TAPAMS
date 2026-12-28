@@ -26,7 +26,7 @@ type ShopDetailRun struct {
 
 func (p ShopProduct) validDetail() bool {
 	if len(p.Layout) == 0 {
-		return true
+		return !p.OmitImages
 	}
 	var lines []string
 	seen := map[string]bool{}
@@ -44,7 +44,7 @@ func (p ShopProduct) validDetail() bool {
 			lines = append(lines, line.String())
 			continue
 		case "chart", "template":
-			if b.ID != "" {
+			if b.ID != "" || (b.Kind == "template" && p.OmitImages) {
 				return false
 			}
 			if b.Kind == "chart" {
@@ -87,5 +87,9 @@ func (p ShopProduct) draftDetail(d Draft) (map[string]interface{}, error) {
 	if d.ProductDetail == nil || !slices.Equal(assets, d.ProductDetail.AssetIDs) || d.Description != fill(p.Description) {
 		return nil, pgx.ErrNoRows
 	}
-	return map[string]interface{}{"description": d.Description, "layout": blocks, "asset_ids": assets}, nil
+	detail := map[string]interface{}{"description": d.Description, "layout": blocks, "asset_ids": assets}
+	if p.OmitImages {
+		detail["omit_template_images"] = true
+	}
+	return detail, nil
 }

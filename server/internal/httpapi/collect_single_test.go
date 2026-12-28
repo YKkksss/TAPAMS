@@ -66,6 +66,52 @@ func TestBuildSinglePlan(t *testing.T) {
 		t.Fatal(e)
 	}
 	target := db.DraftTarget{Draft: d.ID, Revision: 2}
+	t.Run("纯文字旧排版自动补齐十张详情图并排除尺码表", func(t *testing.T) {
+		edit := d
+		edit.Images = append([]db.DraftImage(nil), d.Images...)
+		for i := 1; i < 10; i++ {
+			edit.Images = append(edit.Images, db.DraftImage{Kind: "detail", Asset: uuid.New(), Transform: json.RawMessage("{}")})
+		}
+		chart := uuid.New()
+		edit.Images = append(edit.Images, db.DraftImage{Kind: "detail", Asset: chart, Transform: json.RawMessage(`{"size_chart":true}`)})
+		detail := &edit.Base.Style.Attributes.Detail
+		for i := 0; i < 7; i++ {
+			detail.Layout = append(detail.Layout, detailBlock{Kind: "p"})
+		}
+		plan, err := buildSinglePlan(edit, cfg, target, 20027987)
+		if err != nil || len(plan.detail) != 10 || plan.chart != chart {
+			t.Fatal("详情图数量异常", err)
+		}
+		imgs := map[uuid.UUID]m.PictureReceipt{}
+		for i, id := range plan.pictures() {
+			imgs[id] = m.PictureReceipt{ID: int64(i + 1), Width: 1000, Height: 1000, Path: "https://images.example/" + id.String()}
+		}
+		if err := plan.materialize(imgs); err != nil || strings.Count(plan.item.Notes, "<img ") != 10 || strings.Contains(plan.item.Notes, chart.String()) || !strings.HasPrefix(plan.item.Notes, "<p>"+edit.Description+"</p>") {
+			t.Fatal("正文或插图异常", err)
+		}
+		for _, image := range edit.Images[2:12] {
+			if strings.Count(plan.item.Notes, image.Asset.String()) != 1 {
+				t.Fatal("详情图丢失或重复")
+			}
+		}
+		detail.OmitImages = true
+		off, err := buildSinglePlan(edit, cfg, target, 20027987)
+		if err != nil || len(off.detail) != 0 || off.chart != chart {
+			t.Fatal("未遵守手动关闭设置", err)
+		}
+		detail.OmitImages = false
+		onlyChart := edit
+		onlyChart.Images = append(edit.Images[:2:2], edit.Images[12])
+		if _, err := buildSinglePlan(onlyChart, cfg, target, 20027987); err == nil {
+			t.Fatal("尺码图不能替代商品详情图")
+		}
+		for i := 10; i <= 30; i++ {
+			edit.Images = append(edit.Images, db.DraftImage{Kind: "detail", Asset: uuid.New(), Transform: json.RawMessage("{}")})
+		}
+		if _, err := buildSinglePlan(edit, cfg, target, 20027987); err == nil {
+			t.Fatal("自动补齐后不得超过 30 张")
+		}
+	})
 	t.Run("逐稿调整图片不改主图和颜色映射", func(t *testing.T) {
 		edit := d
 		edit.Colors = []string{"BK", "WH"}

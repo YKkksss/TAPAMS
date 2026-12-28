@@ -103,6 +103,13 @@ test('单店草稿预览保留 0 库存、消除跨店数据、转义图文与�
  assert.doesNotMatch(issues.join('；'),/试点|样板|零库存/)
  assert.equal(i.imgUrls[0],'asset:'+images[2].asset_id)
  assert.match(i.notes,/&lt;script&gt;/)
+ const previewNotes=detail=>previewListing({...d,base:{style:{...d.base.style,attributes:{...attrs,product_detail:detail}}}},shop,{},[]).itemDetail.notes
+ const layout=[{kind:'p',runs:[{text:'旧段落'}]}]
+ assert.equal(previewNotes({layout}),i.notes)
+ assert.equal(layout.length,1)
+ assert.equal(previewNotes({layout:[...layout,{kind:'template'}]}),i.notes)
+ assert.match(previewNotes({layout:[{kind:'template'},...layout]}),/^<img /)
+ assert.doesNotMatch(previewNotes({layout,omit_template_images:true}),/<img /)
  assert.equal(i.skuMap[';8;31;'].price,89.2)
  assert.deepEqual(i.skuMap[';8;31;'].shopIdToWarehouseIdAndStockMap,{1:{200:'0'}})
  assert.equal(i.collectBoxDetailShopList.length,1)

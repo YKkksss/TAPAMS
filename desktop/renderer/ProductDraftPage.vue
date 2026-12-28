@@ -326,7 +326,8 @@ const targets=computed(()=>publishDrafts.value.flatMap(draft=>(draftShopSelectio
  const amounts=Object.values(preview?.itemDetail.skuMap||{}).map(v=>Number(record(v).price))
  const min=Math.min(...amounts),max=Math.max(...amounts)
  const thb=amounts.length&&Number.isFinite(min)&&Number.isFinite(max)?'THB '+min.toFixed(2)+(min===max?'':' – '+max.toFixed(2)):''
- return {key,id,shop,draft,issues,preview,thb}
+ const imageCount=preview?.itemDetail.notes.match(/<img /g)?.length??0
+ return {key,id,shop,draft,issues,preview,thb,imageCount}
 })))
 function changeException(key:string,field:'price'|'stock',event:Event){
  assessments.value={...assessments.value}
@@ -959,7 +960,7 @@ async function revise(d:Draft){
      <div class="bar" v-for="[label,keys] in issueGroups" :key="label"><button @click="revealIssue(keys[0])">{{label}} · {{keys.length}}</button></div>
     </details>
     <details v-for="t in targets" :key="t.key" :id="t.key" class="target-review">
-     <summary>{{t.draft.print_code}} · {{t.shop?.name||'店铺不可用'}} · <strong v-if="t.thb">{{t.thb}} · </strong><span :class="(t.issues.length||assessments[t.key]?.reasons.length)?'blocked':'ready'">{{t.issues[0]||'本地检查通过'}}{{t.issues.length>1?' 等 '+t.issues.length+' 项':''}}</span><small v-if="assessments[t.key]"> · {{assessments[t.key].reasons.length?assessments[t.key].reasons.map(r=>reasons[r]||r).join('；'):'服务器已核对通过'}}</small></summary>
+     <summary>{{t.draft.print_code}} · {{t.shop?.name||'店铺不可用'}} · <strong v-if="t.thb">{{t.thb}} · </strong><span v-if="t.preview" :class="{blocked:!t.imageCount}">描述插图 {{t.imageCount}} / 30 · </span><span :class="(t.issues.length||assessments[t.key]?.reasons.length)?'blocked':'ready'">{{t.issues[0]||'本地检查通过'}}{{t.issues.length>1?' 等 '+t.issues.length+' 项':''}}</span><small v-if="assessments[t.key]"> · {{assessments[t.key].reasons.length?assessments[t.key].reasons.map(r=>reasons[r]||r).join('；'):'服务器已核对通过'}}</small></summary>
      <div class="bar"><label>本店税前售价 THB<input :value="exceptions[t.key]?.price" inputmode="decimal" :placeholder="range(t.draft)==='待补泰铢价'?'请补填泰铢价':'跟随发布稿'" @input="changeException(t.key,'price',$event)"></label>
      <label>本店库存<input :value="exceptions[t.key]?.stock" type="number" min="0" placeholder="跟随发布稿" @input="changeException(t.key,'stock',$event)"></label>
      <button :disabled="busy" @click="run(()=>checkTargets(t.key))">单独复测</button><button :disabled="busy||locked(t.draft)" @click="startEdit(t.draft)">修正本稿</button>

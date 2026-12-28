@@ -3,6 +3,7 @@ export type ShopReference = {
   detail:string; title:string; notes:string; prices:string[]; stocks:number[]; count:number; review:string[]
 }
 export type ShopProduct = {
+  omit_template_images?:boolean
   shop:string; name:string; template:string; chart:string; description:string; cid:string
   attributes:Record<string,string[]>; colors:string[]; sizes:string[]
   warehouse:string; brand:string; cod:boolean; cost:string; price:string; costTHB?:string; priceTHB?:string; stock:number
@@ -18,7 +19,7 @@ export const sections = {
 }
 export type Section = keyof typeof sections
 export const fields:Record<Section,(keyof ShopProduct)[]> = {
-  description:['description','layout'],category:['cid','attributes'],variants:['colors','sizes'],
+  description:['description','layout','omit_template_images'],category:['cid','attributes'],variants:['colors','sizes'],
   images:['template','chart'],pricing:['cost','price','costTHB','priceTHB','stock'],shipping:['weight','length','width','height','cod']
 }
 export const sectionsList=Object.keys(sections) as Section[]

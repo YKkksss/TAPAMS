@@ -31,6 +31,7 @@ type ShopProduct struct {
 	Scheme      string              `json:"scheme,omitempty"`
 	SalesRef    string              `json:"sales_ref,omitempty"`
 	Layout      []ShopDetailBlock   `json:"layout,omitempty"`
+	OmitImages  bool                `json:"omit_template_images,omitempty"`
 	Shop        string              `json:"shop"`
 	Name        string              `json:"name"`
 	Template    uuid.UUID           `json:"template"`
@@ -189,7 +190,7 @@ func (c *ShopCatalog) resolve() bool {
 			case "title":
 				continue // 旧配置中的标题不再跟随模板。
 			case "text", "description":
-				p.Description, p.Layout = t.Description, t.Layout
+				p.Description, p.Layout, p.OmitImages = t.Description, t.Layout, t.OmitImages
 			case "category":
 				p.CID, p.Attributes = t.CID, t.Attributes
 			case "variants":

@@ -1,7 +1,7 @@
 import {Delta} from 'quill'
 import {BlockEmbed} from 'quill/blots/block'
 import {record,type Data} from './tk'
-import type {DetailBlock,DetailRun} from './listing'
+import {detailLayout,type DetailBlock,type DetailRun} from './listing'
 
 // 只保存素材引用，不保存编辑器 HTML、图片数据或临时下载地址。
 export class DetailSlot extends BlockEmbed{
@@ -19,7 +19,8 @@ export class DetailSlot extends BlockEmbed{
 }
 
 export function readBlocks(detail:Data):DetailBlock[]{
- if(Array.isArray(detail.layout))return detail.layout as DetailBlock[]
+ const layout=detailLayout(detail)
+ if(layout)return layout
  const rows:DetailBlock[]=[]
  const paragraph=(v:unknown)=>{
   if(typeof v==='string'&&v.trim())for(const text of v.split(/\r?\n/))rows.push({kind:'p',runs:[{text}]})
@@ -28,7 +29,7 @@ export function readBlocks(detail:Data):DetailBlock[]{
  if(Array.isArray(detail.sections))detail.sections.forEach(paragraph)
  paragraph(detail.care)
  if(!rows.length)rows.push({kind:'p',runs:[]})
- rows.push({kind:'template'})
+ if(detail.omit_template_images!==true)rows.push({kind:'template'})
  if(Array.isArray(detail.asset_ids))for(const id of detail.asset_ids)rows.push({kind:'asset',id})
  paragraph(detail.measurement)
  return rows

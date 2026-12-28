@@ -193,6 +193,7 @@ function changeDescription(v:Data){
  if(!p||inherited('description'))return
  p.description=String(v.description||'')
  p.layout=v.layout as DetailBlock[]
+ p.omit_template_images=v.omit_template_images===true||undefined
 }
 function copyBase(...keys:(Section|'name')[]){
  const p=active.value
@@ -444,7 +445,7 @@ async function sample(){
      <button class="copy" v-if="plans" @click="copyBase('description')">复制商品资料</button>
 
      <div :inert="inherited('description')">
-      <DetailEditor ref="editor" embedded :key="schemeKey(active)+':'+editorVersion+':'+inherited('description')+':'+(active.plan||'')" :name="product.name" :materials="materials" :value="{description:active.description,layout:active.layout}" :chart="chartFor(active)" :saving="busy" @change="changeDescription"/>
+      <DetailEditor ref="editor" embedded :key="schemeKey(active)+':'+editorVersion+':'+inherited('description')+':'+(active.plan||'')" :name="product.name" :materials="materials" :value="{description:active.description,layout:active.layout,omit_template_images:active.omit_template_images}" :chart="chartFor(active)" :saving="busy" @change="changeDescription"/>
      </div>
     </fieldset>
     <details v-if="!plans"><summary>妙手样板 · {{active.source?'已读取 '+active.source.count+' 个历史 SKU':'从本店读取'}} · 仅供参考</summary>

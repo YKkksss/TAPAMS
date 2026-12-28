@@ -35,6 +35,24 @@ func TestShopVersionDetail(t *testing.T) {
 	if _, _, e = cat.snapshot(raw, d); e == nil {
 		t.Fatal("未拒绝缺图")
 	}
+	plan := p
+	plan.Shop, plan.Warehouse, plan.Brand = uuid.NewString(), "", ""
+	plan.OmitImages = true
+	plan.Layout = []ShopDetailBlock{{Kind: "p", Runs: []ShopDetailRun{{Text: p.Description}}}}
+	cat.Templates = []ShopProduct{plan}
+	cat.Shops[1].Plan, cat.Shops[1].Inherit = plan.Shop, []string{"description"}
+	if !cat.resolve() || !cat.Shops[1].OmitImages {
+		t.Fatal("未继承关闭模板详情图的设置")
+	}
+	d.Description = p.Description
+	detail, err := cat.Shops[1].draftDetail(d)
+	if err != nil || detail["omit_template_images"] != true {
+		t.Fatal("快照丢失开关", err)
+	}
+	plan.Layout = append(plan.Layout, ShopDetailBlock{Kind: "template"})
+	if plan.validDetail() {
+		t.Fatal("不能同时关闭并保留模板图位")
+	}
 	d.ShopProduct.Scheme = uuid.NewString()
 	if _, _, e = cat.snapshot(raw, d); e == nil {
 		t.Fatal("未拒绝错误方案")

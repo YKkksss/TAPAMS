@@ -62,12 +62,13 @@ export function overview(d:Draft,events:DraftEvent[],failed:Set<string>,historyM
   return n==null||n===''||!Number.isSafeInteger(Number(n))||Number(n)<0||Number(n)>99999999
  }))issues.push('请核对 SKU 库存')
  const pictures=draftPictures(d)
- if(d.picture_layout&&!d.picture_layout.detail.length)issues.push('请添加详情图')
+ const chart=draftChart(d)
+ if((d.picture_layout&&!d.picture_layout.detail.length)||
+  (record(attrs.product_detail).omit_template_images!==true&&!pictures.some(i=>i.kind==='detail'&&!i.transform.size_chart&&i.asset_id!==chart)))issues.push('请添加详情图')
  const covers=pictures.filter(i=>i.kind==='main'&&i.asset_id)
  if(!covers.length||covers.length>9)issues.push('展示图须为 1～9 张')
  const skuImages=new Set(pictures.filter(i=>i.kind==='sku'&&i.asset_id).map(i=>i.color_code))
  if([...colors].some(c=>!skuImages.has(c)))issues.push('部分颜色缺少 SKU 图')
- const chart=draftChart(d)
  if(meta.size_chart_required&&!chart)issues.push('缺少尺码图')
  // 模板缺少某个颜色图时，组合引擎会复用同套系中已就绪的成品图。
  // 复用是已支持的发布策略，不应再把发布稿标成“待核对”或阻断选店。

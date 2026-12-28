@@ -12,7 +12,22 @@ import type {Data} from './tk'
 const props=defineProps<{embedded?:boolean;value:Data;name:string;materials:ProductMaterial[];chart:string;saving:boolean}>()
 const emit=defineEmits<{change:[value:Data];save:[]}>()
 const host=ref<HTMLElement>()
-const blocks=shallowRef(readBlocks(props.value))
+// 模板图位只进入预览和保存结果，正文编辑、全选和撤销都不能删掉它。
+const initial=readBlocks(props.value)
+const content=shallowRef(initial.filter(b=>b.kind!=='template'))
+const slot=initial.findIndex(b=>b.kind==='template')
+const enabled=ref(props.value.omit_template_images!==true)
+const position=ref(slot<0||content.value.slice(slot).every(b=>b.kind==='p'&&!b.runs?.length)?-1:slot)
+const blocks=computed(()=>{
+ const rows=content.value.slice()
+ if(enabled.value)rows.splice(position.value<0?rows.length:position.value,0,{kind:'template'})
+ return rows
+})
+function placementLabel(index:number){
+ const block=content.value[index]
+ const text=block.kind==='asset'?'公共图片':block.kind==='chart'?'尺码图':block.runs?.map(r=>r.text).join('').trim()||'空行'
+ return '第 '+(index+1)+' 段后 · '+text.slice(0,14)
+}
 const drawer=ref<HTMLDialogElement>()
 const filter=ref('')
 const preview=ref(false)
@@ -24,7 +39,6 @@ const tools=[
 ]
 const body=computed(()=>plainDetail(blocks.value))
 const ids=computed(()=>blocks.value.flatMap(b=>b.kind==='asset'&&b.id?[b.id]:[]))
-const dynamic=computed(()=>blocks.value.some(b=>b.kind==='template'))
 const chartSlot=computed(()=>blocks.value.some(b=>b.kind==='chart'))
 const available=computed(()=>props.materials.filter(m=>m.file_name.toLowerCase().includes(filter.value.trim().toLowerCase())))
 const count=computed(()=>ids.value.length+Number(chartSlot.value))
@@ -75,8 +89,12 @@ function labelSlots(){
 }
 function sync(){
  labelSlots()
- blocks.value=fromDelta(editor.getContents())
- emit('change',{...props.value,layout:blocks.value,description:body.value,asset_ids:ids.value,sections:[],care:'',measurement:''})
+ content.value=fromDelta(editor.getContents()).filter(b=>b.kind!=='template')
+ if(position.value>0&&position.value>=content.value.length)position.value=-1
+ publishDetail()
+}
+function publishDetail(){
+ emit('change',{...props.value,layout:blocks.value,omit_template_images:enabled.value?undefined:true,description:body.value,asset_ids:ids.value,sections:[],care:'',measurement:''})
 }
 onMounted(()=>{
  Quill.register(DetailSlot,true)
@@ -84,7 +102,7 @@ onMounted(()=>{
  editor.root.setAttribute('aria-label','商品详情正文')
  editor.root.setAttribute('role','textbox')
  editor.root.setAttribute('aria-multiline','true')
- editor.setContents(toDelta(blocks.value),'silent')
+ editor.setContents(toDelta(content.value),'silent')
  labelSlots()
  editor.history.clear()
  editor.on('selection-change',range=>{if(range){caret=range.index;formats.value=editor.getFormat(range)}})
@@ -122,6 +140,16 @@ function applyAI(){
   <div v-if="candidate" class="candidate"><p lang="th">{{candidate}}</p><button type="button" @click="applyAI();preview=false"><Check/>插入正文</button><button type="button" @click="candidate=''">放弃</button></div>
   <p v-if="error" class="warn" role="alert">{{error}}</p>
   <div class="sheet">
+   <div class="insertion">
+    <label><input type="checkbox" v-model="enabled" @change="publishDetail"/>自动插入模板详情图</label>
+    <select v-if="enabled" aria-label="详情图插入位置" v-model="position" @change="publishDetail">
+     <option :value="-1">正文末尾</option>
+     <option :value="0">正文开头</option>
+     <option v-for="i in Math.max(0,content.length-1)" :key="i" :value="i">{{placementLabel(i-1)}}</option>
+    </select>
+    <small v-if="enabled">随印花替换，修改正文不会移除详情图</small>
+    <small v-else class="warn">新发布稿的描述将不含组合贴图生成的详情图</small>
+   </div>
    <div class="toolbar" v-show="!preview" @mousedown.prevent>
     <button type="button" title="撤销" aria-label="撤销" @click="editor.history.undo()"><Undo2/></button>
     <button type="button" title="重做" aria-label="重做" @click="editor.history.redo()"><Redo2/></button>
@@ -129,13 +157,12 @@ function applyAI(){
     <button v-for="t in tools" :key="t.label" type="button" :aria-label="t.label" :title="t.label" :aria-pressed="formats[t.format]===(t.value??true)" @click="format(t.format,t.value)"><component :is="t.icon"/></button>
     <i/>
     <button type="button" @click="filter='';drawer?.showModal()"><Images/>公共图片</button>
-    <button type="button" :aria-pressed="dynamic" :title="dynamic?'移除模板详情图':'插入本次贴图生成的详情图'" @click="dynamic?remove('template'):insert('template')"><Layers/>模板详情图</button>
     <button type="button" :disabled="!chart&&!chartSlot" :title="chart||chartSlot?'插入或移除尺码图':'请在尺码表中选择尺码图'" :aria-pressed="chartSlot" @click="chartSlot?remove('chart'):insert('chart')"><Ruler/>尺码图</button>
    </div>
    <div class="work" :class="{preview}">
     <div v-show="!preview" class="writing">
      <div ref="host"/>
-     <span v-if="!body&&blocks[0]?.kind==='p'" class="placeholder">输入商品介绍、面料、版型或洗护说明…</span>
+     <span v-if="!body&&content[0]?.kind==='p'" class="placeholder">输入商品介绍、面料、版型或洗护说明…</span>
     </div>
     <aside>
      <header><Eye/>{{preview?'商品详情预览':'实时预览'}}</header>
@@ -151,7 +178,7 @@ function applyAI(){
      </div>
     </aside>
    </div>
-   <footer :class="{warn:problem}"><span>预计字符 {{length}} / 10000</span><span>图片 {{count}}{{dynamic?' + 模板图':''}} / 30</span></footer>
+   <footer :class="{warn:problem}"><span>预计字符 {{length}} / 10000</span><span>图片 {{count}}{{enabled?' + 模板图':''}} / 30</span></footer>
   </div>
   <div v-if="problem || !embedded" class="bottom"><span role="status" class="warn">{{problem}}</span><button v-if="!embedded" class="primary" type="button" :disabled="saving||!!problem" @click="emit('save')"><Save/>{{saving?'保存中':'保存商品详情'}}</button></div>
   <dialog ref="drawer" aria-label="插入公共图片" @click.self="drawer?.close()">
@@ -181,6 +208,10 @@ small,header,footer,.placeholder{color:var(--muted);font-size:12px}
 .actions button:first-child{color:var(--accent)}
 .sheet,dialog,.candidate{border:1px solid var(--line);background:var(--panel);border-radius:8px;overflow:hidden}
 .toolbar{padding:8px 12px;gap:4px;border-bottom:1px solid var(--line)}
+.insertion{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px}
+.insertion label{display:flex;align-items:center;cursor:pointer}
+.insertion input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--accent)}
+.insertion select{width:auto;max-width:min(100%,250px);padding:5px 8px;color:inherit;background:var(--cockpit-input);border:1px solid var(--line);border-radius:6px}
 .toolbar button{border:0;background:transparent;padding:6px 8px}
 .toolbar i{height:18px;width:1px;background:var(--line);margin:0 6px}
 .work{display:grid;grid-template-columns:minmax(0,1fr) minmax(272px,34%);height:clamp(360px,53vh,680px)}

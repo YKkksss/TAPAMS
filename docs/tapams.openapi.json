@@ -10542,6 +10542,7 @@
           "shop":{"type":"string","description":"店铺外部编号，刊登模板使用 UUID"},
           "scheme":{"type":"string","format":"uuid","description":"同店附加方案标识，原方案省略"},
           "sales_ref":{"type":"string","pattern":"^[a-f0-9]{64}$","description":"仅店铺方案可指定规格样板指纹，省略时自动匹配"},
+          "omit_template_images":{"type":"boolean","default":false,"description":"仅明确关闭自动插入时传 true，需同时提供无 template 图位的 layout。随商品描述继承，不影响公共图片和尺码图。"},
           "layout":{"type":"array","description":"商品描述的有序段落与图位，纯文本须与 description 相同","items":{"type":"object","required":["kind"],"properties":{
             "kind":{"type":"string","enum":["p","ol","ul","asset","template","chart"]},
             "id":{"type":"string","format":"uuid"},

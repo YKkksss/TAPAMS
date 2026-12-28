@@ -25,7 +25,12 @@ export function productFields(base:ProductRecord,materials:ProductMaterial[],col
  if(sections.includes('description')){
   const layout=readBlocks(detail)
   const description=plainDetail(layout)
-  if(description){values.description=description;values.layout=layout}
+  if(description){
+   values.description=description
+   values.layout=layout
+   // 复制到已关闭的方案时显式传 false，避免序列化丢弃 undefined 后沿用旧开关。
+   if(target.omit_template_images||detail.omit_template_images)values.omit_template_images=detail.omit_template_images===true
+  }
   else missing.push('商品描述')
  }
  if(sections.includes('category')){

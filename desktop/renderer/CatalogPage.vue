@@ -26,6 +26,7 @@ import {
   deriveRequiredSidesFromSlots,
   findSchemeById,
   normalizeRegionSchemes,
+  regionFrames,
   removeSchemeFromMaterials,
   resolveMaterialRegions,
   summarizeRegionSides,
@@ -714,13 +715,14 @@ function schemeBoundCount(schemeId: string): number {
   return productMaterials.value.filter((item) => item.region_scheme_id === schemeId).length
 }
 
-function miniRegionStyle(placement: Placement): Record<string, string> {
+function miniRegionStyle(placement: Placement, color: string): Record<string, string> {
   const x = Math.min(1, Math.max(0, Number.isFinite(placement.x) ? placement.x : 0))
   const y = Math.min(1, Math.max(0, Number.isFinite(placement.y) ? placement.y : 0))
   const width = Math.min(1, Math.max(0.01, Number.isFinite(placement.width) ? placement.width : 0.1))
   const height = Math.min(1, Math.max(0.01, Number.isFinite(placement.height) ? placement.height : 0.1))
   const rotation = Number.isFinite(placement.rotation_deg) ? placement.rotation_deg : 0
   return {
+    '--frame-color': color,
     left: `${x * 100}%`,
     top: `${y * 100}%`,
     width: `${width * 100}%`,
@@ -2192,8 +2194,7 @@ function endRegionPointer(): void {
   regionDrag.value = null
 }
 function regionOnSide(editor: TemplateDraft, slotIndex: number, side: 'front' | 'back') {
-  return editor.slots[slotIndex].regions
-    .map((region, index) => ({region, index}))
+  return regionFrames(editor.slots[slotIndex].regions)
     .filter(item => item.region.side === side)
 }
 function variantDraftSummary(): string {
@@ -2513,11 +2514,10 @@ function variantDraftSummary(): string {
                   <div class="scheme-card-thumb">
                     <AssetPreview :id="scheme.sample_asset_id" :alt="scheme.name" />
                     <span
-                      v-for="(region, rIdx) in scheme.regions"
+                      v-for="{region, index: rIdx, color} in regionFrames(scheme.regions)"
                       :key="`${scheme.id}-r-${rIdx}`"
                       class="card-region-overlay"
-                      :class="region.side"
-                      :style="miniRegionStyle(region.placement)"
+                      :style="miniRegionStyle(region.placement, color)"
                     />
                   </div>
                   <div class="scheme-card-info">
@@ -2593,11 +2593,10 @@ function variantDraftSummary(): string {
                   <div class="material-preview-box">
                     <AssetPreview :id="asset.asset_id" :alt="displayFileName(asset.file_name)" />
                     <span
-                      v-for="(region, rIdx) in schemeForMaterial(asset)?.regions || []"
+                      v-for="{region, index: rIdx, color} in regionFrames(schemeForMaterial(asset)?.regions || [])"
                       :key="`card-ov-${asset.asset_id}-${rIdx}`"
                       class="card-region-overlay"
-                      :class="region.side"
-                      :style="miniRegionStyle(region.placement)"
+                      :style="miniRegionStyle(region.placement, color)"
                     />
                   </div>
                   <div>
@@ -2705,11 +2704,10 @@ function variantDraftSummary(): string {
                        <AssetPreview v-if="entry.slot.base_asset_id && !isLocalBaseAsset(entry.slot.base_asset_id)" :id="entry.slot.base_asset_id" :alt="`展示图 ${slotPosition('main', entry.index)}`" />
                        <span v-else>{{ shadowItem(entry.slot.base_asset_id)?.label || '请选择图片' }}</span>
                        <span
-                         v-for="(region, rIdx) in entry.slot.regions"
+                         v-for="{region, index: rIdx, color} in regionFrames(entry.slot.regions)"
                          :key="`main-ov-${entry.slot.slot_key}-${rIdx}`"
                          class="card-region-overlay"
-                         :class="region.side"
-                         :style="miniRegionStyle(region.placement)"
+                         :style="miniRegionStyle(region.placement, color)"
                        />
                        <b>{{ slotPosition('main', entry.index) === 1 ? '主图' : `轮播 ${slotPosition('main', entry.index)}` }}</b>
                      </div>
@@ -2743,11 +2741,10 @@ function variantDraftSummary(): string {
                        <AssetPreview v-if="entry.slot.base_asset_id && !isLocalBaseAsset(entry.slot.base_asset_id)" :id="entry.slot.base_asset_id" :alt="colorLabel(entry.slot.color_code)" />
                        <span v-else>{{ shadowItem(entry.slot.base_asset_id)?.label || '选择图片' }}</span>
                        <span
-                         v-for="(region, rIdx) in entry.slot.regions"
+                         v-for="{region, index: rIdx, color} in regionFrames(entry.slot.regions)"
                          :key="`sku-ov-${entry.slot.slot_key}-${rIdx}`"
                          class="card-region-overlay"
-                         :class="region.side"
-                         :style="miniRegionStyle(region.placement)"
+                         :style="miniRegionStyle(region.placement, color)"
                        />
                      </div>
                      <div class="sku-image-content">
@@ -2853,7 +2850,7 @@ function variantDraftSummary(): string {
                           v-for="item in regionOnSide(activeDraft, slotIndex, side)"
                           :key="item.index"
                           class="region-box"
-                          :style="placementStyle(item.region.placement)"
+                          :style="[placementStyle(item.region.placement), {'--frame-color': item.color}]"
                           @pointerdown="startRegionPointer(slotIndex, item.index, $event, 'move')"
                         >
                           <span v-for="handle in ['nw','n','ne','e','se','s','sw','w']" :key="handle" class="region-handle" :class="`handle-${handle}`" @pointerdown.stop="startRegionPointer(slotIndex, item.index, $event, handle as RegionHandle)" />
@@ -2939,7 +2936,7 @@ function variantDraftSummary(): string {
   <div v-if="templateAssetPickerOpen" class="material-dialog-backdrop" role="presentation" @click.self="closeTemplateAssetPicker">
     <section class="template-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="template-picker-title">
       <header class="material-dialog-head"><div><span class="section-kicker">选择已有素材</span><h2 id="template-picker-title">添加{{ templateKindLabel(templateAssetPickerKind) }}</h2></div><button type="button" class="icon-button" title="关闭" aria-label="关闭素材选择" @click="closeTemplateAssetPicker"><X :size="18"/></button></header>
-      <div class="template-picker-body"><p class="template-picker-help">默认展示本商品素材库中的全部图片。可以多选，选中的图片会按当前顺序加入模板。</p><div class="template-picker-controls"><input type="search" v-model="assetSearch" placeholder="搜索文件名或颜色"><label><span>素材类型</span><select v-model="templateAssetPickerFilter" aria-label="筛选模板素材类型"><option value="all">全部图片</option><option value="model">模特图</option><option value="blank">光板图 / SKU 图</option><option value="detail">详情图</option><option value="size">尺码图</option></select></label></div><div v-if="!templateAssetPickerMaterials.length" class="template-section-empty"><Layers :size="20"/><span>暂无可用素材</span><small>请先上传到本商品素材图库，或修改素材类型筛选。</small></div><div v-else class="template-picker-grid"><button v-for="asset in templateAssetPickerMaterials" :key="asset.asset_id" type="button" class="template-picker-card" :class="{selected:templateAssetPickerSelected.includes(asset.asset_id)}" @click="toggleTemplateAssetSelection(asset.asset_id)"><span class="template-picker-check"><Check v-if="templateAssetPickerSelected.includes(asset.asset_id)" :size="14"/></span><span class="template-picker-preview"><AssetPreview :id="asset.asset_id" :alt="displayFileName(asset.file_name)" /><span v-for="(region, rIdx) in schemeForMaterial(asset)?.regions || []" :key="`pick-ov-${asset.asset_id}-${rIdx}`" class="card-region-overlay" :class="region.side" :style="miniRegionStyle(region.placement)" /></span><strong :title="displayFileName(asset.file_name)">{{ displayFileName(asset.file_name) }}</strong><small>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</small></button></div></div>
+      <div class="template-picker-body"><p class="template-picker-help">默认展示本商品素材库中的全部图片。可以多选，选中的图片会按当前顺序加入模板。</p><div class="template-picker-controls"><input type="search" v-model="assetSearch" placeholder="搜索文件名或颜色"><label><span>素材类型</span><select v-model="templateAssetPickerFilter" aria-label="筛选模板素材类型"><option value="all">全部图片</option><option value="model">模特图</option><option value="blank">光板图 / SKU 图</option><option value="detail">详情图</option><option value="size">尺码图</option></select></label></div><div v-if="!templateAssetPickerMaterials.length" class="template-section-empty"><Layers :size="20"/><span>暂无可用素材</span><small>请先上传到本商品素材图库，或修改素材类型筛选。</small></div><div v-else class="template-picker-grid"><button v-for="asset in templateAssetPickerMaterials" :key="asset.asset_id" type="button" class="template-picker-card" :class="{selected:templateAssetPickerSelected.includes(asset.asset_id)}" @click="toggleTemplateAssetSelection(asset.asset_id)"><span class="template-picker-check"><Check v-if="templateAssetPickerSelected.includes(asset.asset_id)" :size="14"/></span><span class="template-picker-preview"><AssetPreview :id="asset.asset_id" :alt="displayFileName(asset.file_name)" /><span v-for="{region, index: rIdx, color} in regionFrames(schemeForMaterial(asset)?.regions || [])" :key="`pick-ov-${asset.asset_id}-${rIdx}`" class="card-region-overlay" :style="miniRegionStyle(region.placement, color)" /></span><strong :title="displayFileName(asset.file_name)">{{ displayFileName(asset.file_name) }}</strong><small>{{ materialKindLabel(asset.kind) }} · {{ asset.color_code || '通用' }}</small></button></div></div>
       <footer class="material-dialog-actions"><span class="template-picker-selected">已选 {{ templateAssetPickerSelected.length }} 张</span><div><button type="button" @click="closeTemplateAssetPicker">取消</button><button type="button" class="primary" :disabled="!templateAssetPickerSelected.length" @click="confirmTemplateAssetPicker"><Check :size="15"/>添加到模板</button></div></footer>
     </section>
   </div>
@@ -3238,7 +3235,7 @@ function variantDraftSummary(): string {
 .side-preview {display:flex;flex-direction:column;gap:4px}
 .preview-canvas {position:relative;width:100%;aspect-ratio:1;border-radius:7px;border:1px solid var(--line);overflow:hidden}
 .slot-preview-image {position:absolute;inset:0}
-.region-box {position:absolute;pointer-events:auto;border:1.5px solid #fff;background:rgba(255,255,255,.18);box-shadow:0 0 0 1px rgba(0,0,0,.25);transform-origin:center;cursor:move;touch-action:none}
+.region-box {position:absolute;pointer-events:auto;border:1.5px solid var(--frame-color);background:color-mix(in srgb,var(--frame-color) 18%,transparent);box-shadow:0 0 0 1px rgba(0,0,0,.25);transform-origin:center;cursor:move;touch-action:none}
 .region-handle {position:absolute;width:10px;height:10px;border:1px solid var(--cockpit-bg);background:var(--accent);border-radius:50%;z-index:2}
 .handle-nw{left:-6px;top:-6px;cursor:nwse-resize}.handle-n{left:calc(50% - 5px);top:-6px;cursor:ns-resize}.handle-ne{right:-6px;top:-6px;cursor:nesw-resize}.handle-e{right:-6px;top:calc(50% - 5px);cursor:ew-resize}.handle-se{right:-6px;bottom:-6px;cursor:nwse-resize}.handle-s{left:calc(50% - 5px);bottom:-6px;cursor:ns-resize}.handle-sw{left:-6px;bottom:-6px;cursor:nesw-resize}.handle-w{left:-6px;top:calc(50% - 5px);cursor:ew-resize}
 .danger-button {color:var(--cockpit-danger);border-color:color-mix(in srgb,var(--cockpit-danger) 55%,var(--line))}
@@ -3278,8 +3275,7 @@ function variantDraftSummary(): string {
 .catalog .scheme-card-actions .icon-button{flex:none}
 .material-preview-box{position:relative;aspect-ratio:1;min-height:200px;background:#fff;overflow:hidden}
 .material-preview-box .asset-preview{width:100%;height:100%;min-height:200px}
-.card-region-overlay{position:absolute;box-sizing:border-box;border:1.5px dashed var(--accent);background:rgba(56,217,192,.18);pointer-events:none;z-index:2}
-.card-region-overlay.back{border-color:#f0a44c;background:rgba(240,164,76,.22)}
+.card-region-overlay{position:absolute;box-sizing:border-box;border:1.5px dashed var(--frame-color);background:color-mix(in srgb,var(--frame-color) 18%,transparent);pointer-events:none;z-index:2}
 .scheme-pill{display:block;width:100%;margin-top:6px;padding:4px 7px;border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:6px;background:var(--soft);color:var(--accent);font-size:11px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
 .scheme-pill:hover{filter:brightness(1.08)}
 .slot-region-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:2px 0}

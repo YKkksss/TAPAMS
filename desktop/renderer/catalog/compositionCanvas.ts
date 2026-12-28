@@ -61,6 +61,13 @@ export function adjustment(frame:Frame,layer:Layer,placement:Placement):RegionAd
  return {slot_key:frame.slot.slot_key,side:layer.side,source:'manual',region_index:layer.region_index,color_code:frame.color||undefined,placement}
 }
 export const degrees=(angle:number)=>((angle+540)%360)-180
+// 组合贴图和可印区域共用旋转手势，坐标相对于框中心，靠近直角时吸附。
+export function dragAngle(angle:number,fromX:number,fromY:number,toX:number,toY:number){
+ const offset=Math.atan2(toY,toX)-Math.atan2(fromY,fromX)
+ const next=degrees(angle+offset*180/Math.PI)
+ const snapped=Math.round(next/90)*90
+ return Math.abs(next-snapped)<2?snapped:next
+}
 export function relativePlacement(from:Placement,to:Placement,p:Placement):Placement{
  const width=clamp(to.width*p.width/from.width,.01,1),height=clamp(to.height*p.height/from.height,.01,1)
  return {width,height,x:clamp(to.x+(p.x-from.x)*to.width/from.width,0,1-width),

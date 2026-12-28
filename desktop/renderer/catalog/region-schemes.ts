@@ -14,7 +14,30 @@ import type {
   TemplateSlotIn,
 } from './templates'
 import type {PrintRegionScheme, ProductMaterial} from './page'
-import {partName,validPart} from '../../workbench/print-parts.mjs'
+import {partName,presets,validPart} from '../../workbench/print-parts.mjs'
+
+// 预设部位固定配色。自定义部位和同部位的其他框从剩余颜色中取色，不写入方案数据。
+const frameColors = [
+  '#19bd84', '#3885ff', '#f05a91', '#e4a21b', '#995ef5', '#0ab6d0',
+  '#fa7540', '#c954ce', '#82b91c', '#f54650', '#3c55d6', '#008f85',
+  '#ba6d3b', '#bc3763', '#7285ad', '#167fc0', '#8f45ab', '#d3bd22',
+  '#008f46', '#df5c16',
+]
+const presetColors = new Map(presets.map((p, i) => [p.part, frameColors[i]]))
+
+export function regionFrames(regions: readonly TemplateRegionIn[]) {
+  const used = new Set<string>()
+  const colors = regions.map(region => {
+    const color = presetColors.get(partName(region))
+    if (!color || used.has(color)) return
+    used.add(color)
+    return color
+  })
+  const remaining = frameColors.filter(color => !used.has(color))
+  return regions.map((region, index) => ({
+    region, index, color: colors[index] ?? remaining.pop() ?? frameColors[index % frameColors.length],
+  }))
+}
 
 export const DEFAULT_FRONT_PLACEMENT: Placement = Object.freeze({
   x: 0.25,

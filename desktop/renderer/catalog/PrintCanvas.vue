@@ -2,7 +2,7 @@
 import {ref,shallowRef,computed,onMounted,onUnmounted,watch,watchEffect} from 'vue'
 import {RotateCw,LoaderCircle,RefreshCw} from '@lucide/vue'
 import {clamp,type Frame,type Layer} from '../../workbench/composition-layout.mjs'
-import {degrees,extent,fitted,region,adjustment,type imageLoader} from './compositionCanvas'
+import {dragAngle,extent,fitted,region,adjustment,type imageLoader} from './compositionCanvas'
 import type {RegionAdjustment} from '../CompositionPage.vue'
 
 const props=defineProps<{frame:Frame;load:ReturnType<typeof imageLoader>;large?:boolean}>()
@@ -90,9 +90,7 @@ function move(e:PointerEvent){
   if(Math.abs(next.x-mx)*r.width<4)next.x=mx
   if(Math.abs(next.y-my)*r.height<4)next.y=my
  }else if(action==='rotate'){
-  const offset=Math.atan2(e.clientY-cy,e.clientX-cx)-Math.atan2(y-cy,x-cx)
-  next.angle=degrees(l.angle+offset*180/Math.PI)
-  if(Math.abs(next.angle%90)<2)next.angle=Math.round(next.angle/90)*90
+  next.angle=dragAngle(l.angle,x-cx,y-cy,e.clientX-cx,e.clientY-cy)
  }else{
   const factor=Math.hypot(e.clientX-cx,e.clientY-cy)/Math.max(1,Math.hypot(x-cx,y-cy))
   const s=clamp(factor,.01/Math.min(l.width,l.height),1/Math.max(l.width,l.height))

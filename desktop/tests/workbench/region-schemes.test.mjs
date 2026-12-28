@@ -4,11 +4,27 @@ import {
   applySchemeBindings,
   deriveMaterialSideFromRegions,
   normalizeRegionSchemes,
+  regionFrames,
   removeSchemeFromMaterials,
   resolveMaterialRegions,
   syncUnfrozenTemplateSlots,
   validateRegionScheme,
 } from '../../renderer/catalog/region-schemes.ts'
+import {presets} from '../../workbench/print-parts.mjs'
+
+test('每框独立配色，预设部位不受画框顺序影响，颜色不会写入方案', () => {
+  const regions = [
+    ...presets,
+    ...Array.from({length: 10}, (_, i) => i % 2 ? presets[0] : {part: '口袋' + i, side: 'front'}),
+  ]
+  const frames = regionFrames(regions)
+  assert.equal(frames.length, 20)
+  assert.equal(new Set(frames.map(frame => frame.color)).size, 20)
+  assert.equal(regionFrames([presets[1]])[0].color, frames[1].color)
+  const repeated = regionFrames(Array(20).fill(presets[0]))
+  assert.equal(new Set(repeated.map(frame => frame.color)).size, 20)
+  assert.ok(regions.every(region => !('color' in region)))
+})
 
 test('多区域正背方案校验、归一化与面别推导', () => {
   const scheme = {

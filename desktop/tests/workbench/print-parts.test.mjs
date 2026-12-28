@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto'
 import sharp from 'sharp'
 import {createComposition,render} from '../../workbench/composition.cjs'
 import {plan,shopPlan} from '../../workbench/composition-layout.mjs'
-import {printParts,bindParts,partProblem,initialParts,needsPartCode,draftParts} from '../../workbench/print-parts.mjs'
+import {presets,printParts,bindParts,partProblem,initialParts,needsPartCode,draftParts} from '../../workbench/print-parts.mjs'
 
 const adjust={original:false,scale:100,x:0,y:0}
 const prints=['100011','100012'].map(print_code=>({
@@ -18,6 +18,13 @@ const template={template_version_id:randomUUID(),slots:[slot('main',''),slot('sk
 const choice=(part,index=0)=>({part,side:'front',version_id:prints[index].version_id,source_side:'front'})
 const parts=[choice('左胸小标'),choice('袖口',1)]
 const colors=['red','blue']
+test('前下摆保留原名，左前下摆和右前下摆可各自指定正面印花',()=>{
+ const names=['前下摆','左前下摆','右前下摆']
+ assert.deepEqual(presets.filter(p=>p.part.endsWith('下摆')),names.map(part=>({part,side:'front'})))
+ const hems={...template,slots:template.slots.slice(0,3).map(s=>({...s,regions:names.map((part,i)=>region(part,.1+.25*i))}))}
+ const design=bindParts(hems,prints[0],[choice(names[1]),choice(names[2],1)],prints)
+ assert.deepEqual(plan(hems,design,colors,adjust)[0].transforms.map(t=>[t.region_index,t.print_code]),[[1,'100011'],[2,'100012']])
+})
 test('只列实际画好的部位，默认仅前胸，明确取消后不能生成，旧模板仍使用全部原框',()=>{
  assert.deepEqual(printParts(template).map(p=>p.part),['前胸大图','左胸小标','袖口'])
  assert.deepEqual(initialParts(template,prints[0]),[choice('前胸大图')])

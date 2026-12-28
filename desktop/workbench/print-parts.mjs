@@ -3,6 +3,7 @@ export const defaultPart=side=>side==='back'?'后背大图':'前胸大图'
 export const partName=region=>region.part||defaultPart(region.side)
 export const presets=[
  ['前胸大图','front'],['左胸小标','front'],['右胸小标','front'],['前下摆','front'],
+ ['左前下摆','front'],['右前下摆','front'],
  ['后背大图','back'],['后领小标','back'],['左袖','front'],['右袖','front']
 ].map(([part,side])=>({part,side}))
 export function validPart(part){

@@ -101,6 +101,7 @@ export type TemplateDraft = {
   required_sides: Side[]
   is_new_set: boolean
   base: TemplateEditBase | null
+  version_conflict?: boolean
 }
 
 export type ProductDraft = {
@@ -853,6 +854,58 @@ export function nextTemplateSetKey(product: ProductRecord): string {
   return `set-${max + 1}`
 }
 
+function draftFromTemplate(template: Template, rules: CatalogRules): TemplateDraft {
+  return {
+    product_id: template.style_id,
+    set_key: template.set_key,
+    name: template.name,
+    slots: template.slots.map(cleanTemplateSlot),
+    required_sides: requiredSidesFromSlots(template.slots),
+    is_new_set: false,
+    base: rules.captureTemplateEditBase(template),
+  }
+}
+
+function matchesTemplate(draft: TemplateDraft, template: Template, allowLegacyRegions = false): boolean {
+  if (draft.name !== template.name || draft.slots.length !== template.slots.length) return false
+  if (draft.required_sides.join() !== requiredSidesFromSlots(template.slots).join()) return false
+  return draft.slots.every((slot, i) => {
+    const saved = template.slots[i]
+    if (slot.slot_key !== saved.slot_key || slot.base_asset_id !== saved.base_asset_id ||
+        slot.kind !== saved.kind || slot.color_code !== saved.color_code || slot.sort_no !== saved.sort_no) return false
+    if (!Array.isArray(slot.regions)) return false
+    if (slot.regions.length === saved.regions.length) return JSON.stringify(slot.regions) === JSON.stringify(saved.regions)
+    // 旧缓存可能只剩新版快照。仅兼容从无部位名的正背面框升级到多部位的情况。
+    return allowLegacyRegions && slot.regions.length > 0 && slot.regions.length < saved.regions.length &&
+      slot.regions.every(region => !region.part) && saved.regions.slice(slot.regions.length).every(region => region.part) &&
+      JSON.stringify(slot.regions) === JSON.stringify(saved.regions.slice(0, slot.regions.length))
+  })
+}
+
+// 套系刷新时一并处理尚未展开的草稿。原位保存只会增加行版本，另存才会增加套系版本。
+export function syncTemplateDrafts(state: CatalogState, rules: CatalogRules, product: ProductRecord, incoming: Template[]): void {
+  for (const setKey of new Set(incoming.map(t => t.set_key))) {
+    const key = templateDraftKey(product.id, setKey, false)
+    const draft = state.template_drafts[key]
+    const base = draft?.base
+    if (!base || draft.is_new_set || draft.product_id !== product.id || draft.set_key !== setKey ||
+        base.style_id !== product.id || base.set_key !== setKey) continue
+    const latest = rules.pickLatestTemplateVersion(incoming, product.id, setKey)
+    if (!latest || !latest.slots.length) continue
+    const updatedInPlace = latest.version_no === base.version_no && latest.template_version_id === base.template_version_id &&
+      latest.row_version > base.row_version
+    if (!updatedInPlace && latest.version_no <= base.version_no) continue
+    const previous = product.templates.find(t => t.style_id === product.id && t.set_key === setKey &&
+      t.template_version_id === base.template_version_id && t.row_version === base.row_version && t.version_no === base.version_no)
+    if ((previous && matchesTemplate(draft, previous)) || matchesTemplate(draft, latest, !previous && !draft.version_conflict)) {
+      state.template_drafts[key] = draftFromTemplate(latest, rules)
+    } else {
+      // 下一次刷新时旧快照已被替换，不能再将用户主动删除的区域判断为历史缺失。
+      draft.version_conflict = true
+    }
+  }
+}
+
 export function openTemplateEditor(
   state: CatalogState,
   rules: CatalogRules,
@@ -894,15 +947,7 @@ export function openTemplateEditor(
   const key = templateDraftKey(product.id, setKey, false)
   let draft = state.template_drafts[key]
   if (!draft) {
-    draft = {
-      product_id: product.id,
-      set_key: setKey,
-      name: latest.name,
-      slots: latest.slots.map(cleanTemplateSlot),
-        required_sides: requiredSidesFromSlots(latest.slots),
-      is_new_set: false,
-      base: rules.captureTemplateEditBase(latest),
-    }
+    draft = draftFromTemplate(latest, rules)
     state.template_drafts[key] = draft
   }
   state.selected_key = product.id
@@ -944,9 +989,8 @@ export function reloadTemplateDraft(
       errors: [{field: 'set_key', code: 'TEMPLATE_NOT_FOUND', message: `未找到模板套系 ${draft.set_key}`}],
     }
   }
-  draft.name = latest.name
-  draft.slots = latest.slots.map(cleanTemplateSlot)
-  draft.base = rules.captureTemplateEditBase(latest)
+  Object.assign(draft, draftFromTemplate(latest, rules))
+  delete draft.version_conflict
   state.active_template_key = mapKey
   state.selected_key = product.id
   state.selected_tab = 'template'

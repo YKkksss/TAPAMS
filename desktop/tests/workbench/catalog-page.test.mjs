@@ -38,6 +38,7 @@ import {
   selectCatalogKey,
   selectCatalogTab,
   sortCatalogProducts,
+  syncTemplateDrafts,
   validateProductDraft,
   validateTemplateDraft,
 } from '../../renderer/catalog/page.ts'
@@ -517,6 +518,88 @@ test('AC03 编辑已同步服务端模板时自动忽略槽位展示字段 asset
   assert.equal(updated.action, 'overwrite')
   assert.equal(updated.template.name, '服务端模板-已修改')
   assert.equal(updated.template.row_version, 2)
+})
+
+function versionedTemplate(product, setKey, version, parts = []) {
+  const placement = {x: 0.1, y: 0.1, width: 0.7, height: 0.7, rotation_deg: 0}
+  return {
+    id: setKey, style_id: product.id, set_key: setKey, name: setKey,
+    version_no: version, template_version_id: setKey + '-' + version, row_version: 1,
+    slots: [{
+      slot_key: 'main-1', kind: 'main', sort_no: 0, base_asset_id: LOCAL_BASE_ASSETS[0].id,
+      regions: [{side: 'front', placement}, ...parts.map(part => ({side: 'front', part, placement}))],
+    }],
+  }
+}
+
+test('服务器快照已更新时，补齐两套历史草稿的多部位区域，重开后仍使用新版', () => {
+  const {state, product, storage} = savedProductState()
+  product.templates = [versionedTemplate(product, 'set-1', 15), versionedTemplate(product, 'set-2', 1)]
+  for (const t of product.templates) openTemplateEditor(state, rules, product.id, t.set_key)
+  closeTemplateEditor(state, false)
+  product.templates = [versionedTemplate(product, 'set-1', 20, ['左胸小标', '左袖']), versionedTemplate(product, 'set-2', 6, ['右袖'])]
+  syncTemplateDrafts(state, rules, product, product.templates)
+  saveCatalogState(storage, state)
+  const restored = loadCatalogState(storage).state
+  for (const latest of product.templates) {
+    const {draft} = openTemplateEditor(restored, rules, product.id, latest.set_key)
+    assert.deepEqual(draft.base, captureTemplateEditBase(latest))
+    assert.deepEqual(draft.slots, latest.slots)
+  }
+})
+
+test('基准快照还在时，未改动的草稿跟随新版坐标，有本机编辑则保留，反复刷新也不覆盖', () => {
+  const {state, product} = savedProductState()
+  const edits = {
+    clean: () => {},
+    name: draft => { draft.name = '我的改名' },
+    asset: draft => { draft.slots[0].base_asset_id = LOCAL_BASE_ASSETS[1].id },
+    moved: draft => { draft.slots[0].regions[0].placement.x = 0.25 },
+    removed: draft => { draft.slots[0].regions.pop() },
+    empty: draft => { draft.slots[0].regions = [] },
+  }
+  product.templates = Object.keys(edits).map(key => versionedTemplate(product, key, 1, ['左袖']))
+  const originals = new Map()
+  for (const [key, edit] of Object.entries(edits)) {
+    const result = openTemplateEditor(state, rules, product.id, key)
+    edit(result.draft)
+    originals.set(key, structuredClone(result.draft))
+  }
+  syncTemplateDrafts(state, rules, product, product.templates)
+  assert.equal(activeTemplateDraft(state).version_conflict, undefined)
+  const incoming = Object.keys(edits).map(key => versionedTemplate(product, key, 2, ['左袖', '右袖']))
+  incoming[0].slots[0].regions[0].placement.x = 0.2
+  syncTemplateDrafts(state, rules, product, incoming)
+  product.templates = incoming
+  syncTemplateDrafts(state, rules, product, incoming)
+  for (const latest of incoming) {
+    const {draft} = openTemplateEditor(state, rules, product.id, latest.set_key)
+    if (latest.set_key === 'clean') {
+      assert.equal(draft.base.version_no, 2)
+      assert.deepEqual(draft.slots, latest.slots)
+    } else {
+      assert.deepEqual(draft, {...originals.get(latest.set_key), version_conflict: true})
+    }
+  }
+  const reloaded = reloadTemplateDraft(state, rules, product.id)
+  assert.equal(reloaded.draft.version_conflict, undefined)
+  assert.equal(reloaded.draft.base.version_no, 2)
+  assert.deepEqual(reloaded.draft.slots, incoming.at(-1).slots)
+})
+
+test('原位保存只递增行版本时也同步区域，保留已改名草稿，忽略过期响应', () => {
+  const {state, product} = savedProductState()
+  product.templates = ['set-1', 'set-2'].map(key => versionedTemplate(product, key, 6))
+  const first = openTemplateEditor(state, rules, product.id, 'set-1')
+  const second = openTemplateEditor(state, rules, product.id, 'set-2')
+  second.draft.name = '本机修改'
+  const newer = product.templates.map(t => ({...versionedTemplate(product, t.set_key, 6, ['右袖']), row_version: 2}))
+  syncTemplateDrafts(state, rules, product, newer)
+  syncTemplateDrafts(state, rules, product, product.templates)
+  assert.equal(state.template_drafts[first.key].base.row_version, 2)
+  assert.deepEqual(state.template_drafts[first.key].slots, newer[0].slots)
+  assert.equal(state.template_drafts[second.key].name, '本机修改')
+  assert.equal(state.template_drafts[second.key].version_conflict, true)
 })
 
 test('AC03 可编辑版本更新后冻结，冻结版本直接修改被阻止，另存新版本保留旧版本', () => {

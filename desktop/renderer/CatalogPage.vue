@@ -52,6 +52,7 @@ import {
   openTemplateEditor,
   productValidationErrorsAt,
   reloadTemplateDraft,
+  syncTemplateDrafts,
   removeTemplateRegion,
   removeTemplateSlot,
   removeVariantRow,
@@ -518,6 +519,7 @@ function applyRemoteTemplates(product: ProductRecord, rawTemplates: unknown[]): 
   // 始终写入 state.products 中的响应式代理，确保 templateSets 计算属性与模板列表及时刷新。
   const target = state.products.find(item => item.id === product.id) || product
   const mapped = rawTemplates.map(remoteTemplateToTemplate).filter((item): item is CatalogTemplate => !!item)
+  syncTemplateDrafts(state, rules, target, mapped)
   target.templates = mapped
   const source = rawTemplates.filter((item): item is {id: string; template_version_id?: string; frozen?: boolean} => !!item && typeof item === 'object' && typeof (item as {id?: unknown}).id === 'string')
   target.frozen_templates = Object.fromEntries(mapped.map(template => {
@@ -1971,6 +1973,7 @@ function cancelTemplate(): void {
 function reloadTemplate(): void {
   const product = productRecord.value
   if (!product) return
+  if (!window.confirm('重新加载将替换这套模板在本机未保存的修改，确定继续吗？')) return
   const result = reloadTemplateDraft(state, rules, product.id)
   if (!result.ok) {
     templateErrors.value = result.errors
@@ -2654,6 +2657,7 @@ function variantDraftSummary(): string {
                     </div>
                     <strong>{{ set.set_key }} · {{ set.latest.name }}</strong>
                     <div class="badges">
+                      <span v-if="set.latest.version_no" class="badge">v{{ set.latest.version_no }}</span>
                       <span v-if="set.frozen" class="badge frozen"><Snowflake/>已冻结</span>
                       <span v-else class="badge editable">可编辑</span>
                     </div>
@@ -2679,6 +2683,11 @@ function variantDraftSummary(): string {
                 <span v-if="activeFrozen" class="badge frozen"><Snowflake/>当前版本已冻结，直接保存会被阻止，只能另存新版本</span>
                   <button type="button" :disabled="templateImageUploading || activeFrozen" @click="openTemplateImagePicker()"><Upload/>{{ templateImageUploading ? '上传中…' : '上传模板图片' }}</button>
                   <input class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml,image/heic,image/heif" multiple aria-label="选择模板图片" @change="selectTemplateImageFiles" />
+              </div>
+              <div v-if="activeDraft.base && activeDraft.version_conflict" class="warning-summary" role="status">
+                <span v-if="activeDraft.base.version_no < set.latest.version_no">当前显示本机草稿 v{{ activeDraft.base.version_no }}，服务器已更新至 v{{ set.latest.version_no }}。已保留本机修改。</span>
+                <span v-else>服务器上的模板内容已更新。当前显示本机草稿，已保留本机修改。</span>
+                <button type="button" @click="reloadTemplate"><RefreshCw/>重新加载最新版本</button>
               </div>
               <div class="form-grid">
                 <label>

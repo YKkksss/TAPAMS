@@ -551,6 +551,65 @@ try {
   assert.equal(await cards.count(), 2)
   assert.equal(await cards.first().locator('.cover-badge').innerText(), '主图')
 
+  // 7. 本地已缓存最新模板，但第 1、3 张图的旧草稿仍只有一个正面框。
+  const savesBeforeRefresh = await page.evaluate(() => {
+    const mock = window.stateMock
+    const storageKey = 'tapams.p06.catalog.v1'
+    const state = JSON.parse(localStorage.getItem(storageKey))
+    const product = state.products[0]
+    const latest = product.templates.find(t => t.set_key === 'set-open')
+    latest.version_no = 20
+    latest.template_version_id = crypto.randomUUID()
+    for (const i of [0, 2]) {
+      const slot = latest.slots[i]
+      slot.regions = slot.regions.slice(0, 7)
+      delete slot.regions[0].part
+    }
+    Object.assign(mock.templates[0], structuredClone(latest))
+    const draft = state.template_drafts[product.id + '::set-open']
+    draft.slots = structuredClone(latest.slots)
+    draft.name = latest.name
+    draft.required_sides = ['front']
+    draft.base.version_no = 15
+    for (const i of [0, 2]) draft.slots[i].regions.length = 1
+    localStorage.setItem(storageKey, JSON.stringify(state))
+    mock.syncDoneCount = 0
+    window.mountCatalog()
+    return mock.savedTemplateCalls.length
+  })
+  await page.waitForFunction(() => window.stateMock.syncDoneCount > 0)
+  const openSet = page.locator('.set-card', {hasText: 'set-open'})
+  await openSet.getByRole('button', {name: '编辑模板'}).click()
+  const regionCounts = () => cards.evaluateAll(items => items.map(item => item.querySelectorAll('.card-region-overlay').length))
+  assert.deepEqual(await regionCounts(), [7, 8, 7])
+  assert.equal(await badge.innerText(), '7 个区域')
+  assert.equal(await openSet.locator('.warning-summary').count(), 0)
+
+  // 8. 真实修改保留并提示冲突，取消重载不丢修改，确认重载才更新。
+  const templateName = openSet.getByLabel('模板名称')
+  await templateName.fill('本机改名')
+  await page.evaluate(() => {
+    const mock = window.stateMock
+    mock.templates[0].version_no++
+    mock.templates[0].template_version_id = crypto.randomUUID()
+    mock.syncDoneCount = 0
+    window.mountCatalog()
+  })
+  await page.waitForFunction(() => window.stateMock.syncDoneCount > 0)
+  await openSet.getByRole('button', {name: '编辑模板'}).click()
+  const conflict = openSet.locator('.warning-summary')
+  assert.match(await conflict.innerText(), /草稿 v20.*更新至 v21/)
+  const reload = conflict.getByRole('button', {name: '重新加载最新版本'})
+  page.once('dialog', dialog => dialog.dismiss())
+  await reload.click()
+  assert.equal(await templateName.inputValue(), '本机改名')
+  page.once('dialog', dialog => dialog.accept())
+  await reload.click()
+  assert.equal(await conflict.count(), 0)
+  assert.equal(await templateName.inputValue(), await page.evaluate(() => window.stateMock.templates[0].name))
+  assert.deepEqual(await regionCounts(), [7, 8, 7])
+  assert.equal(await page.evaluate(() => window.stateMock.savedTemplateCalls.length), savesBeforeRefresh)
+
   assert.equal(errors.length, 0)
   console.log('region scheme browser test ok')
 } finally {

@@ -112,7 +112,7 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
       method, body, signal:AbortSignal.any([cancel, AbortSignal.timeout(60000)]),
       headers:body ? {'Content-Type':job.meta.mime_type} : {}, redirect:'error', credentials:'omit'
     });
-    if (!response.ok) throw Error('transfer');
+    if (!response.ok) throw Object.assign(Error('transfer'),{status:response.status});
     return response;
   }
 
@@ -144,18 +144,41 @@ function createFiles({api, signal, dialogs, update, storageOrigin, transport = f
     const opts = {signal:cancel};
     if (source && await source.exists(digest,opts)) return;
     let status;
-    if (job.id) status = await api('/assets/' + job.id, 'GET', undefined, opts);
+    if (job.id) {
+      source?.phase?.('核对上传状态');
+      status = await api('/assets/' + job.id, 'GET', undefined, opts);
+    }
+    // 直传中途断线时，文件可能已到达存储。先尝试核验，只有核验不通过才对同一对象补传。
+    if (job.putUnconfirmed && status?.state==='pending') {
+      source.phase('核验原图');
+      try {
+        status = await api('/assets/' + job.id + '/complete','POST',undefined,opts);
+      } catch (error) {
+        if (error.code!=='ASSET_INTEGRITY_FAILED') throw error;
+        job.putUnconfirmed=false;
+      }
+    }
     if (status?.state !== 'ready') {
       if (!job.sent) {
+        source?.phase?.('申请上传凭证');
         const ticket = await api('/assets/uploads','POST',job.meta,{...opts,key:job.key});
         verify(ticket?.method === 'PUT' && uuid.test(ticket.asset_id) && (!job.id || ticket.asset_id === job.id));
         job.id = ticket.asset_id;
         send('uploading', 25);
+        source?.phase?.('上传原图到对象存储');
+        if (job.manual) job.putUnconfirmed=true;
         await direct(ticket,'PUT',cancel,data);
+        if (job.manual) job.putUnconfirmed=false;
         job.sent = true;
       }
       send('verifying', 85);
-      status = await api('/assets/' + job.id + '/complete','POST',undefined,opts);
+      source?.phase?.('核验原图');
+      try {
+        status = await api('/assets/' + job.id + '/complete','POST',undefined,opts);
+      } catch (error) {
+        if (job.manual && error.code==='ASSET_INTEGRITY_FAILED') job.sent=false;
+        throw error;
+      }
     }
     verify(status?.id === job.id && status.state === 'ready' && status.sha256 === digest && status.size_bytes === data.length);
     if (source) await source.complete(data,status,opts);

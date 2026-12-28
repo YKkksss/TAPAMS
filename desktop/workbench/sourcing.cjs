@@ -1,6 +1,7 @@
 const {randomUUID}=require('node:crypto');
 const path=require('node:path');
 const {createFiles}=require('./files.cjs');
+const {createManualUploader,manualFailure}=require('./manual-upload.cjs');
 const {uuid}=require('./executor.cjs');
 const {analyze,preview}=require('./classify.cjs');
 const {runAIExtraction}=require('./ai-extraction.cjs');
@@ -10,10 +11,11 @@ const {productionPair}=require('./composition-layout.mjs');
 function createSourcing(options) {
   const {api,signal,dialogs,update,allowed,storageOrigin,transport,disk,registerAsset}=options;
   const jobs=[], cache=new Map(), sources=new Map();
+  const manualUpload=createManualUploader();
   let running=false, tick=0;
   function publish() {
-    update({imports:jobs.map(({key,name,state,progress,category,error,kind,printOnly,manual,group,manualSkipped})=>({
-      key,name,state,progress,category,error,kind,printGroup:printOnly?group:undefined,manualGroup:manual?group:undefined,manualSkipped
+    update({imports:jobs.map(({key,name,state,progress,category,error,kind,printOnly,manual,group,manualSkipped,manualNote})=>({
+      key,name,state,progress,category,error,kind,printGroup:printOnly?group:undefined,manualGroup:manual?group:undefined,manualSkipped,manualNote
     })),sourceTick:tick});
   }
   const composition=require('./composition.cjs').createComposition(options,jobs,publish);
@@ -26,14 +28,18 @@ function createSourcing(options) {
   async function upload(job) {
     job.controller=new AbortController();
     const cancel=AbortSignal.any([job.controller.signal,signal]);
+    function phase(name){if(job.manual)job.phase=name}
     async function finish(row,duplicate,opts) {
       if(job.manual){
         const items=[{id:row.id,revision:row.revision}];
+        phase('加入自主上传列表');
         const result=await api('/sources/manual','POST',{items},opts);
         duplicate=result.changed===0;
         if(job.plan && job.plan.mode!=='upload'){
           // 每张单独登记，重试时服务器仍检查处理中和已成功的任务。
           const variations=job.plan.mode==='variation'?job.plan.variations:0;
+          phase('登记抠图任务');
+          job.aiRequested=true;
           try{
             await api('/sources/manual/extract','POST',{items,variations},opts);
           }catch(error){
@@ -48,26 +54,34 @@ function createSourcing(options) {
       job.category=row.category;
       job.state=duplicate?'duplicate':'ready';
     }
-    const source={job,
+    const source={job,phase,
       async exists(hash,opts) {
+        phase('查询重复图片');
         const page=await api('/sources?sha256='+hash,'GET',undefined,opts);
         if (!page.items.length) return false;
         await finish(page.items[0],true,opts);
         return true;
       },
       async complete(data,meta,opts) {
+        phase('解析原图');
         job.state='classifying';
         job.progress=92;
         publish();
         const {image,prediction}=analyze(data,meta);
         cancel.throwIfAborted();
+        phase('登记原图');
         const result=await api('/sources/upload','POST',{
           group_id:job.group,asset_id:meta.id,name:job.name,...prediction
         },opts);
         await finish(result.item,result.duplicate,opts);
-        const thumb=preview(image,300);
-        remember([meta.id,meta.sha256,meta.size_bytes].join(':'),thumb);
-        if (disk) await disk.get({...meta,kind:'source'},'thumb',()=>Buffer.from(thumb));
+        try{
+          const thumb=preview(image,300);
+          remember([meta.id,meta.sha256,meta.size_bytes].join(':'),thumb);
+          if (disk) await disk.get({...meta,kind:'source'},'thumb',()=>Buffer.from(thumb));
+        }catch(error){
+          // 自主上传已经成功登记，本地缩略图缓存失败不应触发再次提交。
+          if(!job.manual)throw error;
+        }
       }
     };
     const transfer=createFiles({...options,source,update:({file})=>{
@@ -76,7 +90,8 @@ function createSourcing(options) {
       publish();
     }});
     try {
-      await transfer(cancel);
+      if(job.manual)await manualUpload(job,transfer,cancel,publish);
+      else await transfer(cancel);
       job.progress=100;
       tick++;
     } catch (e) {
@@ -95,7 +110,8 @@ function createSourcing(options) {
         input:'服务器拒绝上传参数',denied:'没有上传权限',
         conflict:'素材状态已变更，请刷新后重试',limited:'上传过于频繁，请稍后重试',
         offline:'无法连接服务，请稍后重试',transfer:'图片传输失败，请检查存储连接'
-      })[e.code || e.message] || e.detail || e.message || '上传或登记失败';
+      })[e.code || e.message] || e.detail || (!job.manual&&e.message) || '请检查文件和网络后重试';
+      if(job.manual)job.error=cancel.aborted?'已取消':manualFailure(job,e,job.error);
     } finally {
       delete job.controller;
       publish();
@@ -117,6 +133,9 @@ function createSourcing(options) {
         await upload(job);
       }
     } finally { running=false; }
+  }
+  function requeue(job){
+    Object.assign(job,{state:'queued',progress:0,error:'',manualSkipped:false,manualNote:undefined});
   }
   async function picture(id,large) {
     if (!uuid.test(id) || !allowed('assetDownload')) throw Error('invalid');
@@ -219,6 +238,16 @@ function createSourcing(options) {
       }
     }
     if (action==='manual') {
+      if(input.op==='retryFailed'){
+        if(!allowed('createSource'))throw Error('denied');
+        if(!uuid.test(input.group))throw Error('input');
+        const failed=jobs.filter(job=>job.manual&&job.group===input.group&&job.state==='failed'&&!job.controller);
+        if(failed.some(job=>job.plan&&job.plan.mode!=='upload')&&!allowed('confirmSources'))throw Error('denied');
+        for(const job of failed)requeue(job);
+        publish();
+        void drain();
+        return {changed:failed.length};
+      }
       if(input.op==='list' && allowed('listSources')){
         const params=new URLSearchParams({page:String(input.page),limit:String(input.limit)});
         return api('/sources/manual?'+params);
@@ -312,7 +341,8 @@ function createSourcing(options) {
         return null;
       }
       if (action==='retry' && ['failed','cancelled'].includes(job.state)) {
-        Object.assign(job,{state:'queued',progress:0,error:''});
+        if(job.manual&&job.plan&&job.plan.mode!=='upload'&&!allowed('confirmSources'))throw Error('denied');
+        requeue(job);
       }
     }
     publish();

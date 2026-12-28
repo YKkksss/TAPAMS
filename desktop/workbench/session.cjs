@@ -113,6 +113,7 @@ function createSession({origin, version, store, accountStore, deviceKey = random
       const payload = await response.json().catch(() => null);
       const failure = new Failure(({400:'input',401:'unauthorized',403:'denied',409:'conflict',410:'conflict',422:'integrity',429:'limited'})[response.status] || 'offline');
       failure.code = typeof payload?.code === 'string' ? payload.code : failure.message;
+      failure.status = response.status;
       failure.detail = typeof payload?.message === 'string' ? payload.message : '';
       throw failure;
     }

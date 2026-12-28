@@ -23,6 +23,12 @@ try{
       let rows=[]
       window.calls=[]
       window.plans=[]
+      window.showUploadFailures=()=>{
+        profile.runtime.imports=['ready','failed','cancelled','failed'].map((state,i)=>({
+          manualGroup:'g',key:String(i),name:'测试图'+i+'.png',state,
+          error:state==='failed'?'上传原图到对象存储失败 · 连接中断':''
+        }))
+      }
       function upload(name,plan){
         const variation=plan.mode==='variation'?{stage:'variation',failed:true,batch_id:'test-batch'}:{}
         rows.unshift({id:name,revision:1,name,added_at:new Date().toISOString(),asset_id:name,extracted:name==='白色.png',...variation})
@@ -46,6 +52,12 @@ try{
           if(action!=='manual')throw Error(action)
           if(input.op==='list')return ok({items:structuredClone(rows),total:rows.length})
           window.calls.push(input)
+          if(input.op==='retryFailed'){
+            const failed=profile.runtime.imports.filter(job=>job.state==='failed')
+            for(const job of failed)job.state='queued'
+            failed[0].manualNote='连接中断，1 秒后自动重试（1/3）'
+            return ok({changed:failed.length})
+          }
           const ids=input.items.map(row=>row.id)
           if(input.op==='remove')rows=rows.filter(row=>!ids.includes(row.id))
           if(input.op==='extract')rows.filter(row=>ids.includes(row.id)).forEach(row=>row.active=true)
@@ -143,6 +155,14 @@ try{
   await button('重试失败步骤').click()
   await area.getByText('裂变中 3/6').waitFor()
   assert.deepEqual(await page.evaluate(()=>window.calls.at(-1)),{op:'retry',id:'test-batch'})
+  await page.evaluate(()=>window.showUploadFailures())
+  await area.getByText('未完成 3 张，查看原因').click()
+  await area.getByText('测试图1.png · 上传原图到对象存储失败 · 连接中断').waitFor()
+  await button('一键重试失败图片（2）').click()
+  assert.deepEqual(await page.evaluate(()=>window.calls.at(-1)),{op:'retryFailed',group:'g'})
+  await area.getByText(/1 秒后自动重试/).waitFor()
+  assert.equal(await area.getByLabel('本批上传进度').getAttribute('value'),'2')
+  assert.equal(await button(/一键重试失败图片/).count(),0)
   assert.deepEqual(errors,[])
   console.log('三种上传方式、预览与滚动、费用确认、任务保护、失败重试与批量移除验证通过')
 }finally{

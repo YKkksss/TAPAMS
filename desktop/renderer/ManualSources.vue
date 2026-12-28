@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
-import {CloudUpload, RefreshCw, Sparkles, Trash2, X} from '@lucide/vue'
+import {CloudUpload, RefreshCw, RotateCcw, Sparkles, Trash2, X} from '@lucide/vue'
 import AssetPreview from './AssetPreview.vue'
 import ReferenceUpload from './ReferenceUpload.vue'
 import type {Profile} from './model'
@@ -22,10 +22,13 @@ const selectable=computed(()=>rows.value.filter(row=>!row.active))
 const all=computed(()=>selectable.value.length>0&&selectable.value.every(row=>selected.value.has(row.id)))
 const group=ref('')
 const uploads=computed(()=>(props.profile.runtime.imports||[]).filter(job=>job.manualGroup))
-const jobs=computed(()=>uploads.value.filter(job=>job.manualGroup===(group.value||uploads.value.at(-1)?.manualGroup)))
+const currentGroup=computed(()=>group.value||uploads.value.at(-1)?.manualGroup)
+const jobs=computed(()=>uploads.value.filter(job=>job.manualGroup===currentGroup.value))
 const completed=computed(()=>jobs.value.filter(job=>job.state==='ready').length)
 const duplicates=computed(()=>jobs.value.filter(job=>job.state==='duplicate').length)
 const failed=computed(()=>jobs.value.filter(job=>['invalid','failed','cancelled'].includes(job.state)))
+const retryable=computed(()=>failed.value.filter(job=>job.state==='failed'))
+const autoRetry=computed(()=>jobs.value.find(job=>job.manualNote))
 const pending=computed(()=>jobs.value.length-completed.value-duplicates.value-failed.value.length)
 const skipped=computed(()=>jobs.value.filter(job=>job.manualSkipped).length)
 function status(row:Row){
@@ -57,14 +60,14 @@ async function load(target=page.value) {
   finally{
     if(run===request&&!disposed){
       loading.value=false
-      if(rows.value.some(row=>row.active)&&!loadError.value)poll=setTimeout(()=>void load(),6000)
+      if((pending.value||rows.value.some(row=>row.active))&&!loadError.value)poll=setTimeout(()=>void load(),6000)
     }
   }
 }
 onMounted(()=>void load())
 onUnmounted(()=>{disposed=true;clearTimeout(poll)})
 watch([pending,completed,duplicates,()=>props.profile.runtime.sourceTick],()=>{
-  if(!pending.value && jobs.value.length)void load(1)
+  if(jobs.value.length&&(!pending.value||(!poll&&!loading.value&&completed.value+duplicates.value>0)))void load(1)
 })
 function toggle(row:Row,checked:boolean){
   if(checked)selected.value.set(row.id,row)
@@ -83,6 +86,17 @@ function upload(files?:File[]){
   if(!mayUpload.value||files?.length===0)return
   error.value=notice.value=''
   uploader.value?.open(files)
+}
+async function retryFailed(){
+  if(!currentGroup.value||!retryable.value.length||busy.value||pending.value)return
+  busy.value=true
+  error.value=notice.value=''
+  try{
+    const reply=await window.pod.source<{changed:number}>('manual',{op:'retryFailed',group:currentGroup.value})
+    if(!reply.ok)error.value=reply.detail||'无法重新提交，请检查上传权限。'
+    else if(!reply.value.changed)notice.value='当前没有可重试的失败图片。'
+  }catch{error.value='重试未确认，请查看任务中心。'}
+  finally{busy.value=false}
 }
 async function retry(row:Row){
   if(!row.batch_id||busy.value||!row.failed||row.active||row.stage==='blocked')return
@@ -133,12 +147,20 @@ async function change(op:'extract'|'remove',items=[...selected.value.values()]){
     </div>
     <ReferenceUpload v-if="mayUpload" ref="uploader" :may-extract="mayExtract" @submitted="group=$event"/>
     <div v-if="jobs.length" class="progress" role="status">
-      本次上传 {{jobs.length}} 张 · 新增 {{completed}} 张 · 重复 {{duplicates}} 张
-      <span v-if="pending"> · 处理中 {{pending}} 张</span>
-      <span v-if="skipped"> · 已提取或处理中，跳过 {{skipped}} 张</span>
+      <div class="progress-head">
+        <div>本次上传 {{jobs.length}} 张 · 新增 {{completed}} 张 · 重复 {{duplicates}} 张
+          <span v-if="pending"> · 处理中 {{pending}} 张</span>
+          <span v-if="skipped"> · 已提取或处理中，跳过 {{skipped}} 张</span>
+        </div>
+        <button v-if="mayUpload&&retryable.length" :disabled="busy||!!pending" @click="retryFailed">
+          <RotateCcw :size="15"/>一键重试失败图片（{{retryable.length}}）
+        </button>
+      </div>
+      <progress v-if="pending" :max="jobs.length" :value="jobs.length-pending" aria-label="本批上传进度"/>
+      <p v-if="autoRetry">{{autoRetry.name}} · {{autoRetry.manualNote}}</p>
       <details v-if="failed.length"><summary>未完成 {{failed.length}} 张，查看原因</summary>
         <p v-for="job in failed" :key="job.key">{{job.name}} · {{job.error||'已取消'}}</p>
-        <p>可在任务中心重试或重新选择文件上传。</p>
+        <p v-if="retryable.length">本批结束后可按原设置重试失败图片。已完成和已取消的图片会跳过。</p>
       </details>
     </div>
     <div class="panel">
@@ -190,6 +212,12 @@ async function change(op:'extract'|'remove',items=[...selected.value.values()]){
 
 <style scoped>
 .manual{display:grid;gap:14px;min-width:0}
+.progress{padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
+.progress-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.progress-head button{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
+progress{display:block;width:100%;height:6px;margin-top:10px;accent-color:var(--accent)}
+.progress p,.progress details{margin-top:7px}
+.progress details{max-height:200px;overflow:auto}
 .drop,.panel,dialog{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;color:inherit;min-width:0}
 .drop,header,footer,.modes,.toolbar,label{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .drop{border-style:dashed;gap:16px}

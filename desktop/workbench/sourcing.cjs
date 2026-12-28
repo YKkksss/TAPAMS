@@ -17,6 +17,7 @@ function createSourcing(options) {
     update({imports:jobs.map(({key,name,state,progress,category,error,kind,printOnly,manual,group,manualSkipped,manualNote,
       createdAt,controller,imageTotal,imageDone,children,savedCount,pendingTitles})=>({
       ...(kind==='compose'?{createdAt,imageTotal,imageDone,draftTotal:children?.length||1,savedCount,pendingTitles,
+        savedShopDrafts:children?.slice(0,savedCount||0).map(child=>child.id),
         queued:state==='composing'&&!controller}:{}),
       key,name,state,progress,category,error,kind,printGroup:printOnly?group:undefined,manualGroup:manual?group:undefined,manualSkipped,manualNote
     })),sourceTick:tick});

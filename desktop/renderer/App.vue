@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {onMounted,onUnmounted,provide,ref} from 'vue'
 import CompositionNotice from './CompositionNotice.vue'
+import {useDraftChecks} from './catalog/draftChecks'
 import {compositionProgressKey,createCompositionProgress} from './compositionProgress'
 import {Orbit, House, Inbox, Settings2, Menu, Monitor, LogOut, RefreshCw, Images, PackageOpen, Store} from '@lucide/vue'
 import HomePage from './HomePage.vue'
@@ -20,6 +21,7 @@ import SettingsPage from './SettingsPage.vue'
 import TransferBar from './TransferBar.vue'
 
 const station = ref<Profile|null>(null)
+const {CheckHost}=useDraftChecks(()=>station.value)
 const composition=createCompositionProgress(()=>station.value?.runtime.imports||[])
 provide(compositionProgressKey,composition)
 const initialized = ref(false)
@@ -201,6 +203,7 @@ onUnmounted(() => {
       </div>
     </header>
     <CompositionNotice/>
+    <CheckHost/>
     <main class="content">
       <div class="heading">
         <h1>{{titles[page]}}</h1>

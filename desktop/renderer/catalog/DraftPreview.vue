@@ -9,13 +9,13 @@ import {draftPictures} from '../../workbench/composition-layout.mjs'
 import {detailLayout} from './listing'
 import {descriptionImages} from './draftPictureEdit'
 
-const props=defineProps<{row:DraftOverview;index:number;count:number;locked:string}>()
+const props=defineProps<{row:DraftOverview;inspectIssues?:boolean;index:number;count:number;locked:string}>()
 const emit=defineEmits<{close:[];move:[index:number];edit:[draft:Draft];shops:[draft:Draft];availability:[id:string,ready:boolean]}>()
 const drawer=ref<HTMLDialogElement>(),zoom=ref<HTMLDialogElement>(),body=ref<HTMLElement>()
 const zoomed=ref(false)
 function enlarge(){zoomed.value=true;zoom.value?.showModal()}
 const tabs=['商品图片','商品信息','SKU 规格','投店记录'] as const
-const tab=ref<typeof tabs[number]>('商品图片')
+const tab=ref<typeof tabs[number]>(props.inspectIssues?'商品信息':'商品图片')
 const d=computed(()=>props.row.draft)
 const style=computed(()=>d.value.base.style)
 const raw=computed(()=>record(style.value.attributes?.miaoshou))

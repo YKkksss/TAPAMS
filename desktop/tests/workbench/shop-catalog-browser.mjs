@@ -32,6 +32,7 @@ try{
    import {compositionProgressKey,createCompositionProgress} from '/compositionProgress.ts'
    import '/style.css'
    import Drafts from '/ProductDraftPage.vue'
+   import {useDraftChecks} from '/catalog/draftChecks.ts'
    import Compose from '/CompositionPage.vue'
    import Settings from '/SettingsPage.vue'
    import Products from '/catalog/ShopProducts.vue'
@@ -52,11 +53,18 @@ try{
    const drafts=items.map(p=>({id:crypto.randomUUID(),revision:1,shop_product:{name:p.name,shop:p.shop,group,revision:1},title_th:p.title.replace('{print_code}','22'),description_th:p.description,print_code:'22',template_version_id:template,
     base:{name:p.name,style_code:'TEST',template_name:'共用模板',style:{price:17.28,currency:'CNY',weight_g:300,logistics:{originCurrency:'CNY',originPrice:15.28,packageLength:36,packageWidth:28,packageHeight:2},attributes:{miaoshou:{cid:p.cid},pending_tk:{cid:p.cid,version:2,stock:0,shop_ids:[p.shop],warehouses:{[p.shop]:p.warehouse},choices:{product:{},color:{attr:'100000',values:{}},size:{attr:'100007',values:{}}}}}}},
     skus:[{sku:'TEST+black+100+@22',color_code:'black',size_code:'100'}],images:['main','sku','detail'].map(kind=>({kind,transform:{},asset_id:crypto.randomUUID(),color_code:'black'}))}))
+   for(const d of drafts)d.base.style.logistics.priceTHB='88'
+   if(location.search==='?issues'){
+    drafts[0].base.style.attributes.pending_tk.warehouses['11']='旧仓库'
+    drafts[0].title_th=''
+   }
+   if(location.search==='?protected')drafts[0].revision=3
    window.saved=[];window.calls=[]
    const design={version_id:crypto.randomUUID(),origin:'uploaded',state:'approved',print_code:'22',review_decision:'approve',face_mode:'front',faces:[{side:'front',art_asset_id:'art'}]}
    window.pod={
     catalog:async op=>ok(op==='listStyles'?[product]:templates),shops:async()=>ok(shops),assetPreview:async()=>({ok:false}),
-    publications:async op=>ok(op==='collectBoxList'?{items:[]}:[]),
+    publications:async op=>ok(op==='collectBoxList'?{items:location.search==='?protected'?
+     [{id:'box',draft_id:drafts[1].id,shop_id:shops[1].id,state:'created',verified:true}]:[]}:[]),
     miaoshouCategoryTree:async()=>data({cateTree:Object.fromEntries(categories.map(c=>[c.cid,{...c,isLastLevel:true}]))}),
     miaoshouTkWarehouses:async({shop_ids})=>data({shopWarehouseList:shop_ids.map(shopId=>({shopId,warehouseList:[{warehouseName:'默认',warehouseId:'9'+shopId,isDefault:'1'}]}))}),
     miaoshouTkBrands:async()=>data({brandList:[]}),
@@ -72,9 +80,20 @@ try{
      if(v.op==='shopCatalog')return ok(structuredClone(doc))
      if(v.op==='saveShopCatalog'&&window.rejectSave)return {ok:false,detail:'版本冲突，请重新核对'}
      if(v.op==='saveShopCatalog'){window.config=v.document;return ok({...v.document,revision:2})}
-     if(v.op==='templateUsage'||v.op==='preflight')return ok([])
-     if(v.op==='list')return ok(drafts)
-     if(v.op==='revision'){window.saved.push(v.revision);return ok({id:v.revision.id,revision:2})}
+     if(v.op==='templateUsage')return ok([])
+     if(v.op==='list'&&!v.id&&location.search==='?race'&&!window.releaseList){
+      const before=structuredClone(drafts)
+      return new Promise(resolve=>window.releaseList=()=>resolve(ok(before)))
+     }
+     if(v.op==='preflight'&&location.search==='?race'&&v.targets[0].draft_id===drafts[0].id)return ok([])
+     if(v.op==='preflight')return ok(v.targets.map(t=>({...t,collect_only:true,digest:'test',
+      ...location.search==='?issues'?{reasons:['INVALID_ASSETS'],findings:[{code:'INVALID_ASSETS',message:'展示图未就绪'}]}:{reasons:[]}})))
+     if(v.op==='list')return ok(structuredClone(drafts.filter(d=>!v.id||v.id===d.id)))
+     if(v.op==='revision'){
+      window.saved.push(v.revision)
+      Object.assign(drafts.find(d=>d.id===v.revision.id),v.revision,{revision:2})
+      return ok({id:v.revision.id,revision:2})
+     }
      if(v.op==='create'){
       window.intent=v
       if(window.hold)return new Promise(resolve=>window.accept=()=>resolve(ok({count:2,ids:['shared']})))
@@ -95,7 +114,16 @@ try{
     profile.runtime.imports=[{kind:'compose',key:'test-title',state:'needsTitle',name:'待补测试'}]
     createApp(Compose,{profile,initial:[]}).mount('#app')
    }
-   else if(location.search==='?draft')createApp(Drafts,{profile}).mount('#app')
+   else if(['?draft','?issues','?background','?protected','?race'].includes(location.search)){
+    window.pod.assetPreview=async()=>ok('data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==')
+    const station=reactive(profile),visible=ref(location.search!=='?background')
+    window.openDrafts=()=>visible.value=true
+    createApp({setup(){
+     const {CheckHost}=useDraftChecks(()=>station)
+     window.complete=(state='saved')=>station.runtime.imports=[{kind:'compose',state,savedShopDrafts:drafts.map(d=>d.id)}]
+     return ()=>[h(CheckHost),visible.value?h(Drafts,{profile:station}):null]
+    }}).mount('#app')
+   }
    else if(location.search==='?compose'){
     const runtime=profile.runtime=reactive({imports:[]})
     const feedback=createCompositionProgress(()=>runtime.imports)
@@ -367,9 +395,8 @@ try{
  await page.locator('.draft-pick').first().waitFor()
  assert.equal(await page.locator('.draft-shop').count(),2)
  assert.equal(await page.locator('.shop-group').count(),0)
+ await page.locator('.draft-state[data-status="可选店"]').nth(1).waitFor()
  await page.getByLabel('全选当前结果').check()
- await page.getByText('核对并保存 2 份配置').click()
- await page.getByText(/已保存 2 \/ 2/).waitFor()
  const saved=await page.evaluate(()=>window.saved)
  assert.deepEqual(saved.map(s=>s.settings.category_id),['91','92'])
  assert.equal(saved[1].settings.attributes.miaoshou_metadata.shop_sales['12'].colors.black.id,'a12')
@@ -378,7 +405,42 @@ try{
  assert.equal(await page.locator('.matrix-cell input:checked').count(),2)
  assert.equal(await page.locator('.matrix-cell input').count(),2)
  assert.equal((await page.evaluate(()=>window.calls)).includes('collectOne'),false)
+ await page.goto(origin+'?issues')
+ const status=page.locator('.draft-state button')
+ await status.first().hover()
+ const tip=page.getByRole('tooltip')
+ await tip.getByText('请补充泰语标题').waitFor()
+ await tip.getByText('原仓库已变化，请手动核对').waitFor()
+ assert.ok(!(await tip.innerText()).includes('库存'))
+ await status.first().click()
+ await page.getByRole('dialog',{name:'发布稿预览'}).getByText('原仓库已变化，请手动核对').waitFor()
+ await button('关闭预览').click()
+ await status.nth(1).focus()
+ await tip.getByText('展示图未就绪').waitFor()
+ assert.equal(await page.evaluate(()=>window.saved.length),1)
+ await page.goto(origin+'?background')
+ await page.evaluate(()=>window.complete())
+ await page.waitForFunction(()=>window.calls.filter(op=>op==='preflight').length===2)
+ await page.evaluate(()=>{window.complete();window.openDrafts()})
+ await page.locator('.draft-state[data-status="可选店"]').nth(1).waitFor()
+ assert.equal(await page.evaluate(()=>window.saved.length),2)
+ assert.ok(await page.evaluate(()=>!window.calls.includes('collectOne')))
+ await page.goto(origin+'?protected')
+ await page.locator('.draft-state[data-status="已创建采集箱"]').waitFor()
+ assert.equal(await page.evaluate(()=>window.saved.length),0)
+ await page.goto(origin+'?race')
+ await page.waitForFunction(()=>!!window.releaseList)
+ await page.evaluate(()=>window.complete('savingDraft'))
+ await page.waitForFunction(()=>window.calls.filter(op=>op==='preflight').length===2)
+ await page.evaluate(()=>window.releaseList())
+ await page.locator('.draft-state[data-status="可选店"]').waitFor()
+ await page.locator('.draft-state[data-status="待核对"] button').hover()
+ await tip.getByText(/店铺预检未确认/).waitFor()
+ await page.evaluate(()=>window.complete())
+ await page.waitForFunction(()=>window.calls.filter(op=>op==='list').length===4)
+ await page.locator('.draft-state[data-status="可选店"]').waitFor()
+ assert.equal(await page.evaluate(()=>window.saved.length),2)
  assert.deepEqual(errors,[])
- console.log('刊登配置、字段跟随与单店覆盖、删除保护、版本冲突、按模板选店、平铺批量核对与跨店拦截通过')
+ console.log('刊登配置、按模板选店、跨店拦截、生成后自动核对、问题提示、旧稿保护和并发刷新通过')
 }catch(e){if(browser){const page=browser.contexts()[0]?.pages()[0];console.log((await page?.locator('body').innerText())?.slice(0,390))}throw e}
 finally{await browser?.close();await vite.close()}

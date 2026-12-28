@@ -1,7 +1,7 @@
 import type {Draft} from '../ProductDraftPage.vue'
 import type {CollectBoxItem,Publication,Shop} from '../model'
-import {record, type DraftSKU} from './tk'
-import {resolvePrice,validTHB} from './listing'
+import {record,validShop,type DraftSKU} from './tk'
+import {previewListing,resolvePrice,validTHB} from './listing'
 import {draftPair,draftPictures} from '../../workbench/composition-layout.mjs'
 
 export type Receipt=CollectBoxItem & {verified?:boolean}
@@ -45,20 +45,28 @@ export function packageDimensions(d:Draft){
  return ['packageLength','packageWidth','packageHeight'].map(k=>Number(style.logistics?.[k]??raw[k]))
 }
 
-// 只检查稿件本身。仓库、店铺授权和平台规则仍以选店后的预检为准。
-export function overview(d:Draft,events:DraftEvent[],failed:Set<string>,historyMissing:boolean){
+// 已绑定店铺的稿件同时核对店铺参数。最终提交仍需选店后的实时预检。
+type Check={running?:boolean;issues?:string[];warning?:string}
+export function overview(d:Draft,events:DraftEvent[],failed:Set<string>,historyMissing:boolean,check?:Check,shop?:Shop){
  const style=d.base.style,attrs=style.attributes||{},raw=record(attrs.miaoshou),meta=record(attrs.miaoshou_metadata)
  const issues:string[]=[],warnings:string[]=[]
  const colors=new Set(d.skus.map(s=>s.color_code))
  const price=priceRange(d)
  const title=d.title_th.trim(),weight=d.weight_g??style.weight_g
- if(!/[ก-ฮ]/u.test(title)||Array.from(title).length<25||Array.from(title).length>255)issues.push('泰语标题须为 25～255 个字符')
+ if(!title)issues.push('请补充泰语标题')
+ else if(!/[ก-ฮ]/u.test(title)||Array.from(title).length<25||Array.from(title).length>255)issues.push('泰语标题须为 25～255 个字符')
  if(!d.description_th.trim()||Array.from(d.description_th).length>10000)issues.push('请核对商品描述')
- if(attrs.pending_tk||meta.version!==2||!/^[1-9]\d{0,19}$/.test(String(raw.cid)))issues.push('发布配置尚未确认')
+ if(check?.issues)issues.push(...check.issues)
+ if(check?.warning)warnings.push(check.warning)
+ if(!/^[1-9]\d{0,19}$/.test(String(raw.cid)))issues.push('请在类目与属性中选择末级类目')
+ if((attrs.pending_tk||meta.version!==2)&&!check?.issues?.length&&!check?.warning&&!check?.running)
+  issues.push(d.shop_product?'请核对绑定店铺的类目、仓库和销售规格':'请在编辑中选择店铺并确认发布配置')
  if(!(weight>0&&weight<=100000)||!packageDimensions(d).every(n=>n>0&&n<=1000))issues.push('请补齐包裹重量和尺寸')
  if(price==='未定价')issues.push('请核对 SKU 售价')
+ if(price==='待补泰铢价')issues.push('请补充有效的泰铢税前售价')
+ if(!d.skus.length)issues.push('缺少可售 SKU')
  if(d.skus.some(s=>{
-  const n=d.overrides?.[s.sku]?.stock??meta.stock
+  const n=d.overrides?.[s.sku]?.stock??record(attrs.pending_tk).stock??meta.stock
   return n==null||n===''||!Number.isSafeInteger(Number(n))||Number(n)<0||Number(n)>99999999
  }))issues.push('请核对 SKU 库存')
  const pictures=draftPictures(d)
@@ -68,18 +76,24 @@ export function overview(d:Draft,events:DraftEvent[],failed:Set<string>,historyM
  const covers=pictures.filter(i=>i.kind==='main'&&i.asset_id)
  if(!covers.length||covers.length>9)issues.push('展示图须为 1～9 张')
  const skuImages=new Set(pictures.filter(i=>i.kind==='sku'&&i.asset_id).map(i=>i.color_code))
- if([...colors].some(c=>!skuImages.has(c)))issues.push('部分颜色缺少 SKU 图')
+ const missing=[...colors].filter(c=>!skuImages.has(c))
+ if(missing.length)issues.push('缺少选色图：'+missing.join('、'))
  if(meta.size_chart_required&&!chart)issues.push('缺少尺码图')
  // 模板缺少某个颜色图时，组合引擎会复用同套系中已就绪的成品图。
  // 复用是已支持的发布策略，不应再把发布稿标成“待核对”或阻断选店。
  if(pictures.some(i=>failed.has(i.asset_id))||d.product_detail?.asset_ids?.some(id=>failed.has(id))||chart&&failed.has(chart))warnings.push('图片加载失败，请重试')
  if(meta.version===2&&!(Date.parse(String(meta.fetched_at))>Date.now()-86400000))warnings.push('类目及属性资料需重新核对')
  if(historyMissing)warnings.push('投店记录未完整加载')
+ if(d.shop_product&&!historyMissing&&!events.length){
+  if(!shop||!validShop(shop))issues.push('请检查绑定店铺的授权和启用状态')
+  else if(!attrs.pending_tk&&meta.version===2&&!issues.length&&!warnings.length)
+   previewListing({...d,images:pictures},shop,{},issues)
+ }
  const states=events.map(r=>r.state)
   const status=states.some(s=>s==='uncertain'||s==='created')?'待核实':
    states.includes('publish_failed')||states.includes('failed')?'投店失败':states.some(s=>!['published','verified','cancelled'].includes(s))?'进行中':
   states.includes('published')?'已发布':states.includes('verified')?'已创建采集箱':
-  issues.length?'待完善':warnings.length?'待核对':'可选店'
- return {draft:d,pair:draftPair(d),events,status,price,colors:colors.size,issues:[...issues,...warnings]}
+  check?.running?'核对中':issues.length?'待完善':warnings.length?'待核对':'可选店'
+ return {draft:d,pair:draftPair(d),events,status,price,colors:colors.size,issues:[...new Set([...issues,...warnings])]}
 }
 export type DraftOverview=ReturnType<typeof overview>

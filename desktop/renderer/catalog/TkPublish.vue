@@ -503,15 +503,17 @@ function prepareRevision(){
 }
 // 与单稿编辑复用同一套店铺和字典校验。批量处理只接受完整的本店映射。
 async function checkBoundShop(){
-  if(!props.batchCheck||!props.boundShop||!inDraft||!category.value)return '类目或店铺不可用'
+  if(!props.batchCheck||!props.boundShop||!inDraft||!category.value)return '当前类目不可用，请重新选择末级类目'
+  if(ids.value.length!==1||ids.value[0]!==props.boundShop)return '发布配置与绑定的店铺不一致'
   await loadShops()
   if(error.value||selected.value.length!==1)return error.value||'店铺不可用'
   const warehouse=warehouseIds[props.boundShop]
   await sync()
   if(error.value||!ready.value||warning.value)return error.value||warning.value||'字典尚未就绪'
-  if(!warehouse||warehouse!==warehouseIds[props.boundShop])return '原仓库已变化，请手动核对'
+  if(!warehouse)return '请为本店选择发货仓库'
+  if(warehouse!==warehouseIds[props.boundShop])return '原仓库已变化，请手动核对'
   if(problems.value[props.boundShop])return problems.value[props.boundShop]
-  if(!hasProfiles.value||!shopSales.value[props.boundShop])return '本店同款规格尚未匹配'
+  if(!hasProfiles.value||!shopSales.value[props.boundShop])return firstProblem.value?.problem||'本店同款的颜色和尺码尚未匹配，请核对类目和规格样板'
   if(Object.entries(choices.value.product).some(([key,vs])=>vs.length&&!products.value.some(a=>a.attrId===key)))return '原类目属性已变化'
   if(form.cod&&!codAllowed.value)return '请核对货到付款选项'
   return prepareRevision()

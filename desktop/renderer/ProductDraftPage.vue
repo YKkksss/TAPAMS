@@ -10,7 +10,9 @@ import DraftPreview from './catalog/DraftPreview.vue'
 import {draftEvents,overview,priceRange as range} from './catalog/draftOverview'
 import {restoreLayers} from './catalog/compositionCanvas'
 import AssetPreview from './AssetPreview.vue'
-import TkPublish from './catalog/TkPublish.vue'
+import {pendingShopDraft,useDraftChecks} from './catalog/draftChecks'
+import {main,effectiveDraft,cloneDraft,normalizeDraft,productConfig,setDraftConfig,persistRevision} from './catalog/draftRevision'
+import DraftStatus from './catalog/DraftStatus.vue'
 import DraftEditor from './catalog/DraftEditor.vue'
 import PrintStudio from './catalog/PrintStudio.vue'
 import type {ProductDraft} from './catalog/page'
@@ -24,7 +26,6 @@ export type Template={name:string;template_version_id:string;version_no:number;s
 type ProductDetail={title:string;description:string;asset_ids:string[]}
 type SizeChart={asset_id?:string;rows:{size:string;chest:string;length:string}[]}
 type Override={originPrice?:string;price?:string;price_thb?:string;stock?:number}
-type WireOverride=Override&{origin_price?:string}
 import type {ShopLink} from './catalog/shopProducts'
 export type Draft={picture_order?:import('../workbench/composition-layout.mjs').PictureOrder;shop_product?:ShopLink;picture_layout?:{main:string[];detail:string[]};square_details?:string[];picture_types?:Record<string,string>;sku_covers?:Record<string,string>;chart_cover?:string;settings?:{category_id:string;attributes:Record<string,unknown>;package:Record<string,number>};revision?:number;weight_g?:number;cover?:string;overrides?:Record<string,Override>;id:string;style_version_id:string;template_version_id:string;version_id:string;colors:string[];print_code:string;title_th:string;description_th:string;product_detail?:ProductDetail;size_chart?:SizeChart;base:{style_code?:string;name:string;template_name:string;template_version:number;style:{logistics?:Record<string,unknown>;price:number;currency:string;weight_g:number;attributes?:Record<string,unknown>}};images:{slot_id:string;asset_id:string;kind:string;color_code:string;transform:{size_chart?:boolean;original?:boolean;placements?:{side:string}[];side:string;fallback?:boolean;adjustment?:Edit['adjust']}}[];skus:DraftSKU[]}
 export type Placement={x:number;y:number;width:number;height:number;rotation_deg:number}
@@ -33,6 +34,13 @@ export type Edit={title:string;description:string;adjust:{original:boolean;scale
 type Pair=Edit&{template:string;design:string;key:string;name:string;code:string}
 const props=defineProps<{profile:Profile}>()
 const emit=defineEmits<{consumed:[]}>()
+const checks=useDraftChecks(()=>props.profile)
+const editing=ref<Draft>()
+const CheckHost=checks.CheckHost
+function checkFor(d:Draft){
+ const result=checks.results.get(d.id)
+ return result?.revision===(d.revision||1)?result:undefined
+}
 // 发布稿页面只负责管理已经生成的稿件，不进入印花和模板组合流程。
 const history=ref(true),busy=ref(false),notice=ref(''),error=ref('')
 const deleting=ref(false)
@@ -50,7 +58,8 @@ function imageAvailability(id:string,ready:boolean){
 }
 const summaries=computed(()=>drafts.value.map(d=>{
  const events=draftEvents(collectBoxItems.value.filter(r=>r.draft_id===d.id),draftPublications(d),shops.value)
- return overview(effectiveDraft(d),events,failedImages.value,historyMissing.value)
+ const shop=d.shop_product?shops.value.find(s=>compatible(d,s)):undefined
+ return overview(effectiveDraft(d),events,failedImages.value,historyMissing.value,checkFor(d),shop)
 }))
 const filtered=computed(()=>summaries.value.filter(({draft:d,pair:codes,events,status})=>{
  const term=search.value.trim().toLowerCase()
@@ -75,7 +84,9 @@ function editOriginal(d:Draft){
 const previewID=ref(''),previewRow=computed(()=>summaries.value.find(r=>r.draft.id===previewID.value))
 const previewOrder=ref<string[]>([])
 const previewIndex=computed(()=>previewOrder.value.indexOf(previewID.value))
-function showPreview(d:Draft){
+const inspectIssues=ref(false)
+function showPreview(d:Draft,issues=false){
+ inspectIssues.value=issues
  previewOrder.value=matches.value.map(row=>row.id)
  previewID.value=d.id
 }
@@ -189,9 +200,24 @@ async function choose(){
  sets.value=templates.value.slice(0,1).map(t=>t.template_version_id)
 }
 const more=ref(false)
+function checkInitial(rows:Draft[]){
+ if(historyMissing.value)return
+ // 只补查仍处于初版、没有手动配置和投店记录的绑定店铺稿。
+ for(const d of rows){
+  if((d.revision||1)!==1||!pendingShopDraft(d)||editing.value?.id===d.id||draftPublications(d).length||collectBoxItems.value.some(r=>r.draft_id===d.id))continue
+  void checks.enqueue(d.id,d)
+ }
+}
 async function loadDrafts(append=false){
- const rows=await api<Draft[]>('list',{limit:50,offset:append?drafts.value.length:0})
- const normalized=rows.map(normalizeDraft)
+ // 列表请求可能先于自动保存发出、晚于修订回执返回。不能让旧响应覆盖新版本。
+ const recent=new Map<string,Draft>()
+ const stop=watch(checks.saved,d=>{if(d)recent.set(d.id,d)},{flush:'sync'})
+ const rows=await api<Draft[]>('list',{limit:50,offset:append?drafts.value.length:0}).finally(stop)
+ const normalized=rows.map(row=>{
+  const latest=recent.get(row.id)
+  return latest&&(latest.revision||1)>(row.revision||1)?latest:normalizeDraft(row)
+ })
+ if(append)checkInitial(normalized)
  more.value=normalized.length===50
  drafts.value=append?[...new Map([...drafts.value,...normalized].map(d=>[d.id,d])).values()]:normalized
  selectedDraftIDs.value=selectedDraftIDs.value.filter(id=>drafts.value.some(d=>d.id===id))
@@ -217,7 +243,9 @@ async function load(){
    if(publicationReply.ok&&Array.isArray(publicationReply.value))publicationRows.value=publicationReply.value as Publication[]
    const collectBoxReply=await window.pod.publications('collectBoxList',{})
    if(collectBoxReply.ok)collectBoxItems.value=collectRows(collectBoxReply.value)
-   historyMissing.value=!publicationReply.ok||!collectBoxReply.ok
+   historyMissing.value=!publicationReply.ok||!Array.isArray(publicationReply.value)||!collectBoxReply.ok||
+    !(Array.isArray(collectBoxReply.value)||Array.isArray(record(collectBoxReply.value).items))
+   checkInitial(drafts.value)
   return
  }
  const r=await window.pod.catalog('listStyles',{})
@@ -442,6 +470,8 @@ async function checkTargets(only?:string){
    const key=[result.draft_id,result.revision,result.shop_id].join(':')
    if(!keys.delete(key)||!Array.isArray(result.reasons))throw Error('预检结果不匹配')
    current[key]=result
+   const cell=cells.find(t=>t.key===key)
+   if(cell?.draft.shop_product&&!exceptions.value[key])checks.recordAssessment(result)
   }
  }
  notice.value='服务器已复核 '+eligible.length+' 个目标，仍有 '+batch.filter(t=>t.issues.length||current[t.key]?.reasons.length).length+' 个需处理，未触发创建'
@@ -450,7 +480,15 @@ function switchTab(value:boolean){
  history.value=value
  if(value)void run(load)
 }
-watch(()=>active.value.filter(j=>j.state==='saved').length,()=>{if(history.value)void run(load)})
+// 生成回执有时会与列表读取重叠，合并刷新，避免忙碌期间漏掉最后一份。
+const refreshPending=ref(false)
+watch(()=>active.value.filter(j=>j.state==='saved').length,()=>{if(history.value)refreshPending.value=true})
+watch([refreshPending,busy,editing],()=>{
+ if(refreshPending.value&&!busy.value&&!editing.value&&!closed){
+  refreshPending.value=false
+  void run(load)
+ }
+})
 const candidates=ref<Record<string,string[]>>({}),generating=ref('')
 async function draftTitles(context?:object){
  const row=editing.value
@@ -494,19 +532,12 @@ function submit(){
   remember(rows)
  })
 }
-const editing=ref<Draft>(),batchPrice=ref(''),batchStock=ref<number|string>('')
+const batchPrice=ref(''),batchStock=ref<number|string>('')
 function locked(d:Draft){
+ if(checkFor(d)?.running)return true
  return collectBoxItems.value.some(r=>r.draft_id===d.id&&r.state!=='failed')||draftPublications(d).some(p=>p.state!=='failed')
 }
-function main(d:Draft){return d.images.find(i=>i.asset_id===(d.picture_layout?.main[0]||d.cover))||d.images.find(i=>i.kind==='main')}
-function effectiveDraft(row:Draft){
- const value=row.settings
- if(!value)return row
- const style=row.base.style
- const attributes={...style.attributes,...value.attributes}
- if(!value.attributes.pending_tk)delete attributes.pending_tk
- return {...row,base:{...row.base,style:{...style,attributes,logistics:{...style.logistics,...value.package}}}}
-}
+
 // 本机只记住成功保存的稿号。跨页或重启后仍通过当前登录的接口读取并核对来源。
 function salesKey(d:Draft,shop:Shop,cid:string){
  const style=String(record(d.base.style).style_id||d.base.style_code||'')
@@ -549,13 +580,7 @@ async function readCategories(refresh=false){
  finally{if(run===treeRequest)loadingTree.value=false}
 }
 const editorGeneration=ref(0)
-function productConfig(d:Draft):ProductDraft{
 
- const style=effectiveDraft(d).base.style
- return JSON.parse(JSON.stringify({platform:'Tiktok shop',site:'TH',category_id:d.settings?.category_id||record(style.attributes?.miaoshou).cid||'',schema_version:'catalog-v1',
-  style_code:d.base.style_code,name:d.base.name,weight_g:d.weight_g??style.weight_g,price:String(style.price),currency:style.currency,
-  logistics:style.logistics||{},attributes:style.attributes||{},variants:d.skus.map(s=>({...s,color_label:s.color_code,size_label:s.size_code}))}))
-}
 function configure(d:Draft){
  editorGeneration.value++
  configDraft.value=productConfig(d)
@@ -564,17 +589,7 @@ function configure(d:Draft){
 function applyConfig(){
  if(editing.value&&configDraft.value)setDraftConfig(editing.value,configDraft.value)
 }
-function setDraftConfig(d:Draft,c:ProductDraft){
 
- if(!d||!c)return
- const values:Record<string,number>={}
- for(const key of ['packageLength','packageWidth','packageHeight']){
-  const n=Number(c.logistics[key])
-  if(n>0&&n<=1000)values[key]=n
- }
- d.settings={category_id:String(c.category_id),package:values,attributes:Object.fromEntries(Object.entries(c.attributes).filter(([k])=>['miaoshou','miaoshou_metadata','pending_tk'].includes(k)))}
- d.weight_g=c.weight_g
-}
 const prior=ref<Draft>(),revisionNo=ref(1)
 async function lookup(d:Draft){
  const [row]=await api<Draft[]>('list',{id:d.id,revision:revisionNo.value})
@@ -589,26 +604,7 @@ function restore(d:Draft){
  startEdit(old)
  notice.value='已载入历史内容，保存后将新增修订'
 }
-function cloneDraft(d:Draft):Draft{
- const copy:Draft=JSON.parse(JSON.stringify(d))
- copy.cover=main(d)?.asset_id
- copy.sku_covers??={}
- if(!copy.picture_layout)for(const image of copy.images)if(image.kind==='sku')copy.sku_covers[image.color_code]??=image.asset_id
- copy.weight_g??=d.base.style.weight_g
- copy.overrides??={}
- for(const row of d.skus)copy.overrides[row.sku]??={}
- return copy
-}
-function normalizeDraft(d:Draft):Draft{
- d.colors??=[...new Set(d.skus.map(v=>v.color_code))]
- const overrides=d.overrides
- if(!overrides)return d
- d.overrides=Object.fromEntries(Object.entries(overrides).map(([sku,value])=>{
-  const wire=value as WireOverride
-  return [sku,{originPrice:wire.originPrice??wire.origin_price,price:wire.price,price_thb:wire.price_thb,stock:wire.stock}]
- }))
- return d
-}
+
 let scrollState:{element:Element;top:number}[]=[]
 function leaveEdit(){
  editing.value=undefined
@@ -663,10 +659,7 @@ function startEdit(d:Draft){
  configure(editing.value)
 }
 async function saveRevision(d:Draft){
- const localOverrides=Object.fromEntries(Object.entries(d.overrides||{}).map(([k,v])=>[k,{originPrice:v.originPrice?String(v.originPrice):undefined,price:v.price?String(v.price):undefined,price_thb:v.price_thb||undefined,stock:String(v.stock)===''?undefined:v.stock}]))
- const overrides=Object.fromEntries(Object.entries(localOverrides).map(([k,v])=>[k,{origin_price:v.originPrice,price:v.price,price_thb:v.price_thb,stock:v.stock}]))
- const result=await api<{revision:number;id:string}>('revision',{revision:{id:d.id,previous:d.revision||1,request_id:crypto.randomUUID(),title_th:d.title_th,description_th:d.description_th,cover:d.cover,weight_g:d.weight_g,settings:d.settings,images:d.images,picture_layout:d.picture_layout,picture_order:d.picture_order,sku_covers:d.sku_covers,chart_cover:d.chart_cover,overrides}})
- if(result?.id!==d.id||result.revision!==(d.revision||1)+1)throw Error('修订未确认，请刷新后核对')
+ await persistRevision(d)
  if(d.settings){
   const {attributes,category_id:cid}=d.settings
   const shop=shops.value.find(s=>validShop(s)&&previousSales(attributes,s.external_shop_id,cid))
@@ -674,45 +667,33 @@ async function saveRevision(d:Draft){
   if(key)try{localStorage.setItem(key,d.id)}catch{ /* 不影响已完成的发布稿保存。 */ }
  }
  for(const key of Object.keys(assessments.value))if(key.startsWith(d.id+':'))delete assessments.value[key]
- d.revision=result.revision;d.overrides=localOverrides
+
  drafts.value=drafts.value.map(row=>row.id===d.id?d:row)
  publishDrafts.value=[]
 }
-const checking=ref<{id:string;shop:string;config:ProductDraft}>()
-const checker=ref<InstanceType<typeof TkPublish>>()
+watch(checks.saved,d=>{
+ if(!d)return
+ const original=originalDrafts.value.get(d.id)
+ if(!original||d.revision!==(original.revision||1)+1)return
+ drafts.value=drafts.value.map(row=>row.id===d.id?d:row)
+ if(publishDrafts.value.some(row=>row.id===d.id)){
+  publishDrafts.value=publishDrafts.value.map(row=>row.id===d.id?d:row)
+  assessments.value={}
+ }
+},{flush:'sync'})
 function unchecked(rows:Draft[]){
- return rows.filter(d=>d.shop_product&&!d.settings&&!locked(d)&&record(d.base.style.attributes?.pending_tk).choices)
+ return rows.filter(d=>pendingShopDraft(d)&&!locked(d))
 }
 async function checkGroup(rows:Draft[]){
  const children=unchecked(rows)
  if(!children.length||!window.confirm('逐店核对并保存 '+children.length+' 份未确认子稿的配置？不会创建采集箱商品或上架。'))return
- await readCategories()
- if(treeFailure.value||oldTree.value)throw Error('请刷新妙手类目后再核对')
- const failures:string[]=[]
  let completed=0
- try{
-  for(const original of children){
-   const link=original.shop_product!
-   const d=cloneDraft(original)
-   notice.value='正在核对 '+link.name+' · '+(completed+failures.length+1)+' / '+children.length
-   checking.value={id:d.id,shop:link.shop,config:productConfig(d)}
-   await nextTick()
-   if(!checker.value)throw Error('店铺核对已中断')
-   const reason=await checker.value.checkBoundShop()
-   if(reason){
-    failures.push(link.name+' · '+reason)
-    if(/限流|频繁|拒绝|稍后|429/.test(reason))break
-    continue
-   }
-   setDraftConfig(d,checking.value.config)
-   await saveRevision(d)
-   completed++
-  }
- }finally{
-  checking.value=undefined
-  notice.value='已保存 '+completed+' / '+children.length+' 份子稿的店铺配置，未提交采集箱。'
+ for(const d of children){
+  if(closed)break
+  await checks.enqueue(d.id,d,true)
+  if(originalDrafts.value.get(d.id)?.settings)completed++
  }
- if(failures.length)error.value=failures.slice(0,3).join('，')
+ notice.value='已保存 '+completed+' / '+children.length+' 份子稿的店铺配置，未提交采集箱。'
 }
 function finishEdit(mode:string,pending:string){
  applyConfig()
@@ -762,6 +743,7 @@ function openBulk(){
 }
 watch(bulkGroups,groups=>{if(!groups.includes(bulkGroup.value))bulkGroup.value=groups[0]||''})
 function lockReason(d:Draft){
+ if(checkFor(d)?.running)return '正在核对店铺配置，请稍候'
  const receipt=collectBoxItems.value.find(r=>r.draft_id===d.id&&r.state!=='failed')
  if(!receipt)return '已有发布记录'
  if(receipt.publish_error)return '正式发布失败，请核对妙手状态'
@@ -867,7 +849,7 @@ async function revise(d:Draft){
  </div>
  </template>
  <template v-else>
- <TkPublish v-if="checking" :key="checking.id" ref="checker" batch-check embedded revision :bound-shop="checking.shop" :draft="checking.config" :categories="categoryRows" :busy="false" :tree-error="treeFailure" :tree-busy="loadingTree" :stale-tree="oldTree"/>
+ <CheckHost/>
  <DraftEditor v-if="editing&&configDraft" :key="editorGeneration" :draft="editing" :config="configDraft" :receipts="collectBoxItems"
    :busy="busy" :error="error" :notice="notice" :categories="categoryRows" :tree-error="treeFailure"
    :tree-busy="loadingTree" :stale-tree="oldTree" :generating="!!generating" :titles="candidates[editing.id]||[]"
@@ -886,7 +868,7 @@ async function revise(d:Draft){
  <div class="library-tools">
   <label class="query"><Search :size="16"/><input type="search" v-model="search" placeholder="商品、印花编号、SKU、稿号或店铺" aria-label="查找发布稿"></label>
   <select v-model="draftFilter" aria-label="发布稿结果筛选">
-   <option v-for="s in ['全部状态','未投店','待完善','待核对','可选店','进行中','待核实','投店失败','已创建采集箱','已发布']" :key="s">{{s}}</option>
+   <option v-for="s in ['全部状态','未投店','核对中','待完善','待核对','可选店','进行中','待核实','投店失败','已创建采集箱','已发布']" :key="s">{{s}}</option>
   </select>
   <span class="counter">{{matches.length}} 份</span>
   <div class="bulk-actions">
@@ -894,7 +876,7 @@ async function revise(d:Draft){
    <button v-if="bulkUndo.length" :disabled="busy" @click="run(revertBatch)" title="撤销上次批量修改" aria-label="撤销上次批量修改"><RotateCcw :size="16"/></button>
    <button v-if="selectedBulk.length" :disabled="busy||!bulkGroups.length" :title="bulkGroups.length?'批量修改售价和库存':'所选稿件均已锁定'" @click="openBulk"><SlidersHorizontal :size="16"/>批量修改</button>
    <button v-if="unchecked(selectedBulk).length" :disabled="busy" @click="run(()=>checkGroup(selectedBulk))">核对并保存 {{unchecked(selectedBulk).length}} 份配置</button>
-   <button class="batch-shop" :disabled="busy||!selectedBulk.length" @click="showPublish(selectedBulk)"><Store :size="16"/>{{selectedBulk.length&&selectedBulk.every(d=>d.shop_product)?'按绑定店铺预检':'批量选择店铺'}}</button>
+   <button class="batch-shop" :disabled="busy||!selectedBulk.length||selectedBulk.some(d=>checkFor(d)?.running)" @click="showPublish(selectedBulk)"><Store :size="16"/>{{selectedBulk.length&&selectedBulk.every(d=>d.shop_product)?'按绑定店铺预检':'批量选择店铺'}}</button>
   </div>
  </div>
  <div class="draft-grid column-head">
@@ -915,11 +897,11 @@ async function revise(d:Draft){
   <span class="draft-shop" :title="draftShop(d)">{{draftShop(d)}}<small v-if="d.shop_product">类目 {{d.settings?.category_id||record(d.base.style.attributes?.miaoshou).cid||'待选'}}</small></span>
   <span class="spec">{{count}} 色 <small>/</small> {{d.skus.length}} SKU</span>
   <strong class="amount">{{price}}<small v-if="d.base.style.currency==='CNY'&&price==='待补泰铢价'">参考 CNY {{d.base.style.price}}</small></strong>
-  <span class="draft-state" :data-status="status" :title="issues.join('；')">{{d.title_th.trim()?status:"待补标题"}}</span>
+  <DraftStatus :status="status" :issues="issues" :missing-title="!d.title_th.trim()" @inspect="showPreview(d,true)"/>
   <div class="row-actions">
    <button :disabled="busy||locked(d)" :title="locked(d)?lockReason(d):'编辑发布稿'" aria-label="编辑本稿" @click="editOriginal(d)"><Pencil :size="15"/><span>编辑</span></button>
    <button :disabled="busy" title="预览发布稿" aria-label="预览" @click="showPreview(d)"><Eye :size="16"/><span>预览</span></button>
-   <button :disabled="busy||deleting" :popovertarget="'menu-'+d.id" title="更多" aria-label="更多" @click="positionMenu($event,d.id)"><Ellipsis :size="18"/></button>
+   <button :disabled="busy||deleting||checkFor(d)?.running" :popovertarget="'menu-'+d.id" title="更多" aria-label="更多" @click="positionMenu($event,d.id)"><Ellipsis :size="18"/></button>
    <div :id="'menu-'+d.id" popover="auto" class="draft-menu" @click="closeMenu($event)">
     <button @click="run(()=>revise(d))"><Layers/>微调另存</button>
     <button @click="run(()=>download(d.id))"><Download/>导出资料包</button>
@@ -927,7 +909,7 @@ async function revise(d:Draft){
    </div>
   </div>
  </article>
- <DraftPreview v-if="previewRow" :row="previewRow" :index="previewIndex" :count="previewOrder.length" :locked="locked(previewRow.draft)?lockReason(previewRow.draft):''"
+ <DraftPreview v-if="previewRow" :inspect-issues="inspectIssues" :row="previewRow" :index="previewIndex" :count="previewOrder.length" :locked="locked(previewRow.draft)?lockReason(previewRow.draft):''"
   @availability="imageAvailability" @close="previewID=''" @move="previewID=previewOrder[$event]" @edit="editOriginal" @shops="showPublish"/>
  <dialog ref="bulkDialog" class="bulk-modal" aria-label="批量修改">
   <form @submit.prevent="run(bulkEdit)">
@@ -1015,11 +997,7 @@ button.batch-shop:not(:disabled):hover{filter:brightness(.95)}
 .draft-name:hover,.row-actions>button:hover{color:var(--accent)}
 .spec small{margin:0 2px;color:var(--muted)}
 .amount{font-weight:600;overflow-wrap:anywhere}
-.draft-state{display:flex;align-items:center;gap:7px;font-size:12px}
-.draft-state:before{content:"";width:7px;height:7px;border-radius:50%;background:#e2a33e;flex:none}
-.draft-state:is([data-status="已创建采集箱"],[data-status="已发布"],[data-status="可选店"]):before{background:#30b488}
-.draft-state[data-status="进行中"]:before{background:#579fea}
-.draft-state[data-status="投店失败"]:before{background:#e26363}
+
 .row-actions{justify-content:flex-end;gap:4px}
 .row-actions>button{padding:7px 9px;gap:5px;border:0;background:transparent;border-radius:5px}
 .row-actions>button:hover,.row-actions>button:focus-visible{background:var(--cockpit-hover)}
